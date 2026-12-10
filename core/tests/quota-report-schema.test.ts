@@ -13,7 +13,8 @@ import {
     type QuotaAxiProvider,
     type QuotaAxiReport,
     quotaAxiReportSchema,
-    quotaEntryForCandidate
+    quotaEntryForCandidate,
+    routingAvailabilities
 } from "../src/index.ts";
 
 /**
@@ -245,6 +246,72 @@ test("an exhausted Antigravity scope excludes only its own route", () => {
         candidateQuotaExclusion(lane, { provider: "antigravity-claude-gpt", model: "claude-opus-5-5-high" }, Date.now(), Date.now(), 10 * 60_000),
         null
     );
+});
+
+/**
+The Copilot row quota-axi 0.1.72 publishes: three monthly windows and no
+effective availability, because it leaves their relationship unresolved.
+*/
+function copilotProvider(premiumRemaining: number, chatRemaining = 100): QuotaAxiProvider {
+    const window = (id: string, remaining: number) => ({
+        id,
+        label: id.replaceAll("_", " "),
+        kind: "monthly" as const,
+        percentUsed: 100 - remaining,
+        percentRemaining: remaining,
+        resetsAt: new Date(Date.now() + 86_400_000).toISOString()
+    });
+    return {
+        provider: "copilot",
+        accountKeys: ["default"],
+        windows: [window("chat", chatRemaining), window("completions", 100), window("premium_interactions", premiumRemaining)],
+        state: { status: "fresh", stale: false },
+        quotaSemantics: {
+            status: "unknown",
+            effectiveAvailability: [],
+            unresolvedWindowIds: ["chat", "completions", "premium_interactions"]
+        }
+    } as QuotaAxiProvider;
+}
+
+test("Copilot is exhausted by its premium-request window, not by chat or completions", () => {
+    const entry = copilotProvider(0);
+    const exhausted = report([entry]);
+    assert.deepEqual(exhaustedQuotaByProvider(exhausted).get("copilot"), {
+        scope: "all_models",
+        limitingWindowId: "premium_interactions"
+    });
+    const exclusion = candidateQuotaExclusion(
+        quotaEntryForCandidate(exhausted, "copilot"),
+        { provider: "copilot", model: "claude-sonnet-5-5" },
+        Date.now(),
+        Date.now(),
+        10 * 60_000
+    );
+    assert.equal(exclusion?.limitingWindowId, "premium_interactions");
+    assert.equal(exclusion?.resetsAt, entry.windows[2]!.resetsAt);
+
+    const chatOnly = report([copilotProvider(40, 0)]);
+    assert.equal(exhaustedQuotaByProvider(chatOnly).size, 0);
+    assert.equal(
+        candidateQuotaExclusion(
+            quotaEntryForCandidate(chatOnly, "copilot"),
+            { provider: "copilot", model: "gpt-5" },
+            Date.now(),
+            Date.now(),
+            10 * 60_000
+        ),
+        null
+    );
+    const live = routingAvailabilities(copilotProvider(40))[0]!;
+    assert.equal(isAuthoritativeQuotaScope(copilotProvider(40), live), true);
+    assert.deepEqual(live.boundedBy, ["premium_interactions"]);
+});
+
+test("Copilot without a premium-request reading has no routing scope", () => {
+    const entry = { ...copilotProvider(0), windows: copilotProvider(0).windows.slice(0, 2) } as QuotaAxiProvider;
+    assert.deepEqual(routingAvailabilities(entry), []);
+    assert.equal(exhaustedQuotaByProvider(report([entry])).size, 0);
 });
 
 test("the credential lane a candidate reads is the one report names", () => {

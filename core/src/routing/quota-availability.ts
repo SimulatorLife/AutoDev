@@ -81,6 +81,57 @@ export function antigravityRouteWindows(entry: QuotaAxiProvider): ReadonlyMap<st
     return routes;
 }
 
+/**
+The Copilot window that meters the capacity AutoDev routes to Copilot.
+
+quota-axi reports Copilot's `chat`, `completions` and `premium_interactions`
+monthly windows but publishes no effective availability for them, because it
+does not know how they bound one another. AutoDev does: it routes Copilot only
+for agentic work, which GitHub meters against the premium-request allowance.
+`chat` and `completions` meter IDE chat and inline completions, which AutoDev
+never spends, so a full `chat` window must not keep an exhausted Copilot
+looking ready. Like the Antigravity scope routes, this binding is AutoDev's
+routing vocabulary and lives here.
+*/
+const COPILOT_ROUTING_WINDOW_ID = "premium_interactions";
+
+/**
+AutoDev's provider-wide Copilot scope, bounded by the premium-request window.
+
+The allowance is a monthly budget quota-axi cannot pace, so the scope has two
+states: exhausted once no premium requests remain, and otherwise live until
+the window resets. Each fresh read requalifies it, so a raised budget clears
+the exhaustion at the next read rather than at the reset.
+*/
+function copilotRoutingAvailability(entry: QuotaAxiProvider): QuotaAvailability | null {
+    const window = entry.windows.find((item) => item.id === COPILOT_ROUTING_WINDOW_ID);
+    if (window === undefined || typeof window.percentRemaining !== "number" || !Number.isFinite(window.percentRemaining)) return null;
+    const boundedBy = [window.id];
+    return {
+        scope: "all_models",
+        status: "known",
+        effectivePercentRemaining: window.percentRemaining,
+        boundedBy,
+        limitingWindowIds: boundedBy,
+        runway: window.percentRemaining <= 0 ? { status: "exhausted_now", limitingWindowId: window.id } : { status: "through_reset" }
+    };
+}
+
+/**
+The routing scopes one provider's quota entry is judged by.
+
+quota-axi's published scopes, when it publishes any; for Copilot, whose
+windows quota-axi leaves unresolved, the scope AutoDev derives from the
+premium-request window.
+*/
+export function routingAvailabilities(entry: QuotaAxiProvider): readonly QuotaAvailability[] {
+    const published = entry.quotaSemantics?.effectiveAvailability;
+    if (Array.isArray(published) && published.length > 0) return published;
+    if (entry.provider !== "copilot") return [];
+    const derived = copilotRoutingAvailability(entry);
+    return derived === null ? [] : [derived];
+}
+
 export function isProviderWideRoutingScope(scope: string): boolean {
     return scope === "all_models" || scope === "all_products";
 }
@@ -102,7 +153,7 @@ windows ran out. Non-routing workloads (`code_review`, `tools`, ...) never
 decide it.
 */
 function providerRouteExhaustion(entry: QuotaAxiProvider): ProviderQuotaExhaustion | null {
-    const availabilities = entry.quotaSemantics?.effectiveAvailability ?? [];
+    const availabilities = routingAvailabilities(entry);
     const providerWide = availabilities.filter((availability) => isProviderWideRoutingScope(availability.scope));
     if (providerWide.length > 0) {
         for (const availability of providerWide) {
@@ -255,9 +306,7 @@ export function candidateQuotaExclusion(
         return null;
     const refreshedAt = Date.parse(entry.state.refreshedAt ?? "");
     const observation = Number.isFinite(refreshedAt) ? Math.min(observedAt, refreshedAt) : observedAt;
-    const availabilities = entry.quotaSemantics?.effectiveAvailability;
-    if (!Array.isArray(availabilities)) return null;
-    for (const availability of availabilities) {
+    for (const availability of routingAvailabilities(entry)) {
         const exhaustion = authoritativeExhaustion(entry, availability);
         if (!exhaustion || !doesScopeCoverCandidate(candidate.provider, candidate.model, exhaustion)) continue;
         const window = entry.windows.find((item) => item.id === exhaustion.limitingWindowId);

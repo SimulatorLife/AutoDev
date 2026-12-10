@@ -150,6 +150,28 @@ test("a fresh, known exhausted quota scope gives a healthy provider a yellow non
     assert.match(markup, /data-stat-grid="4">[\s\S]*?<dt[^>]*>Ready<\/dt>[\s\S]*?<span[^>]*>0<\/span>/u);
 });
 
+test("an exhausted Copilot premium-request allowance is not Ready while chat and completions remain", () => {
+    const copilot: QuotaAxiProvider = {
+        provider: "copilot",
+        windows: [
+            { id: "chat", label: "chat", kind: "monthly", percentUsed: 0, percentRemaining: 100 },
+            { id: "completions", label: "completions", kind: "monthly", percentUsed: 0, percentRemaining: 100 },
+            { id: "premium_interactions", label: "premium interactions", kind: "monthly", percentUsed: 100, percentRemaining: 0 }
+        ],
+        state: { status: "fresh", stale: false },
+        quotaSemantics: {
+            status: "unknown",
+            effectiveAvailability: [],
+            unresolvedWindowIds: ["chat", "completions", "premium_interactions"]
+        }
+    };
+    const row = rowFor(renderProvidersView(quotaReport([copilot]), ["copilot"], [healthyProviderRecord("copilot")]), "copilot");
+
+    assert.match(row, />Quota exhausted</u);
+    assert.match(row, /limiting window: premium_interactions/u);
+    assert.doesNotMatch(row, />Ready</u);
+});
+
 test("quota status ignores raw percentages, stale or unknown scopes, and unrecognized limiters", () => {
     const unknownScope = exhaustedQuotaProvider({
         quotaSemantics: {

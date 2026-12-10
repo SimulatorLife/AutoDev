@@ -43,7 +43,8 @@ import {
     publicQuotaEntry,
     type QuotaAxiProvider,
     type QuotaAxiReport,
-    quotaEntryForCandidate
+    quotaEntryForCandidate,
+    routingAvailabilities
 } from "@simulatorlife/autodev-core";
 
 import { claudeCollectorCredential, isClaudeSubscriptionQuotaRead, readClaudeQuotaCredential } from "../providers/claude-credential.ts";
@@ -358,9 +359,7 @@ export class QuotaPoll {
         if (input.nowMs - observedAt > QUOTA_ROUTING_MAX_AGE_MS) return;
         const prior = this.routingEvidence.get(input.provider) ?? [];
         const observations = new Map(prior.map((item) => [observationScope(item), item]));
-        const scopes = input.entry.quotaSemantics?.effectiveAvailability;
-        if (!Array.isArray(scopes)) return;
-        for (const scope of scopes) {
+        for (const scope of routingAvailabilities(input.entry)) {
             if (!isAuthoritativeQuotaScope(input.entry, scope)) continue;
             const old = observations.get(scope.scope);
             if (old && observedAt < old.observedAt) continue;
@@ -369,7 +368,8 @@ export class QuotaPoll {
                 entry: {
                     ...input.entry,
                     quotaSemantics: {
-                        ...input.entry.quotaSemantics!,
+                        status: input.entry.quotaSemantics?.status ?? "unknown",
+                        ...input.entry.quotaSemantics,
                         effectiveAvailability: [scope]
                     }
                 }
@@ -568,7 +568,6 @@ export class QuotaPoll {
         this.restoreRoutingEvidence(report, routingEvidence);
         return true;
     }
-
 }
 
 /**

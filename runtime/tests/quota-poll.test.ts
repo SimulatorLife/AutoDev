@@ -360,6 +360,40 @@ test("authoritative exhaustion excludes only the matching route and expires at t
     assert.equal(poll.exclusion(gemini, Date.parse(reset)), null);
 });
 
+/**
+The Copilot row quota-axi publishes: monthly windows with no effective
+availability, because quota-axi leaves their relationship unresolved.
+*/
+function copilotProvider(premiumRemaining: number, reset: string): QuotaProvider {
+    const window = (id: string, remaining: number) =>
+        ({
+            id,
+            label: id,
+            kind: "monthly",
+            percentUsed: 100 - remaining,
+            percentRemaining: remaining,
+            resetsAt: reset
+        }) as QuotaProvider["windows"][number];
+    return provider("copilot", {
+        accountKeys: ["default"],
+        windows: [window("chat", 100), window("completions", 100), window("premium_interactions", premiumRemaining)],
+        quotaSemantics: { status: "unknown", effectiveAvailability: [], unresolvedWindowIds: ["chat", "completions", "premium_interactions"] }
+    });
+}
+
+test("an exhausted Copilot premium-request allowance excludes Copilot until a read shows requests again", () => {
+    const reset = new Date(NOW + 20 * 86_400_000).toISOString();
+    const candidate = { provider: "copilot", model: "claude-sonnet-5-5" };
+    const poll = pollAfterRead([copilotProvider(0, reset)]);
+    const exclusion = poll.exclusion(candidate, NOW);
+    assert.equal(exclusion?.limitingWindowId, "premium_interactions");
+    assert.equal(exclusion?.resetsAt, reset);
+
+    const recoveredAt = NOW + 5 * MINUTE;
+    poll.beginRead(recoveredAt)!.accept(report([copilotProvider(12, reset)], new Date(recoveredAt).toISOString()), recoveredAt);
+    assert.equal(poll.exclusion(candidate, recoveredAt), null);
+});
+
 test("a failed quota read preserves a known deadline and a newer valid recovery releases it", () => {
     const candidate = { provider: "claude", model: "claude-opus-4-7" };
     const poll = pollAfterRead([exhaustedProvider("claude")]);
