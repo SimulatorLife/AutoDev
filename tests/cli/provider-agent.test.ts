@@ -659,11 +659,8 @@ test("playtest analysis restricts Codex to packet tools and an isolated executio
         assert.equal(existsSync(join(isolatedCodexHome, "agents")), false, "the isolated profile carries no role files");
         assert.equal(readFileSync(join(isolatedCodexHome, "AGENTS.md"), "utf8"), "# AutoDev agent baseline\n");
         assert.ok(call.args.includes("mcp_servers.playtest.enabled=true"));
-        assert.ok(
-            call.args.includes(
-                `mcp_servers.playtest.enabled_tools=${JSON.stringify(roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools)}`
-            )
-        );
+        const enabledTools = roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools;
+        assert.ok(call.args.includes(`mcp_servers.playtest.enabled_tools=${JSON.stringify(enabledTools)}`));
         assert.ok(
             call.args.some(
                 (argument) =>
@@ -772,11 +769,8 @@ test("analyst provider run enforces its role tool, skill, MCP, and environment p
         assert.ok(call.args.includes("mcp_servers.codex_app.enabled=false"));
         assert.ok(call.args.includes("mcp_servers.unexpected.enabled=false"));
         assert.ok(call.args.includes("mcp_servers.playtest.enabled=true"));
-        assert.ok(
-            call.args.includes(
-                `mcp_servers.playtest.enabled_tools=${JSON.stringify(roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools)}`
-            )
-        );
+        const enabledTools = roleSubagent("playtest-analyst", repositoryRoot).mcp.playtest?.tools;
+        assert.ok(call.args.includes(`mcp_servers.playtest.enabled_tools=${JSON.stringify(enabledTools)}`));
         // The playtest server must keep the launch keys the Runtime installed for
         // it. That launcher binds the trusted Playtesting session context to the
         // server process; a direct `mcp-main.ts` spawn has no session context, so

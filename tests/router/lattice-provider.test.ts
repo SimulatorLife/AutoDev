@@ -21,9 +21,8 @@ import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
-const REGISTRY = validateRoutingConfig(
-    parseJsoncObject(readFileSync(path.join(REPO_ROOT, "config", "providers.jsonc"), "utf8"), "config/providers.jsonc")
-);
+const REGISTRY_SOURCE = readFileSync(path.join(REPO_ROOT, "config", "providers.jsonc"), "utf8");
+const REGISTRY = validateRoutingConfig(parseJsoncObject(REGISTRY_SOURCE, "config/providers.jsonc"));
 
 const CONTRACT = JSON.parse(readFileSync(path.join(REPO_ROOT, "config", "execution-contract.json"), "utf8")) as {
     readonly providers: Record<string, { delegation: string; mcpIngress: string }>;

@@ -40,6 +40,13 @@ function seeded(seed: number): () => number {
     };
 }
 
+/**
+The distinct providers a candidate list names, in the order the policy ranked them.
+*/
+function distinctProviders(candidates: readonly { readonly provider: string }[]): string[] {
+    return [...new Set(candidates.map(({ provider }) => provider))];
+}
+
 test("typed routing policy resolves aliases, discovered models, and credentials", () => {
     const policy = new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile);
     policy.setDiscoveredProviderModels("minimax", [{ id: MINIMAX_TEST_MODEL, displayName: "MiniMax Test", routeability: { status: "supported" } }], {
@@ -480,7 +487,8 @@ test("operator priorities rank providers within a scope neutrally when unset and
         { tier: "subagent", group: 2 }
     ]);
     assert.deepEqual(policy.providerScopePriorities("minimax"), [{ tier: "orchestrator", group: 1 }]);
-    assert.deepEqual([...new Set(policy.roleCandidates("default", seeded(1)).map(({ provider }) => provider))], ["copilot", "claude"]);
+    const defaultRoleCandidates = policy.roleCandidates("default", seeded(1));
+    assert.deepEqual(distinctProviders(defaultRoleCandidates), ["copilot", "claude"]);
 });
 
 test("a disabled subagent assignment removes the provider from every subagent role", () => {
@@ -521,20 +529,19 @@ test("the orchestrator scope admits only providers that can delegate, however th
         priority: 2,
         model: "opencli-gemini-3.1-pro"
     });
-    assert.deepEqual([...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))], ["claude"]);
+    const orchestratorCandidates = policy.orchestratorCandidates(seeded(1));
+    assert.deepEqual(distinctProviders(orchestratorCandidates), ["claude"]);
     assert.equal(policy.providerRoleCapabilityReason("opencli-gemini", "orchestrator"), "provider_cannot_delegate");
     assert.match(policy.providerRoleCapabilityExplanation("opencli-gemini", "orchestrator") ?? "", /no delegation path/u);
     assert.equal(policy.providerRoleCapabilityReason("opencli-chatgpt", "orchestrator"), null);
     assert.equal(policy.providerRoleCapabilityExplanation("opencli-chatgpt", "orchestrator"), null);
 
     policy.setProviderAssignment("copilot", "orchestrator", { priority: 3, model: "copilot" });
-    assert.deepEqual([...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))], ["claude", "copilot"]);
+    const withCopilot = policy.orchestratorCandidates(seeded(1));
+    assert.deepEqual(distinctProviders(withCopilot), ["claude", "copilot"]);
     policy.setProviderAssignment("opencli-chatgpt", "orchestrator", { priority: 3, model: "opencli-chatgpt-balanced" });
-    assert.deepEqual([...new Set(policy.orchestratorCandidates(seeded(1)).map(({ provider }) => provider))].sort(STRING_COLLATOR.compare), [
-        "claude",
-        "copilot",
-        "opencli-chatgpt"
-    ]);
+    const withChatgpt = policy.orchestratorCandidates(seeded(1));
+    assert.deepEqual(distinctProviders(withChatgpt).sort(STRING_COLLATOR.compare), ["claude", "copilot", "opencli-chatgpt"]);
 });
 
 test("a model the provider rejected as unknown stops being an operator choice and falls back to automatic discovery", () => {

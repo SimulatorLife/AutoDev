@@ -28,9 +28,8 @@ const CATALOG_FIELDS = ["default_reasoning_level", "display_name", "slug", "supp
 const MODEL_API_BUDGET_FIELDS = new Set(["context_window", "max_output_tokens"]);
 const NAME_ORDER = new Intl.Collator("en");
 
-const registry = validateRoutingConfig(
-    parseJsoncObject(readFileSync(new URL("../config/providers.jsonc", import.meta.url), "utf8"), "config/providers.jsonc")
-);
+const registrySource = readFileSync(new URL("../config/providers.jsonc", import.meta.url), "utf8");
+const registry = validateRoutingConfig(parseJsoncObject(registrySource, "config/providers.jsonc"));
 
 const catalogs = new Map(
     readdirSync(CATALOG_DIRECTORY)
