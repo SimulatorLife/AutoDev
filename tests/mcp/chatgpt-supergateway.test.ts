@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
+import { preflightFailureKind } from "../../runtime/src/mcp/chatgpt-supergateway-probe.ts";
 
 import {
     chatgptRoleEnvironment,
@@ -12,6 +13,14 @@ import {
     renderChatgptBackendPoolConfig,
     renderChatgptSupergatewayConfig
 } from "../../runtime/src/config/render-chatgpt-supergateway.ts";
+
+test("preflight failure diagnostics expose only an error class and safe code", () => {
+    const failure = Object.assign(new Error("token=must-not-be-printed"), { code: "ENOENT" });
+    assert.equal(preflightFailureKind(failure), "Error ENOENT");
+    assert.equal(preflightFailureKind(new Error("token=must-not-be-printed")), "Error");
+    assert.equal(preflightFailureKind({ name: "Error", code: "/private/token" }), "UnknownError");
+    assert.equal(preflightFailureKind(Object.assign(new Error("token=must-not-be-printed"), { code: "AUTODEV_GITHUB_TOKEN" })), "Error");
+});
 
 const catalogue = {
     "future-server": { command: "example", args: ["--mcp", "a b"] },

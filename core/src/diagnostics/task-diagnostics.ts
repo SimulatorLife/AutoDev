@@ -19,11 +19,6 @@ import { z } from "zod";
 import { exactTaskId } from "./execution-ids.ts";
 
 /**
-The path the delegated-task evidence is read from.
-*/
-export const TASK_LOOKUP_PATH = "/control/diagnostics/tasks/lookup";
-
-/**
 The states a delegated task can be in.
 
 The set is the coordinator's own, so a state the coordinator never wrote is

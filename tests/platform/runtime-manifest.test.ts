@@ -201,6 +201,7 @@ test("the generated Runtime loads its gateway entrypoint and backend dependencie
         // installed dependencies. Production dependency deployment is tested separately.
         const tree = runtimeSourceTree(repositoryRoot, home, join(repositoryRoot, "runtime/node_modules"));
         assert.ok(tree.files.has("platform/mcp-gateway-policy-review.ts"));
+        assert.ok(tree.files.has("mcp/launcher.ts"));
         assert.ok(tree.files.has("mcp/chatgpt-goal-progress.ts"));
         assert.ok(tree.files.has("mcp/command-supervisor.ts"));
         materializeRuntimeSourceGeneration(home, tree);
@@ -209,7 +210,7 @@ test("the generated Runtime loads its gateway entrypoint and backend dependencie
             [
                 "--input-type=module",
                 "-e",
-                'await import("./src/cli/mcp-gateway-service.ts"); await import("./src/mcp/chatgpt-backend-pool.ts"); const progress = await import("./src/mcp/chatgpt-goal-progress.ts"); if (typeof progress.appendGoalMutationReceipt !== "function") process.exitCode = 1;'
+                'await import("./src/cli/mcp-gateway-service.ts"); await import("./src/mcp/launcher.ts"); await import("./src/mcp/chatgpt-backend-pool.ts"); const progress = await import("./src/mcp/chatgpt-goal-progress.ts"); if (typeof progress.appendGoalMutationReceipt !== "function") process.exitCode = 1;'
             ],
             { cwd: home, encoding: "utf8", timeout: 30_000 }
         );

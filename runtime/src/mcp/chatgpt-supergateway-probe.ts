@@ -567,16 +567,46 @@ async function probeConfiguredSupergateway(
     }
 }
 
+const SAFE_PREFLIGHT_ERROR_CODES = new Set([
+    "EACCES",
+    "EADDRINUSE",
+    "EADDRNOTAVAIL",
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "EEXIST",
+    "EINVAL",
+    "EISDIR",
+    "EMFILE",
+    "ENFILE",
+    "ENOENT",
+    "ENOTDIR",
+    "EPERM",
+    "ETIMEDOUT",
+    "EPIPE",
+    "ERR_INVALID_ARG_TYPE",
+    "ERR_INVALID_MODULE_SPECIFIER",
+    "ERR_MODULE_NOT_FOUND",
+    "ERR_PACKAGE_PATH_NOT_EXPORTED",
+    "ERR_UNKNOWN_FILE_EXTENSION",
+    "ERR_UNSUPPORTED_ESM_URL_SCHEME"
+]);
+
+export function preflightFailureKind(error: unknown): string {
+    const name = error instanceof Error && /^[A-Za-z][A-Za-z0-9]*$/u.test(error.name) ? error.name : "UnknownError";
+    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+    return `${name}${typeof code === "string" && SAFE_PREFLIGHT_ERROR_CODES.has(code) ? ` ${code}` : ""}`;
+}
+
 const runSupergatewayProbeEntry = async (executable: string, configFile: string): Promise<void> => {
     let phase = "startup";
     try {
         await probeSupergateway(executable, configFile, undefined, (current) => {
             phase = current;
         });
-    } catch {
-        // Only locally constructed phase labels; never print upstream errors,
-        // protocol payloads, arguments, credential values or file contents.
-        process.stderr.write(`Supergateway MCP preflight failed (${phase})\n`);
+    } catch (error) {
+        // Only locally constructed phase labels and allowlisted error metadata;
+        // never print messages, paths, protocol payloads, arguments, credentials or file contents.
+        process.stderr.write(`Supergateway MCP preflight failed (${phase}; ${preflightFailureKind(error)})\n`);
         process.exitCode = 1;
     }
 };

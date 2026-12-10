@@ -1,15 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { Cli, z } from "incur";
+
 import {
     type AutoDevelopmentOperationAudit,
     CONTROL_API_OPERATIONS_PATH,
     didHandleAutoDevelopmentOperationsRequest
 } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
+const operationsCli = createAutoDevelopmentCli({ environment: process.env });
+const readOnlyPostCli = Cli.create("operations").command("compare-session-investigations", {
+    options: z.object({ beforeSessionId: z.string() }).strict(),
+    mcp: { annotations: { readOnlyHint: true } },
+    run: ({ options }) => options
+});
 
 async function withControlApiConfig<T>(run: () => Promise<T>): Promise<T> {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -84,6 +93,7 @@ test("the Control API forwards an authenticated read through Incur and preserves
         route,
         { actor: "viewer", role: "viewer" },
         {
+            cli: operationsCli,
             fetch: async (request) => {
                 received = request;
                 return Response.json({ ok: true, data: { limit: 3 } });
@@ -100,6 +110,148 @@ test("the Control API forwards an authenticated read through Incur and preserves
     assert.equal(response.statusCode, 200);
     assert.equal((responseBody(response)?.data as { limit: number }).limit, 3);
     assert.deepEqual(audit, [], "read operations do not create mutation audit records");
+});
+
+test("viewers can POST an Incur read-only operation even when OpenAPI classifies its route as POST", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/compare-session-investigations";
+    const incoming = makeRequest("POST", route, { beforeSessionId: "before" });
+    const response = responseRecorder();
+    const audit: AutoDevelopmentOperationAudit[] = [];
+    let received: Request | undefined;
+
+    await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            cli: readOnlyPostCli,
+            fetch: async (request) => {
+                received = request;
+                return Response.json({ ok: true });
+            },
+            audit: (record) => audit.push(record)
+        }
+    );
+
+    assert.equal(received?.method, "POST");
+    assert.deepEqual(await received?.json(), { beforeSessionId: "before" });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(audit, [], "MCP readOnlyHint, not the HTTP verb, defines the viewer policy");
+});
+
+test("viewer MCP tool calls follow Incur readOnlyHint annotations", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/mcp";
+    const readIncoming = makeRequest("POST", route, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+            name: "get-session-investigation-comparison",
+            arguments: { beforeSessionId: "before", afterSessionId: "after" }
+        }
+    });
+    const readResponse = responseRecorder();
+    const readAudit: AutoDevelopmentOperationAudit[] = [];
+    let readCall: Request | undefined;
+
+    await didHandleAutoDevelopmentOperationsRequest(
+        readIncoming,
+        readResponse,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            cli: operationsCli,
+            fetch: async (request) => {
+                readCall = request;
+                return Response.json({ ok: true });
+            },
+            audit: (record) => readAudit.push(record)
+        }
+    );
+
+    assert.equal(readResponse.statusCode, 200);
+    assert.equal(readCall?.method, "POST");
+    assert.equal((await readCall?.json() as { method: string }).method, "tools/call");
+    assert.deepEqual(readAudit, []);
+
+    const writeIncoming = makeRequest("POST", route, {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "update-provider-routing", arguments: { provider: "codex" } }
+    });
+    const writeResponse = responseRecorder();
+    const writeAudit: AutoDevelopmentOperationAudit[] = [];
+    let writeCalled = false;
+
+    await didHandleAutoDevelopmentOperationsRequest(
+        writeIncoming,
+        writeResponse,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            cli: operationsCli,
+            fetch: async () => {
+                writeCalled = true;
+                return Response.json({ ok: true });
+            },
+            audit: (record) => writeAudit.push(record)
+        }
+    );
+
+    assert.equal(writeResponse.statusCode, 403);
+    assert.equal(writeCalled, false);
+    assert.deepEqual(writeAudit, [
+        { actor: { actor: "viewer", role: "viewer" }, operation: "update-provider-routing", outcome: "denied" }
+    ]);
+});
+
+test("unsupported HTTP methods on generated routes reach Incur's method handling", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/list-recent-sessions";
+    const incoming = makeRequest("PATCH", route);
+    const response = responseRecorder();
+    const audit: AutoDevelopmentOperationAudit[] = [];
+    let received: Request | undefined;
+
+    await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            cli: operationsCli,
+            fetch: async (request) => {
+                received = request;
+                return new Response(null, { status: 404 });
+            },
+            audit: (record) => audit.push(record)
+        }
+    );
+
+    assert.equal(received?.method, "PATCH");
+    assert.equal(response.statusCode, 404);
+    assert.deepEqual(audit, [], "an unsupported method is rejected by Incur instead of being classified as a mutation");
+});
+
+test("the Control API preserves temporary-unavailability HTTP statuses from canonical Incur errors", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/list-recent-sessions";
+    for (const code of ["autodev_task_lookup_unavailable", "autodev_chatgpt_lookup_store_unavailable"]) {
+        const incoming = makeRequest("GET", route);
+        const response = responseRecorder();
+        const payload = { ok: false, error: { code, message: "The lookup store is unavailable." } };
+
+        await didHandleAutoDevelopmentOperationsRequest(
+            incoming,
+            response,
+            route,
+            { actor: "viewer", role: "viewer" },
+            { cli: operationsCli, fetch: async () => Response.json(payload, { status: 500 }) }
+        );
+
+        assert.equal(response.statusCode, 503);
+        assert.deepEqual(responseBody(response), payload, "the HTTP adapter changes status while preserving the Incur error body");
+    }
 });
 
 test("operators reach the canonical Incur mutation handler and the Control API audits its outcome", async () => {
@@ -123,6 +275,7 @@ test("operators reach the canonical Incur mutation handler and the Control API a
         route,
         { actor: "operator", role: "operator" },
         {
+            cli: operationsCli,
             fetch: async (request) => {
                 received = request;
                 return Response.json({ ok: true });
@@ -155,6 +308,7 @@ test("viewers are refused before a mutating Incur operation executes", async () 
         route,
         { actor: "viewer", role: "viewer" },
         {
+            cli: operationsCli,
             fetch: async () => {
                 called = true;
                 return Response.json({ ok: true });
@@ -197,7 +351,7 @@ test("the Control API streams Incur MCP responses without buffering", async () =
         response,
         route,
         { actor: "operator", role: "operator" },
-        { fetch: async () => new Response(body, { headers: { "content-type": "text/event-stream" } }) }
+        { cli: operationsCli, fetch: async () => new Response(body, { headers: { "content-type": "text/event-stream" } }) }
     );
     await new Promise<void>((resolve) => setImmediate(resolve));
     const bytesBeforeStreamClose = response.body;
@@ -226,6 +380,7 @@ test("the Control API aborts Incur execution when the client disconnects", async
         route,
         { actor: "operator", role: "operator" },
         {
+            cli: operationsCli,
             fetch: async (request) => {
                 forwardedSignal = request.signal;
                 markRequestStarted();

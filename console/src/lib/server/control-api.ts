@@ -18,9 +18,6 @@ state instead of fabricating values.
 import nodePath from "node:path";
 
 import {
-    CHANGE_ATTRIBUTION_PAGE_DEFAULT,
-    CHANGE_ATTRIBUTION_PATH,
-    CHATGPT_CONVERSATION_LOOKUP_PATH,
     CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
     CHATGPT_GOALS_CONTROL_PATH,
     CHATGPT_GOALS_SCHEMA_ID,
@@ -143,16 +140,12 @@ import {
     type ProviderRole,
     type ProviderRolePriority,
     QUALIFICATION_CONTROL_PATH,
-    RECOVERY_DIAGNOSTICS_PATH,
     type RecoveryDiagnosticsReportContract,
     recoveryDiagnosticsReportSchema,
-    SESSION_EVENTS_PAGE_DEFAULT,
-    SESSION_ITEMS_PAGE_DEFAULT,
     type SessionChangeAttributionReport,
     type SessionDiagnosticsReport,
     type SessionFleetScanResponse,
-    type SessionHookDenialsResponse,
-    TASK_LOOKUP_PATH
+    type SessionHookDenialsResponse
 } from "@simulatorlife/autodev-core";
 import { DelegateBackoff, handleWhen, retry, TaskCancelledError, timeout, TimeoutStrategy, wrap } from "cockatiel";
 import createClient from "openapi-fetch";
@@ -699,7 +692,6 @@ export const CONTROL_API_PATHS = {
     playtesting: "/control/playtesting",
     playtestingReadiness: "/control/playtesting/readiness",
     playtestingInitialization: "/control/playtesting/initialize",
-    diagnostics: "/control/diagnostics",
     operations: "/control/operations"
 } as const;
 
@@ -1805,23 +1797,7 @@ export async function fetchSessionDiagnostics(
         (client, signal) =>
             client.GET("/get-session-diagnostics", {
                 params: {
-                    query: {
-                        sessionId,
-                        includeEfficiency: query.includeEfficiency ?? false,
-                        includeFailures: query.includeFailures ?? false,
-                        allFailures: query.allFailures ?? false,
-                        includeItems: query.includeItems ?? false,
-                        itemsLimit: query.itemsLimit ?? SESSION_ITEMS_PAGE_DEFAULT,
-                        itemsOffset: query.itemsOffset ?? 0,
-                        includeEvents: query.includeEvents ?? false,
-                        eventsLimit: query.eventsLimit ?? SESSION_EVENTS_PAGE_DEFAULT,
-                        eventsOffset: query.eventsOffset ?? 0,
-                        changesLimit: query.changesLimit ?? CHANGE_ATTRIBUTION_PAGE_DEFAULT,
-                        changesOffset: query.changesOffset ?? 0,
-                        ...(query.threadId !== undefined && { threadId: query.threadId }),
-                        ...(query.taskScope !== undefined && { taskScope: query.taskScope }),
-                        offline: query.offline ?? false
-                    }
+                    query: { sessionId, ...query }
                 },
                 signal
             }),
@@ -1840,26 +1816,18 @@ export async function fetchSessionDiagnostics(
     };
 }
 
-export interface ChangeAttributionFetchQuery {
+type GeneratedChangeAttributionQuery = NonNullable<AutoDevelopmentOperations["getGetChangeAttribution"]["parameters"]["query"]>;
+
+export type ChangeAttributionFetchQuery = Omit<GeneratedChangeAttributionQuery, "workspace" | "role" | "provider" | "model"> & {
     readonly workspace?: string | readonly string[] | undefined;
     readonly role?: string | readonly string[] | undefined;
     readonly provider?: string | readonly string[] | undefined;
     readonly model?: string | readonly string[] | undefined;
-    readonly sessionId?: string | undefined;
-    readonly taskId?: string | undefined;
-    readonly goalId?: string | undefined;
-    readonly since?: string | undefined;
-    readonly until?: string | undefined;
-    readonly limit?: number | undefined;
-    readonly offset?: number | undefined;
-}
+};
 
-function appendFilterParameter(parameters: URLSearchParams, name: string, value: string | readonly string[] | undefined): void {
-    if (value === undefined) return;
-    const entries = typeof value === "string" ? [value] : value;
-    for (const entry of entries) {
-        if (entry.length > 0) parameters.append(name, entry);
-    }
+function filterParameter(value: string | readonly string[] | undefined): string | undefined {
+    if (value === undefined) return undefined;
+    return typeof value === "string" ? value : value.filter((entry) => entry.length > 0).join(",");
 }
 
 /**
@@ -1870,59 +1838,55 @@ export async function fetchChangeAttribution(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<SessionChangeAttributionReport>> {
-    const parameters = new URLSearchParams();
-    appendFilterParameter(parameters, "workspace", query.workspace);
-    appendFilterParameter(parameters, "role", query.role);
-    appendFilterParameter(parameters, "provider", query.provider);
-    appendFilterParameter(parameters, "model", query.model);
-    if (query.sessionId) parameters.set("sessionId", query.sessionId);
-    if (query.taskId) parameters.set("taskId", query.taskId);
-    if (query.goalId) parameters.set("goalId", query.goalId);
-    if (query.since) parameters.set("since", query.since);
-    if (query.until) parameters.set("until", query.until);
-    if (query.limit !== undefined) parameters.set("limit", String(query.limit));
-    if (query.offset !== undefined) parameters.set("offset", String(query.offset));
-    const qs = parameters.toString();
-    const path = `${CHANGE_ATTRIBUTION_PATH}${qs.length > 0 ? `?${qs}` : ""}`;
-    const result = await fetchControlApi<unknown>(path, config, {
-        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
-        ...options
-    });
+    const operationQuery: GeneratedChangeAttributionQuery = {
+        ...query,
+        workspace: filterParameter(query.workspace),
+        role: filterParameter(query.role),
+        provider: filterParameter(query.provider),
+        model: filterParameter(query.model)
+    };
+    const result = await fetchIncurOperation(
+        (client, signal) => client.GET("/get-change-attribution", { params: { query: operationQuery }, signal }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
     if (result.kind !== "ok") return result;
     if (isSessionChangeAttributionReport(result.data)) {
         return { kind: "ok", data: result.data };
     }
-    return invalidResponse("SessionChangeAttributionReport", CHANGE_ATTRIBUTION_PATH);
+    return invalidResponse("SessionChangeAttributionReport", "get-change-attribution");
 }
 
-// Read a delegated task from retained coordinator checkpoints.
+// Read retained coordinator evidence through the canonical Incur operation.
 export async function fetchDelegatedTaskLookup(
     taskId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<DelegatedTaskLookup>> {
-    const result = await fetchControlApi<unknown>(`${TASK_LOOKUP_PATH}?${new URLSearchParams({ taskId })}`, config, {
-        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
-        ...options
-    });
+    const result = await fetchIncurOperation(
+        (client, signal) => client.GET("/get-delegated-task-lookup", { params: { query: { taskId } }, signal }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
     if (result.kind !== "ok") return result;
     const parsed = delegatedTaskLookupSchema.safeParse(result.data);
     return parsed.success && (parsed.data.status !== "resolved" || parsed.data.task.taskId === taskId)
         ? { kind: "ok", data: parsed.data }
-        : invalidResponse("DelegatedTaskLookup", TASK_LOOKUP_PATH);
+        : invalidResponse("DelegatedTaskLookup", "get-delegated-task-lookup");
 }
 
 // Read the verified ChatGPT alias without exposing enrollment records.
 export async function fetchChatgptConversationLookup(
-    uuid: string,
+    conversationId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ChatgptConversationLookup>> {
-    const query = new URLSearchParams({ conversationId: uuid });
-    const result = await fetchControlApi<unknown>(`${CHATGPT_CONVERSATION_LOOKUP_PATH}?${query}`, config, {
-        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
-        ...options
-    });
+    const result = await fetchIncurOperation(
+        (client, signal) =>
+            client.GET("/get-chatgpt-conversation-lookup", { params: { query: { conversationId } }, signal }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
     if (result.kind !== "ok") return result;
     if (isChatgptConversationLookup(result.data)) return { kind: "ok", data: result.data };
     return {
@@ -2045,13 +2009,17 @@ export async function fetchQualification(
 
 export async function fetchRecoveryDiagnostics(
     config: ControlApiConfig,
-    options?: FetchControlApiOptions
+    options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<RecoveryDiagnosticsReportContract>> {
-    const result = await fetchControlApi<unknown>(`${RECOVERY_DIAGNOSTICS_PATH}?dirtyOnly=1`, config, options);
+    const result = await fetchIncurOperation(
+        (client, signal) => client.GET("/get-recovery-diagnostics", { params: { query: { dirtyOnly: true } }, signal }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
     if (result.kind !== "ok") return result;
     const parsed = recoveryDiagnosticsReportSchema.safeParse(result.data);
     if (!parsed.success) {
-        return invalidResponse("RecoveryDiagnostics", "autodev-recovery-diagnostics-v1");
+        return invalidResponse("RecoveryDiagnostics", "get-recovery-diagnostics");
     }
     return { kind: "ok", data: parsed.data };
 }

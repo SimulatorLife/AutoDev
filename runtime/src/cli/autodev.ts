@@ -19,7 +19,6 @@ import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { CONFIG_SUBCOMMANDS, dispatchConfigCommand } from "./config.ts";
-import { runDiagnosticsCommand } from "./diagnostics.ts";
 import {
     CONVERSATIONS_SUBCOMMAND_USAGE,
     CONVERSATIONS_SUBCOMMANDS,
@@ -150,7 +149,6 @@ const COMMAND_ROWS: readonly (readonly [string, string])[] = [
     ["provider", PROVIDER_NAMES.join("|")],
     ["hook", HOOK_NAMES.join("|")],
     ["repo", REPO_SUBCOMMANDS.join("|")],
-    ["diagnostics", ""],
     ["qualify", ""],
     ["playtest", PLAYTESTS_SUBCOMMANDS.join("|")],
     ["install", ""],
@@ -273,7 +271,7 @@ export function runMain(argv: string[] | undefined, backends: CliBackends = {}):
             process.env.AUTODEV_INTERNAL_REPO_ROOT,
             process.env.AUTODEV_XACPX_COORDINATOR_SESSION
         ].some((value) => value !== undefined);
-        const repositoryRoot =
+        const operationsRoot =
             process.env.AUTODEV_INTERNAL_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
         const environment: NodeJS.ProcessEnv = hasGatewayScope
             ? process.env
@@ -281,7 +279,7 @@ export function runMain(argv: string[] | undefined, backends: CliBackends = {}):
                 ...process.env,
                 AUTODEV_AGENT_ROLE: "orchestrator",
                 AUTODEV_MCP_WORKSPACE: process.cwd(),
-                AUTODEV_INTERNAL_REPO_ROOT: repositoryRoot,
+                AUTODEV_INTERNAL_REPO_ROOT: operationsRoot,
                 AUTODEV_XACPX_COORDINATOR_SESSION: `autodev-cli-${process.pid}`
             };
         const operationArguments = [subcommand, ...rest].filter((value): value is string => value !== undefined);
@@ -316,11 +314,6 @@ export function runMain(argv: string[] | undefined, backends: CliBackends = {}):
     }
     if (command === "playtest") {
         return dispatchPlaytestCommand(subcommand ?? "", rest, backends.playtest ?? defaultPlaytestBackend);
-    }
-    if (command === "diagnostics") {
-        // The session id is positional, so it arrives as the subcommand slot.
-        const arguments_ = [subcommand, ...rest].filter((value): value is string => value !== undefined);
-        return runDiagnosticsCommand(arguments_);
     }
     if (command === "qualify") {
         // The command takes flags only, so every argument arrives in the

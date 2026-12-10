@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -61,6 +62,14 @@ function objectResult(result: unknown): Record<string, unknown> {
     const textBlock = content.find((block: unknown) => typeof block === "object" && block !== null && (block as { type?: unknown }).type === "text");
     assert.ok(typeof textBlock === "object" && textBlock !== null && typeof (textBlock as { text?: unknown }).text === "string");
     return JSON.parse((textBlock as { text: string }).text) as Record<string, unknown>;
+}
+
+function comparableOperationResult(operation: string, result: unknown): unknown {
+    if (operation !== "get-change-attribution" || typeof result !== "object" || result === null || Array.isArray(result)) return result;
+    const record = result as Record<string, unknown>;
+    const coverage = record.coverage;
+    if (typeof coverage !== "object" || coverage === null || Array.isArray(coverage)) return result;
+    return { ...record, coverage: { ...coverage, observedAt: "<operation timestamp>" } };
 }
 
 function emptyDiagnosticsReport(sessionId: string): Record<string, unknown> {
@@ -301,6 +310,17 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         .sort(TOOL_NAME_COLLATOR.compare);
     assert.deepEqual(mcpOperationNames, httpOperationNames, "Incur publishes the same operation inventory over MCP and HTTP");
     assert.ok(mcpOperationNames.length > 0, "the first-party MCP surface has an operation inventory");
+    const diagnosticsOperations = [
+        "get-recovery-diagnostics",
+        "get-delegated-task-lookup",
+        "get-chatgpt-conversation-lookup",
+        "get-change-attribution"
+    ];
+    for (const operation of diagnosticsOperations) {
+        assert.ok(mcpOperationNames.includes(operation), `MCP inventory includes ${operation}`);
+    }
+    const cliHelp = await runIncurCli(cli, ["--help"]);
+    for (const operation of diagnosticsOperations) assert.ok(cliHelp.includes(operation), `CLI help includes ${operation}`);
 
     const recent = await mcpToolCall(client, "list-recent-sessions", { limit: 3 });
     assert.notEqual(recent?.isError, true, JSON.stringify(recent));
@@ -377,6 +397,84 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.equal((updatedCodex.assigned as Record<string, unknown>).reasoningEffort, "high");
 });
 
+test("canonical diagnostics operations have CLI, MCP, and HTTP execution and validation parity", async (t) => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-operation-parity-"));
+    t.after(() => rmSync(codexHome, { recursive: true, force: true }));
+
+    const cli = createAutoDevelopmentCli({
+        environment: {
+            ...process.env,
+            CODEX_HOME: codexHome,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-diagnostics-parity"
+        }
+    });
+    const client = await connectMcp(cli);
+    const conversationId = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const taskId = "task-fc1d24ba-803";
+    const operations = [
+        {
+            name: "get-recovery-diagnostics",
+            mcpOptions: {},
+            cliArgs: ["--json"],
+            query: {}
+        },
+        {
+            name: "get-delegated-task-lookup",
+            mcpOptions: { taskId },
+            cliArgs: ["--task-id", taskId, "--json"],
+            query: { taskId }
+        },
+        {
+            name: "get-chatgpt-conversation-lookup",
+            mcpOptions: { conversationId },
+            cliArgs: ["--conversation-id", conversationId, "--json"],
+            query: { conversationId }
+        },
+        {
+            name: "get-change-attribution",
+            mcpOptions: { workspace: "Alpha,Beta" },
+            cliArgs: ["--workspace", "Alpha,Beta", "--json"],
+            query: { workspace: "Alpha,Beta" }
+        }
+    ] as const;
+
+    for (const operation of operations) {
+        const mcpResult = await mcpToolCall(client, operation.name, operation.mcpOptions);
+        assert.notEqual(mcpResult?.isError, true, `${operation.name} MCP execution succeeds`);
+        const expected = comparableOperationResult(operation.name, objectResult(mcpResult));
+
+        const cliOutput = await runIncurCli(cli, [operation.name, ...operation.cliArgs]);
+        const cliEnvelope = JSON.parse(cliOutput) as { readonly data?: unknown };
+        assert.deepEqual(
+            comparableOperationResult(operation.name, cliEnvelope.data ?? cliEnvelope),
+            expected,
+            `${operation.name} CLI output matches MCP`
+        );
+
+        const query = new URLSearchParams(operation.query).toString();
+        const response = await cli.fetch(
+            new Request(`http://autodev.test/${operation.name}${query.length > 0 ? `?${query}` : ""}`)
+        );
+        assert.equal(response.status, 200, `${operation.name} HTTP execution succeeds`);
+        const httpEnvelope = (await response.json()) as { readonly data?: unknown };
+        assert.deepEqual(
+            comparableOperationResult(operation.name, httpEnvelope.data),
+            expected,
+            `${operation.name} HTTP output matches MCP`
+        );
+    }
+
+    const invalidMcp = await mcpToolCall(client, "get-delegated-task-lookup", { taskId: "not-a-task" });
+    assert.equal(invalidMcp?.isError, true, "MCP rejects invalid task IDs");
+    const invalidCli = await runIncurCli(cli, ["get-delegated-task-lookup", "--task-id", "not-a-task", "--json"]);
+    assert.match(invalidCli, /VALIDATION_ERROR/u, "CLI reports the same canonical validation failure");
+    const invalidHttp = await cli.fetch(new Request("http://autodev.test/get-delegated-task-lookup?taskId=not-a-task"));
+    assert.equal(invalidHttp.status, 400, "HTTP rejects invalid task IDs with a client error");
+});
+
 test("Incur generates the HTTP API and OpenAPI contract from the operation definitions", async () => {
     const diagnosticQueries: AutoDevelopmentDiagnosticsQuery[] = [];
     const cli = createAutoDevelopmentCli({
@@ -445,9 +543,93 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
     assert.equal(envelope.data?.limit, 3);
     assert.deepEqual(diagnosticQueries, [{ kind: "recent", limit: 3 }]);
 
+    const session = await cli.fetch(
+        new Request(
+            "http://autodev.test/get-session-diagnostics?sessionId=diag-http&includeEfficiency=true&includeFailures=true&allFailures=false&includeItems=true&itemsLimit=7&itemsOffset=2&includeEvents=true&eventsLimit=8&eventsOffset=3&changesLimit=9&changesOffset=4&threadId=thread-http&taskScope=task-http&offline=true"
+        )
+    );
+    assert.equal(session.status, 200);
+    assert.deepEqual(diagnosticQueries[1], {
+        kind: "session",
+        sessionId: "diag-http",
+        includeEfficiency: true,
+        includeFailures: true,
+        allFailures: false,
+        includeItems: true,
+        itemsLimit: 7,
+        itemsOffset: 2,
+        includeEvents: true,
+        eventsLimit: 8,
+        eventsOffset: 3,
+        changesLimit: 9,
+        changesOffset: 4,
+        threadId: "thread-http",
+        taskScope: "task-http",
+        offline: true
+    });
+
+    const defaults = await cli.fetch(new Request("http://autodev.test/get-session-diagnostics?sessionId=diag-defaults"));
+    assert.equal(defaults.status, 200);
+    assert.deepEqual(diagnosticQueries[2], {
+        kind: "session",
+        sessionId: "diag-defaults",
+        includeEfficiency: true,
+        includeFailures: false,
+        allFailures: false,
+        includeItems: false,
+        itemsLimit: SESSION_ITEMS_PAGE_DEFAULT,
+        itemsOffset: 0,
+        includeEvents: false,
+        eventsLimit: SESSION_EVENTS_PAGE_DEFAULT,
+        eventsOffset: 0,
+        changesLimit: CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+        changesOffset: 0,
+        offline: false
+    });
+
     const invalid = await cli.fetch(new Request("http://autodev.test/list-recent-sessions?limit=0"));
     assert.ok(invalid.status >= 400, "HTTP rejects the same invalid limit as MCP");
-    assert.deepEqual(diagnosticQueries, [{ kind: "recent", limit: 3 }], "invalid HTTP input never reaches the operation handler");
+    assert.deepEqual(
+        diagnosticQueries,
+        [
+            { kind: "recent", limit: 3 },
+            {
+                kind: "session",
+                sessionId: "diag-http",
+                includeEfficiency: true,
+                includeFailures: true,
+                allFailures: false,
+                includeItems: true,
+                itemsLimit: 7,
+                itemsOffset: 2,
+                includeEvents: true,
+                eventsLimit: 8,
+                eventsOffset: 3,
+                changesLimit: 9,
+                changesOffset: 4,
+                threadId: "thread-http",
+                taskScope: "task-http",
+                offline: true
+            },
+            {
+                kind: "session",
+                sessionId: "diag-defaults",
+                includeEfficiency: true,
+                includeFailures: false,
+                allFailures: false,
+                includeItems: false,
+                itemsLimit: SESSION_ITEMS_PAGE_DEFAULT,
+                itemsOffset: 0,
+                includeEvents: false,
+                eventsLimit: SESSION_EVENTS_PAGE_DEFAULT,
+                eventsOffset: 0,
+                changesLimit: CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+                changesOffset: 0,
+                offline: false
+            }
+        ],
+        "invalid HTTP input never reaches the operation handler"
+    );
 });
 
 test("Incur operations refuse non-orchestrator or non-repository scopes before coordinator RPC", async () => {

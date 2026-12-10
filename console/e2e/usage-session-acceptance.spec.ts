@@ -6,9 +6,9 @@ import { FIXTURE_GOAL_ID, FIXTURE_TASK_ID } from "./execution-lookup-fixture.ts"
 /**
 The session the Control API fixture answers for.
 
-The same id is used by the fixture's own diagnostics routes and by the
-acceptance, so a link the Console builds for a session reaches the fixture's
-session rather than a session that does not exist.
+The same id is used by the fixture's Incur session-diagnostics operation and
+by the acceptance, so a link the Console builds for a session reaches the
+fixture's session rather than a session that does not exist.
 */
 const SESSION_ID = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
 /**

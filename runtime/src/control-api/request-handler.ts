@@ -229,43 +229,6 @@ function isProviderRolePriority(value: unknown): value is ProviderRoleAssignment
     return PROVIDER_ROLE_PRIORITIES.has(value);
 }
 
-/**
-The session-diagnostics routes, as the dispatcher calls them.
-
-The diagnostics family owns its own routes; the dispatcher owns the routing
-table. The registration is how a family joins that table without the
-dispatcher importing every family -- the dispatcher's own dependency
-ceiling is what forces the arrangement.
-*/
-export type ControlApiDiagnosticsHandler = (
-    request: IncomingMessage,
-    response: ServerResponse,
-    pathname: string,
-    codexHome: string | undefined,
-    repositoryRoot: string | undefined
-) => Promise<boolean>;
-
-/**
-Register the Control API's session-diagnostics routes.
-*/
-export function setControlApiDiagnosticsHandler(handler: ControlApiDiagnosticsHandler | null): void {
-    controlApiSources.diagnosticsHandler = handler;
-}
-
-/**
-Answer a diagnostics request, when the family is registered.
-*/
-function isRespondDiagnosticsRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    pathname: string,
-    options: ControlApiRequestOptions
-): Promise<boolean> {
-    const handler = controlApiSources.diagnosticsHandler;
-    if (handler === null) return Promise.resolve(false);
-    return handler(request, response, pathname, options.codexHome, options.repositoryRoot);
-}
-
 export const CONTROL_API_BASE = "/control";
 export const CONTROL_API_PATHS = {
     contracts: CONTROL_API_CONTRACT.path,
@@ -293,7 +256,6 @@ export const CONTROL_API_PATHS = {
     playtestingReadiness: "/control/playtesting/readiness",
     playtestingInitialization: "/control/playtesting/initialize",
     concurrency: "/control/runtime/concurrency",
-    diagnostics: "/control/diagnostics",
     operations: CONTROL_API_OPERATIONS_PATH,
     qualification: QUALIFICATION_CONTROL_PATH
 } as const;
@@ -793,7 +755,6 @@ Canonical session identities derived from the same live activity source.
 export type ControlApiLiveSessionsSource = (now: number) => ControlApiLiveSessions;
 
 const controlApiSources = {
-    diagnosticsHandler: null as ControlApiDiagnosticsHandler | null,
     providerHealthSource: null as ControlApiProviderHealthSource | null,
     providerCheckSource: null as ControlApiProviderCheckSource | null,
     providerQuotaAxiSource: null as (() => QuotaAxiReport | null) | null,
@@ -6787,6 +6748,7 @@ export async function didHandleControlApiRequest(
         const coordinatorSession = `control-api-${createHash("sha256").update(actor.actor).digest("hex").slice(0, 32)}`;
         const environment: NodeJS.ProcessEnv = {
             ...process.env,
+            ...(options.codexHome !== undefined && { CODEX_HOME: options.codexHome }),
             AUTODEV_AGENT_ROLE: "orchestrator",
             AUTODEV_MCP_WORKSPACE: repositoryRoot,
             AUTODEV_INTERNAL_REPO_ROOT: repositoryRoot,
@@ -6794,6 +6756,7 @@ export async function didHandleControlApiRequest(
         };
         const operations = createAutoDevelopmentCli({ environment });
         return didHandleAutoDevelopmentOperationsRequest(request, response, pathname, actor, {
+            cli: operations,
             fetch: (forwardedRequest) => operations.fetch(forwardedRequest),
             audit: (record) =>
                 auditMutation({
@@ -6849,11 +6812,7 @@ export async function didHandleControlApiRequest(
     if (mcpServerMatch) return isMcpServerRoute(request, response, actor, method, pathname, mcpServerMatch[1]!, options);
     const workspaceMatch = WORKSPACE_DETAIL_PATH.exec(pathname);
     if (workspaceMatch) return isWorkspaceRoute(request, response, actor, method, pathname, workspaceMatch[1]!, workspaceMatch[2]!, options);
-    if (
-        (await isRespondDiagnosticsRoute(request, response, pathname, options)) ||
-        (await isReadOnlyCollection(pathname, method, response, actor, options))
-    )
-        return true;
+    if (await isReadOnlyCollection(pathname, method, response, actor, options)) return true;
     auditRejectedRequest(request, method, pathname, "unknown_control_resource", actor);
     sendControlError(response, 404, "autodev_control_api_unknown_path", "Unknown Control API path.");
     return true;

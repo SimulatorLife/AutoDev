@@ -45,7 +45,10 @@ target another install can advance during a probe. The installed gateway CLI
 imports its platform service from within that same physical generation. The
 LaunchAgent and its backends likewise use one physical generation, and the
 generation check loads the CLI and its policy-review dependency from the
-published tree.
+published tree. The Runtime inventory also carries `mcp/launcher.ts` explicitly,
+because confined backends resolve it by filesystem path. A failed Supergateway
+preflight reports its phase and sanitized error class/code without exposing
+messages, paths or credentials.
 
 The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
 

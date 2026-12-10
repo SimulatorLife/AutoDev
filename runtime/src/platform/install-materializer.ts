@@ -122,6 +122,8 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/hooks/block-ccc-cli.ts",
     "runtime/src/hooks/role-sandbox.ts",
     "runtime/vendor/jev-playtest-lab/src/core.js",
+    // Confined backend commands resolve this launcher by filesystem path.
+    "runtime/src/mcp/launcher.ts",
     "runtime/src/mcp/commands-main.ts",
     "runtime/src/mcp/autodev-main.ts",
     "runtime/src/cli/command-choice.ts",

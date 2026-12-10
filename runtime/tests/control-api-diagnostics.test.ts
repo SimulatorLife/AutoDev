@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { didHandleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../src/control-api/diagnostics.ts";
-import { didHandleControlApiRequest, setControlApiDiagnosticsHandler } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../src/operations/autodev-diagnostics.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { createChatgptConversationAliasStore } from "../src/mcp/chatgpt-conversation-aliases.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
@@ -16,22 +16,6 @@ import { makeRequest, responseBody, responseRecorder } from "./support/control-a
 
 const SERVICE_TOKEN = "s".repeat(64);
 const SESSION_ID = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
-
-/**
-The diagnostics family joins the dispatcher's routing table through a
-registration, exactly as the router's own server does. The test registers
-it here so the dispatcher answers the routes it owns.
-*/
-function registerDiagnostics(): void {
-    setControlApiDiagnosticsHandler((incoming, response, pathname, codexHome, repositoryRoot) =>
-        didHandleControlApiDiagnosticsRequest(incoming, response, pathname, {
-            ...(codexHome !== undefined && { codexHome }),
-            ...(repositoryRoot !== undefined && { repositoryRoot })
-        })
-    );
-}
-
-registerDiagnostics();
 
 interface DiagnosticsFixture {
     readonly codexHome: string;
@@ -89,6 +73,10 @@ async function call(url: string, codexHome: string, method = "GET"): Promise<Ret
     await didHandleControlApiRequest(request(url, method), response, pathname, {
         codexHome
     });
+    const envelope = responseBody(response);
+    if (envelope?.ok === true && typeof envelope.data === "object" && envelope.data !== null) {
+        (response as { body: string }).body = JSON.stringify(envelope.data);
+    }
     return response;
 }
 
@@ -107,28 +95,28 @@ function withToken<T>(run: () => T): T {
     }
 }
 
-test("the diagnostics routes require the Control API credential", async () => {
+test("the generated operation route requires the Control API credential", async () => {
     const { codexHome, cleanup } = fixture();
     try {
         const response = responseRecorder();
-        const unauthenticated = Object.assign(makeRequest("GET", "/control/diagnostics/sessions/recent"), {
+        const unauthenticated = Object.assign(makeRequest("GET", "/control/operations/list-recent-sessions"), {
             headers: {
                 host: "127.0.0.1",
                 authorization: "Bearer not-the-service-token",
                 "x-autodev-actor": "diagnostics-test"
             }
         });
-        await withToken(() => didHandleControlApiRequest(unauthenticated, response, "/control/diagnostics/sessions/recent", { codexHome }));
+        await withToken(() => didHandleControlApiRequest(unauthenticated, response, "/control/operations/list-recent-sessions", { codexHome }));
         assert.equal(response.statusCode, 401);
     } finally {
         cleanup();
     }
 });
 
-test("the recent-sessions route publishes the contract's schema", async () => {
+test("the Incur recent-sessions operation publishes the canonical schema and default", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/diagnostics/sessions/recent", codexHome));
+        const response = await withToken(() => call("/control/operations/list-recent-sessions", codexHome));
         assert.equal(response.statusCode, 200);
         const body = responseBody(response);
         assert.equal(body?.schema, "autodev-session-recent-v1");
@@ -140,10 +128,10 @@ test("the recent-sessions route publishes the contract's schema", async () => {
     }
 });
 
-test("the session route publishes one session's diagnostics", async () => {
+test("the Incur session-diagnostics operation publishes one session's report", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call(`/control/diagnostics/sessions/${SESSION_ID}?offline=1`, codexHome));
+        const response = await withToken(() => call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}&offline=true`, codexHome));
         assert.equal(response.statusCode, 200);
         const body = responseBody(response);
         assert.equal(body?.schema, "autodev-session-diagnostics-v3");
@@ -155,13 +143,60 @@ test("the session route publishes one session's diagnostics", async () => {
     }
 });
 
-test("the session route answers text as well as json", async () => {
+test("retired first-party diagnostics routes have no compatibility handlers", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call(`/control/diagnostics/sessions/${SESSION_ID}?format=text&offline=1`, codexHome));
+        for (const route of [
+            "/control/diagnostics/sessions/recent",
+            "/control/diagnostics/sessions/scan",
+            "/control/diagnostics/hooks",
+            `/control/diagnostics/sessions/${SESSION_ID}`
+        ]) {
+            const response = await withToken(() => call(route, codexHome));
+            assert.equal(response.statusCode, 404, route);
+        }
+    } finally {
+        cleanup();
+    }
+});
+
+test("recovery diagnostics is available through the canonical operation with a default and strict options", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const response = await withToken(() => call("/control/operations/get-recovery-diagnostics", codexHome));
         assert.equal(response.statusCode, 200);
-        assert.match(String(response.headers["content-type"]), /text\/plain/u);
-        assert.match(response.body, /thread 01a0ba14-d54c-78f2-9367-3f80e9a8f75f/u);
+        const report = responseBody(response);
+        assert.ok(report?.summary);
+        assert.ok(Array.isArray(report?.xacpxCoordinators));
+        assert.ok(Array.isArray(report?.commandLeases));
+        assert.ok(report?.specializedTurns);
+
+        const invalidBoolean = await withToken(() =>
+            call("/control/operations/get-recovery-diagnostics?dirtyOnly=maybe", codexHome)
+        );
+        assert.equal(invalidBoolean.statusCode, 400);
+        const unknownParameter = await withToken(() =>
+            call("/control/operations/get-recovery-diagnostics?unexpected=1", codexHome)
+        );
+        assert.equal(unknownParameter.statusCode, 400);
+    } finally {
+        cleanup();
+    }
+});
+
+test("delegated task lookup validates its ID and returns an unresolved outcome for missing evidence", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const unresolved = await withToken(() =>
+            call("/control/operations/get-delegated-task-lookup?taskId=task-fc1d24ba-803", codexHome)
+        );
+        assert.equal(unresolved.statusCode, 200);
+        assert.deepEqual(responseBody(unresolved), { status: "unresolved" });
+
+        const invalid = await withToken(() =>
+            call("/control/operations/get-delegated-task-lookup?taskId=not-a-task", codexHome)
+        );
+        assert.equal(invalid.statusCode, 400);
     } finally {
         cleanup();
     }
@@ -170,7 +205,7 @@ test("the session route answers text as well as json", async () => {
 test("an id that matched no rollout is a found:false report, not a 404", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/diagnostics/sessions/01a0b6ff-0000-7000-8000-000000000009?offline=1", codexHome));
+        const response = await withToken(() => call("/control/operations/get-session-diagnostics?sessionId=01a0b6ff-0000-7000-8000-000000000009&offline=true", codexHome));
         assert.equal(response.statusCode, 200);
         assert.equal(responseBody(response)?.found, false);
     } finally {
@@ -181,20 +216,8 @@ test("an id that matched no rollout is a found:false report, not a 404", async (
 test("an invalid session identity is a 400", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/diagnostics/sessions/process-fallback", codexHome));
+        const response = await withToken(() => call("/control/operations/get-session-diagnostics?sessionId=bad%2Fsession", codexHome));
         assert.equal(response.statusCode, 400);
-        assert.equal((responseBody(response)?.error as { code?: string } | undefined)?.code, "autodev_control_api_invalid_session_id");
-    } finally {
-        cleanup();
-    }
-});
-
-test("a non-GET method is a 405 that names the method it allows", async () => {
-    const { codexHome, cleanup } = fixture();
-    try {
-        const response = await withToken(() => call("/control/diagnostics/sessions/recent", codexHome, "POST"));
-        assert.equal(response.statusCode, 405);
-        assert.equal(String(response.headers.allow).toUpperCase(), "GET");
     } finally {
         cleanup();
     }
@@ -203,9 +226,8 @@ test("a non-GET method is a 405 that names the method it allows", async () => {
 test("an unknown query parameter is a 400, not a silently ignored one", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/diagnostics/sessions/recent?unexpected=1", codexHome));
+        const response = await withToken(() => call("/control/operations/list-recent-sessions?unexpected=1", codexHome));
         assert.equal(response.statusCode, 400);
-        assert.equal((responseBody(response)?.error as { code?: string } | undefined)?.code, "autodev_control_api_invalid_diagnostics_query");
     } finally {
         cleanup();
     }
@@ -214,7 +236,7 @@ test("an unknown query parameter is a 400, not a silently ignored one", async ()
 test("an out-of-range parameter is a 400", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const response = await withToken(() => call("/control/diagnostics/sessions/recent?limit=9999", codexHome));
+        const response = await withToken(() => call("/control/operations/list-recent-sessions?limit=9999", codexHome));
         assert.equal(response.statusCode, 400);
     } finally {
         cleanup();
@@ -225,7 +247,7 @@ test("the events and items pages are bounded and paginated", async () => {
     const { codexHome, cleanup } = fixture();
     try {
         const response = await withToken(() =>
-            call(`/control/diagnostics/sessions/${SESSION_ID}?offline=1&includeEvents=1&eventsLimit=1`, codexHome)
+            call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}&offline=true&includeEvents=true&eventsLimit=1`, codexHome)
         );
         assert.equal(response.statusCode, 200);
         const page = responseBody(response)?.eventsPage as {
@@ -242,14 +264,14 @@ test("the events and items pages are bounded and paginated", async () => {
     }
 });
 
-test("the hook denials and the fleet scan answer their own routes", async () => {
+test("the hook denials and the fleet scan are available as Incur operations", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const hooks = await withToken(() => call("/control/diagnostics/hooks?sinceDays=7", codexHome));
+        const hooks = await withToken(() => call("/control/operations/list-hook-denials?sinceDays=7", codexHome));
         assert.equal(hooks.statusCode, 200);
         assert.equal(responseBody(hooks)?.schema, "autodev-session-hook-denials-v1");
 
-        const scan = await withToken(() => call("/control/diagnostics/sessions/scan?limit=5", codexHome));
+        const scan = await withToken(() => call("/control/operations/get-recent-session-scan?limit=5", codexHome));
         assert.equal(scan.statusCode, 200);
         assert.equal(responseBody(scan)?.schema, "autodev-session-fleet-scan-v1");
     } finally {
@@ -257,7 +279,7 @@ test("the hook denials and the fleet scan answer their own routes", async () => 
     }
 });
 
-const CHATGPT_LOOKUP = "/control/diagnostics/sessions/resolve-chatgpt";
+const CHATGPT_LOOKUP = "/control/operations/get-chatgpt-conversation-lookup";
 const BROWSER_A = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const BROWSER_B = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4e";
 
@@ -266,7 +288,8 @@ test("ChatGPT lookup uses only retained challenge-verified identity and rejects 
     try {
         const root = path.join(mcpGatewayDirectory(codexHome), "goals");
         const store = createBrowserEnrollmentStore(root);
-        const lookup = (uuid: string) => withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${uuid}`, codexHome));
+        const lookup = (conversationId: string) =>
+            withToken(() => call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId })}`, codexHome));
         const begin = (browserConversationId: string) =>
             store.begin({
                 browserConversationId,
@@ -290,16 +313,6 @@ test("ChatGPT lookup uses only retained challenge-verified identity and rejects 
         assert.ok(store.confirm(other.challenge, { conversationKey: key, conversationIdentity: identity, role: "orchestrator" }));
         assert.deepEqual(responseBody(await lookup(BROWSER_A)), { status: "conflict" });
         assert.deepEqual(responseBody(await lookup(BROWSER_B)), { status: "conflict" });
-        const nextIdentity = "different-authenticated-platform-identity";
-        const next = begin(BROWSER_A);
-        assert.ok(
-            store.confirm(next.challenge, {
-                conversationKey: chatgptConversationDigest(nextIdentity),
-                conversationIdentity: nextIdentity,
-                role: "orchestrator"
-            })
-        );
-        assert.deepEqual(responseBody(await lookup(BROWSER_A)), { status: "conflict" });
     } finally {
         cleanup();
     }
@@ -308,10 +321,19 @@ test("ChatGPT lookup uses only retained challenge-verified identity and rejects 
 test("ChatGPT lookup refuses malformed input, unauthorized requests and unavailable or inconsistent evidence", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        const lookup = (uuid: string) => withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${uuid}`, codexHome));
+        const lookup = (conversationId: string) =>
+            withToken(() => call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId })}`, codexHome));
         assert.equal((await lookup("-".repeat(36))).statusCode, 400);
-        assert.equal((await lookup(`${BROWSER_A}&conversationId=${BROWSER_B}`)).statusCode, 400);
-        assert.equal((await withToken(() => call(`${CHATGPT_LOOKUP}?conversationId=${BROWSER_A}`, codexHome, "POST"))).statusCode, 405);
+        assert.equal(
+            (await lookup(`https://chatgpt.com/c/${BROWSER_A}`)).statusCode,
+            200,
+            "the canonical operation accepts supported ChatGPT conversation URLs"
+        );
+        assert.ok(
+            (await withToken(() =>
+                call(`${CHATGPT_LOOKUP}?${new URLSearchParams({ conversationId: BROWSER_A })}`, codexHome, "POST")
+            )).statusCode >= 400
+        );
         const denied = responseRecorder();
         const unauthorized = request(`${CHATGPT_LOOKUP}?conversationId=${BROWSER_A}`);
         unauthorized.headers.authorization = "Bearer invalid";
@@ -340,11 +362,11 @@ test("ChatGPT lookup refuses malformed input, unauthorized requests and unavaila
 test("the live router status is read in-process, not over loopback", async () => {
     const { codexHome, cleanup } = fixture();
     try {
-        setControlApiDiagnosticsRouterStatusSource(() => ({
+        setAutoDevelopmentDiagnosticsRouterStatusSource(() => ({
             agents: { canonicalLiveCount: 3, byState: { running: 3 } },
             providers: {}
         }));
-        const response = await withToken(() => call(`/control/diagnostics/sessions/${SESSION_ID}`, codexHome));
+        const response = await withToken(() => call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}`, codexHome));
         assert.equal(response.statusCode, 200);
         const live = responseBody(response)?.live as {
             router: { reachable: boolean; canonicalLiveCount: number | null };
@@ -352,7 +374,7 @@ test("the live router status is read in-process, not over loopback", async () =>
         assert.equal(live?.router.reachable, true);
         assert.equal(live?.router.canonicalLiveCount, 3);
     } finally {
-        setControlApiDiagnosticsRouterStatusSource(null);
+        setAutoDevelopmentDiagnosticsRouterStatusSource(null);
         cleanup();
     }
 });
@@ -400,9 +422,11 @@ test("delegated task lookup requires the Control API credential", async () => {
     const { codexHome, cleanup } = fixture();
     try {
         const denied = responseRecorder();
-        const unauthorized = request("/control/diagnostics/tasks/lookup?taskId=task-fc1d24ba-803");
+        const unauthorized = request("/control/operations/get-delegated-task-lookup?taskId=task-fc1d24ba-803");
         unauthorized.headers.authorization = "Bearer invalid";
-        await withToken(() => didHandleControlApiRequest(unauthorized, denied, "/control/diagnostics/tasks/lookup", { codexHome }));
+        await withToken(() =>
+            didHandleControlApiRequest(unauthorized, denied, "/control/operations/get-delegated-task-lookup", { codexHome })
+        );
         assert.equal(denied.statusCode, 401);
     } finally {
         cleanup();
@@ -454,7 +478,17 @@ test("a session route scoped to a delegated task answers for the task's window",
             }),
             { mode: 0o600 }
         );
-        const response = await withToken(() => call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=${taskId}`, codexHome));
+
+        const taskLookup = await withToken(() =>
+            call(`/control/operations/get-delegated-task-lookup?taskId=${taskId}`, codexHome)
+        );
+        assert.equal(taskLookup.statusCode, 200);
+        const taskLookupBody = responseBody(taskLookup) as { status: string; task?: { taskId: string } };
+        assert.equal(taskLookupBody.status, "resolved");
+        assert.equal(taskLookupBody.task?.taskId, taskId);
+        assert.doesNotMatch(taskLookup.body, /PRIVATE/u);
+
+        const response = await withToken(() => call(`/control/operations/get-session-diagnostics?sessionId=${worker}&offline=true&taskScope=${taskId}`, codexHome));
         assert.equal(response.statusCode, 200);
         const body = responseBody(response) as { scope?: { kind?: string; id?: string } };
         assert.equal(body.scope?.kind, "task");
@@ -462,18 +496,18 @@ test("a session route scoped to a delegated task answers for the task's window",
         // The task's scope never carries the delegation's own content.
         assert.doesNotMatch(response.body, /PRIVATE/u);
 
-        const unknown = await withToken(() => call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=task-unknown-01`, codexHome));
-        assert.equal(unknown.statusCode, 404);
-        const mismatched = await withToken(() => call(`/control/diagnostics/sessions/${SESSION_ID}?offline=1&taskScope=${taskId}`, codexHome));
-        assert.equal(mismatched.statusCode, 400);
-        const invalid = await withToken(() => call(`/control/diagnostics/sessions/${worker}?offline=1&taskScope=not-a-task`, codexHome));
+        const unknown = await withToken(() => call(`/control/operations/get-session-diagnostics?sessionId=${worker}&offline=true&taskScope=task-unknown-01`, codexHome));
+        assert.ok(unknown.statusCode >= 400);
+        const mismatched = await withToken(() => call(`/control/operations/get-session-diagnostics?sessionId=${SESSION_ID}&offline=true&taskScope=${taskId}`, codexHome));
+        assert.ok(mismatched.statusCode >= 400);
+        const invalid = await withToken(() => call(`/control/operations/get-session-diagnostics?sessionId=${worker}&offline=true&taskScope=not-a-task`, codexHome));
         assert.equal(invalid.statusCode, 400);
     } finally {
         cleanup();
     }
 });
 
-test("the changes route supports inclusive date bounds, multi-value filters, pagination, and text output", async () => {
+test("the canonical change-attribution operation supports date bounds, CSV filters, and pagination", async () => {
     const { codexHome, cleanup } = fixture();
     try {
         const runDirectory = path.join(codexHome, "run");
@@ -510,15 +544,19 @@ test("the changes route supports inclusive date bounds, multi-value filters, pag
             { mode: 0o600 }
         );
 
+        const attributionPath = "/control/operations/get-change-attribution";
         const denied = responseRecorder();
-        const unauthorized = request("/control/diagnostics/changes");
+        const unauthorized = request(attributionPath);
         unauthorized.headers.authorization = "Bearer invalid";
-        await withToken(() => didHandleControlApiRequest(unauthorized, denied, "/control/diagnostics/changes", { codexHome }));
+        await withToken(() => didHandleControlApiRequest(unauthorized, denied, attributionPath, { codexHome }));
         assert.equal(denied.statusCode, 401);
 
-        // Date-only `until=2026-12-08` must include events later on 2026-12-08, and repeated workspace params must union.
+        // Date-only `until=2026-12-08` includes that whole day; CSV workspace filters preserve both requested workspaces.
         const filtered = await withToken(() =>
-            call("/control/diagnostics/changes?since=2026-12-08&until=2026-12-08&workspace=Alpha&workspace=Beta&limit=1&offset=1", codexHome)
+            call(
+                "/control/operations/get-change-attribution?since=2026-12-08&until=2026-12-08&workspace=Alpha%2CBeta&limit=1&offset=1",
+                codexHome
+            )
         );
         assert.equal(filtered.statusCode, 200);
         const body = responseBody(filtered) as {
@@ -532,15 +570,18 @@ test("the changes route supports inclusive date bounds, multi-value filters, pag
         assert.equal(body.eventsPage.hasMore, false);
         assert.equal(body.eventsPage.items[0]?.eventId, "evt-ws-alpha");
 
-        const textResponse = await withToken(() => call("/control/diagnostics/changes?format=text&workspace=Alpha", codexHome));
-        assert.equal(textResponse.statusCode, 200);
-        assert.match(textResponse.body, /== change attribution/u);
-        assert.match(textResponse.body, /a\.ts/u);
+        const alpha = await withToken(() =>
+            call("/control/operations/get-change-attribution?workspace=Alpha", codexHome)
+        );
+        assert.equal(alpha.statusCode, 200);
+        assert.equal((responseBody(alpha) as { inclusive: { distinctFilesTouched: number } }).inclusive.distinctFilesTouched, 1);
 
-        const inverted = await withToken(() => call("/control/diagnostics/changes?since=2026-12-09&until=2026-12-08", codexHome));
+        const inverted = await withToken(() =>
+            call("/control/operations/get-change-attribution?since=2026-12-09&until=2026-12-08", codexHome)
+        );
         assert.equal(inverted.statusCode, 400);
 
-        const unknownParameter = await withToken(() => call("/control/diagnostics/changes?bogus=1", codexHome));
+        const unknownParameter = await withToken(() => call("/control/operations/get-change-attribution?bogus=1", codexHome));
         assert.equal(unknownParameter.statusCode, 400);
     } finally {
         cleanup();

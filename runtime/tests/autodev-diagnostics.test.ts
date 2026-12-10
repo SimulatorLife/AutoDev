@@ -1,122 +1,107 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
-import type { SessionDiagnosticsReport } from "@simulatorlife/autodev-core";
+import {
+    CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+    SESSION_EVENTS_PAGE_DEFAULT,
+    SESSION_ITEMS_PAGE_DEFAULT,
+    type SessionDiagnosticsReport
+} from "@simulatorlife/autodev-core";
 
-import { readAutoDevelopmentDiagnostics } from "../src/mcp/autodev-diagnostics.ts";
+import { AutoDevelopmentDiagnosticsError, readAutoDevelopmentDiagnostics } from "../src/operations/autodev-diagnostics.ts";
 import type { AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
 import { compareSessionInvestigations } from "../src/mcp/autodev-investigation-compare.ts";
 
-const CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
+const SESSION_ID = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
 
-function fakeFetch(responseBody: unknown) {
-    const calls: Array<{ readonly url: URL; readonly headers: Headers }> = [];
-    const fetcher: typeof fetch = async (input, init) => {
-        const url = new URL(input instanceof Request ? input.url : String(input));
-        calls.push({ url, headers: new Headers(init?.headers) });
-        return Response.json(responseBody);
-    };
-    return { calls, fetcher };
+interface DiagnosticsFixture {
+    readonly codexHome: string;
+    readonly cleanup: () => void;
 }
 
-test("AutoDev diagnostics reads use the authenticated loopback Control API and its shared report schema", async () => {
-    const responseBody = {
-        schema: "autodev-session-recent-v1",
-        limit: 4,
-        sessions: []
+function fixture(): DiagnosticsFixture {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-operation-diagnostics-"));
+    const day = path.join(codexHome, "sessions", "2026", "09", "18");
+    mkdirSync(day, { recursive: true });
+    const line = (timestamp: string, type: string, payload: unknown) => JSON.stringify({ timestamp, type, payload });
+    writeFileSync(
+        path.join(day, `rollout-2026-09-18T17-00-00-${SESSION_ID}.jsonl`),
+        [
+            line("2026-09-18T21:18:00.000Z", "session_meta", {
+                id: SESSION_ID,
+                session_id: SESSION_ID,
+                thread_source: "user",
+                cwd: "/tmp/repo"
+            }),
+            line("2026-09-18T21:18:00.100Z", "turn_context", { model: "autodev/orchestrator" }),
+            line("2026-09-18T21:18:00.200Z", "event_msg", { type: "task_started", turn_id: "t1" }),
+            line("2026-09-18T21:18:06.000Z", "event_msg", { type: "task_complete", turn_id: "t1", last_agent_message: "done" })
+        ].join("\n")
+    );
+    return {
+        codexHome,
+        cleanup: () => rmSync(codexHome, { recursive: true, force: true })
     };
-    const { calls, fetcher } = fakeFetch(responseBody);
-    const result = await readAutoDevelopmentDiagnostics(
-        { kind: "recent", limit: 4 },
-        {
-            environment: {
-                AUTODEV_CONTROL_API_TOKEN: "unit-test-token",
-                AUTODEV_CONTROL_API_BASE_URL: CONTROL_API_BASE_URL
-            },
-            fetcher
-        }
-    );
+}
 
-    assert.deepEqual(result, responseBody);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0]?.url.pathname, "/control/diagnostics/sessions/recent");
-    assert.equal(calls[0]?.url.searchParams.get("limit"), "4");
-    assert.equal(calls[0]?.url.searchParams.get("format"), "json");
-    assert.equal(calls[0]?.headers.get("authorization"), "Bearer unit-test-token");
-    assert.equal(calls[0]?.headers.get("x-autodev-actor"), "autodev-local");
-});
-
-test("AutoDev diagnostics encodes session ids and preserves report options", async () => {
-    const { calls, fetcher } = fakeFetch({ wrong: "contract" });
-    await assert.rejects(
-        readAutoDevelopmentDiagnostics(
-            {
-                kind: "session",
-                sessionId: "session/id",
-                includeEfficiency: true,
-                includeFailures: false,
-                allFailures: true,
-                includeItems: true,
-                includeEvents: false
-            },
-            {
-                environment: {
-                    AUTODEV_CONTROL_API_TOKEN: "unit-test-token",
-                    AUTODEV_CONTROL_API_BASE_URL: CONTROL_API_BASE_URL
-                },
-                fetcher
-            }
-        ),
-        /invalid session report/u
-    );
-
-    assert.equal(calls[0]?.url.pathname, "/control/diagnostics/sessions/session%2Fid");
-    assert.equal(calls[0]?.url.searchParams.get("includeEfficiency"), "1");
-    assert.equal(calls[0]?.url.searchParams.get("includeFailures"), "1");
-    assert.equal(calls[0]?.url.searchParams.get("allFailures"), "1");
-    assert.equal(calls[0]?.url.searchParams.get("includeItems"), "1");
-    assert.equal(calls[0]?.url.searchParams.get("includeEvents"), "0");
-});
-
-test("AutoDev diagnostics refuses missing credentials and non-loopback API URLs before fetching", async () => {
-    let fetchCalls = 0;
-    const fetcher: typeof fetch = async () => {
-        fetchCalls += 1;
-        return new Response("{}");
+function sessionQuery(sessionId = SESSION_ID): AutoDevelopmentDiagnosticsQuery {
+    return {
+        kind: "session",
+        sessionId,
+        includeEfficiency: true,
+        includeFailures: false,
+        allFailures: false,
+        includeItems: false,
+        itemsLimit: SESSION_ITEMS_PAGE_DEFAULT,
+        itemsOffset: 0,
+        includeEvents: false,
+        eventsLimit: SESSION_EVENTS_PAGE_DEFAULT,
+        eventsOffset: 0,
+        changesLimit: CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+        changesOffset: 0,
+        offline: true
     };
+}
 
-    await assert.rejects(readAutoDevelopmentDiagnostics({ kind: "recent", limit: 1 }, { environment: {}, fetcher }), /credentials are unavailable/u);
-    await assert.rejects(
-        readAutoDevelopmentDiagnostics(
-            { kind: "recent", limit: 1 },
-            {
-                environment: {
-                    AUTODEV_CONTROL_API_TOKEN: "unit-test-token",
-                    AUTODEV_CONTROL_API_BASE_URL: "https://example.com"
-                },
-                fetcher
-            }
-        ),
-        /loopback Control API URL/u
-    );
-    assert.equal(fetchCalls, 0);
+test("Incur diagnostics read session, recent, scan and hook data directly from the Runtime data engine", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        const environment = { CODEX_HOME: codexHome };
+        const [session, recent, scan, hooks] = await Promise.all([
+            readAutoDevelopmentDiagnostics(sessionQuery(), { environment }),
+            readAutoDevelopmentDiagnostics({ kind: "recent", limit: 4 }, { environment }),
+            readAutoDevelopmentDiagnostics({ kind: "scan", limit: 4 }, { environment }),
+            readAutoDevelopmentDiagnostics({ kind: "hooks", sinceDays: 7 }, { environment })
+        ]);
+
+        assert.equal((session as { found: boolean }).found, true);
+        assert.equal((session as { rootSessionId: string }).rootSessionId, SESSION_ID);
+        assert.equal((recent as { schema: string }).schema, "autodev-session-recent-v1");
+        assert.equal((recent as { sessions: Array<{ id: string }> }).sessions[0]?.id, SESSION_ID);
+        assert.equal((scan as { schema: string }).schema, "autodev-session-fleet-scan-v1");
+        assert.equal((hooks as { schema: string }).schema, "autodev-session-hook-denials-v1");
+    } finally {
+        cleanup();
+    }
 });
 
-test("AutoDev diagnostics validates hook-denial response contracts", async () => {
-    const { fetcher } = fakeFetch({ schema: "invalid-hook-report" });
-    await assert.rejects(
-        readAutoDevelopmentDiagnostics(
-            { kind: "hooks", sinceDays: 7 },
-            {
-                environment: {
-                    AUTODEV_CONTROL_API_TOKEN: "unit-test-token",
-                    AUTODEV_CONTROL_API_BASE_URL: CONTROL_API_BASE_URL
-                },
-                fetcher
-            }
-        ),
-        /invalid hook-denial report/u
-    );
+test("Incur diagnostics reject invalid session and delegated task identities in the Runtime engine", async () => {
+    const { codexHome, cleanup } = fixture();
+    try {
+        await assert.rejects(
+            readAutoDevelopmentDiagnostics(sessionQuery("bad/session"), { environment: { CODEX_HOME: codexHome } }),
+            (error: unknown) => error instanceof AutoDevelopmentDiagnosticsError && error.code === "autodev_control_api_invalid_session_id"
+        );
+        await assert.rejects(
+            readAutoDevelopmentDiagnostics({ ...sessionQuery(), taskScope: "invalid" }, { environment: { CODEX_HOME: codexHome } }),
+            (error: unknown) => error instanceof AutoDevelopmentDiagnosticsError && error.code === "autodev_control_api_invalid_task_id"
+        );
+    } finally {
+        cleanup();
+    }
 });
 
 test("investigation comparisons preserve missingness and report descriptive deltas", () => {
@@ -164,15 +149,12 @@ test("investigation comparisons preserve missingness and report descriptive delt
     assert.match(result.note, /do not establish causation/u);
 });
 
-test("diagnostic MCP inputs preserve exact report operations", () => {
+test("diagnostic Incur inputs preserve the canonical report operations", () => {
     const queries: AutoDevelopmentDiagnosticsQuery[] = [
         { kind: "recent", limit: 10 },
         { kind: "scan", limit: 10 },
         { kind: "hooks", sinceDays: 7 },
-        { kind: "session", sessionId: "session-1", includeFailures: true }
+        sessionQuery("session-1")
     ];
-    assert.deepEqual(
-        queries.map((query) => query.kind),
-        ["recent", "scan", "hooks", "session"]
-    );
+    assert.deepEqual(queries.map((query) => query.kind), ["recent", "scan", "hooks", "session"]);
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { runMain } from "../src/cli/autodev.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 
 async function captureCli(argv: string[]): Promise<{ readonly output: string; readonly status: number }> {
@@ -16,6 +17,10 @@ async function captureCli(argv: string[]): Promise<{ readonly output: string; re
     });
     return { output: chunks.join(""), status };
 }
+
+test("the top-level CLI no longer dispatches the duplicate diagnostics command", () => {
+    assert.throws(() => runMain(["diagnostics", "session-123"]), /unsupported command: diagnostics/u);
+});
 
 test("Incur CLI help lists the same operations exposed through its generated API", async () => {
     const definitions = createAutoDevelopmentCli();

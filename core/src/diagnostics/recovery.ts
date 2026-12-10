@@ -1,7 +1,5 @@
 import { z } from "zod";
 
-export const RECOVERY_DIAGNOSTICS_PATH = "/control/diagnostics/recovery";
-
 export const xacpxRecoveryStateSchema = z.enum([
     "none",
     "active_cleanup",

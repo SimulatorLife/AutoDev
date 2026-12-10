@@ -18,11 +18,9 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import { didHandleControlApiDiagnosticsRequest, setControlApiDiagnosticsRouterStatusSource } from "../control-api/diagnostics.ts";
 import {
     didHandleControlApiRequest,
     getControlApiAvailability,
-    setControlApiDiagnosticsHandler,
     setControlApiLiveSessionsSource,
     setControlApiProviderCheckSource,
     setControlApiProviderCliVersionSource,
@@ -30,6 +28,7 @@ import {
     setControlApiProviderQuotaAxiSource,
     warmupDefaultPlaytestingRepository
 } from "../control-api/request-handler.ts";
+import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../operations/autodev-diagnostics.ts";
 import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
@@ -261,15 +260,8 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     }
     setControlApiProviderCheckSource((provider) => checkProvider(provider, modelDiscovery ? (name) => modelDiscovery.refreshProvider(name) : null));
     setControlApiLiveSessionsSource((now) => getDefaultUsageTracker().listLiveSessions(now, agentActivity)!);
-    // The Control API runs inside the router, so the diagnostics read the live
-    // status from this process rather than calling the router over loopback.
-    setControlApiDiagnosticsRouterStatusSource(getRouterStatus);
-    setControlApiDiagnosticsHandler((request, response, pathname, codexHome, repositoryRoot) =>
-        didHandleControlApiDiagnosticsRequest(request, response, pathname, {
-            ...(codexHome !== undefined && { codexHome }),
-            ...(repositoryRoot !== undefined && { repositoryRoot })
-        })
-    );
+    // Diagnostics read the live status from this process rather than calling the router over loopback.
+    setAutoDevelopmentDiagnosticsRouterStatusSource(getRouterStatus);
     const closePlaytestingSafely = (): Promise<void> => {
         if (playtestingShutdown !== null) return playtestingShutdown;
         playtestingShutdown = (async () => {
@@ -424,7 +416,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         setControlApiProviderQuotaAxiSource(null);
         setControlApiProviderCheckSource(null);
         setControlApiLiveSessionsSource(null);
-        setControlApiDiagnosticsRouterStatusSource(null);
+        setAutoDevelopmentDiagnosticsRouterStatusSource(null);
         void closePlaytestingSafely();
         process.off("message", onOperatorRecovery);
         process.off("uncaughtException", onUncaughtException);

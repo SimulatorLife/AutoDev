@@ -15,8 +15,6 @@ import { z } from "zod";
 
 export const CHANGE_ATTRIBUTION_EVENT_SCHEMA = "autodev-change-attribution-v1" as const;
 export const CHANGE_ATTRIBUTION_REPORT_SCHEMA = "autodev-change-attribution-report-v1" as const;
-export const CHANGE_ATTRIBUTION_PATH = "/control/diagnostics/changes" as const;
-
 export const CHANGE_ATTRIBUTION_PAGE_DEFAULT = 50;
 export const CHANGE_ATTRIBUTION_PAGE_LIMIT = 200;
 export const MAX_COMMIT_FILES_PER_RECORD = 100;

@@ -15,8 +15,6 @@ const URL_LIKE_PATTERN = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:www\.)?chatgpt\.com\b)/i
 const EXPLICIT_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//iu;
 const CANONICAL_HOST = "chatgpt.com";
 
-export const CHATGPT_CONVERSATION_LOOKUP_PATH = "/control/diagnostics/sessions/resolve-chatgpt";
-
 export type ChatgptConversationLookup = { readonly status: "resolved"; readonly sessionId: string } | { readonly status: "unresolved" | "conflict" };
 
 export function isChatgptConversationLookup(value: unknown): value is ChatgptConversationLookup {

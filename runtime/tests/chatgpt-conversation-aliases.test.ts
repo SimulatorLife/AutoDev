@@ -4,12 +4,12 @@ import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH, chatgptConversationVerificationResponseSchema } from "@simulatorlife/autodev-core";
 
-import { runDiagnosticsCommand } from "../src/cli/diagnostics.ts";
 import { dispatchGatewayCommand } from "../src/cli/gateway.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
@@ -25,9 +25,43 @@ import { createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { admitExternalWorkspaceLocked, readExternalWorkspaceState, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { createWorkspaceControlServer } from "../src/mcp/workspace-control.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+
+const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+async function runIncurOperation(codexHome: string, arguments_: string[]): Promise<{ readonly status: number; readonly output: string }> {
+    const chunks: string[] = [];
+    let status = 0;
+    const cli = createAutoDevelopmentCli({
+        environment: {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-chatgpt-diagnostics-test",
+            CODEX_HOME: codexHome
+        }
+    });
+    await cli.serve(arguments_, {
+        exit: (code) => {
+            status = code;
+        },
+        stdout: (chunk) => {
+            chunks.push(chunk);
+        }
+    });
+    return { status, output: chunks.join("") };
+}
+
+function cliResult(output: string): Record<string, unknown> {
+    const envelope = JSON.parse(output) as { readonly data?: unknown };
+    const result = envelope.data ?? envelope;
+    assert.ok(typeof result === "object" && result !== null && !Array.isArray(result));
+    return result as Record<string, unknown>;
+}
 
 function uuidForIndex(index: number): string {
     const tail = index.toString(16).padStart(12, "0");
@@ -479,7 +513,7 @@ test("browser turn history store deduplicates by turnKey and computes inter-turn
     assert.equal(list[1]?.outcome, "cancelled");
 });
 
-test("CLI gateway conversations verify and diagnostics CLI resolve ChatGPT URLs and reject foreign links", async () => {
+test("canonical Incur CLI resolves ChatGPT conversation references before reading session diagnostics", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-cli-"));
     const codexHome = root.path;
     const gatewayDirectory = mcpGatewayDirectory(codexHome);
@@ -490,9 +524,8 @@ test("CLI gateway conversations verify and diagnostics CLI resolve ChatGPT URLs 
     const uuid = uuidForIndex(707);
     const key = chatgptConversationDigest("cli-diag-conv");
     const nativeId = `native:chatgpt:${key}`;
-    const routerLog = path.join(runDirectory, "codex-model-router.launchd.err.log");
     writeFileSync(
-        routerLog,
+        path.join(runDirectory, "codex-model-router.launchd.err.log"),
         JSON.stringify({
             schema: "autodev-router-event-v1",
             phase: "native_session",
@@ -507,34 +540,40 @@ test("CLI gateway conversations verify and diagnostics CLI resolve ChatGPT URLs 
         }) + "\n"
     );
 
-    // Unresolved UUID fails with exit code 1.
-    const unresolvedCode = await runDiagnosticsCommand([uuid, "--offline", "--codex-home", codexHome, "--router-log", routerLog]);
-    assert.equal(unresolvedCode, 1);
+    const unresolved = await runIncurOperation(codexHome, ["get-chatgpt-conversation-lookup", "--conversation-id", uuid, "--json"]);
+    assert.equal(unresolved.status, 0);
+    assert.deepEqual(cliResult(unresolved.output), { status: "unresolved" });
 
-    // Foreign URL fails with exit code 2.
-    const foreignCode = await runDiagnosticsCommand([
+    const foreign = await runIncurOperation(codexHome, [
+        "get-chatgpt-conversation-lookup",
+        "--conversation-id",
         `https://evil.example/c/${uuid}`,
-        "--offline",
-        "--codex-home",
-        codexHome,
-        "--router-log",
-        routerLog
-    ]);
-    assert.equal(foreignCode, 2);
-
-    // Record verified alias, then canonical URL resolves with exit code 0!
-    const aliases = createChatgptConversationAliasStore(gatewayDirectory);
-    aliases.recordVerified({ browserConversationId: uuid, conversationKey: key, provenance: "diagnostics_verification", role: "orchestrator" });
-    const resolvedCode = await runDiagnosticsCommand([
-        `https://chatgpt.com/c/${uuid}`,
-        "--offline",
-        "--codex-home",
-        codexHome,
-        "--router-log",
-        routerLog,
         "--json"
     ]);
-    assert.equal(resolvedCode, 0);
+    assert.notEqual(foreign.status, 0, "the canonical conversation ID schema rejects foreign URLs");
+
+    const aliases = createChatgptConversationAliasStore(gatewayDirectory);
+    aliases.recordVerified({ browserConversationId: uuid, conversationKey: key, provenance: "diagnostics_verification", role: "orchestrator" });
+    const resolved = await runIncurOperation(codexHome, [
+        "get-chatgpt-conversation-lookup",
+        "--conversation-id",
+        `https://chatgpt.com/c/${uuid}`,
+        "--json"
+    ]);
+    assert.equal(resolved.status, 0);
+    const resolvedLookup = cliResult(resolved.output);
+    assert.deepEqual(resolvedLookup, { status: "resolved", sessionId: nativeId });
+
+    const diagnostics = await runIncurOperation(codexHome, [
+        "get-session-diagnostics",
+        "--session-id",
+        String(resolvedLookup.sessionId),
+        "--offline",
+        "true",
+        "--json"
+    ]);
+    assert.equal(diagnostics.status, 0, diagnostics.output);
+    assert.equal(cliResult(diagnostics.output).found, true);
 
     // Verify gateway conversations list/verify dispatch cleanly.
     const listExit = await dispatchGatewayCommand("conversations", ["list"], {

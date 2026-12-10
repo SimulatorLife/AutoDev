@@ -2,13 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-    CHANGE_ATTRIBUTION_PAGE_DEFAULT,
-    SESSION_EVENTS_PAGE_DEFAULT,
-    SESSION_ITEMS_PAGE_DEFAULT
+    CHANGE_ATTRIBUTION_REPORT_SCHEMA,
+    emptyChangeAttributionScopeCounts
 } from "@simulatorlife/autodev-core";
-
 import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, hookDenialsResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
-import { fetchFleetSessionScan, fetchHookDenials, fetchSessionDiagnostics } from "../src/lib/server/control-api.ts";
+import {
+    fetchChangeAttribution,
+    fetchChatgptConversationLookup,
+    fetchDelegatedTaskLookup,
+    fetchFleetSessionScan,
+    fetchHookDenials,
+    fetchRecoveryDiagnostics,
+    fetchSessionDiagnostics
+} from "../src/lib/server/control-api.ts";
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",
@@ -35,7 +41,7 @@ function incurSuccess(data: unknown): Record<string, unknown> {
     return { ok: true, data, meta: { operation: "test" } };
 }
 
-test("diagnostics reads use the generated Incur paths, schemas, authentication and defaults", async () => {
+test("diagnostics reads use generated Incur paths and defer defaults to the Runtime schema", async () => {
     const scanFetch = stubbedFetch(incurSuccess(fleetScanResponse()));
     const scan = await fetchFleetSessionScan(3, CONFIG, { fetchImpl: scanFetch.fetchImpl });
     assert.equal(scan.kind, "ok");
@@ -66,26 +72,102 @@ test("diagnostics reads use the generated Incur paths, schemas, authentication a
     assert.equal(diagnosticsUrl.pathname, "/control/operations/get-session-diagnostics");
     assert.equal(diagnosticsUrl.searchParams.get("sessionId"), DIAGNOSTICS_SESSION_ID);
     assert.equal(diagnosticsUrl.searchParams.get("includeEfficiency"), "true");
-    assert.equal(diagnosticsUrl.searchParams.get("includeFailures"), "false");
-    assert.equal(diagnosticsUrl.searchParams.get("allFailures"), "false");
-    assert.equal(diagnosticsUrl.searchParams.get("includeItems"), "false");
-    assert.equal(diagnosticsUrl.searchParams.get("itemsLimit"), String(SESSION_ITEMS_PAGE_DEFAULT));
-    assert.equal(diagnosticsUrl.searchParams.get("itemsOffset"), "0");
+    assert.equal(diagnosticsUrl.searchParams.get("includeFailures"), null);
+    assert.equal(diagnosticsUrl.searchParams.get("allFailures"), null);
+    assert.equal(diagnosticsUrl.searchParams.get("includeItems"), null);
+    assert.equal(diagnosticsUrl.searchParams.get("itemsLimit"), null);
+    assert.equal(diagnosticsUrl.searchParams.get("itemsOffset"), null);
     assert.equal(diagnosticsUrl.searchParams.get("includeEvents"), "true");
-    assert.equal(diagnosticsUrl.searchParams.get("eventsLimit"), String(SESSION_EVENTS_PAGE_DEFAULT));
-    assert.equal(diagnosticsUrl.searchParams.get("eventsOffset"), "0");
-    assert.equal(diagnosticsUrl.searchParams.get("changesLimit"), String(CHANGE_ATTRIBUTION_PAGE_DEFAULT));
-    assert.equal(diagnosticsUrl.searchParams.get("changesOffset"), "0");
+    assert.equal(diagnosticsUrl.searchParams.get("eventsLimit"), null);
+    assert.equal(diagnosticsUrl.searchParams.get("eventsOffset"), null);
+    assert.equal(diagnosticsUrl.searchParams.get("changesLimit"), null);
+    assert.equal(diagnosticsUrl.searchParams.get("changesOffset"), null);
     assert.equal(diagnosticsUrl.searchParams.get("taskScope"), "task-123");
-    assert.equal(diagnosticsUrl.searchParams.get("offline"), "false");
+    assert.equal(diagnosticsUrl.searchParams.get("offline"), null);
 
-    for (const { request } of [...scanFetch.requests, ...hookFetch.requests, ...diagnosticsFetch.requests]) {
+    const recoveryReport = {
+        summary: { totalCoordinators: 0, blockedCoordinators: 0, totalCommandLeases: 0, blockedCommandLeases: 0 },
+        xacpxCoordinators: [],
+        commandLeases: [],
+        specializedTurns: { status: "not_initialized", reservations: [] }
+    };
+    const recoveryFetch = stubbedFetch(incurSuccess(recoveryReport));
+    const recovery = await fetchRecoveryDiagnostics(CONFIG, { fetchImpl: recoveryFetch.fetchImpl });
+    assert.equal(recovery.kind, "ok");
+    const recoveryUrl = new URL(recoveryFetch.requests[0]!.request.url);
+    assert.equal(recoveryUrl.pathname, "/control/operations/get-recovery-diagnostics");
+    assert.equal(recoveryUrl.searchParams.get("dirtyOnly"), "true");
+
+    const taskFetch = stubbedFetch(incurSuccess({ status: "unresolved" }));
+    const task = await fetchDelegatedTaskLookup("task-fc1d24ba-803", CONFIG, { fetchImpl: taskFetch.fetchImpl });
+    assert.equal(task.kind, "ok");
+    const taskUrl = new URL(taskFetch.requests[0]!.request.url);
+    assert.equal(taskUrl.pathname, "/control/operations/get-delegated-task-lookup");
+    assert.equal(taskUrl.searchParams.get("taskId"), "task-fc1d24ba-803");
+
+    const conversationId = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const chatgptFetch = stubbedFetch(incurSuccess({ status: "unresolved" }));
+    const chatgpt = await fetchChatgptConversationLookup(conversationId, CONFIG, { fetchImpl: chatgptFetch.fetchImpl });
+    assert.equal(chatgpt.kind, "ok");
+    const chatgptUrl = new URL(chatgptFetch.requests[0]!.request.url);
+    assert.equal(chatgptUrl.pathname, "/control/operations/get-chatgpt-conversation-lookup");
+    assert.equal(chatgptUrl.searchParams.get("conversationId"), conversationId);
+
+    const attributionReport = {
+        schema: CHANGE_ATTRIBUTION_REPORT_SCHEMA,
+        coverage: {
+            status: "observed",
+            capturedPaths: [],
+            gaps: [],
+            observedAt: "2026-12-10T12:00:00.000Z",
+            truncated: false
+        },
+        direct: emptyChangeAttributionScopeCounts(),
+        inclusive: emptyChangeAttributionScopeCounts(),
+        delegated: emptyChangeAttributionScopeCounts(),
+        eventsPage: { items: [], total: 0, offset: 0, limit: 50, hasMore: false }
+    };
+    const attributionFetch = stubbedFetch(incurSuccess(attributionReport));
+    const attribution = await fetchChangeAttribution(
+        { workspace: ["Alpha", "Beta"], role: "worker", since: "2026-12-08", until: "2026-12-08" },
+        CONFIG,
+        { fetchImpl: attributionFetch.fetchImpl }
+    );
+    assert.equal(attribution.kind, "ok");
+    const attributionUrl = new URL(attributionFetch.requests[0]!.request.url);
+    assert.equal(attributionUrl.pathname, "/control/operations/get-change-attribution");
+    assert.equal(attributionUrl.searchParams.get("workspace"), "Alpha,Beta");
+    assert.equal(attributionUrl.searchParams.get("role"), "worker");
+    assert.equal(attributionUrl.searchParams.get("since"), "2026-12-08");
+    assert.equal(attributionUrl.searchParams.get("until"), "2026-12-08");
+
+    for (const { request } of [
+        ...scanFetch.requests,
+        ...hookFetch.requests,
+        ...diagnosticsFetch.requests,
+        ...recoveryFetch.requests,
+        ...taskFetch.requests,
+        ...chatgptFetch.requests,
+        ...attributionFetch.requests
+    ]) {
         assert.equal(request.method, "GET");
         assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
         assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
         assert.equal(request.headers.get("accept"), "application/json");
         assert.equal(request.cache, "no-store");
     }
+});
+
+test("session diagnostics omit unset options so Incur applies its canonical defaults", async () => {
+    const diagnosticsFetch = stubbedFetch(incurSuccess(sessionDiagnosticsReport()));
+    const result = await fetchSessionDiagnostics(DIAGNOSTICS_SESSION_ID, {}, CONFIG, { fetchImpl: diagnosticsFetch.fetchImpl });
+    assert.equal(result.kind, "ok");
+    const request = diagnosticsFetch.requests[0]!.request;
+    const query = new URL(request.url).searchParams;
+    assert.equal(query.get("sessionId"), DIAGNOSTICS_SESSION_ID);
+    assert.equal(query.has("includeEfficiency"), false);
+    assert.equal(query.has("itemsLimit"), false);
+    assert.equal(query.has("offline"), false);
 });
 
 test("Incur operation errors retain Control API error classification and are not retried", async () => {

@@ -6,7 +6,7 @@ Define each first-party runtime operation once with Incur and Zod, then derive C
 
 ## Current baseline
 
-The current runtime/src/operations/autodev.ts defines seven Incur operations. A read-only source audit found that the wider Runtime still has roughly 45 CLI leaf operations, around 60 Control API route shapes, and at least 37 first-party MCP registrations outside that registry. The diagnostics Incur handlers still call the independent /control/diagnostics API, so those handlers are not yet the behavior owner. The Console's generated OpenAPI file exists but is not yet consumed.
+The current runtime/src/operations/autodev.ts defines seven Incur operations. A read-only source audit found that the wider Runtime still has roughly 45 CLI leaf operations, around 60 Control API route shapes, and at least 37 first-party MCP registrations outside that registry. Session diagnostics, recent sessions, fleet scan, and hook-denial behavior now execute through the canonical Incur handlers and an in-process diagnostics reader; their former dedicated Control API routes were removed. The Console uses generated OpenAPI types for these diagnostics reads, and CI checks that the generated type file is current. The authenticated gateway still needs qualification against canonical method and authorization policy, and long-lived Incur lifecycle state remains to be verified.
 
 These counts are discovery estimates; the operation inventory tests must become authoritative before cutover.
 

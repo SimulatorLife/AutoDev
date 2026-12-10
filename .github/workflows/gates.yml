@@ -163,3 +163,36 @@ jobs:
           node --test
           tests/playtesting-docker-sandbox.test.ts
           tests/playtesting-generic-adapter-episode.test.ts
+
+  windows:
+    # Incur's generated CLI, MCP, and HTTP adapters must work in AutoDev's
+    # native Windows runtime as well as the Unix CI lanes.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install AutoDev dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test Incur operation surfaces on Windows
+        working-directory: runtime
+        run: >-
+          node
+          --import ./tests/support/isolate-autodev-state.ts
+          --test
+          tests/autodev-operations-cli.test.ts
+          tests/autodev-diagnostics.test.ts
+          tests/control-api-diagnostics.test.ts
+          tests/control-api-operations.test.ts

@@ -1,9 +1,9 @@
 /**
 The session-diagnostics fixtures the Control API stand-in serves.
 
-The Console's session-scoped Usage view reads `/control/diagnostics/*`, so
-the browser acceptance needs a stand-in that answers those routes with the
-contract the Console validates. The shapes here are the Core contract's own
+The Console's session-scoped Usage view reads the generated Incur operations
+under `/control/operations/*`, so the browser acceptance needs a stand-in that
+answers those routes with the contract the Console validates. The shapes here are the Core contract's own
 schemas: a session report, a recent-sessions listing, a fleet scan and a
 hook-denial summary.
 */

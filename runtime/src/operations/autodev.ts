@@ -4,6 +4,13 @@ import { Cli, z } from "incur";
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CHANGE_ATTRIBUTION_PAGE_LIMIT,
+    type ChatgptConversationLookup,
+    delegatedTaskLookupSchema,
+    exactGoalId,
+    exactTaskId,
+    parseChatgptConversationReference,
+    recoveryDiagnosticsReportSchema,
+    safeAutoDevelopmentSessionId,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_EVENTS_PAGE_LIMIT,
     SESSION_FLEET_SCAN_LIMIT,
@@ -12,17 +19,26 @@ import {
     SESSION_ITEMS_PAGE_LIMIT,
     SESSION_RECENT_LIMIT,
     type SessionDiagnosticsReport,
+    sessionChangeAttributionReportSchema,
     sessionDiagnosticsReportSchema,
     sessionFleetScanResponseSchema,
     sessionHookDenialsResponseSchema,
     sessionRecentListResponseSchema
 } from "@simulatorlife/autodev-core";
+import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 
+import { resolveChatgptConversationAlias } from "../mcp/chatgpt-conversation-aliases.ts";
+import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
-import { readAutoDevelopmentDiagnostics } from "../mcp/autodev-diagnostics.ts";
+import {
+    AutoDevelopmentDiagnosticsError,
+    lookupAutoDevelopmentTaskEvidence,
+    readAutoDevelopmentDiagnostics,
+    resolveAutoDevelopmentCodexHome
+} from "./autodev-diagnostics.ts";
 import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
 
 const ROLE_ENV = "AUTODEV_AGENT_ROLE";
@@ -60,28 +76,30 @@ export function resolveAutoDevelopmentMcpScope(environment: NodeJS.ProcessEnv = 
     return { workspace, coordinatorSession };
 }
 
+const operationBooleanOptionSchema = z.union([z.boolean(), z.stringbool({ truthy: ["true"], falsy: ["false"] })]).describe("A boolean option; HTTP query values use true or false.");
+
 const sessionDiagnosticsOptionsSchema = z
     .object({
-        sessionId: z.string().trim().min(1),
-        includeEfficiency: z.boolean().default(false),
-        includeFailures: z.boolean().default(false),
-        allFailures: z.boolean().default(false),
-        includeItems: z.boolean().default(false),
+        sessionId: z.string().trim().refine((value) => safeAutoDevelopmentSessionId(value) !== null, "Enter a valid AutoDev session ID."),
+        includeEfficiency: operationBooleanOptionSchema.default(true),
+        includeFailures: operationBooleanOptionSchema.default(false),
+        allFailures: operationBooleanOptionSchema.default(false),
+        includeItems: operationBooleanOptionSchema.default(false),
         itemsLimit: z.coerce.number().int().min(1).max(SESSION_ITEMS_PAGE_LIMIT).default(SESSION_ITEMS_PAGE_DEFAULT),
         itemsOffset: z.coerce.number().int().min(0).max(100_000).default(0),
-        includeEvents: z.boolean().default(false),
+        includeEvents: operationBooleanOptionSchema.default(false),
         eventsLimit: z.coerce.number().int().min(1).max(SESSION_EVENTS_PAGE_LIMIT).default(SESSION_EVENTS_PAGE_DEFAULT),
         eventsOffset: z.coerce.number().int().min(0).max(100_000).default(0),
         changesLimit: z.coerce.number().int().min(1).max(CHANGE_ATTRIBUTION_PAGE_LIMIT).default(CHANGE_ATTRIBUTION_PAGE_DEFAULT),
         changesOffset: z.coerce.number().int().min(0).max(100_000).default(0),
-        threadId: z.string().trim().min(1).optional(),
-        taskScope: z.string().trim().min(1).optional(),
-        offline: z.boolean().default(false)
+        threadId: z.string().trim().refine((value) => safeAutoDevelopmentSessionId(value) !== null, "Enter a valid AutoDev thread ID.").optional(),
+        taskScope: z.string().trim().refine((value) => exactTaskId(value) !== null, "Enter a valid delegated task ID.").optional(),
+        offline: operationBooleanOptionSchema.default(false)
     })
     .strict();
 
 const recentSessionsOptionsSchema = z
-    .object({ limit: z.coerce.number().int().min(1).max(SESSION_RECENT_LIMIT).default(10) })
+    .object({ limit: z.coerce.number().int().min(1).max(SESSION_RECENT_LIMIT).default(SESSION_RECENT_LIMIT) })
     .strict();
 
 const fleetSessionScanOptionsSchema = z
@@ -92,11 +110,114 @@ const hookDenialsOptionsSchema = z
     .object({ sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7) })
     .strict();
 
+const chatgptConversationIdOptionSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .refine(
+        (value) => parseChatgptConversationReference(value)?.kind === "conversation",
+        "Enter a ChatGPT conversation UUID or a supported chatgpt.com conversation URL."
+    )
+    .transform((value) => {
+        const reference = parseChatgptConversationReference(value);
+        return reference?.kind === "conversation" ? reference.uuid : value;
+    });
+
+const chatgptConversationLookupOptionsSchema = z.object({ conversationId: chatgptConversationIdOptionSchema }).strict();
+
+const recoveryDiagnosticsOptionsSchema = z.object({ dirtyOnly: operationBooleanOptionSchema.default(false) }).strict();
+
+const delegatedTaskLookupOptionsSchema = z
+    .object({
+        taskId: z.string().trim().refine((value) => exactTaskId(value) !== null, "Enter a valid delegated task ID.")
+    })
+    .strict();
+
+const MAX_MULTI_VALUE_FILTER = 32;
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+
+function normalizeAttributionTimestamp(raw: string, boundary: "start" | "end"): string {
+    const normalized = DATE_ONLY_PATTERN.test(raw)
+        ? `${raw}${boundary === "end" ? "T23:59:59.999Z" : "T00:00:00.000Z"}`
+        : raw;
+    return new Date(Date.parse(normalized)).toISOString();
+}
+
+function attributionTimestampSchema(name: string, boundary: "start" | "end") {
+    return z
+        .string()
+        .trim()
+        .optional()
+        .refine(
+            (value) => value === undefined || value === "" || Number.isFinite(Date.parse(DATE_ONLY_PATTERN.test(value) ? `${value}${boundary === "end" ? "T23:59:59.999Z" : "T00:00:00.000Z"}` : value)),
+            `The ${name} parameter must be a valid ISO timestamp.`
+        )
+        .transform((value) => (value === undefined || value === "" ? undefined : normalizeAttributionTimestamp(value, boundary)));
+}
+
+function attributionFilterListSchema(maxLength: number) {
+    return z
+        .union([
+            z.string().max(maxLength * MAX_MULTI_VALUE_FILTER).describe("Comma-separated list of values."),
+            z.array(z.string()).max(MAX_MULTI_VALUE_FILTER)
+        ])
+        .optional()
+        .transform((value) =>
+            value === undefined
+                ? undefined
+                : [...new Set((Array.isArray(value) ? value : value.split(",")).map((item) => item.trim()).filter(Boolean))]
+        )
+        .pipe(z.array(z.string().min(1).max(maxLength)).max(MAX_MULTI_VALUE_FILTER).optional());
+}
+
+const changeAttributionOptionsSchema = z
+    .object({
+        sessionId: z.string().trim().refine((value) => safeAutoDevelopmentSessionId(value) !== null, "Enter a valid AutoDev session ID.").optional(),
+        taskId: z.string().trim().refine((value) => exactTaskId(value) !== null, "Enter a valid delegated task ID.").optional(),
+        goalId: z.string().trim().refine((value) => exactGoalId(value) !== null, "Enter a valid AutoDev goal ID.").optional(),
+        workspace: attributionFilterListSchema(100),
+        role: attributionFilterListSchema(64),
+        provider: attributionFilterListSchema(64),
+        model: attributionFilterListSchema(128),
+        since: attributionTimestampSchema("since", "start"),
+        until: attributionTimestampSchema("until", "end"),
+        limit: z.coerce.number().int().min(1).max(CHANGE_ATTRIBUTION_PAGE_LIMIT).default(CHANGE_ATTRIBUTION_PAGE_DEFAULT),
+        offset: z.coerce.number().int().min(0).max(100_000).default(0)
+    })
+    .strict()
+    .refine(
+        ({ since, until }) => since === undefined || until === undefined || Date.parse(since) <= Date.parse(until),
+        { message: "The since parameter must not be after until.", path: ["since"] }
+    );
+
+const chatgptConversationLookupOutputSchema = z.union([
+    z.object({
+        status: z.literal("resolved"),
+        sessionId: z.union([z.string().uuid(), z.string().regex(/^native:chatgpt:[0-9a-f]{24}$/u)])
+    }).strict(),
+    z.object({ status: z.literal("unresolved") }).strict(),
+    z.object({ status: z.literal("conflict") }).strict()
+]);
+
+const READ_ONLY_MCP_ANNOTATIONS = {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+};
+
+const ROUTING_UPDATE_MCP_ANNOTATIONS = {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+};
+
 export type AutoDevelopmentDiagnosticsQuery =
-    | ({ readonly kind: "session" } & z.input<typeof sessionDiagnosticsOptionsSchema>)
-    | ({ readonly kind: "recent" } & z.input<typeof recentSessionsOptionsSchema>)
-    | ({ readonly kind: "scan" } & z.input<typeof fleetSessionScanOptionsSchema>)
-    | ({ readonly kind: "hooks" } & z.input<typeof hookDenialsOptionsSchema>);
+    | ({ readonly kind: "session" } & z.output<typeof sessionDiagnosticsOptionsSchema>)
+    | ({ readonly kind: "recent" } & z.output<typeof recentSessionsOptionsSchema>)
+    | ({ readonly kind: "scan" } & z.output<typeof fleetSessionScanOptionsSchema>)
+    | ({ readonly kind: "hooks" } & z.output<typeof hookDenialsOptionsSchema>);
 
 export interface AutoDevelopmentOperationsOptions {
     readonly environment?: NodeJS.ProcessEnv;
@@ -196,7 +317,10 @@ async function execute<T>(context: OperationErrorContext, operation: () => Promi
     try {
         return await operation();
     } catch (error) {
-        return context.error({ code: "autodev_operation_failed", message: errorMessage(error) });
+        return context.error({
+            code: error instanceof AutoDevelopmentDiagnosticsError ? error.code : "autodev_operation_failed",
+            message: errorMessage(error)
+        });
     }
 }
 
@@ -248,7 +372,7 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: z.object({ role: z.string().trim().min(1).optional() }).strict(),
             output: providerInventorySchema,
-            mcp: { title: "List AutoDev model providers", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+            mcp: { title: "List AutoDev model providers", annotations: READ_ONLY_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -267,7 +391,7 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: providerRoutingUpdateSchema,
             output: providerInventorySchema,
-            mcp: { title: "Update AutoDev provider routing", annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+            mcp: { title: "Update AutoDev provider routing", annotations: ROUTING_UPDATE_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -289,12 +413,12 @@ export function createAutoDevelopmentCli({
         })
         .command("get-session-diagnostics", {
             description: [
-                "Read a bounded, redacted diagnostics report for one session or thread from the canonical Runtime diagnostics API.",
+                "Read a bounded, redacted diagnostics report for one session or thread from the Runtime diagnostics engine.",
                 "Prompt bodies and credentials are not returned."
             ].join(" "),
             options: sessionDiagnosticsOptionsSchema,
             output: sessionDiagnosticsReportSchema,
-            mcp: { title: "Get AutoDev session diagnostics", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+            mcp: { title: "Get AutoDev session diagnostics", annotations: READ_ONLY_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const { sessionId, ...queryOptions } = options;
@@ -302,28 +426,130 @@ export function createAutoDevelopmentCli({
                 })
         })
         .command("list-recent-sessions", {
-            description: "List the newest bounded session summaries from the canonical Runtime diagnostics API.",
+            description: "List the newest bounded session summaries from the Runtime diagnostics engine.",
             options: recentSessionsOptionsSchema,
             output: sessionRecentListResponseSchema,
-            mcp: { title: "List recent AutoDev sessions", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+            mcp: { title: "List recent AutoDev sessions", annotations: READ_ONLY_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "recent", limit: options.limit }, sessionRecentListResponseSchema))
         })
         .command("get-recent-session-scan", {
-            description: "Read the bounded fleet diagnostics scan from the canonical Runtime diagnostics API.",
+            description: "Read the bounded fleet diagnostics scan from the Runtime diagnostics engine.",
             options: fleetSessionScanOptionsSchema,
             output: sessionFleetScanResponseSchema,
-            mcp: { title: "Scan recent AutoDev sessions", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+            mcp: { title: "Scan recent AutoDev sessions", annotations: READ_ONLY_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "scan", limit: options.limit }, sessionFleetScanResponseSchema))
         })
         .command("list-hook-denials", {
-            description: "Read the canonical PreToolUse denial summary for a bounded number of days.",
+            description: "Read the Runtime's PreToolUse denial summary for a bounded number of days.",
             options: hookDenialsOptionsSchema,
             output: sessionHookDenialsResponseSchema,
-            mcp: { title: "List recent AutoDev hook denials", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+            mcp: { title: "List recent AutoDev hook denials", annotations: READ_ONLY_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "hooks", sinceDays: options.sinceDays }, sessionHookDenialsResponseSchema))
+        })
+        .command("get-recovery-diagnostics", {
+            description: "Read retained XACPX coordinator, command lease, and specialized turn recovery evidence.",
+            options: recoveryDiagnosticsOptionsSchema,
+            output: recoveryDiagnosticsReportSchema,
+            mcp: { title: "Read XACPX recovery diagnostics", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    return recoveryDiagnosticsReportSchema.parse(
+                        collectRecoveryDiagnostics(resolveAutoDevelopmentCodexHome(environment), options.dirtyOnly)
+                    );
+                })
+        })
+        .command("get-delegated-task-lookup", {
+            description: "Read the retained, bounded lifecycle evidence for one delegated task.",
+            options: delegatedTaskLookupOptionsSchema,
+            output: delegatedTaskLookupSchema,
+            mcp: { title: "Look up delegated task evidence", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    const lookup = lookupAutoDevelopmentTaskEvidence(options.taskId, resolveAutoDevelopmentCodexHome(environment));
+                    try {
+                        return delegatedTaskLookupSchema.parse(lookup);
+                    } catch {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_task_lookup_unavailable",
+                            "Retained coordinator task evidence could not be fully read."
+                        );
+                    }
+                })
+        })
+        .command("get-change-attribution", {
+            description: "Read scoped, privacy-filtered file and commit change attribution evidence.",
+            options: changeAttributionOptionsSchema,
+            output: sessionChangeAttributionReportSchema,
+            mcp: { title: "Read change attribution", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    const root = resolveAutoDevelopmentCodexHome(environment);
+                    let taskWindow:
+                        | {
+                              readonly taskId: string;
+                              readonly workerSession: string;
+                              readonly startedAt: string | null;
+                              readonly endedAt: string | null;
+                          }
+                        | undefined;
+                    if (options.taskId !== undefined) {
+                        const lookup = lookupAutoDevelopmentTaskEvidence(options.taskId, root);
+                        if (lookup.status === "unresolved") {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_api_unknown_task", "No retained delegated task matches this ID.");
+                        }
+                        if (lookup.status === "conflict") {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_api_conflicting_task", "Multiple retained tasks match this ID.");
+                        }
+                        taskWindow = {
+                            taskId: lookup.task.taskId,
+                            workerSession: lookup.task.workerSession,
+                            startedAt: lookup.task.admittedAt ?? lookup.task.createdAt,
+                            endedAt: lookup.task.endedAt
+                        };
+                    }
+                    return sessionChangeAttributionReportSchema.parse(
+                        queryChangeAttribution({
+                            codexHome: root,
+                            ...(options.sessionId !== undefined && { sessionId: options.sessionId }),
+                            ...(taskWindow !== undefined && { taskWindow }),
+                            ...(options.goalId !== undefined && { goalId: options.goalId }),
+                            ...(options.workspace !== undefined && { workspace: options.workspace }),
+                            ...(options.role !== undefined && { role: options.role }),
+                            ...(options.provider !== undefined && { provider: options.provider }),
+                            ...(options.model !== undefined && { model: options.model }),
+                            ...(options.since !== undefined && { since: options.since }),
+                            ...(options.until !== undefined && { until: options.until }),
+                            limit: options.limit,
+                            offset: options.offset
+                        })
+                    );
+                })
+        })
+        .command("get-chatgpt-conversation-lookup", {
+            description: "Resolve a ChatGPT conversation UUID or supported URL using retained, challenge-verified identity evidence.",
+            options: chatgptConversationLookupOptionsSchema,
+            output: chatgptConversationLookupOutputSchema,
+            mcp: { title: "Look up a verified ChatGPT conversation", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    let result: ChatgptConversationLookup;
+                    try {
+                        result = resolveChatgptConversationAlias(resolveAutoDevelopmentCodexHome(environment), options.conversationId);
+                    } catch {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_chatgpt_lookup_store_unavailable",
+                            "Verified ChatGPT enrollment history is unreadable or invalid."
+                        );
+                    }
+                    return chatgptConversationLookupOutputSchema.parse(result);
+                })
         })
         .command("get-session-investigation-comparison", {
             description: [
@@ -337,7 +563,7 @@ export function createAutoDevelopmentCli({
                 })
                 .strict(),
             output: investigationComparisonSchema,
-            mcp: { title: "Compare session investigation metrics", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+            mcp: { title: "Compare session investigation metrics", annotations: READ_ONLY_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
