@@ -18,9 +18,9 @@
     },
     "quota-axi": {
       "requestedVersion": "latest",
-      "resolvedVersion": "0.1.70",
-      "integrity": "sha512-kJ1S3jjdjbg7RH/VGjeLemWzYjONntGQQuhtV657nowa8Q3OWLPnmKsGw6G6yFaPCECmuEehzISpafeC/QPq0A==",
-      "resolvedAt": "2026-12-01T01:57:57.666Z",
+      "resolvedVersion": "0.1.72",
+      "integrity": "sha512-efgSmrqZweW2gruuhD04qEzUEXMzJUW9JepRujLuy6ulsaARbyHa6hbdH4xwgYA1Zwh67+CxWWXagjEgzbkvsg==",
+      "resolvedAt": "2026-12-10T03:30:28.930Z",
       "skills": {
         "quota-axi": {
           "integrity": "sha256-e5d4999e8b73bf64e518d96762fbc602ed99bd1c12f89466a9846a2c9e1baacf"
