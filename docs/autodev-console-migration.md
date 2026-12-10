@@ -2018,7 +2018,7 @@ Current collection GETs (read-only unless an item detail is noted below):
 
 Current GET detail routes include Agent, Prompt, and committed Prompt version detail. Agent detail also supports the typed enablement PATCH; Prompt version history is a read-only collection subresource. General collection resources reject non-GET methods, and the two collections that are written -- the workspace catalog and the permission policy -- are named exceptions: each answers GET with the canonical source's revision and PATCH with the write the operator made.
 
-`/control/providers` v2 returns each provider's route, credential presence, role enablement, tier models, priority groups, orchestrator reasoning effort, and live router health (`null` when the router has not registered evidence). `/control/models` v2 lists configured and routeable discovered models by provider and exact model ID, with provider-owned display names, tiers, and pair-specific enablement. The v2 model mutation response identifies the provider and model whose change was persisted.
+`/control/providers` v2 returns each provider's route, credential presence, role enablement, tier models, priority groups, orchestrator reasoning effort, live router health (`null` when the router has not registered evidence), and -- for a model-API provider only -- a `modelApi` object naming its protocol, effective and chosen host agent CLI, and the registered hosts (`PATCH /control/providers/:provider/host`, schema `autodev-control-provider-host-v1`, chooses or clears the host). `/control/models` v2 lists configured and routeable discovered models by provider and exact model ID, with provider-owned display names, tiers, and pair-specific enablement. The v2 model mutation response identifies the provider and model whose change was persisted.
 
 Current non-Memory mutation routes include:
 
@@ -2027,6 +2027,7 @@ POST  /control/providers/reset
 PATCH /control/providers/:provider
 PATCH /control/providers/:provider/roles/:role
 PATCH /control/providers/:provider/limits
+PATCH /control/providers/:provider/host
 PATCH /control/models/:provider/:model
 PATCH /control/agents/:role
 PATCH /control/skills/:name

@@ -101,7 +101,6 @@ import {
 } from "../providers/opencli-role.ts";
 import { OpencliCommandError } from "../providers/opencli-turn.ts";
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
-import { resolveCommandOnPath } from "../shared/executables.ts";
 import { openManagedTurnReceipt } from "../shared/managed-turn-receipt.ts";
 import { AcpCompactionCollector, type AcpCompactionObservation, type AcpCompactionUpdate } from "./compaction.ts";
 import {
@@ -160,6 +159,15 @@ export type SessionDispatchPlan =
           readonly task: OpencliRoleTaskSpec;
           readonly allocation: readonly AllocationCandidateVerdict[];
       };
+
+/**
+The executor a dispatch plan runs on: the ACP executor of an ACP turn (a
+model-API provider's chosen host, for one), the site provider of an opencli
+turn. Executor-specific diagnostics key off this, not the routing provider.
+*/
+function acpPlanExecutor(plan: SessionDispatchPlan): string {
+    return plan.kind === "acp" ? plan.launch.provider : plan.session.provider;
+}
 
 /**
 Token usage a provider reported for one turn; absent fields were not
@@ -662,11 +670,11 @@ function acpErrorDetail(error: unknown): string {
     return errorMessage(error);
 }
 
-function classifyAcpError(provider: string, error: unknown): AcpTurnFailure | null {
+function classifyAcpError(executor: string, error: unknown): AcpTurnFailure | null {
     if (error instanceof AcpTurnFailure) return error;
     if (error instanceof RequestError && error.code === RequestError.authRequired().code)
         return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
-    return classifyAcpDiagnostic(provider, acpErrorDetail(error));
+    return classifyAcpDiagnostic(executor, acpErrorDetail(error));
 }
 
 function classifyCodexDiagnostic(text: string): AcpTurnFailure | null {
@@ -717,10 +725,10 @@ const PROVIDER_DIAGNOSTIC_CLASSIFIERS: Readonly<Partial<Record<AcpProviderId, (t
     antigravity: classifyAntigravityDiagnostic
 };
 
-function classifyAcpDiagnostic(provider: string, outputText: string): AcpTurnFailure | null {
+function classifyAcpDiagnostic(executor: string, outputText: string): AcpTurnFailure | null {
     const text = outputText.trim();
     if (isAcpAuthenticationFailure(text)) return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
-    const providerId = resolveAcpProviderId(provider);
+    const providerId = resolveAcpProviderId(executor);
     return (providerId && PROVIDER_DIAGNOSTIC_CLASSIFIERS[providerId]?.(text)) ?? null;
 }
 
@@ -746,9 +754,9 @@ function turnFailureClass(failureClass: string | null, limit: ProviderLimit | nu
     return limit?.limitClass ?? failureClass ?? "upstream_error";
 }
 
-export function verifyAcpTurnCompletion(provider: string, stopReason: string, outputText: string, signal?: AbortSignal): void {
+export function verifyAcpTurnCompletion(executor: string, stopReason: string, outputText: string, signal?: AbortSignal): void {
     if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
-    const diagnostic = classifyAcpDiagnostic(provider, outputText);
+    const diagnostic = classifyAcpDiagnostic(executor, outputText);
     if (diagnostic) throw diagnostic;
     // ACP distinguishes end_turn from cancellation, token/request limits
     // and refusal. A transport response is not itself a successful task.
@@ -930,6 +938,18 @@ export function resolveAcpPermissionResponse(role: string, request: RequestPermi
 }
 
 /**
+The installed file an ACP launch spawns, or null when the executor is not
+installed. `program` is what is spawned -- the vendor CLI, or the Runtime's
+own Node for a Runtime-shipped adapter -- and is absolute once the executor
+was found; `command` is only the executor's display name and need not be on
+the launch PATH (MiniMax Code and the Claude adapter are package entry
+scripts, not PATH binaries).
+*/
+export function acpExecutorProgram(launch: Pick<AcpProviderLaunchSpec, "program">): string | null {
+    return path.isAbsolute(launch.program) && existsSync(launch.program) ? launch.program : null;
+}
+
+/**
 Start the executor and wait until it is running. A child that cannot start
 (an executor that is not installed, or not executable) reports that as an
 `error` event rather than a throw; waiting for `spawn` turns it into a failed
@@ -959,12 +979,7 @@ async function defaultAcpTransportFactory(
             });
         }
     };
-    const resolvedExecutable = path.isAbsolute(launch.command)
-        ? existsSync(launch.command)
-            ? launch.command
-            : null
-        : resolveCommandOnPath(launch.command, launch.env ?? process.env);
-    if (!resolvedExecutable) {
+    if (acpExecutorProgram(launch) === null) {
         settleUnspawnedReceipt("executable_not_found");
         throw new ExecutorStartFailure(`ACP executor '${launch.command}' for provider '${launch.routingProvider}' is not installed.`);
     }
@@ -1240,9 +1255,12 @@ async function confirmAcpSessionAllocation(
     // Older transports may omit config options; the documented launch
     // override remains the model input in that case, and no model is
     // confirmed by the provider.
-    if (!options && launch.routingProvider !== "lattice") return null;
+    // A model-API provider's host must confirm the allocated model: the host
+    // also serves its own models, so an unconfirmed session could run one.
+    const isModelApiTurn = launch.modelApi !== null;
+    if (!options && !isModelApiTurn) return null;
 
-    const isRequireModelOption = launch.provider === "codex" || launch.routingProvider === "lattice";
+    const isRequireModelOption = launch.provider === "codex" || isModelApiTurn;
     const initialModelOption = findAcpModelOption(options);
     const initialEffortOption = findAcpEffortOption(options);
 
@@ -2113,7 +2131,7 @@ export class XacpxSessionManager {
                 clearTimeout(cancelDeadline);
                 signal?.removeEventListener("abort", onAbort);
             }
-            verifyAcpTurnCompletion(plan.session.provider, promptResponse.stopReason, outputText, signal);
+            verifyAcpTurnCompletion(acpPlanExecutor(plan), promptResponse.stopReason, outputText, signal);
             COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);
             recordLaunch("succeeded", plan.session);
             this.endSessionActivity(plan.session, turn.turnId, "success");
@@ -2139,7 +2157,7 @@ export class XacpxSessionManager {
             const detail = acpErrorDetail(error);
             const cancelled = signal?.aborted === true || isOpencliCancelled;
             const isCleanupFailure = error instanceof AcpSessionCleanupFailure;
-            const diagnostic = isCleanupFailure ? null : classifyAcpError(plan.session.provider, error);
+            const diagnostic = isCleanupFailure ? null : classifyAcpError(acpPlanExecutor(plan), error);
             const limit = isCleanupFailure ? null : diagnostic ? diagnostic.limit : classifyCliLimit(detail);
             const failureClass = isCleanupFailure ? null : diagnostic ? diagnostic.failureClass : "upstream_error";
             const effectiveFailureClass = cancelled || isCleanupFailure ? null : turnFailureClass(failureClass, limit);
@@ -2150,7 +2168,7 @@ export class XacpxSessionManager {
                         resetsAt: limit.resetsAt ?? null,
                         structured:
                             limit.source === LIMIT_SOURCE_REPORTED ||
-                            (resolveAcpProviderId(plan.session.provider) === "antigravity" &&
+                            (acpPlanExecutor(plan) === "antigravity" &&
                                 isAntigravityQuotaBanner(detail.trim()) &&
                                 limit.resetsAt !== null)
                     }),
@@ -2462,10 +2480,11 @@ export class XacpxSessionManager {
             };
         }
 
-        const acpProvider: AcpProviderId | null = resolveAcpProviderId(chosen.provider);
+        const acpProvider: AcpProviderId | null = this.policy.acpExecutorFor(chosen.provider);
         if (!acpProvider) {
             throw new Error(`Provider '${chosen.provider}' does not map to a supported execution transport.`);
         }
+        const route = this.policy.providerRoute(chosen.provider);
         return {
             kind: "acp",
             session,
@@ -2473,6 +2492,10 @@ export class XacpxSessionManager {
             launch: buildAcpProviderLaunchSpec({
                 provider: acpProvider,
                 routingProvider: chosen.provider,
+                ...(route?.modelApi &&
+                    route.envKey && {
+                        modelApi: { spec: route.modelApi, envKey: route.envKey }
+                    }),
                 role,
                 model: chosen.model,
                 cwd,

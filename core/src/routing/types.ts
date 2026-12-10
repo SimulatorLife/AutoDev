@@ -224,6 +224,11 @@ export interface RoutingPolicyState {
   */
     readonly providerLimits: Readonly<Record<string, ProviderAgentLimits>>;
     /**
+  The host agent CLI the operator chose per model-API provider; a provider
+  absent here runs in its protocol's default host.
+  */
+    readonly providerHosts: Readonly<Record<string, string>>;
+    /**
   Per-provider model preference for individual agent roles (`explorer`,
   `worker`, ...). It wins over the tier's model for that role only; a role
   absent here uses its tier's model.

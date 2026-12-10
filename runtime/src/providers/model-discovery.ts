@@ -1,6 +1,8 @@
 /**
 Runtime-owned, off-hot-path discovery of provider model capabilities.
 */
+import { homedir } from "node:os";
+
 import {
     type AntigravityProvider,
     CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
@@ -9,23 +11,23 @@ import {
     type ControlApiProviderModelsResponse,
     isRecord
 } from "@simulatorlife/autodev-core";
-import { homedir } from "node:os";
-
+import { reconcileMcodeModelApiModels } from "@simulatorlife/autodev-runtime/platform";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
+import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { providerSignInRequiredMessage } from "@simulatorlife/autodev-runtime/shared/provider-http";
 import {
     antigravityPartitionForDiscoveredModel,
     COPILOT_DECLARED_MODEL_IDS,
     COPILOT_MODEL_DECLARATION_SOURCE,
     OPENCLI_PROVIDERS,
-    providerModelRouteability,
-    type OpencliProvider
-} from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+    type OpencliProvider,
+    providerModelRouteability} from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
+import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { execa } from "execa";
 
-import { reconcileMcodeLatticeModels } from "../platform/mcode-profile.ts";
+import type { ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { readClaudeOAuthToken } from "./claude-credential.ts";
 import { loadCodexAuth } from "./codex-auth.ts";
@@ -454,76 +456,91 @@ function minimaxModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetch
 }
 
 /**
-The Lattice model list for the account's key.
+A model-API provider's model list for the account's key.
 
-Lattice's listing is the account's own model set: `GET /models` on the
-operator's base URL answers with the models that key can run, in the same
-OpenAI-shaped `data[]` form the API documents for `/models`. The endpoint
-carries the `/v1` the base URL already ends with, so the listing is read from
-the route's own base URL rather than a second copy of it.
+A model-API provider serves the OpenAI-shaped `GET /models` listing on the
+route's own base URL (which already carries any `/v1` the provider's API
+needs), answering with the models that key can run. The listing is
+exhaustive: a model it leaves out is not offered.
 */
-export async function discoverLatticeModels(
+export async function discoverModelApiModels(
+    route: ProviderRoute,
     environment: NodeJS.ProcessEnv = process.env,
     fetchImpl: typeof fetch = fetch,
     parentSignal?: AbortSignal
 ): Promise<readonly ProviderModelDiscoveryItem[]> {
-    const route = ROUTES.find((candidate) => candidate.provider === "lattice");
-    if (!route?.envKey) throw new Error("Lattice has no configured route or credential reference for model discovery.");
+    if (!route.envKey) throw new Error(`Model-API provider '${route.provider}' has no credential reference for model discovery.`);
     const apiKey = resolveManagedSecret(route.envKey, environment);
     if (!apiKey) {
         throw new Error(`${route.envKey} is not configured for model discovery.`);
     }
-    const baseUrl = route.baseUrl;
     const timeout = AbortSignal.timeout(PROVIDER_API_DISCOVERY_TIMEOUT_MS);
     const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
-    const response = await fetchImpl(`${baseUrl.replace(TRAILING_SLASH_PATTERN, "")}/models`, {
+    const response = await fetchImpl(`${route.baseUrl.replace(TRAILING_SLASH_PATTERN, "")}/models`, {
         method: "GET",
         headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
         signal
     });
     if (response.status === 401 || response.status === 403) {
-        throw new ProviderSignInRequiredError(`Lattice model-list API rejected the configured credential (HTTP ${response.status}).`);
+        throw new ProviderSignInRequiredError(`${route.provider} model-list API rejected the configured credential (HTTP ${response.status}).`);
     }
     if (!response.ok) {
-        throw new Error(`Lattice model-list API returned HTTP ${response.status}.`);
+        throw new Error(`${route.provider} model-list API returned HTTP ${response.status}.`);
     }
     let payload: unknown;
     try {
         payload = JSON.parse(await boundedResponseText(response, MAX_HTTP_RESPONSE_BYTES)) as unknown;
     } catch (error) {
         if (error instanceof Error && error.message.includes(SIZE_BOUND_MESSAGE)) throw error;
-        throw new Error("Lattice model-list API returned invalid JSON.", { cause: error });
+        throw new Error(`${route.provider} model-list API returned invalid JSON.`, { cause: error });
     }
-    return parseOpenAiModelList(payload, "Lattice");
+    return parseOpenAiModelList(payload, route.provider);
 }
 
 /**
-The Lattice base URL the Router routes to, or null when no Lattice route is
-configured. The routing configuration owns the endpoint, so the listing is read
-from the same place the turns go.
+How each model-API host registers a provider's confirmed models with its
+agent CLI, keyed by `MODEL_API_HOSTS` id.
 */
-export function latticeRouteBaseUrl(): string | null {
-    const route = ROUTES.find((candidate) => candidate.provider === "lattice");
-    return route ? route.baseUrl : null;
-}
+const MODEL_API_HOST_REGISTRATIONS: Readonly<
+    Record<string, (options: { readonly environment: NodeJS.ProcessEnv; readonly providerId: string; readonly models: readonly ProviderModelDiscoveryItem[] }) => void>
+> = {
+    mcode: ({ environment, providerId, models }) => {
+        const home = environment.HOME?.trim() || homedir();
+        reconcileMcodeModelApiModels({
+            repositoryRoot: resolveRuntimeSourceRoot(import.meta.dirname, environment.AUTODEV_REPO_ROOT),
+            autodevHome: autodevHome(environment, home),
+            providerId,
+            models
+        });
+    }
+};
 
-export function latticeModelAdapter(environment: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): ProviderModelDiscoveryAdapter {
+/**
+Discovery for a model-API provider: the account listing, registered with
+every host that speaks the provider's protocol, so a turn finds its model
+registered whichever host the operator chooses. A registration that fails
+fails discovery, and the provider stays unconfirmed.
+*/
+export function modelApiModelAdapter(
+    route: ProviderRoute,
+    environment: NodeJS.ProcessEnv = process.env,
+    fetchImpl: typeof fetch = fetch
+): ProviderModelDiscoveryAdapter {
+    const modelApi = route.modelApi;
+    if (!modelApi) throw new Error(`Provider '${route.provider}' is not a model-API provider.`);
+    const hosts = modelApiHostsFor(modelApi.api);
     return {
-        source: "Lattice GET /models and MiniMax Code registration",
+        source: `${route.provider} GET /models and ${hosts.map((host) => host.label).join(", ")} registration`,
         exhaustive: true,
         discover: async (signal) => {
-            const models = await discoverLatticeModels(environment, fetchImpl, signal);
+            const models = await discoverModelApiModels(route, environment, fetchImpl, signal);
             signal.throwIfAborted();
-            const route = ROUTES.find((candidate) => candidate.provider === "lattice");
-            if (!route?.envKey) throw new Error("Lattice has no configured credential reference.");
-            const home = environment.HOME?.trim() || homedir();
-            reconcileMcodeLatticeModels({
-                home,
-                autodevHome: autodevHome(environment, home),
-                baseUrl: route.baseUrl,
-                apiKeyEnvironment: route.envKey,
-                models: models.filter((model) => providerModelRouteability("lattice", model.id).status === "supported")
-            });
+            const routeable = models.filter((model) => providerModelRouteability(route.provider, model.id).status === "supported");
+            for (const host of hosts) {
+                const register = MODEL_API_HOST_REGISTRATIONS[host.id];
+                if (!register) throw new Error(`Model-API host '${host.id}' has no model registration.`);
+                register({ environment, providerId: route.provider, models: routeable });
+            }
             return models;
         }
     };
@@ -792,7 +809,7 @@ function defaultAdapters(): Readonly<Record<string, ProviderModelDiscoveryAdapte
     return {
         ...createAntigravityModelDiscoveryAdapters(),
         minimax: minimaxModelAdapter(),
-        lattice: latticeModelAdapter(),
+        ...Object.fromEntries(ROUTES.filter((route) => route.modelApi).map((route) => [route.provider, modelApiModelAdapter(route)])),
         codex: codexModelAdapter(),
         claude: claudeModelAdapter(),
         ...Object.fromEntries(OPENCLI_PROVIDERS.map((provider) => [provider, bridgeModelAdapter(opencliModelSource(provider))]))

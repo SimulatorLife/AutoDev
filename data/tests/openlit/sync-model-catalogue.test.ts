@@ -36,7 +36,8 @@ test("getAutoDevelopmentModels returns valid catalog models with non-negative pr
 
         assert.ok(model.displayName.length > 0);
         assert.equal(model.modelType, "chat");
-        assert.ok(model.contextWindow >= 100_000);
+        // A served window, not a frontier-model floor: Lattice serves 16k-token models.
+        assert.ok(Number.isSafeInteger(model.contextWindow) && model.contextWindow > 0, `${key} context window`);
         assert.ok(model.inputPricePerMToken >= 0);
         assert.ok(model.outputPricePerMToken >= 0);
         assert.ok(model.cacheReadPricePerMToken >= 0);

@@ -11,9 +11,9 @@ import {
     didRestoreProviderModelDiscoveryPersistence,
     discoverBridgeModels,
     discoverCodexModels,
-    discoverLatticeModels,
     discoverMiniMaxModels,
-    latticeModelAdapter,
+    discoverModelApiModels,
+    modelApiModelAdapter,
     opencliModelSource,
     parseAntigravityModelList,
     parseCodexModelList,
@@ -184,9 +184,17 @@ test("MiniMax model discovery uses its authenticated read-only listing endpoint"
     ]);
 });
 
-test("Lattice model discovery reads the account's listing from the configured endpoint", async () => {
+function latticeRoute() {
+    const route = ROUTING_POLICY.providerRoute("lattice");
+    assert.ok(route?.modelApi, "Lattice is a registered model-API provider");
+    return route;
+}
+
+const REPOSITORY_ROOT = join(import.meta.dirname, "..", "..");
+
+test("model-API discovery reads the account's listing from the provider's endpoint", async () => {
     const requests: Array<{ url: string; authorization: string | undefined }> = [];
-    const models = await discoverLatticeModels({ LATTICE_API_KEY: "lattice-fixture-token" } as NodeJS.ProcessEnv, async (input, init) => {
+    const models = await discoverModelApiModels(latticeRoute(), { LATTICE_API_KEY: "lattice-fixture-token" } as NodeJS.ProcessEnv, async (input, init) => {
         requests.push({
             url: String(input),
             authorization: new Headers(init?.headers).get("authorization") ?? undefined
@@ -195,19 +203,15 @@ test("Lattice model discovery reads the account's listing from the configured en
             object: "list",
             data: [
                 { id: "lattice-auto", object: "model", owned_by: "lattice-auto", route: "local", cache_policy: "disabled" },
-                { id: "pylon-vega-gemma4", object: "model", owned_by: "lattice", route: "local" },
-                {
-                    id: "pylon-embeddinggemma-2-aerodimaris-q8",
-                    object: "model",
-                    output_modalities: ["embedding"]
-                }
+                { id: "gemma-4-12b", object: "model", owned_by: "lattice", route: "local" },
+                { id: "embeddings-gemma2-multimodal", object: "model", output_modalities: ["embedding"] }
             ]
         });
     });
     assert.deepEqual(models, [
         { id: "lattice-auto", displayName: null },
-        { id: "pylon-vega-gemma4", displayName: null },
-        { id: "pylon-embeddinggemma-2-aerodimaris-q8", displayName: null }
+        { id: "gemma-4-12b", displayName: null },
+        { id: "embeddings-gemma2-multimodal", displayName: null }
     ]);
     assert.deepEqual(requests, [
         {
@@ -217,57 +221,61 @@ test("Lattice model discovery reads the account's listing from the configured en
     ]);
 });
 
-test("Lattice discovery reconciles the actual executor model list before publishing it", async (t) => {
-    const home = mkdtempSync(join(tmpdir(), "autodev-lattice-discovery-"));
+test("model-API discovery registers the routeable listing with the MiniMax Code host profile", async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "autodev-model-api-discovery-"));
     t.after(() => rmSync(home, { recursive: true, force: true }));
     const autodevHome = join(home, ".autodev");
-    const profile = join(home, ".minimax");
-    const managedProfile = join(autodevHome, "providers", "mcode");
+    const profile = join(autodevHome, "providers", "mcode-model-api");
     mkdirSync(profile, { recursive: true });
-    mkdirSync(managedProfile, { recursive: true });
     const config = join(profile, "config.yaml");
-    writeFileSync(config, "# preserve operator settings\ndefaultModel: minimax/MiniMax-M3\n");
-    const env = { HOME: home, AUTODEV_HOME: autodevHome, LATTICE_API_KEY: "fixture-secret" };
-    let ids = ["new-chat-model", "pylon-embeddinggemma-test"];
-    const adapter = latticeModelAdapter(env, async () => Response.json({ data: ids.map((id) => ({ id })) }));
+    // A key MiniMax Code itself writes into its config survives AutoDev's reconciliation.
+    writeFileSync(config, "provider: custom_provider\n");
+    const operatorConfig = join(home, ".minimax", "config.yaml");
+    const env = { HOME: home, AUTODEV_HOME: autodevHome, AUTODEV_REPO_ROOT: REPOSITORY_ROOT, LATTICE_API_KEY: "fixture-secret" };
+    let ids = ["gemma-4-12b", "fresh-chat-model", "embeddings-gemma2-multimodal"];
+    const adapter = modelApiModelAdapter(latticeRoute(), env, async () => Response.json({ data: ids.map((id) => ({ id })) }));
     const signal = new AbortController().signal;
     assert.equal(adapter.exhaustive, true);
     assert.deepEqual(await adapter.discover(signal), ids.map((id) => ({ id, displayName: null })));
-    const modelIds = () => Object.keys(parse(readFileSync(join(managedProfile, "config.yaml"), "utf8")).custom_provider.lattice.models);
-    assert.deepEqual(modelIds(), ["new-chat-model"]);
+    const registered = () => parse(readFileSync(config, "utf8")) as Record<string, any>;
+    const lattice = () => registered().custom_provider.lattice;
+    assert.deepEqual(Object.keys(lattice().models), ["gemma-4-12b", "fresh-chat-model"], "embedding models are not registered");
+    // A catalogued model keeps its catalogue budget; an uncatalogued one gets the provider default.
+    assert.deepEqual(lattice().models["gemma-4-12b"].limit, { context: 16_384, output: 4096 });
+    assert.deepEqual(lattice().models["fresh-chat-model"].limit, { context: 16_384, output: 4096 });
+    assert.equal(lattice().options.apiKey, "${LATTICE_API_KEY}");
+    assert.equal(registered().provider, "custom_provider");
+    assert.match(registered().defaultModel, /^custom_provider:lattice\//u);
     const first = readFileSync(config, "utf8");
-    assert.match(first, /preserve operator settings/u);
-    assert.match(first, /defaultModel: minimax\/MiniMax-M3/u);
-    assert.ok(first.includes("${LATTICE_API_KEY}"));
-    assert.ok(!first.includes("fixture-secret"));
+    assert.ok(!first.includes("fixture-secret"), "the credential is referenced, never written");
     await adapter.discover(signal);
-    assert.equal(readFileSync(config, "utf8"), first);
+    assert.equal(readFileSync(config, "utf8"), first, "an unchanged listing rewrites nothing");
     ids = ["next-chat-model"];
     await adapter.discover(signal);
-    assert.deepEqual(modelIds(), ["next-chat-model"]);
-    ids = [];
-    await adapter.discover(signal);
-    assert.deepEqual(modelIds(), []);
-
-    // A user-owned edit must never be overwritten by a subsequent discovery.
-    const changed = readFileSync(config, "utf8").replace("name: Lattice", "name: Operator Lattice");
-    writeFileSync(config, changed);
-    ids = ["another-chat-model"];
-    await assert.rejects(adapter.discover(signal), /outside AutoDev/u);
-    assert.equal(readFileSync(config, "utf8"), changed);
+    assert.deepEqual(Object.keys(lattice().models), ["next-chat-model"]);
+    assert.equal(registered().defaultModel, "custom_provider:lattice/next-chat-model");
+    assert.throws(() => readFileSync(operatorConfig), "the operator's standalone profile is never touched");
 });
 
-test("Lattice authentication refusal is a typed discovery failure", async () => {
+test("model-API discovery fails while the host profile is not installed", async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "autodev-model-api-discovery-"));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const env = { HOME: home, AUTODEV_HOME: join(home, ".autodev"), AUTODEV_REPO_ROOT: REPOSITORY_ROOT, LATTICE_API_KEY: "fixture-secret" };
+    const adapter = modelApiModelAdapter(latticeRoute(), env, async () => Response.json({ data: [{ id: "gemma-4-12b" }] }));
+    await assert.rejects(adapter.discover(new AbortController().signal), /run the AutoDev installer/u);
+});
+
+test("model-API authentication refusal is a typed discovery failure", async () => {
     await assert.rejects(
-        discoverLatticeModels({ LATTICE_API_KEY: "fixture" }, async () => new Response(null, { status: 401 })),
+        discoverModelApiModels(latticeRoute(), { LATTICE_API_KEY: "fixture" }, async () => new Response(null, { status: 401 })),
         { name: "ProviderSignInRequiredError", message: /HTTP 401/u }
     );
 });
 
-test("Lattice model discovery refuses a missing credential before network access", async () => {
+test("model-API discovery refuses a missing credential before network access", async () => {
     let isCalled = false;
     await assert.rejects(
-        discoverLatticeModels({} as NodeJS.ProcessEnv, async () => {
+        discoverModelApiModels(latticeRoute(), {} as NodeJS.ProcessEnv, async () => {
             isCalled = true;
             return Response.json({ object: "list", data: [] });
         }),
@@ -276,9 +284,9 @@ test("Lattice model discovery refuses a missing credential before network access
     assert.equal(isCalled, false);
 });
 
-test("Lattice model discovery refuses a malformed listing", async () => {
+test("model-API discovery refuses a malformed listing", async () => {
     await assert.rejects(
-        discoverLatticeModels({ LATTICE_API_KEY: "fixture-token" } as NodeJS.ProcessEnv, async () =>
+        discoverModelApiModels(latticeRoute(), { LATTICE_API_KEY: "fixture-token" } as NodeJS.ProcessEnv, async () =>
             Response.json({ object: "list", data: [{ id: "invalid/id" }] })
         ),
         /invalid or duplicate model ID/u
@@ -963,7 +971,7 @@ test("allocation refuses a model a fresh exhaustive listing omits, before any la
     assert.equal(policy.selectSessionCandidate("smart").model, model);
 });
 
-test("Lattice explicit assignments require confirmed executor registration", () => {
+test("model-API explicit assignments require confirmed host registration", () => {
     const provider = "lattice";
     const model = "lattice-auto";
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: { LATTICE_API_KEY: "fixture" } });

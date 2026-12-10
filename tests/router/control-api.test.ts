@@ -1140,6 +1140,81 @@ test("a failed provider limits persist leaves no limits behind", async () => {
     }
 });
 
+test("a model-API provider's agent CLI host is chosen, cleared, and refused for anything else", async () => {
+    const saved = saveEnvironment();
+    const originalPersistence = setDefaultPersistenceManager({
+        async persistNow() {
+            return true;
+        }
+    } as unknown as RouterPersistence);
+    try {
+        configure();
+        const path = CONTROL_API_PATHS.providers + "/lattice/host";
+
+        const listed = await call("GET", CONTROL_API_PATHS.providers, { actor: "operator-a" });
+        const lattice = listed.body.providers.find((provider: { id: string }) => provider.id === "lattice");
+        assert.equal(lattice.modelApi.api, "openai-chat");
+        assert.equal(lattice.modelApi.host, "mcode", "the protocol's default host serves until the operator chooses");
+        assert.equal(lattice.modelApi.chosenHost, null);
+        assert.deepEqual(
+            lattice.modelApi.hosts.map((host: { id: string; label: string }) => [host.id, host.label]),
+            [["mcode", "MiniMax Code"]]
+        );
+        const claude = listed.body.providers.find((provider: { id: string }) => provider.id === "claude");
+        assert.equal("modelApi" in claude, false, "a provider with its own harness has no host choice");
+
+        const chosen = await captureAudit(() => call("PATCH", path, { actor: "operator-a", body: { host: "mcode" } }));
+        assert.equal(chosen.result.response.statusCode, 200);
+        assert.equal(chosen.result.body.schema, "autodev-control-provider-host-v1");
+        assert.equal(chosen.result.body.previous, null);
+        assert.equal(chosen.result.body.modelApi.chosenHost, "mcode");
+        assert.equal(ROUTING_POLICY.chosenModelApiHost("lattice"), "mcode");
+        assert.equal(ROUTING_POLICY.acpExecutorFor("lattice"), "mcode");
+        const audit = chosen.lines.map((line) => JSON.parse(line)).find((entry) => entry.action === "patch_provider_host");
+        assert.equal(audit.outcome, "ok");
+
+        const cleared = await call("PATCH", path, { actor: "operator-a", body: { host: null } });
+        assert.equal(cleared.response.statusCode, 200);
+        assert.equal(cleared.body.previous, "mcode");
+        assert.equal(ROUTING_POLICY.chosenModelApiHost("lattice"), null);
+
+        const unknown = await call("PATCH", path, { actor: "operator-a", body: { host: "qwen" } });
+        assert.equal(unknown.response.statusCode, 400);
+        assert.equal(unknown.body.error.code, "autodev_control_api_unknown_host");
+        for (const body of [{}, { host: 3 }, { host: "mcode", extra: true }]) {
+            const malformed = await call("PATCH", path, { actor: "operator-a", body });
+            assert.equal(malformed.response.statusCode, 400, `host body ${JSON.stringify(body)} is refused`);
+        }
+        const notModelApi = await call("PATCH", CONTROL_API_PATHS.providers + "/claude/host", { actor: "operator-a", body: { host: "mcode" } });
+        assert.equal(notModelApi.response.statusCode, 409);
+        assert.equal(notModelApi.body.error.code, "autodev_control_api_not_model_api_provider");
+        assert.equal(ROUTING_POLICY.chosenModelApiHost("lattice"), null);
+    } finally {
+        ROUTING_POLICY.setModelApiHost("lattice", null);
+        setDefaultPersistenceManager(originalPersistence);
+        restoreEnvironment(saved);
+    }
+});
+
+test("a failed provider host persist leaves the previous host in place", async () => {
+    const saved = saveEnvironment();
+    const originalPersistence = setDefaultPersistenceManager({
+        async persistNow() {
+            throw new Error("disk failure");
+        }
+    } as unknown as RouterPersistence);
+    try {
+        configure();
+        const result = await call("PATCH", CONTROL_API_PATHS.providers + "/lattice/host", { actor: "operator-a", body: { host: "mcode" } });
+        assert.equal(result.response.statusCode, 500);
+        assert.equal(ROUTING_POLICY.chosenModelApiHost("lattice"), null, "a rejected host change must not become the active host");
+    } finally {
+        ROUTING_POLICY.setModelApiHost("lattice", null);
+        setDefaultPersistenceManager(originalPersistence);
+        restoreEnvironment(saved);
+    }
+});
+
 test("a failed persist cannot leave behind an assignment that had none before", async () => {
     const saved = saveEnvironment();
     const originalPersistence = setDefaultPersistenceManager({
@@ -1257,6 +1332,7 @@ test("provider reset clears only role assignments, provider disables, model disa
             acrossSessions: 5
         });
         ROUTING_POLICY.setAgentModel("claude", "explorer", "sonnet");
+        ROUTING_POLICY.setModelApiHost("lattice", "mcode");
 
         // Out-of-scope state the reset must never touch.
         ROUTING_POLICY.setAgentEnabled("worker", false);
@@ -1270,7 +1346,8 @@ test("provider reset clears only role assignments, provider disables, model disa
             disabledProviders: 1,
             disabledModels: 1,
             providerLimits: 1,
-            agentModels: 1
+            agentModels: 1,
+            providerHosts: 1
         };
 
         const captured = await captureAudit(() =>
@@ -1293,6 +1370,7 @@ test("provider reset clears only role assignments, provider disables, model disa
         assert.equal(ROUTING_POLICY.isModelEnabled("claude", "sonnet"), true);
         assert.equal(ROUTING_POLICY.limitsFor("antigravity-gemini"), undefined);
         assert.equal(ROUTING_POLICY.agentModelFor("claude", "explorer"), undefined);
+        assert.equal(ROUTING_POLICY.chosenModelApiHost("lattice"), null);
 
         // Static provider registry remains untouched; Reset clears only
         // the in-memory operator overlay and never edits its configuration object.
@@ -1324,7 +1402,8 @@ test("provider reset clears only role assignments, provider disables, model disa
             disabledProviders: 0,
             disabledModels: 0,
             providerLimits: 0,
-            agentModels: 0
+            agentModels: 0,
+            providerHosts: 0
         });
         assert.ok(repeated.body.reconciliation.history.some((entry: { action: string }) => entry.action === "reset_providers"));
     } finally {

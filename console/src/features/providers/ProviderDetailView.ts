@@ -34,6 +34,7 @@ import {
 import { CredentialBadge, ProviderStatusBadge } from "./provider-status.ts";
 import { ProviderExternalLinks } from "./ProviderExternalLinks.ts";
 import { ProviderLimitsControls } from "./ProviderLimitsControls.ts";
+import { ProviderModelApiHostControls } from "./ProviderModelApiHostControls.ts";
 import { ProviderModelDiscoveryBadge, ProviderModelSourceBadge } from "./ProviderModelAvailabilityBadge.ts";
 import { ProviderRoleControls } from "./ProviderRoleControls.ts";
 import { modelActiveAgentsColumn, modelAvailabilityColumn, modelEnabledColumn } from "./ProviderTableColumns.ts";
@@ -124,6 +125,30 @@ function RolesPanel({
             modelDiscovery,
             returnTo
         })
+    );
+}
+
+/**
+The Agent CLI panel, shown only for model-API providers: the provider is an
+endpoint without its own harness, so the operator picks which registered host
+CLI its turns run in.
+*/
+function ProviderHostPanel({ provider, returnTo }: { readonly provider: ControlApiProviderRecord; readonly returnTo: string }): React.JSX.Element | null {
+    if (provider.modelApi === undefined) return null;
+    return React.createElement(
+        "section",
+        { className: DETAIL_PANEL_CLASS, "data-section": "provider-model-api-host" },
+        React.createElement(
+            "div",
+            { className: "mb-3" },
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Agent CLI"),
+            React.createElement(
+                "p",
+                { className: `mt-1 ${MUTED_META_CLASS}` },
+                "This provider is a model API without its own agent harness. Choose the agent CLI its turns run in."
+            )
+        ),
+        React.createElement(ProviderModelApiHostControls, { provider: provider.id, modelApi: provider.modelApi, returnTo })
     );
 }
 
@@ -537,6 +562,7 @@ export function ProviderDetailView({
             modelDiscovery,
             returnTo
         }),
+        React.createElement(ProviderHostPanel, { provider, returnTo }),
         React.createElement(ProviderLimitsPanel, { provider, returnTo }),
         React.createElement(ModelsPanel, {
             provider,

@@ -9,7 +9,9 @@ import { providerModelRouteability } from "@simulatorlife/autodev-runtime/shared
 /**
 Each provider's catalog (`config/catalogs/<provider>-model-catalog.json`) is
 the Console's source for that provider's model display names and reasoning
-levels, and nothing else reads it.
+levels. A model-API provider's catalog may also carry a model's served budget
+(`context_window`, `max_output_tokens`), which its host agent CLI's profile
+registers in place of the provider's default budget.
 */
 interface CatalogEntry {
     readonly slug: string;
@@ -23,6 +25,7 @@ interface CatalogEntry {
 const CATALOG_DIRECTORY = new URL("../config/catalogs/", import.meta.url);
 const CATALOG_SUFFIX = "-model-catalog.json";
 const CATALOG_FIELDS = ["default_reasoning_level", "display_name", "slug", "supported_reasoning_levels"];
+const MODEL_API_BUDGET_FIELDS = new Set(["context_window", "max_output_tokens"]);
 const NAME_ORDER = new Intl.Collator("en");
 
 const registry = validateRoutingConfig(
@@ -63,10 +66,22 @@ test("catalog entries are routeable by their owning provider adapter", () => {
     }
 });
 
-test("catalog entries carry only what the Console reads, with a supported default effort", () => {
+test("catalog entries carry only what the Console and a model-API host read, with a supported default effort", () => {
     for (const [provider, models] of catalogs) {
+        const isModelApi = registry.providers[provider]?.modelApi !== undefined;
         for (const model of models) {
-            assert.deepEqual(Object.keys(model).sort(NAME_ORDER.compare), CATALOG_FIELDS, `${provider}:${model.slug}`);
+            const keys = Object.keys(model);
+            const budget = keys.filter((key) => MODEL_API_BUDGET_FIELDS.has(key));
+            assert.ok(isModelApi || budget.length === 0, `${provider}:${model.slug} budget fields belong to a model-API provider`);
+            for (const key of budget) {
+                const value = (model as unknown as Record<string, unknown>)[key];
+                assert.ok(Number.isSafeInteger(value) && (value as number) > 0, `${provider}:${model.slug} ${key} is a positive token count`);
+            }
+            assert.deepEqual(
+                keys.filter((key) => !MODEL_API_BUDGET_FIELDS.has(key)).sort(NAME_ORDER.compare),
+                CATALOG_FIELDS,
+                `${provider}:${model.slug}`
+            );
             assert.ok(model.display_name.trim(), `${provider}:${model.slug}`);
             const efforts = model.supported_reasoning_levels.map(({ effort }) => effort);
             assert.ok(efforts.length > 0, `${provider}:${model.slug}`);

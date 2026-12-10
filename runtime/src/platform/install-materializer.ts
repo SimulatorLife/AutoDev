@@ -2142,9 +2142,10 @@ export function materializeInstallation(options: MaterializeOptions): void {
         environment: consumerEnvironment
     });
     approveCommandCatalogue(options, [options.codexHome, autodevHome]);
-    // The MiniMax Code provider runs against the profile in the AutoDev home,
-    // wherever that home is, so the profile is materialized either way. The
-    // operator's standalone profile is enrolled from the same rendering.
+    // The MiniMax Code provider and the model-API providers MiniMax Code hosts
+    // run against profiles in the AutoDev home, wherever that home is, so the
+    // profiles are materialized either way. The operator's standalone profile
+    // is enrolled from the same rendering.
     const mcode = reconcileMcodeProfiles({
         repositoryRoot: options.repositoryRoot,
         autodevHome,

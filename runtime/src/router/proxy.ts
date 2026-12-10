@@ -10,7 +10,7 @@ import { type ClientSurface, SIGN_IN_REQUIRED_FAILURE_CLASS } from "@simulatorli
 import { PROBE_FAILURE_CLASS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { INVALID_MODEL_PATTERN, recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
 import type { ProviderRoute } from "@simulatorlife/autodev-runtime/router/routing";
-import { acpExecutorCommand, findAcpExecutor, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { acpExecutorCommand, findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
     isProviderRequestUnsupported,
@@ -352,7 +352,7 @@ export async function probeProvider(route: ProviderRoute, environment: NodeJS.Pr
         };
     }
     if (!route.healthUrl) {
-        const acpProvider = resolveAcpProviderId(route.provider);
+        const acpProvider = ROUTING_POLICY.acpExecutorFor(route.provider);
         if (acpProvider !== null && !findAcpExecutor(acpProvider, environment)) {
             return {
                 ok: false,

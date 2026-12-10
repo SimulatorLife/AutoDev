@@ -94,8 +94,8 @@ test("adapter-owned routeability accepts fresh new IDs and enforces transport/ca
     assert.equal(providerModelRouteability("antigravity-gemini", "claude-opus-5-5-high").status, "unsupported");
     assert.equal(providerModelRouteability("antigravity-claude-gpt", "gemini-3.8-flash-high").status, "unsupported");
 
-    // Lattice excludes embedding models.
-    assert.equal(providerModelRouteability("lattice", "pylon-embeddinggemma-2-aerodimaris-q8").status, "unsupported");
+    // Embedding models never serve chat, whichever provider lists them.
+    assert.equal(providerModelRouteability("lattice", "embeddings-gemma2-multimodal").status, "unsupported");
     assert.equal(providerModelRouteability("lattice", "text-embedding-v3").status, "unsupported");
 
     // Copilot upstream limitation: only declared models or native default alias.

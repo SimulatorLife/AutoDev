@@ -315,6 +315,7 @@ const ROUTING_POLICY_PERSISTENCE_SECTIONS = new Set([
     "disabledAgentRoles",
     "agentEnablementRevisions",
     "providerLimits",
+    "providerHosts",
     "agentModels"
 ]);
 

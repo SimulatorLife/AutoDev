@@ -188,6 +188,7 @@ const routingPolicyStateSchema: z.ZodType<RoutingPolicyState> = z
         disabledAgentRoles: stringListSchema,
         agentEnablementRevisions: z.record(z.string(), z.number()).readonly(),
         providerLimits: z.record(z.string(), controlApiProviderAgentLimitsSchema).readonly(),
+        providerHosts: z.record(z.string(), z.string()).readonly(),
         agentModels: z.record(z.string(), agentModelMapSchema).readonly()
     })
     .readonly();

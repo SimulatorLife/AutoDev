@@ -17,11 +17,19 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import type { McpServer } from "@agentclientprotocol/sdk";
-import { acpExecutorCommand, type AcpProviderId, findAcpExecutor, MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import {
+    acpExecutorCommand,
+    type AcpProviderId,
+    findAcpExecutor,
+    MCODE_MANAGED_REGION,
+    mcodeManagedProfileDirectory,
+    mcodeModelApiProfileDirectory
+} from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { findClaudeBinary, findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
+import type { ModelApiSpec } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { COPILOT_DECLARED_MODEL_IDS, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
@@ -44,12 +52,17 @@ export interface AcpProfileOptions {
     readonly provider: AcpProviderId;
     /**
   The AutoDev routing provider the turn was allocated to. It names the provider
-  an operator sees and decides which credentials the executor is handed;
-  `provider` names the executor program that runs the turn. Several routing
-  providers share one executor: MiniMax and Lattice are both served by the
-  MiniMax Code executor.
+  an operator sees; `provider` names the executor program that runs the turn.
+  Several routing providers share one executor: MiniMax runs in the MiniMax
+  Code executor, and so does a model-API provider hosted there.
   */
     readonly routingProvider?: string;
+    /**
+  Present when the routing provider is a model-API provider hosted by this
+  executor: its declaration and the environment variable that carries its
+  key. The executor is handed that key and nothing else of the provider's.
+  */
+    readonly modelApi?: AcpModelApiLaunch;
     readonly role: string;
     readonly model: string;
     readonly cwd: string;
@@ -60,12 +73,22 @@ export interface AcpProfileOptions {
     readonly env?: NodeJS.ProcessEnv;
 }
 
+export interface AcpModelApiLaunch {
+    readonly spec: ModelApiSpec;
+    readonly envKey: string;
+}
+
 export interface AcpProviderLaunchSpec {
     readonly provider: AcpProviderId;
     /**
   The AutoDev routing provider this turn was allocated to.
   */
     readonly routingProvider: string;
+    /**
+  The model-API declaration when the routing provider is a model-API
+  provider this executor hosts; null for a provider's own harness.
+  */
+    readonly modelApi: ModelApiSpec | null;
     readonly role: string;
     readonly model: string;
     readonly reasoningEffort?: string | null;
@@ -192,6 +215,28 @@ function buildAcpMcpServers(options: AcpProfileOptions, contract: ReturnType<typ
 }
 
 /**
+The MiniMax Code profile and credentials a turn launches with. A hosted
+model-API turn runs against its own managed profile: a MiniMax-sign-in-free
+configuration that registers the model-API providers and trims the main agent
+to what their models can carry, and it is handed only the hosted provider's
+key. Any other MiniMax Code turn runs against the managed MiniMax profile with
+the MiniMax key.
+*/
+function mcodeLaunchProfile(
+    options: AcpProfileOptions,
+    autodevHomeDirectory: string
+): { readonly directory: string; readonly credentials: Readonly<Record<string, string>> } {
+    const environment = options.env ?? process.env;
+    const modelApi = options.modelApi;
+    if (modelApi) {
+        const key = resolveManagedSecret(modelApi.envKey, environment);
+        return { directory: mcodeModelApiProfileDirectory(autodevHomeDirectory), credentials: key ? { [modelApi.envKey]: key } : {} };
+    }
+    const key = resolveManagedSecret("MINIMAX_API_KEY", environment);
+    return { directory: mcodeManagedProfileDirectory(autodevHomeDirectory), credentials: key ? { MINIMAX_API_KEY: key } : {} };
+}
+
+/**
 Build the ACP launch specification for one provider and role from the canonical
 execution contract. Fails closed if `options.role` is undeclared.
 */
@@ -212,6 +257,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
         program,
         programArgs,
         routingProvider: options.routingProvider?.trim() || options.provider,
+        modelApi: options.modelApi?.spec ?? null,
         role: options.role,
         model: options.model,
         reasoningEffort: options.reasoningEffort ?? null,
@@ -338,13 +384,7 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
             };
         }
         case "mcode": {
-            const mcodeHome = path.join(baseEnvironment.AUTODEV_HOME!, "providers", "mcode");
-            const minimaxApiKey = resolveManagedSecret("MINIMAX_API_KEY", options.env ?? process.env);
-            // Lattice's key belongs to the Lattice provider alone: the executor
-            // reads it from its own environment only when a Lattice model is
-            // selected, so a MiniMax turn never carries it.
-            const latticeApiKey =
-                options.routingProvider?.trim() === "lattice" ? resolveManagedSecret("LATTICE_API_KEY", options.env ?? process.env) : null;
+            const profile = mcodeLaunchProfile(options, baseEnvironment.AUTODEV_HOME!);
             return {
                 ...sharedFields,
                 provider: "mcode",
@@ -354,10 +394,9 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     // MiniMax Code reads its profile from MINIMAX_DATA_DIR; it never
                     // reads MCODE_HOME, so the AutoDev-managed profile is handed over
                     // here.
-                    MINIMAX_DATA_DIR: mcodeHome,
+                    MINIMAX_DATA_DIR: profile.directory,
                     MAVIS_REGION: MCODE_MANAGED_REGION.native,
-                    ...(minimaxApiKey && { MINIMAX_API_KEY: minimaxApiKey }),
-                    ...(latticeApiKey && { LATTICE_API_KEY: latticeApiKey })
+                    ...profile.credentials
                 },
                 isolation: {
                     nativeTools: "runtime_permission_guard",
@@ -366,7 +405,9 @@ export function buildAcpProviderLaunchSpec(options: AcpProfileOptions): AcpProvi
                     nativeMcps: "runtime_permission_guard",
                     systemPromptInjection: "initial_turn",
                     gaps: [
-                        "mcode acp runs against the AutoDev-managed MINIMAX_DATA_DIR profile, whose native AGENTS.md, hooks.json and permission.json are generated by RuleSync; role boundaries are enforced at AutoDev's ACP permission/turn boundary and by the profile's native hooks"
+                        options.modelApi
+                            ? "mcode acp hosts the model-API provider from the AutoDev-managed model-API profile, whose native AGENTS.md, hooks.json and permission.json are generated by RuleSync and whose main agent carries only the core file and shell tools, with role MCP tools reached through deferred tool search; role boundaries are enforced at AutoDev's ACP permission/turn boundary and by the profile's native hooks"
+                            : "mcode acp runs against the AutoDev-managed MINIMAX_DATA_DIR profile, whose native AGENTS.md, hooks.json and permission.json are generated by RuleSync; role boundaries are enforced at AutoDev's ACP permission/turn boundary and by the profile's native hooks"
                     ]
                 }
             };

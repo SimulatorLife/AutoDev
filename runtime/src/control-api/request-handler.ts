@@ -19,6 +19,7 @@ import {
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
+    CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID,
     CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
     CONTROL_API_RUNTIME_SCHEMA_ID,
     CONTROL_API_TOOLS_SCHEMA_ID,
@@ -59,7 +60,10 @@ import {
     type ControlApiProviderCheckResponse,
     type ControlApiProviderEnabledPatchResponse,
     type ControlApiProviderHealth,
+    controlApiProviderHostPatchRequestSchema,
+    type ControlApiProviderHostPatchResponse,
     type ControlApiProviderLimitsPatchResponse,
+    type ControlApiProviderModelApi,
     type ControlApiProviderModelDiscovery,
     type ControlApiProviderModelsResponse,
     type ControlApiProviderRecord,
@@ -165,6 +169,8 @@ import { getDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/rou
 import { NO_EXCLUDED_CANDIDATES, providerModelKey } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
+import { findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -289,6 +295,7 @@ const PLAYTEST_SERVICE_NOT_MATCHED = { kind: "not-matched" } as const;
 const PROVIDER_ROLE_PATH = new RegExp(`^/control/providers/([a-zA-Z0-9._-]+)/roles/(${PROVIDER_ROLES.join("|")})$`, "u");
 const PROVIDER_AGENT_MODEL_PATH = /^\/control\/providers\/([a-zA-Z0-9._-]+)\/agents\/([a-z0-9-]+)$/u;
 const PROVIDER_LIMITS_PATH = /^\/control\/providers\/([a-zA-Z0-9._-]+)\/limits$/u;
+const PROVIDER_HOST_PATH = /^\/control\/providers\/([a-zA-Z0-9._-]+)\/host$/u;
 const PROVIDER_PATH = /^\/control\/providers\/([a-zA-Z0-9._-]+)$/u;
 const UNKNOWN_PROVIDER_ERROR = "autodev_control_api_unknown_provider";
 const UNKNOWN_PROVIDER_MESSAGE = "Unknown provider.";
@@ -1009,6 +1016,27 @@ function agentModelsView(provider: string, priorities: ControlApiProviderRecord[
     }));
 }
 
+/**
+A model-API provider's protocol, the host its turns run in, the operator's
+choice, and every registered host that speaks the protocol; null for a
+provider that runs in its own agent harness.
+*/
+function modelApiView(provider: string): ControlApiProviderModelApi | null {
+    const modelApi = ROUTING_POLICY.modelApiFor(provider);
+    if (!modelApi) return null;
+    return {
+        api: modelApi.api,
+        host: ROUTING_POLICY.modelApiHostFor(provider)?.id ?? null,
+        chosenHost: ROUTING_POLICY.chosenModelApiHost(provider),
+        hosts: modelApiHostsFor(modelApi.api).map((host) => ({ id: host.id, label: host.label, installed: findAcpExecutor(host.executor) !== null }))
+    };
+}
+
+function modelApiField(provider: string): { readonly modelApi?: ControlApiProviderModelApi } {
+    const view = modelApiView(provider);
+    return view ? { modelApi: view } : {};
+}
+
 function providersView(now: number): Record<string, unknown> {
     const names = ROUTING_POLICY.providerIds();
     const health = controlApiSources.providerHealthSource?.(now) ?? null;
@@ -1082,6 +1110,7 @@ function providersView(now: number): Record<string, unknown> {
                 };
             }),
             agentLimits,
+            ...modelApiField(provider),
             agentModels: agentModelsView(provider, priorities),
             models: assignedModels,
             priorities,
@@ -4539,6 +4568,103 @@ async function patchProviderLimits(request: IncomingMessage, response: ServerRes
 }
 
 /**
+`PATCH /control/providers/:provider/host` -- choose the agent CLI a model-API
+provider's turns run in, or return it to the protocol's default host with
+`null`. Only a registered host that speaks the provider's protocol is
+accepted. A session already pinned to the provider keeps the executor it
+started on; the choice governs sessions started after it.
+*/
+async function patchProviderHost(request: IncomingMessage, response: ServerResponse, actor: ControlApiActor, providerInput: string): Promise<void> {
+    const provider = providerInput.toLowerCase();
+    const resource = `${CONTROL_API_PATHS.providers}/${providerInput}/host`;
+    const audit = (
+        outcome: "ok" | "denied" | "error",
+        changes: Record<string, unknown> | null,
+        reason?: string,
+        reconciliation: EnablementReconciliation | null = null
+    ): void =>
+        auditMutation({
+            actor: actor.actor,
+            actorVerified: true,
+            role: actor.role,
+            action: "patch_provider_host",
+            resource,
+            outcome,
+            changes,
+            ...(reason && { reason }),
+            ...auditReconciliationFields(reconciliation)
+        });
+
+    if (actor.role !== "operator") {
+        audit("denied", null, "viewer_cannot_mutate");
+        sendControlError(response, 403, "autodev_control_api_viewer_forbidden", "Operator access is required to change a provider's host.");
+        return;
+    }
+    if (!isProviderIsKnown(provider)) {
+        audit("error", null, "unknown_provider");
+        sendControlError(response, 404, UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+        return;
+    }
+    const modelApi = ROUTING_POLICY.modelApiFor(provider);
+    if (!modelApi) {
+        audit("error", null, "not_model_api_provider");
+        sendControlError(
+            response,
+            409,
+            "autodev_control_api_not_model_api_provider",
+            "This provider runs in its own agent harness; only a model-API provider has a host."
+        );
+        return;
+    }
+    const parsed = await readControlApiJsonObject(request);
+    const body = parsed.ok ? controlApiProviderHostPatchRequestSchema.safeParse(parsed.body) : null;
+    if (!parsed.ok || !body?.success) {
+        audit("error", null, "invalid_body");
+        sendControlError(response, 400, "autodev_control_api_bad_body", "Provider host body must carry host: a registered host id, or null for the default host.");
+        return;
+    }
+    const host = body.data.host;
+    if (host !== null && modelApiHostsFor(modelApi.api).every((candidate) => candidate.id !== host)) {
+        audit("error", { host }, "unknown_host");
+        sendControlError(response, 400, "autodev_control_api_unknown_host", `'${host}' is not a registered ${modelApi.api} host.`);
+        return;
+    }
+
+    await serializeRouterStateMutation(async () => {
+        const previous = ROUTING_POLICY.chosenModelApiHost(provider);
+        try {
+            ROUTING_POLICY.setModelApiHost(provider, host);
+            await persistRoutingPolicy();
+        } catch {
+            try {
+                ROUTING_POLICY.setModelApiHost(provider, previous);
+            } catch {
+                // Preserve the original failure; the audit record captures it.
+            }
+            audit("error", { host, previous }, "persistence_failed");
+            sendControlError(response, 500, "autodev_control_api_persistence_failed", "Provider host change could not be persisted.");
+            return;
+        }
+        const view = modelApiView(provider)!;
+        const reconciliation = providerMutationReconciliation(resource, `host=${String(host)}`, view.chosenHost === host);
+        audit("ok", { host, previous }, undefined, reconciliation.audit);
+        sendJson(
+            response,
+            200,
+            {
+                schema: CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID,
+                provider,
+                modelApi: view,
+                previous,
+                actor: actor.actor,
+                reconciliation: reconciliation.view
+            } satisfies ControlApiProviderHostPatchResponse,
+            { "cache-control": "no-store", vary: CONTROL_VARY_HEADER }
+        );
+    });
+}
+
+/**
 `PATCH /control/runtime/concurrency` -- mutate orchestrator child-concurrency limit.
 Supports explicit Unlimited (`null`), integers 0-999, and resetToConfigFile: true.
 Revision checked and persisted across restart.
@@ -5793,6 +5919,46 @@ function rejectUnsupportedMethod(
 }
 
 /**
+Provider sub-resources an operator changes with PATCH alone, each owned by
+one handler that receives the provider id the path names.
+*/
+const PROVIDER_PATCH_ROUTES: readonly {
+    readonly path: RegExp;
+    readonly refusal: string;
+    readonly patch: (request: IncomingMessage, response: ServerResponse, actor: ControlApiActor, provider: string) => Promise<void>;
+}[] = [
+    { path: PROVIDER_LIMITS_PATH, refusal: "Provider limits are mutated via PATCH only.", patch: patchProviderLimits },
+    { path: PROVIDER_HOST_PATH, refusal: "A model-API provider's host is mutated via PATCH only.", patch: patchProviderHost }
+];
+
+type ProviderPatchRoute = (typeof PROVIDER_PATCH_ROUTES)[number];
+
+/**
+The provider PATCH route a path names, matched synchronously: an `await` on a
+path that is not one would delay every later route's entry into the
+serialized mutation queue, letting a later request overtake a queued one.
+*/
+function matchProviderPatchRoute(pathname: string): { readonly route: ProviderPatchRoute; readonly provider: string } | null {
+    for (const route of PROVIDER_PATCH_ROUTES) {
+        const provider = route.path.exec(pathname)?.[1];
+        if (provider !== undefined) return { route, provider };
+    }
+    return null;
+}
+
+async function handleProviderPatchRoute(
+    request: IncomingMessage,
+    response: ServerResponse,
+    method: string,
+    pathname: string,
+    actor: ControlApiActor,
+    matched: { readonly route: ProviderPatchRoute; readonly provider: string }
+): Promise<void> {
+    if (method === "PATCH") await matched.route.patch(request, response, actor, matched.provider);
+    else rejectUnsupportedMethod(request, response, method, pathname, actor, "PATCH", matched.route.refusal);
+}
+
+/**
 The routes that only ever mutate.
 
 They live together so the verb guard is written once, and so a request that
@@ -5830,13 +5996,9 @@ async function isHandleMutationOnlyRoute(
         await patchProviderAgentModel(request, response, actor, agentModelMatch[1]!, agentModelMatch[2]!);
         return true;
     }
-    const providerLimitsMatch = PROVIDER_LIMITS_PATH.exec(pathname);
-    if (providerLimitsMatch) {
-        if (method !== "PATCH") {
-            rejectUnsupportedMethod(request, response, method, pathname, actor, "PATCH", "Provider limits are mutated via PATCH only.");
-            return true;
-        }
-        await patchProviderLimits(request, response, actor, providerLimitsMatch[1]!);
+    const providerPatch = matchProviderPatchRoute(pathname);
+    if (providerPatch) {
+        await handleProviderPatchRoute(request, response, method, pathname, actor, providerPatch);
         return true;
     }
     if (pathname === CONTROL_API_PATHS.providersReset) {

@@ -40,6 +40,7 @@ import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../
 import { identifySkillRead } from "../src/shared/skill-reads.ts";
 import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import {
+    acpExecutorProgram,
     AcpTurnFailure,
     resolveAcpPermissionResponse,
     resolveXacpxBinaries,
@@ -500,6 +501,22 @@ test("the Claude and Codex ACP adapters run from the Runtime's own dependencies 
         const version = spawnSync(spec.program, [...spec.programArgs, "--version"], { env: spec.env, encoding: "utf8", input: "", timeout: 20_000 });
         assert.equal(version.status, 0, version.stderr);
         assert.match(version.stdout, /\d+\.\d+\.\d+/u);
+    }
+});
+
+test("an installed ACP executor is found by the file it spawns, not by its name on PATH", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-acp-program-"));
+    try {
+        // MiniMax Code and the Claude adapter are package entry scripts: their
+        // display command is never on the launch PATH, and a preflight that
+        // looked it up there refused every installed executor as missing.
+        const entry = path.join(home, "cli.js");
+        writeFileSync(entry, "");
+        assert.equal(acpExecutorProgram({ program: entry }), entry);
+        assert.equal(acpExecutorProgram({ program: "mcode" }), null, "an executor that was not found spawns its bare name");
+        assert.equal(acpExecutorProgram({ program: path.join(home, "missing.js") }), null);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
     }
 });
 

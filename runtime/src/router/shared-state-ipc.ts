@@ -84,6 +84,7 @@ const ROUTING_POLICY_KEYS = [
     "disabledAgentRoles",
     "agentEnablementRevisions",
     "providerLimits",
+    "providerHosts",
     "agentModels"
 ] as const;
 
@@ -240,7 +241,7 @@ export class SharedRouterStateServer {
                     });
                 }
                 policy.setDiscoveredProviderModels(provider, discovered, {
-                    ...(provider === "lattice" && {
+                    ...(policy.modelApiFor(provider) !== null && {
                         exhaustive: true,
                         status: typeof entry.reason === "string" ? "stale" : "observed"
                     })

@@ -151,6 +151,7 @@ test("routing response validates schema and policy state", () => {
                 disabledAgentRoles: [],
                 agentEnablementRevisions: {},
                 providerLimits: {},
+                providerHosts: {},
                 agentModels: {}
             },
             routes: [

@@ -267,6 +267,7 @@ test("provider role administration is independent", () => {
         disabledAgentRoles: [],
         agentEnablementRevisions: {},
         providerLimits: {},
+        providerHosts: {},
         agentModels: {}
     });
     policy.restoreRuntimeState({
@@ -387,6 +388,7 @@ test("model enablement removes a model from every scope it serves and survives r
         disabledAgentRoles: [],
         agentEnablementRevisions: {},
         providerLimits: {},
+        providerHosts: {},
         agentModels: {}
     });
     assert.equal(policy.isModelEnabled("claude", CLAUDE_SMART_TEST_MODEL), true);
@@ -721,8 +723,8 @@ test("admission asks whether the policy could select the candidate at all", () =
     assert.equal(policy.isModelEnabled("codex", "not-a-model"), true);
     assert.match(String(policy.admissionBlocker({ provider: "not-a-provider", model: "sonnet" })), /no route for this provider/u);
     assert.match(
-        String(policy.admissionBlocker({ provider: "lattice", model: "pylon-embeddinggemma-2-aerodimaris-q8" })),
-        /embedding models cannot serve chat/u
+        String(policy.admissionBlocker({ provider: "lattice", model: "embeddings-gemma2-multimodal" })),
+        /embedding models cannot serve chat/iu
     );
     assert.match(String(policy.admissionBlocker({ provider: "antigravity-gemini", model: "claude-opus-5-5-high" })), /antigravity-claude-gpt/u);
     assert.match(String(policy.admissionBlocker({ provider: "codex", model: "" })), /names no model/u);

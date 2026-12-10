@@ -15,7 +15,9 @@ The concerns are kept apart:
   AutoDev's own former contributions;
 - operator authority: an operator choice enrollment would have to override is
   reported as a conflict and left alone;
-- isolation: the operator profile and the managed profile never overlap.
+- isolation: the operator profile and the managed profile never overlap;
+- model-API host: the AutoDev-owned profile model-API providers run in
+  carries their custom providers and served budgets, never the operator's.
 */
 
 import assert from "node:assert/strict";
@@ -124,14 +126,14 @@ function seedOperatorProfile(fixture: Fixture): void {
     writeFileSync(path.join(profile, "hooks.json"), `${JSON.stringify({ enabled: true, hooks: { PreToolUse: [OPERATOR_HOOK] } })}\n`);
 }
 
-function enroll(fixture: Fixture, isCheck = false, artifacts: McodeProfileArtifacts = artifactsFor(fixture.home)) {
+function enroll(fixture: Fixture, isCheck = false) {
     return enrollMcodeOperatorProfile({
         repositoryRoot: REPO_ROOT,
         managedProfileDirectory: fixture.managedProfile,
         enrollmentRecord: fixture.record,
         home: fixture.home,
         check: isCheck,
-        artifacts
+        artifacts: artifactsFor(fixture.home)
     });
 }
 
@@ -189,21 +191,9 @@ test("enrollment adds the canonical projection and preserves operator state", ()
         assert.ok(Object.keys(artifacts.mcpServers).includes("xacpx"), "canonical orchestrator gateway MCPs include xacpx");
         assert.ok(!Object.hasOwn(artifacts.mcpServers, "playtest"), "run-scoped playtest MCP is never enrolled in standalone mcp.json");
 
-        // The operator's own model configuration is preserved, and AutoDev's
-        // Lattice provider is enrolled beside it: the credential stays a
-        // reference the executor resolves, never a stored key.
-        const config = parse(readFileSync(path.join(profile, "config.yaml"), "utf8")) as Record<string, unknown>;
-        assert.equal(config.defaultModel, "minimax/MiniMax-M3");
-        const lattice = (config.custom_provider as Record<string, Record<string, unknown>>).lattice;
-        assert.ok(lattice, "the Lattice provider is enrolled");
-        assert.equal(lattice.api, "openai-completions");
-        assert.equal((lattice.options as Record<string, unknown>).baseURL, "https://chat.lewd.win/v1");
-        assert.equal((lattice.options as Record<string, unknown>).apiKey, "${LATTICE_API_KEY}");
-        assert.ok(artifacts.latticeProvider, "the canonical sources offer a Lattice provider");
-        assert.deepEqual(
-            Object.keys(lattice.models as Record<string, unknown>),
-            artifacts.latticeProvider?.models.map((model) => model.id)
-        );
+        // The operator's model configuration is theirs alone: model-API
+        // providers run in AutoDev's own host profile, never enrolled here.
+        assert.equal(readFileSync(path.join(profile, "config.yaml"), "utf8"), "defaultModel: minimax/MiniMax-M3\n");
         assert.equal(readFileSync(path.join(profile, "auth", "token"), "utf8"), "secret\n");
     });
 });
@@ -264,49 +254,6 @@ test("enrollment is idempotent and reports drift in check mode", () => {
             `${JSON.stringify({ enabled: true, hooks: { PreToolUse: [OPERATOR_HOOK] } })}\n`
         );
         assert.deepEqual(enroll(fixture, true).drifted, [path.join(fixture.operatorProfile, "hooks.json")]);
-    });
-});
-
-test("an operator's own Lattice provider is reported and left untouched", () => {
-    withFixture((fixture) => {
-        seedOperatorProfile(fixture);
-        const operatorLattice = [
-            "defaultModel: minimax/MiniMax-M3",
-            "custom_provider:",
-            "  lattice:",
-            "    name: My own Lattice",
-            "    kind: custom",
-            "    enabled: true",
-            "    api: openai-completions",
-            "    options:",
-            "      apiKey: operator-key",
-            "      baseURL: https://operator.example/v1",
-            "    models:",
-            "      pylon-vega-gemma4:",
-            "        reasoning: false",
-            ""
-        ].join("\n");
-        writeFileSync(path.join(fixture.operatorProfile, "config.yaml"), operatorLattice);
-        const result = enroll(fixture);
-        assert.equal(result.conflicts.length, 1);
-        assert.match(result.conflicts[0] ?? "", /lattice/iu);
-        assert.equal(readFileSync(path.join(fixture.operatorProfile, "config.yaml"), "utf8"), operatorLattice);
-    });
-});
-
-test("the Lattice provider is retired when the canonical sources no longer offer it", () => {
-    withFixture((fixture) => {
-        seedOperatorProfile(fixture);
-        enroll(fixture);
-        const configPath = path.join(fixture.operatorProfile, "config.yaml");
-        assert.ok(readFileSync(configPath, "utf8").includes("lattice:"), "the provider is enrolled first");
-
-        const withoutLattice: McodeProfileArtifacts = { ...artifactsFor(fixture.home), latticeProvider: null };
-        const result = enroll(fixture, false, withoutLattice);
-        assert.deepEqual(result.conflicts, []);
-        const retired = readFileSync(configPath, "utf8");
-        assert.ok(!retired.includes("lattice:"), "AutoDev's own provider block is retired");
-        assert.ok(retired.includes("defaultModel: minimax/MiniMax-M3"), "the operator's own configuration is kept");
     });
 });
 
@@ -503,6 +450,7 @@ test("both profiles reconcile from one rendering and then verify clean", () => {
             home: fixture.home
         });
         assert.ok(first.managed.written.length > 0);
+        assert.ok(first.modelApi.written.length > 0);
         assert.ok(first.operator.written.length > 0);
         assert.deepEqual(first.operator.conflicts, []);
         const check = reconcileMcodeProfiles({
@@ -512,6 +460,7 @@ test("both profiles reconcile from one rendering and then verify clean", () => {
             check: true
         });
         assert.deepEqual(check.managed.drifted, []);
+        assert.deepEqual(check.modelApi.drifted, []);
         assert.deepEqual(check.operator.drifted, []);
         // The managed profile still holds no MCP list, while the operator's
         // mcp.json carries the enrolled gateway entries plus operator servers.
@@ -519,5 +468,68 @@ test("both profiles reconcile from one rendering and then verify clean", () => {
         const mcpServers = readJson(path.join(fixture.operatorProfile, "mcp.json")).mcpServers as Record<string, unknown>;
         assert.deepEqual(mcpServers["operator-custom"], OPERATOR_CUSTOM_MCP);
         assert.ok(Object.hasOwn(mcpServers, "xacpx"));
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Model-API host profile
+// ---------------------------------------------------------------------------
+
+function modelApiProfile(fixture: Fixture): string {
+    return path.join(fixture.autodevHome, "providers", "mcode-model-api");
+}
+
+function reconcileModelApi(fixture: Fixture, isCheck = false) {
+    return reconcileMcodeProfiles({ repositoryRoot: REPO_ROOT, autodevHome: fixture.autodevHome, home: fixture.home, check: isCheck }).modelApi;
+}
+
+test("the model-API profile hosts every model-API provider with its served budget and a lean agent", () => {
+    withFixture((fixture) => {
+        const artifacts = artifactsFor(fixture.home);
+        const lattice = artifacts.modelApiProviders.find((provider) => provider.providerId === "lattice");
+        assert.ok(lattice, "the canonical sources offer Lattice as a model-API provider");
+        reconcileModelApi(fixture);
+        const profile = modelApiProfile(fixture);
+        const config = parse(readFileSync(path.join(profile, "config.yaml"), "utf8")) as Record<string, any>;
+        const block = config.custom_provider.lattice;
+        assert.equal(block.api, "openai-completions");
+        assert.equal(block.options.baseURL, "https://chat.lewd.win/v1");
+        // The credential is a reference the host resolves from its environment.
+        assert.equal(block.options.apiKey, "${LATTICE_API_KEY}");
+        assert.deepEqual(Object.keys(block.models), lattice.models.map((model) => model.id));
+        for (const model of lattice.models) {
+            assert.deepEqual(block.models[model.id].limit, model.limits, `${model.id} carries its served budget`);
+        }
+        // A catalogue model with a smaller window keeps its own budget.
+        assert.deepEqual(block.models["nemotron-bolt-e2b"].limit, { context: 4096, output: 2048 });
+        assert.match(config.defaultModel, /^custom_provider:lattice\//u, "the default model needs no MiniMax sign-in");
+        // The main agent is trimmed to tools whose schemas a small model API accepts.
+        assert.deepEqual(config.agents.default.tools, ["read", "write", "edit", "bash", "task_stop"]);
+        assert.equal(config.agents.default.features.delegation, false);
+        assert.equal(config.askUser.enabled, false);
+        for (const file of ["AGENTS.md", "hooks.json", "permission.json"]) {
+            assert.equal(readFileSync(path.join(profile, file), "utf8"), readFileSync(path.join(fixture.managedProfile, file), "utf8"), `${file} matches the managed profile`);
+        }
+        assert.equal(existsSync(path.join(fixture.operatorProfile, "config.yaml")), false, "the operator profile is not created");
+    });
+});
+
+test("the model-API profile keeps keys MiniMax Code writes and replaces a linked config", () => {
+    withFixture((fixture) => {
+        reconcileModelApi(fixture);
+        const configPath = path.join(modelApiProfile(fixture), "config.yaml");
+        writeFileSync(configPath, `${readFileSync(configPath, "utf8")}provider: custom_provider\n`);
+        assert.deepEqual(reconcileModelApi(fixture, true).drifted, [], "a host-written key is not drift");
+        reconcileModelApi(fixture);
+        assert.equal((parse(readFileSync(configPath, "utf8")) as Record<string, unknown>).provider, "custom_provider");
+
+        const elsewhere = path.join(fixture.home, "elsewhere.yaml");
+        writeFileSync(elsewhere, "defaultModel: minimax/MiniMax-M3\n");
+        rmSync(configPath);
+        symlinkSync(elsewhere, configPath);
+        assert.deepEqual(reconcileModelApi(fixture, true).drifted, [configPath]);
+        reconcileModelApi(fixture);
+        assert.equal(readFileSync(elsewhere, "utf8"), "defaultModel: minimax/MiniMax-M3\n", "the link target is never written");
+        assert.deepEqual(reconcileModelApi(fixture, true).drifted, []);
     });
 });

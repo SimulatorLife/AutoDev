@@ -41,6 +41,7 @@ import * as chatgptTunnelRoute from "../app/api/chatgpt-tunnel/route.ts";
 import * as mcpServerRoute from "../app/api/mcps/[name]/route.ts";
 import * as modelRoute from "../app/api/models/[provider]/[model]/route.ts";
 import * as providerCheckRoute from "../app/api/providers/[provider]/check/route.ts";
+import * as providerHostRoute from "../app/api/providers/[provider]/host/route.ts";
 import * as providerLimitsRoute from "../app/api/providers/[provider]/limits/route.ts";
 import * as providerRoleRoute from "../app/api/providers/[provider]/roles/[role]/route.ts";
 import * as providerRoute from "../app/api/providers/[provider]/route.ts";
@@ -13004,6 +13005,93 @@ test("every provider mutation addresses its canonical Control API path", async (
         true,
         "a provider id and a path segment must never be concatenated"
     );
+});
+
+test("ProviderDetailView offers the Agent CLI choice only for a model-API provider", () => {
+    const claude = PROVIDERS_FIXTURE.providers[0]!;
+    const render = (provider: typeof claude) =>
+        renderToStaticMarkup(
+            React.createElement(ProviderDetailView, {
+                usagePanel: providerUsageView({ provider, reading: { status: "observed", attempts: 0, failures: 0 } }),
+                modelDiscovery: PROVIDER_MODEL_DISCOVERY_FIXTURE,
+                provider,
+                tiers: PROVIDERS_FIXTURE.tiers,
+                orchestratorTier: PROVIDERS_FIXTURE.orchestratorTier,
+                models: []
+            })
+        );
+    assert.doesNotMatch(render(claude), /data-section="provider-model-api-host"/u, "a provider with its own harness has no host choice");
+
+    const lattice = {
+        ...claude,
+        id: "lattice",
+        modelApi: {
+            api: "openai-chat" as const,
+            host: "mcode",
+            chosenHost: null,
+            hosts: [{ id: "mcode", label: "MiniMax Code", installed: true }]
+        }
+    };
+    const markup = render(lattice);
+    assert.match(markup, /data-section="provider-model-api-host"/u);
+    const form = formTags(markup).find((tag) => tag.includes('action="/api/providers/lattice/host"'));
+    assert.ok(form, "the host choice posts to the provider's host route");
+    assert.match(markup, /<option value="default" selected="">Default \(MiniMax Code\)<\/option>/u);
+    assert.match(markup, /<option value="mcode">MiniMax Code<\/option>/u);
+    assert.match(markup, /Turns run in MiniMax Code over openai-chat\./u);
+
+    const uninstalled = render({ ...lattice, modelApi: { ...lattice.modelApi, chosenHost: "mcode", hosts: [{ id: "mcode", label: "MiniMax Code", installed: false }] } });
+    assert.match(uninstalled, /<option value="mcode" selected="">MiniMax Code \(not installed\)<\/option>/u);
+    assert.match(uninstalled, /MiniMax Code is not installed; this provider cannot run agents until it is\./u);
+});
+
+test("provider-host Console route sends a typed PATCH, mapping default to the protocol's default host", async () => {
+    const token = "provider-host-route-server-token";
+    const requests: Array<{ path: string; method: string | undefined; body: unknown }> = [];
+    await withControlRouteEnvironment(
+        token,
+        async (input, init) => {
+            requests.push({ path: new URL(String(input)).pathname, method: init?.method, body: JSON.parse(String(init?.body)) });
+            return Response.json({
+                schema: "autodev-control-provider-host-v1",
+                provider: "lattice",
+                modelApi: { api: "openai-chat", host: "mcode", chosenHost: null, hosts: [{ id: "mcode", label: "MiniMax Code", installed: true }] },
+                previous: "mcode",
+                actor: LOCAL_CONTROL_API_ACTOR,
+                reconciliation: {
+                    status: {
+                        convergence: "converged",
+                        desiredGeneration: "provider-host=default",
+                        observedGeneration: "provider-host=default",
+                        lastApplyAt: "2026-12-09T12:00:00.000Z",
+                        lastObservationAt: "2026-12-09T12:00:00.000Z",
+                        lastError: null,
+                        explanation: "Provider host matches desired configuration."
+                    },
+                    history: []
+                }
+            });
+        },
+        async () => {
+            const post = (fields: Record<string, string>) =>
+                providerHostRoute.POST(sameOriginFormRequest("/api/providers/lattice/host", new URLSearchParams(fields).toString()), {
+                    params: Promise.resolve({ provider: "lattice" })
+                });
+            const cleared = await post({ provider: "lattice", returnTo: "/providers/lattice", host: "default" });
+            assert.equal(cleared.status, 303);
+            assert.equal(cleared.headers.get("location"), "/providers/lattice");
+            const chosen = await post({ provider: "lattice", returnTo: "/providers/lattice", host: "mcode" });
+            assert.equal(chosen.status, 303);
+            const malformed = await post({ provider: "lattice", returnTo: "/providers/lattice", host: "Not A Host!" });
+            assert.notEqual(malformed.headers.get("location"), "/providers/lattice", "a malformed host is never sent");
+            const mismatched = await post({ provider: "claude", returnTo: "/providers/lattice", host: "mcode" });
+            assert.notEqual(mismatched.headers.get("location"), "/providers/lattice", "the form must name the routed provider");
+        }
+    );
+    assert.deepEqual(requests, [
+        { path: "/control/providers/lattice/host", method: "PATCH", body: { host: null } },
+        { path: "/control/providers/lattice/host", method: "PATCH", body: { host: "mcode" } }
+    ]);
 });
 
 test("provider-role Console route sends only a same-origin typed PATCH and returns to the toggle's page", async () => {

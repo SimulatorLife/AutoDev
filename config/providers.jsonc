@@ -2,7 +2,8 @@
 //
 // This shipped JSONC document holds ONLY essential provider integration metadata
 // and connection overrides (endpoints, health URLs, credential env keys,
-// transport concurrency bounds, and operator reference links).
+// transport concurrency bounds, model-API protocol and token budget, and
+// operator reference links).
 // Model discovery and routeability checks are owned by Runtime provider adapters,
 // never by static model regexes in this file.
 //
@@ -70,6 +71,14 @@
     "lattice": {
       "baseUrl": "https://chat.lewd.win/v1",
       "envKey": "LATTICE_API_KEY",
+      // A model-API provider: an OpenAI-compatible chat API with no agent CLI
+      // of its own, run in the host agent CLI the operator chooses. Lattice
+      // refuses a request whose requested completion exceeds what the model
+      // can serve, and its models fail above a ~16k-token prompt.
+      "modelApi": {
+        "api": "openai-chat",
+        "limits": { "context": 16384, "output": 4096 }
+      },
       "links": {
         "documentation": "https://chat.lewd.win/docs"
       }

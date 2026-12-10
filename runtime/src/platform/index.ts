@@ -13,6 +13,7 @@ export * from "./install-materializer.ts";
 export * from "./install-state.ts";
 export * from "./macos/launchagent.ts";
 export * from "./macos/launchd.ts";
+export * from "./mcode-profile.ts";
 export * from "./mcp-gateway-service.ts";
 export * from "./mcp-gateway-task-listing.ts";
 export * from "./opencli-ensure.ts";

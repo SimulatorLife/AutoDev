@@ -665,33 +665,38 @@ inherit capabilities it does not need:
 - `browser-tester` deliberately enables no engineering skills; its bounded
   work is Playwright UI testing.
 
-### Lattice provider
+### Model-API providers (Lattice)
 
-Lattice is an OpenAI-compatible chat API (`https://chat.lewd.win/v1`) that the
-Runtime serves through the MiniMax Code executor -- the same executor that
-serves MiniMax's own models. A Lattice turn is a MiniMax Code session that
-runs a model from another provider.
+Lattice is a *model-API provider*: an OpenAI-compatible chat API
+(`https://chat.lewd.win/v1`) with no agent CLI of its own. Its turns run in a
+host agent CLI the operator chooses on the provider's Console page (**Agent
+CLI**); MiniMax Code is currently the only registered host and the default.
+See [provider routing](provider-routing.md#model-api-providers-lattice) for the
+category, host choice and Control API route.
 
-- **Route and models:** `config/providers.jsonc` owns the endpoint and the
-  credential environment variable (`LATTICE_API_KEY`). Runtime discovers models
-  from the account's model listing and checks the executor's capabilities.
-  Catalog metadata may enrich display names and reasoning capabilities without
-  choosing models. Embedding-only models cannot serve chat-agent turns.
+- **Route and models:** `config/providers.jsonc` owns the endpoint, the
+  credential environment variable (`LATTICE_API_KEY`) and the `modelApi`
+  declaration (protocol and default per-model budget). Runtime discovers models
+  from the account's model listing. `config/catalogs/lattice-model-catalog.json`
+  may enrich display names, reasoning and per-model budgets without choosing
+  models. Embedding-only models cannot serve chat-agent turns.
 - **Credential:** create a key in Lattice's Account -> API keys and give
   AutoDev the secret in macOS Keychain (service `LATTICE_API_KEY`, via `node
 runtime/src/platform/install-state.ts keychain set LATTICE_API_KEY` reading
   from stdin), or export `LATTICE_API_KEY` in `$CODEX_HOME/.env`. An explicit
   environment variable overrides Keychain. The key is never written into a
-  tracked file or into the operator's MiniMax Code configuration.
-- **Registration:** the installer enrolls Lattice into the operator's own
-  MiniMax Code profile (`~/.minimax/config.yaml`) as a custom provider whose
-  key is the `${LATTICE_API_KEY}` reference MiniMax Code resolves from its own
-  environment. The managed ACP profile links that file, so it sees the
-  registration; the executor is handed the key itself only for a Lattice turn.
-  Successful Runtime model discovery reconciles the AutoDev-owned registration
-  with the actual account listing before enabling allocation. Newly discovered
-  chat models are registered automatically; retired models are removed. A
-  conflicting operator-owned registration is reported, not overwritten.
+  tracked file or into any MiniMax Code configuration.
+- **Host profile:** the installer materializes
+  `$AUTODEV_HOME/providers/mcode-model-api`, an AutoDev-owned MiniMax Code
+  profile that registers every model-API provider as a custom provider whose
+  key is the `${LATTICE_API_KEY}` reference MiniMax Code resolves from the
+  environment the Runtime hands it (that key only). It needs no MiniMax
+  sign-in, and its main agent carries only the tools a small model API accepts.
+  `install --check` reports it as `MiniMax Code model-API profile`. Successful
+  model discovery registers the account's current chat models there before
+  enabling allocation; keys MiniMax Code itself writes into that `config.yaml`
+  are kept. The operator's own `~/.minimax` profile is not enrolled with Lattice:
+  a standalone `mcode` that should reach Lattice needs its own custom provider.
 - **Enabling:** Lattice follows the same runtime eligibility and operator
   preference rules as other providers. Its discovered models appear in the
   Console's Providers view; the operator can set preferences or disable it there.
@@ -1218,7 +1223,7 @@ states the conventions and the shared helpers they use.
 - **Claude Code, Copilot CLI, Antigravity:** for each of `claude`, `copilot`, and `agy` that is installed, `rulesync generate --global --features mcp` writes `~/.claude.json`, `~/.copilot/mcp-config.json`, or `~/.gemini/config/mcp_config.json`. `claude` and `agy` are looked for on `PATH`; `copilot` is looked for the way its bridge looks for it, so a CLI installed under a version manager counts as installed. Rulesync keeps every non-MCP key in those files but owns their server lists: a server you add by hand is removed on the next install and reported as drift by `--check`. Add personal servers to `.rulesync/mcp.jsonc` instead.
 - **Codex:** Rulesync's global output ignores `CODEX_HOME`. The installer therefore generates the Codex projection into a temporary root, and the composer merges its servers into `$CODEX_HOME/config.toml`, keeping any server you added there. The role renderer and execution-contract builder read the same projection.
 - **MiniMax Code (`mcode`):** the provider runs against the AutoDev-managed MiniMax Code profile in `$AUTODEV_HOME/providers/mcode`, handed over through `MINIMAX_DATA_DIR` (MiniMax Code resolves its profile from `--data-dir`, `MINIMAX_DATA_DIR`, `MAVIS_DATA_DIR` or `~/.minimax`; it never reads `MCODE_HOME`). The profile is generated from the canonical `.rulesync/` sources with stock RuleSync targets -- `agentsmd` writes the profile `AGENTS.md`, `claudecode` writes the profile `hooks.json` and `permission.json` -- and `config.yaml` links to the operator's model configuration, but the managed profile owns a separate private `auth/` directory. Sign in once with `MINIMAX_DATA_DIR="${AUTODEV_HOME:-$HOME/.autodev}/providers/mcode" mcode login --region global`. Managed ACP launches select the same global region (`MAVIS_REGION=en`); `install --check` checks only that region's sign-in state. Never link or copy the operator's credentials. The profile holds no MCP configuration on purpose: the role's authorized MCP servers are injected into the ACP session from the execution contract, and MiniMax Code merges session servers over profile servers by name, so a profile-level list would expose servers to roles that do not hold them. MiniMax Code discovers the canonical skills and instructions without a MiniMax-specific projection: it reads `$HOME/.agents/skills/` and `<workspace>/.agents/skills/` (the shared RuleSync skill projections), `<workspace>/AGENTS.md`, and the profile `AGENTS.md`. Two projections are translated here because RuleSync cannot express them for this product: MiniMax Code rejects a hook matcher that carries an inline case-insensitive flag, so the canonical matchers are projected onto MiniMax Code's tool names, and MiniMax Code's native permission rules are `permission.json` v2 entries rather than Claude's rule strings, so the canonical deny list is projected into that shape. Only the deny rules are projected: an allow rule in MiniMax Code's engine answers a tool call without asking the ACP client, which would take the role contract out of the decision.
-- **Standalone MiniMax Code desktop/CLI:** the installer enrolls the operator's own profile (`~/.minimax`, read by the MiniMax Code desktop app and the standalone `mcode` CLI) from the same rendering of the canonical sources, through `reconcileMcodeProfiles()` in `runtime/src/platform/mcode-profile.ts`; `install --check` verifies it read-only. Enrollment merges and never replaces: the canonical rules go into a delimited `<!-- BEGIN AutoDev canonical rules ... -->` block in `~/.minimax/AGENTS.md` (operator text outside the block is preserved, and a result over MiniMax Code's 32 KB global-instruction limit is refused rather than truncated), the canonical hooks (session bootstrap, command policy, skill-read telemetry, role sandbox) are merged into `~/.minimax/hooks.json`, and the canonical deny rules are merged into `~/.minimax/permission.json` while the operator's allow/ask rules and own deny rules stay. Which hook groups and deny rules AutoDev contributed is recorded in `$AUTODEV_HOME/providers/mcode-operator-enrollment.json` (never inside `~/.minimax`), so a later reconciliation retires only AutoDev's own former contributions. Skills need no write there: MiniMax Code reads `~/.agents/skills` natively. An operator choice enrollment would have to override -- user hooks explicitly disabled, dormant operator hooks that enabling would switch on, a non-JSON document, a permission schema other than v2 -- is reported as a conflict and left unchanged. A missing `~/.minimax` is not created, and a managed profile or enrollment record that overlaps the operator profile (lexically or through symlinks) is rejected. `auth/`, history and `mcp.json` are never touched, and `config.yaml` is touched only where AutoDev enrolls its own Lattice provider (the block carries the `${LATTICE_API_KEY}` reference the executor resolves, never a stored key; a Lattice provider the operator defined is reported as a conflict and left alone, and AutoDev's own block is retired when the routing configuration no longer offers Lattice): `~/.minimax/mcp.json` stays operator-owned until the shared-gateway cutover replaces direct launches with `run-autodev-mcp.sh <server>` adapters; a missing `xacpx` entry there is not evidence that managed ACP injection failed. Do not copy a privileged MCP inventory into either profile or add direct-launch servers as a workaround. MiniMax Code 3.1 has no native OpenTelemetry exporter, so standalone telemetry is limited to what the shared hooks record.
+- **Standalone MiniMax Code desktop/CLI:** the installer enrolls the operator's own profile (`~/.minimax`, read by the MiniMax Code desktop app and the standalone `mcode` CLI) from the same rendering of the canonical sources, through `reconcileMcodeProfiles()` in `runtime/src/platform/mcode-profile.ts`; `install --check` verifies it read-only. Enrollment merges and never replaces: the canonical rules go into a delimited `<!-- BEGIN AutoDev canonical rules ... -->` block in `~/.minimax/AGENTS.md` (operator text outside the block is preserved, and a result over MiniMax Code's 32 KB global-instruction limit is refused rather than truncated), the canonical hooks (session bootstrap, command policy, skill-read telemetry, role sandbox) are merged into `~/.minimax/hooks.json`, and the canonical deny rules are merged into `~/.minimax/permission.json` while the operator's allow/ask rules and own deny rules stay. Which hook groups and deny rules AutoDev contributed is recorded in `$AUTODEV_HOME/providers/mcode-operator-enrollment.json` (never inside `~/.minimax`), so a later reconciliation retires only AutoDev's own former contributions. Skills need no write there: MiniMax Code reads `~/.agents/skills` natively. An operator choice enrollment would have to override -- user hooks explicitly disabled, dormant operator hooks that enabling would switch on, a non-JSON document, a permission schema other than v2 -- is reported as a conflict and left unchanged. A missing `~/.minimax` is not created, and a managed profile or enrollment record that overlaps the operator profile (lexically or through symlinks) is rejected. `auth/`, history, `config.yaml` and `mcp.json` are never touched (model-API providers such as Lattice run in AutoDev's own `$AUTODEV_HOME/providers/mcode-model-api` profile, not the operator's): `~/.minimax/mcp.json` stays operator-owned until the shared-gateway cutover replaces direct launches with `run-autodev-mcp.sh <server>` adapters; a missing `xacpx` entry there is not evidence that managed ACP injection failed. Do not copy a privileged MCP inventory into either profile or add direct-launch servers as a workaround. MiniMax Code 3.1 has no native OpenTelemetry exporter, so standalone telemetry is limited to what the shared hooks record.
 - **Other native apps and IDEs:** Existing global CLI projections may be consumed by desktop or IDE hosts sharing the same native harness, but that is not proof of enrollment, role isolation or telemetry. Qualify the installed host's actual configuration locations, plugin support and event schemas before enabling its integration. Preserve unrelated settings, credentials and history. See the canonical [unified client integration target](autodev-console-target-state.md#unified-desktop-ide-cli-and-external-agent-integration); current gaps and cutover evidence belong in the migration tracker.
 - MCP generation passes its settings as flags, because a Rulesync config file with `global: true` generates nothing.
 

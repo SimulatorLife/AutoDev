@@ -1689,16 +1689,14 @@ rl.on("line", (line) => {
 
 test("missing ACP executable settles its pre-spawn recovery ticket without blocking the coordinator", async () => {
     const root = makeTemporaryRoot("autodev-missing-acp-bin-");
-    const emptyBinDirectory = path.join(root, "empty-bin");
-    mkdirSync(emptyBinDirectory, { recursive: true });
     const journalDirectory = path.join(root, "journal");
     const socketPath = path.join(root, "ipc.sock");
     const policy = makeSubagentPolicy(["copilot"]);
     COOLDOWNS.clear("copilot");
-    const previousPath = process.env.PATH;
-    const previousCopilotBin = process.env.AUTODEV_COPILOT_BIN;
-    process.env.PATH = emptyBinDirectory;
-    delete process.env.AUTODEV_COPILOT_BIN;
+    // Copilot resolves from the Runtime's dependency tree, so only an
+    // operator override naming a missing file leaves it uninstalled.
+    const previousCopilotBin = process.env.COPILOT_BIN;
+    process.env.COPILOT_BIN = path.join(root, "missing-copilot");
     const manager = new XacpxSessionManager({ policy });
     const ipc = await startXacpxOrchestrationIpcServer({
         socketPath,
@@ -1729,10 +1727,8 @@ test("missing ACP executable settles its pre-spawn recovery ticket without block
         assert.match(watched.task.summary, /not installed/u);
         assert.equal(manager.hasUncertainCoordinatorCleanup(coordinatorSession), false);
     } finally {
-        if (previousPath === undefined) delete process.env.PATH;
-        else process.env.PATH = previousPath;
-        if (previousCopilotBin === undefined) delete process.env.AUTODEV_COPILOT_BIN;
-        else process.env.AUTODEV_COPILOT_BIN = previousCopilotBin;
+        if (previousCopilotBin === undefined) delete process.env.COPILOT_BIN;
+        else process.env.COPILOT_BIN = previousCopilotBin;
         await ipc.close();
         await manager.closeAllSessions();
         COOLDOWNS.clear("copilot");

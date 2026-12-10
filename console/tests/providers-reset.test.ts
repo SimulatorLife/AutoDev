@@ -18,7 +18,8 @@ const RESET_RESPONSE = {
         disabledProviders: 1,
         disabledModels: 1,
         providerLimits: 1,
-        agentModels: 0
+        agentModels: 0,
+        providerHosts: 0
     },
     reconciliation: {
         status: {

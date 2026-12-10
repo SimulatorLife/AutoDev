@@ -4,6 +4,7 @@ Router's provider checks so both name the same executor and find the same file.
 */
 
 import { existsSync } from "node:fs";
+import path from "node:path";
 
 import { findAgyBinary, findClaudeBinary, findCodexBinary, findCopilotBinary, findMcodeBinary, findRuntimePackageBin } from "./executables.ts";
 
@@ -15,6 +16,23 @@ export type AcpProviderId = (typeof ACP_PROVIDER_IDS)[number];
 The managed MiniMax Code account region: CLI login name and ACP/auth-store identifier.
 */
 export const MCODE_MANAGED_REGION = { login: "global", native: "en" } as const;
+
+/**
+The AutoDev-managed MiniMax Code profile (`MINIMAX_DATA_DIR`) MiniMax turns run
+against.
+*/
+export function mcodeManagedProfileDirectory(autodevHome: string): string {
+    return path.join(autodevHome, "providers", "mcode");
+}
+
+/**
+The AutoDev-managed MiniMax Code profile model-API providers hosted by MiniMax
+Code run against. It is separate from the MiniMax profile because it carries
+no MiniMax sign-in and a main agent trimmed to what model-API models can take.
+*/
+export function mcodeModelApiProfileDirectory(autodevHome: string): string {
+    return path.join(autodevHome, "providers", "mcode-model-api");
+}
 
 /**
 The ACP executor each provider is served by, as an operator would type it.
@@ -32,8 +50,11 @@ export function acpExecutorCommand(provider: AcpProviderId): string {
 }
 
 /**
-Normalize an AutoDev routing provider id (e.g. `antigravity-gemini` or
-`minimax`) onto its underlying ACP executor identity.
+Normalize the routing provider id of a provider that runs in its own agent
+harness (e.g. `antigravity-gemini` or `minimax`) onto its underlying ACP
+executor identity. A model-API provider has no harness of its own: its
+executor is the host the operator chose, which `RoutingPolicy.acpExecutorFor`
+resolves.
 */
 export function resolveAcpProviderId(provider: string): AcpProviderId | null {
     if (provider === "claude") return "claude";
@@ -41,7 +62,7 @@ export function resolveAcpProviderId(provider: string): AcpProviderId | null {
         return "antigravity";
     }
     if (provider === "copilot") return "copilot";
-    if (["mcode", "minimax", "lattice"].includes(provider)) return "mcode";
+    if (provider === "mcode" || provider === "minimax") return "mcode";
     if (provider === "codex") return "codex";
     return null;
 }

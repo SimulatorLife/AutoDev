@@ -37,6 +37,14 @@ can be neither linked nor copied -- a copy would fork a rotating refresh
 token. An earlier profile's `auth` link is replaced by the private
 directory; the operator's credential it pointed at is never touched.
 
+MiniMax Code is also a host for model-API providers (see
+`runtime/src/shared/model-api-providers.ts`). Those turns run against a
+second AutoDev-managed profile, `providers/mcode-model-api`, with the same
+canonical instructions, hooks and deny rules but a `config.yaml` AutoDev
+owns: the model-API providers registered as MiniMax Code custom providers
+(each model with its token budget) and a main agent trimmed to the core
+tools, so a small model's request fits. It needs no MiniMax sign-in.
+
 The same canonical projection also enrolls the operator's standalone
 profile (`~/.minimax`, read by the MiniMax Code desktop app and the
 standalone `mcode` CLI) -- see {@link enrollMcodeOperatorProfile}. That
@@ -63,7 +71,8 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { arePathsOverlapping, atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
-import { MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { MCODE_MANAGED_REGION, mcodeManagedProfileDirectory, mcodeModelApiProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { modelApiHostsFor, type ModelApiLimits, modelApiLimitsFor, parseModelApiSpec } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
 import { parseDocument } from "yaml";
 
@@ -136,40 +145,48 @@ export interface McodeGatewayMcpEntry {
 }
 
 /**
-The MiniMax Code custom provider id AutoDev enrolls Lattice under.
+One model a model-API provider serves, as MiniMax Code is told about it.
 */
-const LATTICE_PROVIDER_ID = "lattice";
-
-/**
-One Lattice model, as the MiniMax Code executor is told about it.
-*/
-export interface McodeLatticeModel {
+export interface McodeModelApiModel {
     readonly id: string;
     readonly displayName: string;
     /**
-  Whether the model takes a thinking control. Lattice's chat API documents no
-  reasoning-effort parameter, so a model that offers no effort level beyond
-  "none" is declared without thinking.
+  Whether the model takes a thinking control: only when its catalogue entry
+  names an effort level other than "none".
   */
     readonly reasoning: boolean;
+    /**
+  The token budget MiniMax Code sizes requests to: it caps the requested
+  completion at `output` and defers MCP tool schemas behind tool search
+  when they would crowd `context`.
+  */
+    readonly limits: ModelApiLimits;
 }
 
 /**
-The Lattice provider the MiniMax Code executor runs Lattice models through.
-
-Lattice serves an OpenAI-compatible chat API, so the executor runs it as a
-custom provider: the endpoint, the models AutoDev routes to it, and the name of
-the environment variable that carries the key. The key itself is never written
-here: the configuration holds the `${NAME}` reference and the executor resolves
-it from its own environment when a Lattice model is selected.
+A model-API provider MiniMax Code hosts, registered as one of its custom
+providers. The key itself is never written: the block holds the `${NAME}`
+reference MiniMax Code resolves from the environment a hosted turn is given.
 */
-export interface McodeLatticeProvider {
+export interface McodeModelApiProvider {
     readonly providerId: string;
     readonly name: string;
     readonly api: "openai-completions";
     readonly baseUrl: string;
     readonly apiKeyEnvironment: string;
-    readonly models: readonly McodeLatticeModel[];
+    /**
+  The budget of a model the provider's catalogue does not describe.
+  */
+    readonly defaultLimits: ModelApiLimits;
+    /**
+  The catalogue's models: the registration until the provider's account
+  listing confirms which models the key can run.
+  */
+    readonly models: readonly McodeModelApiModel[];
+    /**
+  Catalogue metadata by model id, applied to listed models it describes.
+  */
+    readonly catalog: ReadonlyMap<string, McodeModelApiModel>;
 }
 
 export interface McodeProfileArtifacts {
@@ -189,10 +206,10 @@ export interface McodeProfileArtifacts {
   */
     readonly mcpServers: Readonly<Record<string, McodeGatewayMcpEntry>>;
     /**
-  The Lattice provider to enroll into the operator's model configuration, or
-  null when the routing configuration declares no Lattice route.
+  The model-API providers MiniMax Code hosts, registered in the model-API
+  profile.
   */
-    readonly latticeProvider: McodeLatticeProvider | null;
+    readonly modelApiProviders: readonly McodeModelApiProvider[];
     readonly hooksJson: string;
     readonly permissionJson: string;
 }
@@ -420,9 +437,8 @@ function readCanonicalJson(repositoryRoot: string, relativePath: string): unknow
 /**
 Whether a catalogued model takes a thinking control.
 
-Lattice's API documents no reasoning-effort control, so a model is treated as
-taking one only when its catalogue entry names an effort level other than
-`none`.
+A model-API provider's catalogue marks a model as taking one only when it
+names an effort level other than `none`.
 */
 function hasReasoningControl(model: Record<string, unknown>): boolean {
     const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
@@ -432,57 +448,65 @@ function hasReasoningControl(model: Record<string, unknown>): boolean {
 }
 
 /**
-The Lattice models the catalogue owns, rendered for the MiniMax Code custom
-provider block.
+A model-API provider's catalogued models, with the budget each declares.
 */
-function renderLatticeModels(catalog: unknown): McodeLatticeModel[] {
+function renderModelApiCatalog(catalog: unknown, defaults: ModelApiLimits): McodeModelApiModel[] {
     const catalogModels = isRecord(catalog) && Array.isArray(catalog.models) ? catalog.models : [];
-    const models: McodeLatticeModel[] = [];
+    const models: McodeModelApiModel[] = [];
     for (const model of catalogModels) {
         if (!isRecord(model)) continue;
         const id = typeof model.slug === "string" ? model.slug.trim() : "";
         if (!id) continue;
         const displayName = typeof model.display_name === "string" ? model.display_name.trim() : "";
-        models.push({ id, displayName: displayName || id, reasoning: hasReasoningControl(model) });
+        models.push({ id, displayName: displayName || id, reasoning: hasReasoningControl(model), limits: modelApiLimitsFor(defaults, model) });
     }
     return models;
 }
 
 /**
-The Lattice provider AutoDev offers, rendered from the canonical sources.
-
-The routing configuration owns the endpoint and the name of the environment
-variable that carries the key; the model catalogue owns the models, their
-display names and whether they take a thinking control. Nothing here repeats a
-model name or an endpoint that another document already owns.
+The display name MiniMax Code shows for a model-API provider.
 */
-export function renderLatticeProvider(repositoryRoot: string): McodeLatticeProvider | null {
-    const providersPath = path.join(repositoryRoot, "config", "providers.jsonc");
-    if (!existsSync(providersPath)) return null;
-    let registry: Record<string, unknown>;
-    try {
-        registry = parseJsoncObject(readFileSync(providersPath, "utf8"), providersPath);
-    } catch {
-        return null;
-    }
-    const providers = isRecord(registry.providers) ? registry.providers : null;
-    const entry = providers && isRecord(providers.lattice) ? providers.lattice : null;
-    if (!entry) return null;
-    const baseUrl = typeof entry.baseUrl === "string" ? entry.baseUrl.trim() : "";
-    const apiKeyEnvironment = typeof entry.envKey === "string" ? entry.envKey.trim() : "";
-    if (!baseUrl || !apiKeyEnvironment) return null;
+function providerDisplayName(providerId: string): string {
+    return providerId.charAt(0).toUpperCase() + providerId.slice(1);
+}
 
-    const catalog = readCanonicalJson(repositoryRoot, path.join("config", "catalogs", "lattice-model-catalog.json"));
-    const models = renderLatticeModels(catalog);
-    if (models.length === 0) return null;
-    return {
-        providerId: LATTICE_PROVIDER_ID,
-        name: "Lattice",
-        api: "openai-completions",
-        baseUrl,
-        apiKeyEnvironment,
-        models
-    };
+/**
+The model-API providers MiniMax Code hosts, rendered from the canonical sources.
+
+The routing configuration owns each provider's endpoint, the name of the
+environment variable that carries its key, its protocol and its default model
+budget; the provider's catalogue (`config/catalogs/<provider>-model-catalog.json`,
+when present) owns display names, thinking controls and per-model budgets.
+Only providers whose protocol MiniMax Code speaks are rendered.
+*/
+export function renderMcodeModelApiProviders(repositoryRoot: string): McodeModelApiProvider[] {
+    const providersPath = path.join(repositoryRoot, "config", "providers.jsonc");
+    if (!existsSync(providersPath)) return [];
+    const registry = parseJsoncObject(readFileSync(providersPath, "utf8"), providersPath);
+    const providers = isRecord(registry.providers) ? registry.providers : {};
+    const rendered: McodeModelApiProvider[] = [];
+    for (const [providerId, entry] of Object.entries(providers)) {
+        if (!isRecord(entry) || entry.modelApi === undefined) continue;
+        const spec = parseModelApiSpec(providerId, entry.modelApi);
+        if (modelApiHostsFor(spec.api).every((host) => host.id !== MCODE_MODEL_API_HOST)) continue;
+        const baseUrl = typeof entry.baseUrl === "string" ? entry.baseUrl.trim() : "";
+        const apiKeyEnvironment = typeof entry.envKey === "string" ? entry.envKey.trim() : "";
+        if (!baseUrl || !apiKeyEnvironment) continue;
+        const catalogPath = path.join("config", "catalogs", `${providerId}-model-catalog.json`);
+        const catalog = existsSync(path.join(repositoryRoot, catalogPath)) ? readCanonicalJson(repositoryRoot, catalogPath) : null;
+        const models = renderModelApiCatalog(catalog, spec.limits);
+        rendered.push({
+            providerId,
+            name: providerDisplayName(providerId),
+            api: "openai-completions",
+            baseUrl,
+            apiKeyEnvironment,
+            defaultLimits: spec.limits,
+            models,
+            catalog: new Map(models.map((model) => [model.id, model]))
+        });
+    }
+    return rendered;
 }
 
 /**
@@ -514,7 +538,7 @@ export function renderMcodeProfileArtifacts(options: { readonly repositoryRoot: 
             hooks: mcodeHooks,
             deny,
             mcpServers,
-            latticeProvider: renderLatticeProvider(repositoryRoot),
+            modelApiProviders: renderMcodeModelApiProviders(repositoryRoot),
             hooksJson: `${JSON.stringify({ enabled: true, hooks: mcodeHooks }, null, 2)}\n`,
             permissionJson: renderPermissionDocument(deny)
         };
@@ -781,13 +805,6 @@ interface OperatorEnrollmentRecord {
     readonly hooks: Readonly<Record<string, readonly string[]>>;
     readonly deny: readonly string[];
     readonly mcpServers: Readonly<Record<string, string>>;
-    /**
-    The MiniMax Code custom provider blocks AutoDev wrote into the operator's
-    model configuration, keyed by provider id, each as the stable JSON AutoDev
-    wrote. A block that still matches its record is AutoDev's own and may be
-    updated or retired; one that does not is the operator's.
-    */
-    readonly providers: Readonly<Record<string, string>>;
 }
 
 export interface McodeOperatorEnrollmentResult {
@@ -822,8 +839,7 @@ function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
         version: 1,
         hooks: {},
         deny: [],
-        mcpServers: {},
-        providers: {}
+        mcpServers: {}
     };
     const text = readOptionalText(recordPath);
     if (text === null) return empty;
@@ -833,8 +849,7 @@ function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
         parsed.version !== 1 ||
         !isRecord(parsed.hooks) ||
         !Array.isArray(parsed.deny) ||
-        (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers)) ||
-        (parsed.providers !== undefined && !isRecord(parsed.providers))
+        (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))
     ) {
         throw new Error(`The MiniMax Code operator enrollment record is not in the expected shape: ${recordPath}`);
     }
@@ -850,18 +865,11 @@ function readEnrollmentRecord(recordPath: string): OperatorEnrollmentRecord {
             if (typeof entry === "string") mcpServers[server] = entry;
         }
     }
-    const providers: Record<string, string> = {};
-    if (isRecord(parsed.providers)) {
-        for (const [provider, entry] of Object.entries(parsed.providers)) {
-            if (typeof entry === "string") providers[provider] = entry;
-        }
-    }
     return {
         version: 1,
         hooks,
         deny: parsed.deny.filter((entry) => typeof entry === "string"),
-        mcpServers,
-        providers
+        mcpServers
     };
 }
 
@@ -947,109 +955,6 @@ function mergeOperatorHooks(
         if (groups.length > 0) merged[event] = groups;
     }
     return { ...current, enabled: true, hooks: merged };
-}
-
-/**
-The MiniMax Code custom provider block AutoDev writes for one provider, in the
-shape MiniMax Code reads.
-
-The credential is written as the `${NAME}` reference MiniMax Code resolves from
-its own environment at request time, so no key is ever stored in the operator's
-configuration.
-*/
-function customProviderBlock(provider: McodeLatticeProvider): Record<string, unknown> {
-    return {
-        name: provider.name,
-        kind: "custom",
-        enabled: true,
-        api: provider.api,
-        options: {
-            apiKey: `\${${provider.apiKeyEnvironment}}`,
-            baseURL: provider.baseUrl,
-            authMode: "api-key"
-        },
-        models: Object.fromEntries(
-            provider.models.map((model) => [
-                model.id,
-                {
-                    name: model.displayName,
-                    reasoning: model.reasoning,
-                    tool_call: true
-                }
-            ])
-        )
-    };
-}
-
-/**
-Reconcile AutoDev's Lattice provider with the operator's MiniMax Code model
-configuration.
-
-The operator's file is YAML and belongs to the operator, so the document is
-edited in place: every other key, comment and ordering is kept, and only
-AutoDev's own provider block is written. A block the operator owns -- one
-AutoDev did not write, or one the operator changed after AutoDev wrote it --
-is reported as a conflict and left untouched. A block AutoDev wrote and the
-routing configuration no longer offers is retired.
-*/
-function mergeOperatorLatticeProvider(
-    configPath: string,
-    current: string | null,
-    canonical: McodeLatticeProvider | null,
-    record: OperatorEnrollmentRecord,
-    conflicts: string[]
-): {
-    readonly text: string | null;
-    readonly recorded: string | null;
-} {
-    const providerId = canonical?.providerId ?? LATTICE_PROVIDER_ID;
-    const previous = record.providers[providerId] ?? null;
-    let document;
-    try {
-        document = parseDocument(current ?? "");
-    } catch {
-        conflicts.push(`${configPath} is not valid YAML; the Lattice provider was not enrolled`);
-        return { text: null, recorded: previous };
-    }
-    if (document.errors.length > 0 || (document.contents !== null && !isRecord(document.toJS()))) {
-        conflicts.push(`${configPath} is not a valid YAML mapping; the Lattice provider was not enrolled`);
-        return { text: null, recorded: previous };
-    }
-    const config: unknown = document.toJS();
-    const customProviders = isRecord(config) ? config.custom_provider : undefined;
-    if (customProviders !== undefined && customProviders !== null && !isRecord(customProviders)) {
-        conflicts.push(`${configPath} has a non-object "custom_provider" field; the Lattice provider was not enrolled`);
-        return { text: null, recorded: previous };
-    }
-    const existing = isRecord(customProviders) ? customProviders[providerId] : undefined;
-    const canonicalBlock = canonical === null ? null : customProviderBlock(canonical);
-
-    if (canonicalBlock === null) {
-        // AutoDev no longer offers the provider: its own block is retired, and
-        // a block the operator owns is left alone.
-        if (existing === undefined || existing === null || previous === null || stableJson(existing) !== previous) {
-            return { text: null, recorded: null };
-        }
-        document.deleteIn(["custom_provider", providerId]);
-        return { text: document.toString(), recorded: null };
-    }
-
-    const canonicalKey = stableJson(canonicalBlock);
-    if (existing !== undefined && existing !== null) {
-        const existingKey = stableJson(existing);
-        if (existingKey === canonicalKey) return { text: null, recorded: canonicalKey };
-        if (previous !== null && existingKey === previous) {
-            document.setIn(["custom_provider", providerId], canonicalBlock);
-            return { text: document.toString(), recorded: canonicalKey };
-        }
-        conflicts.push(
-            `${configPath} defines the "${providerId}" model provider outside AutoDev; remove it or reconcile it to enroll AutoDev's Lattice provider`
-        );
-        return { text: null, recorded: previous };
-    }
-
-    document.setIn(["custom_provider", providerId], canonicalBlock);
-    return { text: document.toString(), recorded: canonicalKey };
 }
 
 /**
@@ -1236,7 +1141,6 @@ export function enrollMcodeOperatorProfile(options: {
     let recordedHooks = record.hooks;
     let recordedDeny = record.deny;
     let recordedMcpServers = record.mcpServers;
-    let recordedProviders = record.providers;
 
     const instructionsPath = path.join(profileDirectory, PROFILE_INSTRUCTIONS_FILE);
     const instructions = mergeOperatorInstructions(readOptionalText(instructionsPath), artifacts.agentsMd);
@@ -1276,27 +1180,13 @@ export function enrollMcodeOperatorProfile(options: {
         }
     }
 
-    const configPath = path.join(profileDirectory, PROFILE_CONFIG_FILE);
-    // A runtime-confirmed model set must survive subsequent installer runs.
-    // The catalogue is only a bootstrap/metadata source, not account availability.
-    const latticeProvider = artifacts.latticeProvider;
-    const registeredModels = recordedLatticeModels(record);
-    const canonicalLattice = latticeProvider && registeredModels !== null ? { ...latticeProvider, models: registeredModels } : latticeProvider;
-    const mergedLattice = mergeOperatorLatticeProvider(configPath, readOptionalText(configPath), canonicalLattice, record, conflicts);
-    if (mergedLattice.text !== null) files.push([configPath, mergedLattice.text]);
-    const otherProviders: Record<string, string> = Object.fromEntries(
-        Object.entries(recordedProviders).filter(([providerId]) => providerId !== LATTICE_PROVIDER_ID)
-    );
-    recordedProviders = mergedLattice.recorded === null ? otherProviders : { ...otherProviders, [LATTICE_PROVIDER_ID]: mergedLattice.recorded };
-
     const isCheck = options.check === true;
     const written = writeProfileFiles(files, { check: isCheck });
     const nextRecord: OperatorEnrollmentRecord = {
         version: 1,
         hooks: recordedHooks,
         deny: recordedDeny,
-        mcpServers: recordedMcpServers,
-        providers: recordedProviders
+        mcpServers: recordedMcpServers
     };
     const recordFiles = writeProfileFiles([[options.enrollmentRecord, formatJson(nextRecord)]], { check: isCheck });
     return {
@@ -1307,73 +1197,231 @@ export function enrollMcodeOperatorProfile(options: {
     };
 }
 
+// ---------------------------------------------------------------------------
+// Model-API profile
+// ---------------------------------------------------------------------------
+
 /**
-Reconcile only the owned Lattice contribution after a successful account model
-listing. The executor and standalone profile share this model configuration;
-never overwrite an operator-owned provider or touch its credentials.
+The host id MiniMax Code is registered under in `MODEL_API_HOSTS`.
 */
-export function reconcileMcodeLatticeModels(options: {
-    readonly autodevHome: string;
-    readonly home: string;
-    readonly baseUrl: string;
-    readonly apiKeyEnvironment: string;
-    readonly models: readonly { readonly id: string; readonly displayName: string | null }[];
-}): void {
-    const profile = operatorMcodeProfileDirectory(options.home);
-    const managed = path.join(options.autodevHome, "providers", "mcode");
-    const recordPath = path.join(options.autodevHome, OPERATOR_ENROLLMENT_RECORD);
-    assertProfilesDisjoint(managed, profile);
-    if (!existsSync(profile) || !lstatSync(profile).isDirectory()) {
-        throw new Error("Lattice executor configuration is unavailable: initialize the MiniMax Code profile and run the AutoDev installer.");
-    }
-    if (!existsSync(managed) || !lstatSync(managed).isDirectory()) {
-        throw new Error("Lattice managed executor profile is unavailable: run the AutoDev installer.");
-    }
-    const record = readEnrollmentRecord(recordPath);
-    const metadata = recordedLatticeModels(record);
-    const canonical: McodeLatticeProvider = {
-        providerId: LATTICE_PROVIDER_ID,
-        name: "Lattice",
-        api: "openai-completions",
-        baseUrl: options.baseUrl,
-        apiKeyEnvironment: options.apiKeyEnvironment,
-        models: options.models.map(({ id, displayName }) => ({
-            id,
-            displayName: displayName ?? metadata?.find((model) => model.id === id)?.displayName ?? id,
-            reasoning: metadata?.find((model) => model.id === id)?.reasoning ?? false
-        }))
+const MCODE_MODEL_API_HOST = "mcode";
+
+/**
+The main agent of a hosted model-API turn: only the core file and shell
+tools. MiniMax Code's other built-ins are left out because model-API models
+cannot carry them: the delegation tool's description alone exceeds the
+4096-character limit Lattice enforces on a tool description, and a 16k-token
+model has room for a tool result only once the prompt and tool schemas stay
+near 12k tokens (`grep`, `glob` and `skill` alone cost ~3.7k; `bash` covers
+searching, and a skill is read as a file). `task_stop` is listed because
+MiniMax Code adds `task_query`, `task_output` and `task_stop` unless one of
+them is named. The role's MCP tools stay available; the declared model
+budget makes MiniMax Code defer their schemas behind `tool_search` and
+`mcp_invoke`.
+*/
+const MODEL_API_AGENT_TOOLS = ["read", "write", "edit", "bash", "task_stop"] as const;
+
+/**
+The configuration keys AutoDev owns in the model-API profile's
+`config.yaml`. MiniMax Code writes keys of its own into the same file (its
+built-in provider catalogue, for one); those are left as they are.
+*/
+function modelApiProfileSettings(): Record<string, unknown> {
+    return {
+        agents: {
+            default: {
+                persona: { enabled: false },
+                tools: [...MODEL_API_AGENT_TOOLS],
+                builtinTools: [],
+                features: { mavis: false, delegation: false, webSearch: false }
+            }
+        },
+        memory: { enabled: false, proactive: false },
+        askUser: { enabled: false },
+        skillEvolve: { enabled: false },
+        beta: { threadGoal: false, mcodeTools: false, ptc: false, ptcScripts: false, ptcStore: false, autoMemory: false }
     };
-    const configPath = path.join(profile, PROFILE_CONFIG_FILE);
-    const conflicts: string[] = [];
-    const merged = mergeOperatorLatticeProvider(configPath, readOptionalText(configPath), canonical, record, conflicts);
-    if (conflicts.length > 0) throw new Error(conflicts.join("; "));
-    if (merged.recorded === null) throw new Error("Lattice executor registration was not confirmed.");
-    if (merged.text !== null) writeProfileFiles([[configPath, merged.text]], {});
-    writeProfileFiles([[recordPath, formatJson({ ...record, providers: { ...record.providers, [LATTICE_PROVIDER_ID]: merged.recorded } })]], {});
-    reconcileProfileLinks([[path.join(managed, PROFILE_CONFIG_FILE), configPath]], {});
 }
 
-function recordedLatticeModels(record: OperatorEnrollmentRecord): McodeLatticeModel[] | null {
-    const raw = record.providers[LATTICE_PROVIDER_ID];
-    if (raw === undefined) return null;
-    const block: unknown = JSON.parse(raw);
+/**
+The MiniMax Code custom provider block for one model-API provider and the
+models registered for it. The credential is the `${NAME}` reference MiniMax
+Code resolves from its own environment at request time.
+*/
+function customProviderBlock(provider: McodeModelApiProvider, models: readonly McodeModelApiModel[]): Record<string, unknown> {
+    return {
+        name: provider.name,
+        kind: "custom",
+        enabled: true,
+        api: provider.api,
+        options: {
+            apiKey: `\${${provider.apiKeyEnvironment}}`,
+            baseURL: provider.baseUrl,
+            authMode: "api-key"
+        },
+        models: Object.fromEntries(
+            models.map((model) => [
+                model.id,
+                {
+                    name: model.displayName,
+                    reasoning: model.reasoning,
+                    tool_call: true,
+                    limit: { context: model.limits.context, output: model.limits.output }
+                }
+            ])
+        )
+    };
+}
+
+/**
+The models a profile block already registers, with catalogue metadata
+applied, or null when the block registers none. A registration the account
+listing confirmed outlives the installer, which only knows the catalogue.
+*/
+function registeredModels(provider: McodeModelApiProvider, block: unknown): McodeModelApiModel[] | null {
     if (!isRecord(block) || !isRecord(block.models)) return null;
-    return Object.entries(block.models).flatMap(([id, metadata]) =>
-        isRecord(metadata) && typeof metadata.name === "string" && typeof metadata.reasoning === "boolean"
-            ? [{ id, displayName: metadata.name, reasoning: metadata.reasoning }]
-            : []
+    const models = Object.entries(block.models).flatMap(([id, metadata]) => {
+        if (!isRecord(metadata)) return [];
+        const catalogued = provider.catalog.get(id);
+        return [
+            catalogued ?? {
+                id,
+                displayName: typeof metadata.name === "string" && metadata.name.trim() ? metadata.name : id,
+                reasoning: metadata.reasoning === true,
+                limits: provider.defaultLimits
+            }
+        ];
+    });
+    return models.length > 0 ? models : null;
+}
+
+/**
+The MiniMax Code model value (`custom_provider:<provider>/<model>`) a fresh
+session starts on: a registered model-API model, never a MiniMax model,
+which would need a MiniMax sign-in the profile does not hold.
+*/
+function modelApiDefaultModel(registrations: ReadonlyArray<readonly [McodeModelApiProvider, readonly McodeModelApiModel[]]>): string | null {
+    for (const [provider, models] of registrations) {
+        const first = models[0];
+        if (first) return `custom_provider:${provider.providerId}/${first.id}`;
+    }
+    return null;
+}
+
+/**
+The model-API profile's `config.yaml` with AutoDev's keys reconciled, or
+null when it already holds them. `models` overrides a provider's registered
+models (an account listing); other providers keep what they register.
+*/
+function reconcileModelApiConfig(
+    configPath: string,
+    providers: readonly McodeModelApiProvider[],
+    models: ReadonlyMap<string, readonly McodeModelApiModel[]>
+): string | null {
+    const current = readOptionalText(configPath);
+    const document = parseDocument(current ?? "");
+    if (document.errors.length > 0 || (document.contents !== null && !isRecord(document.toJS()))) {
+        throw new Error(`${configPath} is not a valid YAML mapping; the AutoDev-managed model-API profile cannot be reconciled.`);
+    }
+    const existing: unknown = document.toJS();
+    const existingProviders = isRecord(existing) && isRecord(existing.custom_provider) ? existing.custom_provider : {};
+    const registrations = providers.map(
+        (provider) => [provider, models.get(provider.providerId) ?? registeredModels(provider, existingProviders[provider.providerId]) ?? provider.models] as const
     );
+    const canonical: Record<string, unknown> = {
+        ...modelApiProfileSettings(),
+        custom_provider: Object.fromEntries(registrations.map(([provider, registered]) => [provider.providerId, customProviderBlock(provider, registered)]))
+    };
+    const defaultModel = modelApiDefaultModel(registrations);
+    if (defaultModel !== null) {
+        const currentDefault = isRecord(existing) && typeof existing.defaultModel === "string" ? existing.defaultModel : null;
+        const isCurrentRegistered = registrations.some(([provider, registered]) =>
+            registered.some((model) => currentDefault === `custom_provider:${provider.providerId}/${model.id}`)
+        );
+        canonical.defaultModel = isCurrentRegistered ? currentDefault : defaultModel;
+    }
+    const isCurrent = Object.entries(canonical).every(([key, value]) => isRecord(existing) && stableJson(existing[key]) === stableJson(value));
+    if (isCurrent) return null;
+    for (const [key, value] of Object.entries(canonical)) document.set(key, value);
+    return document.toString();
+}
+
+/**
+Materialize (or verify, with `check: true`) the AutoDev-managed profile that
+model-API providers hosted by MiniMax Code run against. It carries the same
+canonical instructions, hooks and deny rules as the MiniMax profile, a
+private `auth` directory that never holds a MiniMax sign-in, and a
+`config.yaml` AutoDev owns: the trimmed main agent and the model-API
+providers as custom providers.
+*/
+export function materializeMcodeModelApiProfile(options: {
+    readonly profileDirectory: string;
+    readonly home: string;
+    readonly artifacts: McodeProfileArtifacts;
+    readonly check?: boolean;
+}): McodeProfileResult {
+    const profileDirectory = path.resolve(options.profileDirectory);
+    assertProfilesDisjoint(profileDirectory, operatorMcodeProfileDirectory(options.home));
+    const isCheck = options.check === true;
+    const configPath = path.join(profileDirectory, PROFILE_CONFIG_FILE);
+    if (lstatSync(configPath, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+        // An AutoDev-owned file, never a link into another profile.
+        if (isCheck) return { profileDirectory, written: [], drifted: [configPath], removed: [] };
+        unlinkSync(configPath);
+    }
+    const config = reconcileModelApiConfig(configPath, options.artifacts.modelApiProviders, new Map());
+    const files = writeProfileFiles(
+        [
+            [path.join(profileDirectory, PROFILE_INSTRUCTIONS_FILE), options.artifacts.agentsMd],
+            [path.join(profileDirectory, PROFILE_HOOKS_FILE), options.artifacts.hooksJson],
+            [path.join(profileDirectory, PROFILE_PERMISSION_FILE), options.artifacts.permissionJson],
+            ...(config === null ? [] : [[configPath, config] as const])
+        ],
+        { check: isCheck }
+    );
+    const authHome = reconcilePrivateAuthHome(path.join(profileDirectory, MCODE_AUTH_DIRECTORY), { check: isCheck });
+    return { profileDirectory, written: files.written, drifted: [...files.drifted, ...authHome], removed: [] };
+}
+
+/**
+Register the models a model-API provider's account listing confirmed with
+the MiniMax Code model-API profile. Only that provider's registration
+changes; models the provider's catalogue describes keep their metadata and
+budget, and the rest get the provider's default budget.
+*/
+export function reconcileMcodeModelApiModels(options: {
+    readonly repositoryRoot: string;
+    readonly autodevHome: string;
+    readonly providerId: string;
+    readonly models: readonly { readonly id: string; readonly displayName: string | null }[];
+}): void {
+    const profileDirectory = mcodeModelApiProfileDirectory(options.autodevHome);
+    const configPath = path.join(profileDirectory, PROFILE_CONFIG_FILE);
+    if (!existsSync(configPath)) {
+        throw new Error("The MiniMax Code model-API profile is unavailable: run the AutoDev installer.");
+    }
+    const providers = renderMcodeModelApiProviders(options.repositoryRoot);
+    const provider = providers.find((candidate) => candidate.providerId === options.providerId);
+    if (!provider) throw new Error(`MiniMax Code does not host model-API provider '${options.providerId}'.`);
+    const models = options.models.map(
+        ({ id, displayName }) =>
+            provider.catalog.get(id) ?? { id, displayName: displayName ?? id, reasoning: false, limits: provider.defaultLimits }
+    );
+    const config = reconcileModelApiConfig(configPath, providers, new Map([[provider.providerId, models]]));
+    if (config !== null) writeProfileFiles([[configPath, config]], {});
 }
 
 export interface McodeProfilesResult {
     readonly managed: McodeProfileResult;
+    readonly modelApi: McodeProfileResult;
     readonly operator: McodeOperatorEnrollmentResult;
 }
 
 /**
-Reconcile (or verify, with `check: true`) both MiniMax Code profiles from
+Reconcile (or verify, with `check: true`) every MiniMax Code profile from
 one rendering of the canonical sources: the AutoDev-managed profile that
-Runtime-managed `mcode acp` sessions run against, and the operator's
+Runtime-managed MiniMax `mcode acp` sessions run against, the AutoDev-managed
+profile hosted model-API providers run against, and the operator's
 standalone profile.
 */
 export function reconcileMcodeProfiles(options: {
@@ -1383,7 +1431,7 @@ export function reconcileMcodeProfiles(options: {
     readonly check?: boolean;
 }): McodeProfilesResult {
     const home = options.home ?? process.env.HOME?.trim() ?? homedir();
-    const managedProfileDirectory = path.join(options.autodevHome, "providers", "mcode");
+    const managedProfileDirectory = mcodeManagedProfileDirectory(options.autodevHome);
     assertProfilesDisjoint(managedProfileDirectory, operatorMcodeProfileDirectory(home));
     const artifacts = renderMcodeProfileArtifacts({
         repositoryRoot: options.repositoryRoot,
@@ -1404,5 +1452,11 @@ export function reconcileMcodeProfiles(options: {
         check: options.check === true,
         artifacts
     });
-    return { managed, operator };
+    const modelApi = materializeMcodeModelApiProfile({
+        profileDirectory: mcodeModelApiProfileDirectory(options.autodevHome),
+        home,
+        check: options.check === true,
+        artifacts
+    });
+    return { managed, modelApi, operator };
 }

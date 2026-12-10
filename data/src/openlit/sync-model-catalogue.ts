@@ -82,12 +82,9 @@ The Lattice models AutoDev routes to, with the model the provider serves by
 default.
 */
 const LATTICE_MODELS = [
-    { id: "pylon-vega-gemma4", displayName: "Pylon Vega Gemma 4", isDefault: true },
-    { id: "pylon-vega-gemma4-12b", displayName: "Pylon Vega Gemma 4 12B", isDefault: false },
-    { id: "pylon-vega-gemma4-fast", displayName: "Pylon Vega Gemma 4 Fast", isDefault: false },
-    { id: "pylon-vega-qwen35-9b", displayName: "Pylon Vega Qwen 3.5 9B", isDefault: false },
-    { id: "pylon-vega-sharp-spark", displayName: "Pylon Vega Sharp Spark", isDefault: false },
-    { id: "pylon-dsv41-flash-1017-maveros", displayName: "Pylon DSv4.1 Flash 1017 (Maveros)", isDefault: false },
+    { id: "gemma-4-12b", displayName: "Gemma 4 12B", isDefault: true },
+    { id: "nemotron-bolt-e2b", displayName: "Nemotron Bolt E2B", isDefault: false },
+    { id: "sharp-spark-x2.5-4b", displayName: "Sharp Spark X2.5 4B", isDefault: false },
     { id: "lattice-auto", displayName: "Lattice Auto", isDefault: false }
 ] as const;
 
@@ -157,7 +154,7 @@ export function getAutoDevelopmentProviders(): ProviderCatalogEntry[] {
         {
             providerId: "lattice",
             displayName: "Lattice",
-            description: "Lattice chat models served through the local MiniMax Code executor",
+            description: "Lattice chat models, run in the host agent CLI chosen for this model-API provider",
             requiresVault: false,
             configSchema: DEFAULT_CONFIG_SCHEMA,
             isDefault: true
@@ -405,15 +402,15 @@ export function getAutoDevelopmentModels(): ModelCatalogEntry[] {
 
         // Lattice: its published allowance rates are the same numeric token
         // rates its cash rate card uses, so every Lattice model is priced at
-        // them. Lattice publishes no per-model context window (its
-        // documentation states only a per-model configured context bound), so
-        // the catalogue accounts for these families at 128K.
+        // them. Lattice publishes no per-model context window; its models
+        // fail above a ~16K-token prompt, the budget its routing entry
+        // (`config/providers.jsonc`) declares.
         ...LATTICE_MODELS.map((model) => ({
             provider: "lattice",
             modelId: model.id,
             displayName: model.displayName,
             modelType: "chat" as const,
-            contextWindow: 131_072,
+            contextWindow: 16_384,
             inputPricePerMToken: 0.15,
             outputPricePerMToken: 0.5,
             cacheReadPricePerMToken: 0.03,

@@ -9,7 +9,7 @@ for every external tool rather than the install check that orchestrates them.
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { MCODE_MANAGED_REGION } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { MCODE_MANAGED_REGION, mcodeManagedProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { findAgyBinary, resolveCommandOnPath } from "@simulatorlife/autodev-runtime/shared/executables";
@@ -136,21 +136,22 @@ export function checkCommandCatalogueApproval(paths: RunInstallPaths, failures: 
 
 export function checkMcodeProfile(paths: RunInstallPaths, failures: { value: number }): void {
     const autodevProviderHome = autodevHome(process.env, paths.home);
-    const profileDirectory = path.join(autodevProviderHome, "providers", "mcode");
+    const profileDirectory = mcodeManagedProfileDirectory(autodevProviderHome);
     try {
-        const { managed, operator } = reconcileMcodeProfiles({
+        const { managed, modelApi, operator } = reconcileMcodeProfiles({
             repositoryRoot: paths.repositoryRoot,
             autodevHome: autodevProviderHome,
             home: paths.home,
             check: true
         });
-        const drifted = [...managed.drifted, ...operator.drifted];
+        const drifted = [...managed.drifted, ...modelApi.drifted, ...operator.drifted];
         if (drifted.length > 0) {
             writeLine(`missing-or-drifted MiniMax Code profile: ${drifted.join(", ")}`);
             failures.value = 1;
             return;
         }
         writeLine(`ok MiniMax Code profile (${profileDirectory}) generated from ${paths.repositoryRoot}/.rulesync`);
+        writeLine(`ok MiniMax Code model-API profile (${modelApi.profileDirectory}) generated from ${paths.repositoryRoot}/config/providers.jsonc`);
         // The managed profile owns its own OAuth credential; until it is
         // signed in, every mcode ACP session/new is refused as sign-in
         // required and the Router routes around the provider.

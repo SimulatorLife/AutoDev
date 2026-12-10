@@ -99,6 +99,7 @@
     "./shared/git-commit-identity": "./src/shared/git-commit-identity.ts",
     "./shared/installed-skills": "./src/shared/installed-skills.ts",
     "./shared/mcp-headers": "./src/shared/mcp-headers.ts",
+    "./shared/model-api-providers": "./src/shared/model-api-providers.ts",
     "./shared/opencli-mcp-app": "./src/shared/opencli-mcp-app.ts",
     "./shared/output": "./src/shared/output.ts",
     "./shared/provider-http": "./src/shared/provider-http.ts",

@@ -22,6 +22,7 @@ import {
     type RoutingPolicyState
 } from "@simulatorlife/autodev-core";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { type AcpProviderId, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import {
     declaredDelegatedRoleNames,
@@ -30,6 +31,13 @@ import {
     providerCapabilities,
     roleContract
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import {
+    type ModelApiHost,
+    modelApiHostsFor,
+    type ModelApiSpec,
+    parseModelApiSpec,
+    resolveModelApiHost
+} from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
@@ -58,6 +66,11 @@ export interface ProviderRoute {
   Maximum simultaneous requests for this provider; absent means unlimited.
   */
     maxConcurrentRequests?: number;
+    /**
+  Present for a model-API provider: one that serves only a model API and runs
+  its turns in an operator-chosen host agent CLI.
+  */
+    modelApi?: ModelApiSpec;
 }
 
 /**
@@ -78,6 +91,7 @@ export interface ProviderRegistryEntry {
     healthUrl?: string;
     envKey?: string | null;
     maxConcurrentRequests?: number;
+    modelApi?: ModelApiSpec;
     links?: ProviderLinksConfig;
 }
 
@@ -304,7 +318,7 @@ function rawConfig(value: unknown): Record<string, unknown> {
 
 const FORBIDDEN_STATIC_REGISTRY_KEYS = ["providerGroups", "roles", "orchestrator", "routes"] as const;
 const ALLOWED_TOP_LEVEL_REGISTRY_KEYS: ReadonlySet<string> = new Set(["providers"]);
-const ALLOWED_PROVIDER_ENTRY_KEYS: ReadonlySet<string> = new Set(["baseUrl", "healthUrl", "envKey", "maxConcurrentRequests", "links"]);
+const ALLOWED_PROVIDER_ENTRY_KEYS: ReadonlySet<string> = new Set(["baseUrl", "healthUrl", "envKey", "maxConcurrentRequests", "modelApi", "links"]);
 const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
 const PROVIDER_LINK_KINDS = ["usage", "documentation"] as const;
@@ -326,6 +340,19 @@ function validateProviderLinks(provider: string, links: unknown): void {
             throw new Error(`Provider registry entry '${provider}' has unknown link '${key}'.`);
         if (!isHttpsUrl(value)) throw new Error(`Provider registry entry '${provider}' link '${key}' must be an https URL.`);
     }
+}
+
+/**
+A model-API provider's declaration. Its turns run in a host agent CLI that is
+handed only the provider's key, so the key's environment variable is required.
+*/
+function validateProviderModelApi(provider: string, rawEntry: Record<string, unknown>): ModelApiSpec | null {
+    if (rawEntry.modelApi === undefined) return null;
+    const modelApi = parseModelApiSpec(provider, rawEntry.modelApi);
+    if (!isNonEmptyString(rawEntry.envKey)) {
+        throw new Error(`Provider registry entry '${provider}' is a model-API provider and must name its credential envKey.`);
+    }
+    return modelApi;
 }
 
 function validateProviderEntry(provider: string, rawEntry: unknown): ProviderRegistryEntry {
@@ -362,11 +389,13 @@ function validateProviderEntry(provider: string, rawEntry: unknown): ProviderReg
         throw new Error(`Provider registry entry '${provider}' maxConcurrentRequests must be a positive integer.`);
     }
     validateProviderLinks(provider, rawEntry.links);
+    const modelApi = validateProviderModelApi(provider, rawEntry);
     return {
         baseUrl: rawEntry.baseUrl.trim(),
         ...(rawEntry.healthUrl !== undefined && { healthUrl: rawEntry.healthUrl.trim() }),
         ...(rawEntry.envKey !== undefined && { envKey: rawEntry.envKey === null ? null : rawEntry.envKey.trim() }),
         ...(rawEntry.maxConcurrentRequests !== undefined && { maxConcurrentRequests: rawEntry.maxConcurrentRequests }),
+        ...(modelApi && { modelApi }),
         ...(rawEntry.links !== undefined && { links: rawEntry.links as ProviderLinksConfig })
     };
 }
@@ -427,7 +456,8 @@ function buildRoutes(config: RoutingConfig, environment: NodeJS.ProcessEnv): Pro
         ...(entry.envKey !== undefined && { envKey: entry.envKey }),
         ...(entry.maxConcurrentRequests !== undefined && {
             maxConcurrentRequests: entry.maxConcurrentRequests
-        })
+        }),
+        ...(entry.modelApi && { modelApi: entry.modelApi })
     }));
 }
 
@@ -441,6 +471,7 @@ export interface ProviderOverrideResetCounts {
     readonly disabledProviders: number;
     readonly disabledModels: number;
     readonly providerLimits: number;
+    readonly providerHosts: number;
     readonly agentModels: number;
 }
 
@@ -463,6 +494,10 @@ export class RoutingPolicy {
     private readonly disabledAgentRoles = new Set<string>();
     private readonly agentEnablementRevisions = new Map<string, number>();
     private readonly providerLimits = new Map<string, ProviderAgentLimits>();
+    /**
+  The host agent CLI the operator chose per model-API provider.
+  */
+    private readonly providerHosts = new Map<string, string>();
     private readonly localManagedTurns = new ManagedTurnReservations();
     private managedTurnAdmission: ManagedTurnAdmission | null = null;
     /**
@@ -561,6 +596,18 @@ export class RoutingPolicy {
         }
     }
 
+    private restoreProviderHosts(raw: unknown): void {
+        if (!isRecord(raw)) return;
+        for (const [provider, host] of Object.entries(raw)) {
+            if (typeof host !== "string") continue;
+            const key = this.providerKey(provider);
+            const modelApi = this.modelApiFor(key);
+            // A host that is no longer registered for the provider's protocol
+            // is dropped, so the provider falls back to its default host.
+            if (modelApi && modelApiHostsFor(modelApi.api).some((candidate) => candidate.id === host)) this.providerHosts.set(key, host);
+        }
+    }
+
     private restoreProviderLimits(raw: unknown): void {
         if (!isRecord(raw)) return;
         for (const [provider, limits] of Object.entries(raw)) {
@@ -598,16 +645,18 @@ export class RoutingPolicy {
     }
 
     /**
-  A listing may prove an allocated model absent. Lattice additionally needs a
-  current observation because discovery reconciles the executor's custom
-  provider registration; a stale preference cannot prove that registration.
+  A listing may prove an allocated model absent. A model-API provider
+  additionally needs a current observation because its discovery registers
+  the account's models with the host agent CLI; a stale preference cannot
+  prove that registration.
   */
     private modelListingBlocker(provider: string, model: string): string | null {
         const key = this.providerKey(provider);
-        if (key === "lattice" && this.providerDiscoveryStatus(key) !== "observed") {
-            return "Lattice model discovery and executor registration are not currently confirmed";
+        const isModelApi = this.modelApiFor(key) !== null;
+        if (isModelApi && this.providerDiscoveryStatus(key) !== "observed") {
+            return "model discovery and host registration are not currently confirmed";
         }
-        if ((key === "lattice" || this.exhaustiveModelListings.has(key)) && this.discoveredProviderModels.get(key)?.has(model) !== true) {
+        if ((isModelApi || this.exhaustiveModelListings.has(key)) && this.discoveredProviderModels.get(key)?.has(model) !== true) {
             return `the provider's current model listing does not offer '${model}'`;
         }
         return null;
@@ -1359,8 +1408,8 @@ export class RoutingPolicy {
 
     /**
   Clear every provider Runtime override -- role assignments, agent-role
-  models, provider-wide disables, model disables, and provider agent
-  limits -- in one atomic
+  models, provider-wide disables, model disables, provider agent limits,
+  and model-API host choices -- in one atomic
   in-memory step. Agent enablement, provider discovery snapshots,
   cooldown/health state, and concurrency limits are untouched: none of them
   are provider routing overrides, so an operator resetting providers has no
@@ -1377,6 +1426,7 @@ export class RoutingPolicy {
             disabledProviders: this.disabledProviders.size,
             disabledModels: this.disabledModels.size,
             providerLimits: this.providerLimits.size,
+            providerHosts: this.providerHosts.size,
             agentModels: this.agentModels.values().reduce((total, models) => total + Object.keys(models).length, 0)
         };
         this.roleAssignments.clear();
@@ -1384,6 +1434,7 @@ export class RoutingPolicy {
         this.disabledProviders.clear();
         this.disabledModels.clear();
         this.providerLimits.clear();
+        this.providerHosts.clear();
         this.emitMutation();
         return counts;
     }
@@ -1540,6 +1591,7 @@ export class RoutingPolicy {
                     .sort(([left], [right]) => compareStrings(left, right))
             ),
             providerLimits: Object.fromEntries(this.providerLimits),
+            providerHosts: Object.fromEntries(this.providerHosts),
             agentModels: Object.fromEntries(Array.from(this.agentModels, ([provider, models]) => [provider, { ...models }]))
         };
     }
@@ -1554,6 +1606,7 @@ export class RoutingPolicy {
             this.disabledAgentRoles.clear();
             this.agentEnablementRevisions.clear();
             this.providerLimits.clear();
+            this.providerHosts.clear();
             this.agentModels.clear();
             if (!isRecord(state)) return;
 
@@ -1563,6 +1616,7 @@ export class RoutingPolicy {
             this.restoreDisabledAgentRoles(state.disabledAgentRoles);
             this.restoreAgentEnablementRevisions(state.agentEnablementRevisions);
             this.restoreProviderLimits(state.providerLimits);
+            this.restoreProviderHosts(state.providerHosts);
             this.restoreAgentModels(state.agentModels);
         } finally {
             this.isApplyingRemoteSync = previousApplying;
@@ -1777,6 +1831,63 @@ export class RoutingPolicy {
         if (typeof provider !== "string") return null;
         const key = this.providerKey(provider);
         return this.routes.find((route) => route.provider === key) ?? null;
+    }
+
+    /**
+  The model-API declaration of a provider that serves only a model API, or
+  null for a provider that runs in its own agent harness.
+  */
+    modelApiFor(provider: unknown): ModelApiSpec | null {
+        return this.providerRoute(provider)?.modelApi ?? null;
+    }
+
+    /**
+  The agent CLI a model-API provider's turns run in: the operator's choice
+  when it is a registered host that speaks the provider's protocol, otherwise
+  the default host for that protocol. Null for a provider with its own
+  harness, or when no registered host speaks its protocol.
+  */
+    modelApiHostFor(provider: unknown): ModelApiHost | null {
+        const modelApi = this.modelApiFor(provider);
+        if (!modelApi || typeof provider !== "string") return null;
+        return resolveModelApiHost(modelApi.api, this.providerHosts.get(this.providerKey(provider)));
+    }
+
+    /**
+  The ACP executor that runs a provider's turns: the chosen host's for a
+  model-API provider, the provider's own harness otherwise.
+  */
+    acpExecutorFor(provider: string): AcpProviderId | null {
+        return this.modelApiFor(provider) ? (this.modelApiHostFor(provider)?.executor ?? null) : resolveAcpProviderId(provider);
+    }
+
+    /**
+  The host the operator chose for a model-API provider, or null when the
+  provider runs in the default host.
+  */
+    chosenModelApiHost(provider: unknown): string | null {
+        return typeof provider === "string" ? (this.providerHosts.get(this.providerKey(provider)) ?? null) : null;
+    }
+
+    /**
+  Choose the host agent CLI for a model-API provider, or return it to the
+  default host with `null`. Refuses a provider that is not a model-API
+  provider and a host that is not registered for the provider's protocol.
+  */
+    setModelApiHost(provider: string, host: string | null): void {
+        const key = this.providerKey(provider);
+        const modelApi = this.modelApiFor(key);
+        if (!modelApi) throw new Error(`Provider '${key}' is not a model-API provider; it runs in its own agent harness.`);
+        if (host === null) {
+            if (this.providerHosts.delete(key)) this.emitMutation();
+            return;
+        }
+        if (modelApiHostsFor(modelApi.api).every((candidate) => candidate.id !== host)) {
+            throw new Error(`Host '${host}' is not a registered ${modelApi.api} host for provider '${key}'.`);
+        }
+        if (this.providerHosts.get(key) === host) return;
+        this.providerHosts.set(key, host);
+        this.emitMutation();
     }
 
     scopeCandidates(scope: ProviderRole, random = Math.random, agentRole: string | null = null): Candidate[] {

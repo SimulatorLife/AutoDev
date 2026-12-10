@@ -117,30 +117,16 @@ Every MiniMax model id, in MiniMax's own casing (`MiniMax-M3`, `MiniMax-M3.1-Fla
 export const MINIMAX_MODEL_PATTERN = /^MiniMax-[A-Za-z0-9][A-Za-z0-9.-]*$/;
 
 /**
-Lattice's own chat model ids: the automatic selector (`lattice-auto`) and the
-`pylon-` family (`pylon-vega-gemma4`, `pylon-vega-qwen35-9b`, ...).
-
-Lattice also publishes one embedding model (`pylon-embeddinggemma-...`). It
-answers embeddings, not chat, so it is not a routable model and no other
-provider's id pattern reaches it.
+An embedding model's id (`embeddings-gemma2-multimodal`,
+`text-embedding-3-small`). Model APIs list embedding models beside chat
+models on `GET /models`; an embedding model answers embeddings, not chat, so
+it can never serve a turn.
 */
-/**
-Lattice publishes embedding models (such as `pylon-embeddinggemma-...`) alongside
-chat models on `GET /models`. Embedding models cannot serve chat turns.
-*/
-const LATTICE_EMBEDDING_MODEL_PATTERN = /(?:^|[-_.])embedding/i;
+const EMBEDDING_MODEL_PATTERN = /(?:^|[-_.])embeddings?(?:$|[-_.])/iu;
 
-export function isLatticeEmbeddingModel(model: string): boolean {
-    return LATTICE_EMBEDDING_MODEL_PATTERN.test(model);
+export function isEmbeddingModel(model: string): boolean {
+    return EMBEDDING_MODEL_PATTERN.test(model);
 }
-
-export const LATTICE_MODEL_PATTERN = /^(?:lattice-auto|pylon-(?!embedding)[a-z0-9-]*)$/;
-
-/**
-Lattice's API base URL, including the `/v1` the API's own documentation asks
-the operator to copy.
-*/
-export const LATTICE_DEFAULT_BASE_URL = "https://chat.lewd.win/v1";
 
 /**
 Whether a lifecycle request names a model served by the given provider.
@@ -243,7 +229,7 @@ regexes: freshly discovered model IDs from any provider's own discovery adapter
 must not fail merely because the model name is new. Only genuine transport or
 capability invariants live here:
 - Shared Antigravity partition (`antigravity-gemini` vs `antigravity-claude-gpt`)
-- Lattice embedding exclusions (embeddings cannot serve chat)
+- Embedding model exclusions (embeddings cannot serve chat)
 - Copilot declared model set (upstream limitation: Copilot CLI exposes no
   machine-readable model listing)
 - OpenCLI shared-bridge site prefixes (`opencli-chatgpt-*`, `opencli-gemini-*`)
@@ -269,13 +255,11 @@ export function providerModelRouteability(provider: string, modelId: string): Co
             reason: "Model ID is empty or contains invalid characters."
         };
     }
+    if (isEmbeddingModel(trimmedModel)) {
+        return { status: "unsupported", reason: "Embedding models cannot serve chat turns." };
+    }
     if (normalizedProvider === "antigravity-gemini" || normalizedProvider === "antigravity-claude-gpt") {
         return antigravityRouteability(normalizedProvider, trimmedModel);
-    }
-    if (normalizedProvider === "lattice") {
-        return isLatticeEmbeddingModel(trimmedModel)
-            ? { status: "unsupported", reason: "Lattice embedding models cannot serve chat turns." }
-            : { status: "supported" };
     }
     if (normalizedProvider === "copilot") {
         // Upstream limitation: GitHub Copilot CLI does not expose a

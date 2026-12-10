@@ -93,6 +93,8 @@ import {
     controlApiProviderCheckResponseSchema,
     type ControlApiProviderEnabledPatchResponse,
     controlApiProviderEnabledPatchResponseSchema,
+    type ControlApiProviderHostPatchResponse,
+    controlApiProviderHostPatchResponseSchema,
     type ControlApiProviderLimitsPatchResponse,
     controlApiProviderLimitsPatchResponseSchema,
     type ControlApiProviderModelsResponse,
@@ -899,6 +901,31 @@ export function patchProviderLimits(
             what: "provider limits mutation",
             contract: "autodev-control-provider-limits-v1",
             code: "autodev_control_api_invalid_provider_limits_response"
+        },
+        config,
+        options
+    );
+}
+
+/**
+Server-only typed PATCH for the agent CLI a model-API provider's turns run
+in. `null` returns the provider to its protocol's default host.
+*/
+export function patchProviderHost(
+    provider: string,
+    host: string | null,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiProviderHostPatchResponse>> {
+    return mutateValidatedControlApi(
+        "PATCH",
+        providerControlPath(provider, "host"),
+        { host },
+        controlApiProviderHostPatchResponseSchema,
+        {
+            what: "provider host mutation",
+            contract: "autodev-control-provider-host-v1",
+            code: "autodev_control_api_invalid_provider_host_response"
         },
         config,
         options

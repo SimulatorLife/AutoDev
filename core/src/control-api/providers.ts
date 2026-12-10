@@ -13,6 +13,7 @@ export const CONTROL_API_PROVIDER_ROLE_PATCH_SCHEMA_ID = "autodev-control-provid
 export const CONTROL_API_PROVIDER_ENABLED_PATCH_SCHEMA_ID = "autodev-control-provider-enabled-v1" as const;
 export const CONTROL_API_PROVIDER_AGENT_MODEL_PATCH_SCHEMA_ID = "autodev-control-provider-agent-model-v1" as const;
 export const CONTROL_API_PROVIDER_LIMITS_PATCH_SCHEMA_ID = "autodev-control-provider-limits-v1" as const;
+export const CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID = "autodev-control-provider-host-v1" as const;
 export const CONTROL_API_PROVIDERS_RESET_SCHEMA_ID = "autodev-control-providers-reset-v1" as const;
 
 const nonNegativeSafeIntSchema = z.number().int().min(0).refine(Number.isSafeInteger);
@@ -216,6 +217,35 @@ const controlApiProviderTierSchema = z
     })
     .readonly();
 
+/**
+One agent CLI that can host a model-API provider.
+*/
+export const controlApiModelApiHostSchema = z
+    .object({
+        id: z.string().min(1),
+        label: z.string().min(1),
+        /**
+    Whether the host's executor is installed in this Runtime.
+    */
+        installed: z.boolean()
+    })
+    .readonly();
+
+/**
+A model-API provider's protocol and host: the provider serves only a model
+API, and its turns run in the host agent CLI the operator chose (`chosenHost`),
+or the protocol's default host when none is chosen. `host` is the host turns
+run in now; null only when no registered host speaks the protocol.
+*/
+export const controlApiProviderModelApiSchema = z
+    .object({
+        api: z.string().min(1),
+        host: z.string().nullable(),
+        chosenHost: z.string().nullable(),
+        hosts: z.array(controlApiModelApiHostSchema).readonly()
+    })
+    .readonly();
+
 export const controlApiProviderRecordSchema = z
     .object({
         id: z
@@ -245,6 +275,11 @@ export const controlApiProviderRecordSchema = z
             })
             .readonly(),
         agentLimits: controlApiProviderAgentLimitsSchema.nullable(),
+        /**
+    Present for a model-API provider; absent for a provider that runs in its
+    own agent harness.
+    */
+        modelApi: controlApiProviderModelApiSchema.exactOptional(),
         agentModels: z.array(controlApiProviderAgentModelSchema).readonly(),
         models: z.array(controlApiProviderModelEntrySchema).readonly(),
         priorities: z.array(controlApiProviderPriorityEntrySchema).readonly(),
@@ -326,6 +361,28 @@ export const controlApiProviderLimitsPatchResponseSchema = z
     })
     .readonly();
 
+/**
+`PATCH /control/providers/:provider/host` body: a registered host id, or
+null to return the provider to its protocol's default host.
+*/
+export const controlApiProviderHostPatchRequestSchema = z
+    .object({
+        host: z.string().min(1).nullable()
+    })
+    .strict()
+    .readonly();
+
+export const controlApiProviderHostPatchResponseSchema = z
+    .object({
+        schema: z.literal(CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID),
+        provider: z.string(),
+        modelApi: controlApiProviderModelApiSchema,
+        previous: z.string().nullable(),
+        actor: z.string(),
+        reconciliation: reconciliationViewSchema
+    })
+    .readonly();
+
 export const controlApiProvidersResetRequestSchema = z
     .object({
         confirm: z.literal(true)
@@ -342,6 +399,7 @@ export const controlApiProvidersResetResponseSchema = z
                 disabledProviders: z.number(),
                 disabledModels: z.number(),
                 providerLimits: z.number(),
+                providerHosts: z.number(),
                 agentModels: z.number()
             })
             .readonly(),
@@ -366,5 +424,9 @@ export type ControlApiProviderRolePatchResponse = z.infer<typeof controlApiProvi
 export type ControlApiProviderEnabledPatchResponse = z.infer<typeof controlApiProviderEnabledPatchResponseSchema>;
 export type ControlApiProviderAgentModelPatchResponse = z.infer<typeof controlApiProviderAgentModelPatchResponseSchema>;
 export type ControlApiProviderLimitsPatchResponse = z.infer<typeof controlApiProviderLimitsPatchResponseSchema>;
+export type ControlApiModelApiHost = z.infer<typeof controlApiModelApiHostSchema>;
+export type ControlApiProviderModelApi = z.infer<typeof controlApiProviderModelApiSchema>;
+export type ControlApiProviderHostPatchRequest = z.infer<typeof controlApiProviderHostPatchRequestSchema>;
+export type ControlApiProviderHostPatchResponse = z.infer<typeof controlApiProviderHostPatchResponseSchema>;
 export type ControlApiProvidersResetRequest = z.infer<typeof controlApiProvidersResetRequestSchema>;
 export type ControlApiProvidersResetResponse = z.infer<typeof controlApiProvidersResetResponseSchema>;
