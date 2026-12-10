@@ -285,7 +285,10 @@ export function runMain(argv: string[] | undefined, backends: CliBackends = {}):
                 AUTODEV_XACPX_COORDINATOR_SESSION: `autodev-cli-${process.pid}`
             };
         const operationArguments = [subcommand, ...rest].filter((value): value is string => value !== undefined);
-        return createAutoDevelopmentCli({ environment }).serve(operationArguments).then(() => Number(process.exitCode ?? 0));
+        return (async () => {
+            await createAutoDevelopmentCli({ environment }).serve(operationArguments);
+            return Number(process.exitCode ?? 0);
+        })();
     }
     if (command === "config") {
         return dispatchConfigCommand(subcommand ?? "", rest);
