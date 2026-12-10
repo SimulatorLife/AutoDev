@@ -611,11 +611,16 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     function reconcileRecoveredCoordinator(session: string): Promise<void> {
         const existing = recoveryInFlight.get(session);
         if (existing) return existing;
-        const run = reconcileRecoveredCoordinatorOnce(session).finally(() => {
-            if (recoveryInFlight.get(session) === run) {
-                recoveryInFlight.delete(session);
+        const settle = async (): Promise<void> => {
+            try {
+                await reconcileRecoveredCoordinatorOnce(session);
+            } finally {
+                if (recoveryInFlight.get(session) === run) {
+                    recoveryInFlight.delete(session);
+                }
             }
-        });
+        };
+        const run = settle();
         recoveryInFlight.set(session, run);
         return run;
     }
@@ -652,7 +657,14 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             const workerSession = meta?.workerSession ?? admitted?.attribution.workerSession;
             if (workerSession && workerOperations.has(workerSession)) continue;
             const executionId = meta?.executionId ?? receipt.ticketId;
-            const lookup = await manager.reconcileOpencliExecution(executionId, { cancel: true }).catch(() => null);
+            const lookup = await (async () => {
+                try {
+                    return await manager.reconcileOpencliExecution(executionId, { cancel: true });
+                } catch {
+                    // A lookup that cannot be made leaves no settlement to record.
+                    return null;
+                }
+            })();
             const provider = meta?.provider ?? admitted?.attribution.provider;
             const model = meta?.model ?? admitted?.attribution.model;
             const settlement = verifiedOpencliSettlement(lookup, { executionId, ...(provider && { provider }), ...(model && { model }) });
@@ -767,7 +779,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         const previous = workerTurnTails.get(workerSession) ?? Promise.resolve();
         const { promise: gate, resolve: release } = Promise.withResolvers<void>();
         workerTurnTails.set(workerSession, gate);
-        await previous.catch(() => {});
+        try {
+            await previous;
+        } catch {
+            // A failed predecessor must not stop this turn from running.
+        }
         try {
             return await operation();
         } finally {
@@ -1542,38 +1558,41 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     throw error;
                 }
 
-                void enqueueWorkerTurn(workerSession, () =>
-                    manager
-                        .executeTurn(
-                            {
-                                sessionId: workerSession,
-                                role: validatedRole,
-                                cwd: validatedCwd,
-                                systemPrompt,
-                                promptOrTask: taskPrompt,
-                                parentSessionId: coordinatorSession,
-                                ...(boundWorkspaceRoot && {
-                                    authorizedWorkspaceRoot: boundWorkspaceRoot
-                                })
-                            },
-                            environment,
-                            controller.signal,
-                            (progress) => {
-                                if (execution.isFinishing || execution.cancellation || isTerminal(taskRecord.status)) return;
-                                taskRecord.lastProgressAt = progress.at;
-                                taskRecord.lastProgressSummary = progress.summary;
-                                appendEvent(taskRecord, {
-                                    type: "progress",
-                                    status: taskRecord.status,
-                                    summary: progress.summary
-                                });
-                            }
-                        )
-                        .then(
-                            (result) => finishDelegatedTurn(taskRecord, execution, { result }),
-                            (error: unknown) => finishDelegatedTurn(taskRecord, execution, { error })
-                        )
-                ).finally(() => {
+                void enqueueWorkerTurn(workerSession, async () => {
+                    let outcome: DelegatedTurnOutcome;
+                    try {
+                        outcome = {
+                            result: await manager.executeTurn(
+                                {
+                                    sessionId: workerSession,
+                                    role: validatedRole,
+                                    cwd: validatedCwd,
+                                    systemPrompt,
+                                    promptOrTask: taskPrompt,
+                                    parentSessionId: coordinatorSession,
+                                    ...(boundWorkspaceRoot && {
+                                        authorizedWorkspaceRoot: boundWorkspaceRoot
+                                    })
+                                },
+                                environment,
+                                controller.signal,
+                                (progress) => {
+                                    if (execution.isFinishing || execution.cancellation || isTerminal(taskRecord.status)) return;
+                                    taskRecord.lastProgressAt = progress.at;
+                                    taskRecord.lastProgressSummary = progress.summary;
+                                    appendEvent(taskRecord, {
+                                        type: "progress",
+                                        status: taskRecord.status,
+                                        summary: progress.summary
+                                    });
+                                }
+                            )
+                        };
+                    } catch (error: unknown) {
+                        outcome = { error };
+                    }
+                    return finishDelegatedTurn(taskRecord, execution, outcome);
+                }).finally(() => {
                     executions.delete(taskId);
                     finishOperation();
                     completion.resolve();
@@ -1846,7 +1865,11 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 let result: Awaited<ReturnType<XacpxSessionManager["promptSession"]>>;
                 try {
                     if (shouldInterrupt) {
-                        await manager.cancelSession(target.sessionId).catch(() => undefined);
+                        try {
+                            await manager.cancelSession(target.sessionId);
+                        } catch {
+                            // A cancel that fails must not stop the prompt below.
+                        }
                     }
                     result = await enqueueWorkerTurn(target.sessionId, () => manager.promptSession(target.sessionId, content, environment));
                 } finally {

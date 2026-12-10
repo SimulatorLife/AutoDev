@@ -944,6 +944,23 @@ export function acpExecutorProgram(launch: Pick<AcpProviderLaunchSpec, "program"
 }
 
 /**
+Wait for the ACP supervisor to exit and report a failed wait as a cleanup
+failure against the cause that made the supervisor unusable. The conversion
+lives here so the caller's own flow stays free of error plumbing.
+*/
+async function waitForSupervisorExitOrFail(wait: Promise<number | null>, cause: unknown): Promise<number | null> {
+    try {
+        return await wait;
+    } catch (cleanupError: unknown) {
+        throw new AcpSessionCleanupFailure(cleanupError, {
+            stage: "transport",
+            kind: "rejected",
+            error: cause
+        });
+    }
+}
+
+/**
 Start the executor and wait until it is running. A child that cannot start
 (an executor that is not installed, or not executable) reports that as an
 `error` event rather than a throw; waiting for `spawn` turns it into a failed
@@ -1026,8 +1043,13 @@ async function defaultAcpTransportFactory(
     const disconnect = () => {
         if (child.connected) child.disconnect();
     };
-    const waitForSupervisorExit = () =>
-        rejectAfter(exited.promise, 20_000, () => new ExecutorCleanupFailure("supervisor_exit_timeout")).finally(disconnect);
+    const waitForSupervisorExit = async (): Promise<number | null> => {
+        try {
+            return await rejectAfter(exited.promise, 20_000, () => new ExecutorCleanupFailure("supervisor_exit_timeout"));
+        } finally {
+            disconnect();
+        }
+    };
     child.once("exit", (code) => {
         exited.resolve(code);
         startup.resolve({
@@ -1086,13 +1108,7 @@ async function defaultAcpTransportFactory(
         disconnect();
         // A lost start acknowledgement is not necessarily uncertain cleanup:
         // the supervisor can still settle its gate/executor on IPC disconnect.
-        const code = await waitForSupervisorExit().catch((cleanupError: unknown) => {
-            throw new AcpSessionCleanupFailure(cleanupError, {
-                stage: "transport",
-                kind: "rejected",
-                error
-            });
-        });
+        const code = await waitForSupervisorExitOrFail(waitForSupervisorExit(), error);
         if (code === 0) {
             throw new ExecutorStartFailure("ACP supervisor startup failed before prompt submission; executor settled.", { cause: error });
         }
@@ -1106,13 +1122,7 @@ async function defaultAcpTransportFactory(
         disconnect();
         const message = acknowledgement.message ?? "ACP executor startup failed.";
         const error = new Error(message);
-        const code = await waitForSupervisorExit().catch((cleanupError: unknown) => {
-            throw new AcpSessionCleanupFailure(cleanupError, {
-                stage: "transport",
-                kind: "rejected",
-                error
-            });
-        });
+        const code = await waitForSupervisorExitOrFail(waitForSupervisorExit(), error);
         // No prompt can have been sent while startup was unacknowledged.
         if (code === 0) {
             throw new ExecutorStartFailure(message);
@@ -1131,25 +1141,27 @@ async function defaultAcpTransportFactory(
         close: () => {
             isRetiring = true;
             return (closing ??= (async () => {
-                // Keep IPC connected for the supervisor's fixed diagnostic. A lost
-                // IPC channel still closes its launch gate and starts cleanup.
-                if (child.connected) {
-                    try {
-                        child.send({ type: "close" }, (error) => {
-                            if (error) disconnect();
-                        });
-                    } catch {
-                        disconnect();
+                try {
+                    // Keep IPC connected for the supervisor's fixed diagnostic. A lost
+                    // IPC channel still closes its launch gate and starts cleanup.
+                    if (child.connected) {
+                        try {
+                            child.send({ type: "close" }, (error) => {
+                                if (error) disconnect();
+                            });
+                        } catch {
+                            disconnect();
+                        }
                     }
+                    const code = await waitForSupervisorExit();
+                    if (code !== 0) throw new ExecutorCleanupFailure(cleanupReason ?? "supervisor_exit_unknown");
+                } catch (error: unknown) {
+                    // The supervisor can settle after the caller's deadline. A rejected
+                    // wait must not permanently cache a stale settlement result.
+                    closing = undefined;
+                    throw error;
                 }
-                const code = await waitForSupervisorExit();
-                if (code !== 0) throw new ExecutorCleanupFailure(cleanupReason ?? "supervisor_exit_unknown");
-            })().catch((error: unknown) => {
-                // The supervisor can settle after the caller's deadline. A rejected
-                // wait must not permanently cache a stale settlement result.
-                closing = undefined;
-                throw error;
-            }));
+            })());
         }
     };
 }
@@ -1580,11 +1592,11 @@ async function closeLiveAcpSession(live: LiveAcpSessionHandle): Promise<void> {
         // Calling an already closed SDK connection can throw synchronously.
         // Regardless of its close acknowledgement, settle the owning executor.
         await didSettleWithin(
-            Promise.resolve().then(() =>
-                live.connection.agent.request(AGENT_METHODS.session_close, {
+            (async () => {
+                await live.connection.agent.request(AGENT_METHODS.session_close, {
                     sessionId: live.acpSessionId
-                })
-            ),
+                });
+            })(),
             2000
         );
     } finally {
@@ -2701,11 +2713,13 @@ export class XacpxSessionManager {
         const active = this.activeTurns.get(sessionId);
         active?.controller.abort();
         const operation = (async () => {
-            if (active) await active.settled;
-            return this.closeSessionOnce(sessionId);
-        })().finally(() => {
-            this.closingSessions.delete(sessionId);
-        });
+            try {
+                if (active) await active.settled;
+                return await this.closeSessionOnce(sessionId);
+            } finally {
+                this.closingSessions.delete(sessionId);
+            }
+        })();
         this.closingSessions.set(sessionId, operation);
         return operation;
     }
