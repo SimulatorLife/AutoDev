@@ -2325,6 +2325,49 @@ test("a skill whose catalogue could not be read is not an unknown skill", async 
     }
 });
 
+test("a role assignment naming a declared curated skill resolves without the materialized tree", async () => {
+    const saved = saveEnvironment();
+    const priorContract = getDefaultExecutionContract();
+    const repositoryRoot = mkdtempSync(join(tmpdir(), "autodev-skill-curated-"));
+    try {
+        configure();
+        const skillsDirectory = join(repositoryRoot, ".rulesync", "skills", "audit");
+        mkdirSync(skillsDirectory, { recursive: true });
+        writeFileSync(join(skillsDirectory, "SKILL.md"), "---\nname: audit\ndescription: Audit the source.\n---\n\n# Audit\n");
+        // `impeccable` is declared but `.rulesync/skills/.curated/` was never
+        // materialized: the declaration alone is what resolves it.
+        writeFileSync(join(repositoryRoot, "rulesync.jsonc"), '{ "sources": [{ "source": "pbakaus/impeccable", "skills": ["impeccable"] }] }');
+        setExecutionContractForTests({
+            roles: { worker: { skills: ["audit", "impeccable", "undeclared"] } },
+            providers: {}
+        } as unknown as ExecutionContract);
+
+        const catalogue = await call("GET", CONTROL_API_PATHS.skills, { actor: "viewer-a" }, { repositoryRoot });
+        assert.equal(catalogue.response.statusCode, 200);
+        assert.equal(catalogue.body.valid, true);
+        // Curated skills are not canonical rows: they have no editable source here.
+        assert.deepEqual(
+            catalogue.body.skills.map((skill: { name: string }) => skill.name),
+            ["audit"]
+        );
+        assert.deepEqual(catalogue.body.unresolvedAssignments, [{ name: "undeclared", roles: ["worker"] }]);
+
+        // A declaration that cannot enumerate its skills leaves the join unperformed.
+        writeFileSync(join(repositoryRoot, "rulesync.jsonc"), '{ "sources": [{ "source": "google/skills" }] }');
+        const unenumerable = await call("GET", CONTROL_API_PATHS.skills, { actor: "viewer-a" }, { repositoryRoot });
+        assert.equal(unenumerable.body.valid, false);
+        assert.equal(unenumerable.body.unresolvedAssignments, null);
+        assert.deepEqual(
+            unenumerable.body.issues.map((issue: { location: string }) => issue.location),
+            ["rulesync.jsonc sources[0]"]
+        );
+    } finally {
+        setExecutionContractForTests(priorContract);
+        restoreEnvironment(saved);
+        rmSync(repositoryRoot, { recursive: true, force: true });
+    }
+});
+
 test("an agent detail whose role prompt could not be read does not publish an empty prompt", async () => {
     const saved = saveEnvironment();
     const priorContract = getDefaultExecutionContract();

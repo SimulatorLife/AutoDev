@@ -82,6 +82,14 @@ const COMMAND_REVISION_PATTERN = /^[a-f0-9]{64}$/u;
 const GIT_REVISION_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const SKILLS_SOURCE = ".rulesync/skills" as const;
 const CURATED_SKILLS_DIRECTORY = ".curated" as const;
+/**
+The tracked declaration of the external skills the repository curates.
+
+Rulesync materializes them into the gitignored `.rulesync/skills/.curated/`,
+so the materialized tree exists only on a machine that ran the install; the
+names are read from the declaration, which every checkout has.
+*/
+const CURATED_SKILLS_SOURCE = "rulesync.jsonc" as const;
 const SKILL_NAME_PATTERN = /^[a-z0-9-]{1,64}$/u;
 const SOURCE_UPDATE_QUEUES = new Map<string, Promise<void>>();
 const COMMAND_PARSED_CACHE = new Map<string, { content: string; command: RuleSyncCommand }>();
@@ -466,6 +474,61 @@ export interface RuleSyncSkillsState {
   */
     readonly issues: readonly RuleSyncValidationIssue[];
     readonly skills: readonly SkillDefinition[];
+}
+
+/**
+The curated external skills `rulesync.jsonc` declares, by name.
+
+These are not canonical skills: their source is upstream, locked by integrity
+hash, and they have no editable `SKILL.md` in the repository. They are still
+skills the repository provides, so a role assignment naming one resolves.
+*/
+export interface RuleSyncCuratedSkillsState {
+    readonly source: typeof CURATED_SKILLS_SOURCE;
+    /**
+  `true` when the declaration was read, including a repository with no
+  `rulesync.jsonc`, which declares no curated skill; `false` when it could not
+  be read or does not name its skills.
+  */
+    readonly valid: boolean;
+    readonly issues: readonly RuleSyncValidationIssue[];
+    readonly names: readonly string[];
+}
+
+/**
+One located fault in the curated-skill declaration.
+*/
+function invalidCuratedSkills(location: string, message: string): RuleSyncCuratedSkillsState {
+    return { source: CURATED_SKILLS_SOURCE, valid: false, issues: [{ location, message }], names: [] };
+}
+
+/**
+The skill names one `sources` entry selects, or the reason it names none.
+
+A source without a `skills` selection installs whatever its upstream holds,
+which the declaration alone cannot enumerate, so it is a fault here rather
+than an unknown set the join would silently treat as empty.
+*/
+function curatedSourceSkills(entry: unknown, index: number): string[] | RuleSyncValidationIssue {
+    const location = `${CURATED_SKILLS_SOURCE} sources[${index}]`;
+    if (!isRecord(entry)) {
+        return { location, message: "A curated source must be an object." };
+    }
+    const { skills } = entry;
+    if (!Array.isArray(skills) || skills.length === 0) {
+        return { location, message: "A curated source must select its skills by name in a non-empty `skills` array." };
+    }
+    const names: string[] = [];
+    for (const name of skills) {
+        if (typeof name !== "string" || !SKILL_NAME_PATTERN.test(name)) {
+            return {
+                location,
+                message: `${JSON.stringify(name)} is not a usable skill name: expected lowercase letters, digits, and hyphens.`
+            };
+        }
+        names.push(name);
+    }
+    return names;
 }
 
 export interface RuleSyncSkillSource {
@@ -2208,6 +2271,52 @@ export class RuleSyncRepository {
             path: `${SKILLS_SOURCE}/${name}/SKILL.md`,
             content,
             revision
+        };
+    }
+
+    /**
+  The curated external skills the repository declares in `rulesync.jsonc`.
+  */
+    loadCuratedSkills(): RuleSyncCuratedSkillsState {
+        let content: string;
+        try {
+            content = readFileSync(path.join(this.repositoryRoot, CURATED_SKILLS_SOURCE), "utf8");
+        } catch (error) {
+            if (isMissingFileError(error)) {
+                return { source: CURATED_SKILLS_SOURCE, valid: true, issues: [], names: [] };
+            }
+            return invalidCuratedSkills(CURATED_SKILLS_SOURCE, `"${CURATED_SKILLS_SOURCE}" could not be read: ${describeFileSystemError(error)}.`);
+        }
+        const errors: ParseError[] = [];
+        const config: unknown = parse(content, errors, { allowTrailingComma: true });
+        const [firstError] = errors;
+        if (firstError !== undefined) {
+            const issue = jsoncParseIssue(content, firstError);
+            return invalidCuratedSkills(`${CURATED_SKILLS_SOURCE} ${issue.location}`, issue.message);
+        }
+        if (!isRecord(config)) {
+            return invalidCuratedSkills(CURATED_SKILLS_SOURCE, `"${CURATED_SKILLS_SOURCE}" must be an object.`);
+        }
+        const { sources } = config;
+        if (sources === undefined) {
+            return { source: CURATED_SKILLS_SOURCE, valid: true, issues: [], names: [] };
+        }
+        if (!Array.isArray(sources)) {
+            return invalidCuratedSkills(`${CURATED_SKILLS_SOURCE} sources`, "`sources` must be an array.");
+        }
+        const names = new Set<string>();
+        for (const [index, entry] of sources.entries()) {
+            const selected = curatedSourceSkills(entry, index);
+            if (!Array.isArray(selected)) {
+                return { source: CURATED_SKILLS_SOURCE, valid: false, issues: [selected], names: [] };
+            }
+            for (const name of selected) names.add(name);
+        }
+        return {
+            source: CURATED_SKILLS_SOURCE,
+            valid: true,
+            issues: [],
+            names: [...names].sort((left, right) => COLLATOR.compare(left, right))
         };
     }
 

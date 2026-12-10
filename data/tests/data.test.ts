@@ -1623,3 +1623,59 @@ test("RuleSync MCP state names the declaration or override it could not apply", 
         await rm(repositoryRoot, { recursive: true, force: true });
     }
 });
+
+test("curated skills are read from the tracked rulesync.jsonc declaration, not the materialized tree", async () => {
+    const repositoryRoot = await mkdtemp(path.join(tmpdir(), "autodev-rulesync-curated-"));
+    try {
+        const repository = new RuleSyncRepository(repositoryRoot);
+        // A repository without a Rulesync configuration declares no curated
+        // skill; that is a read declaration, not an unread one.
+        assert.deepEqual(repository.loadCuratedSkills(), { source: "rulesync.jsonc", valid: true, issues: [], names: [] });
+
+        // The names come from the declaration even though nothing was
+        // materialized into `.rulesync/skills/.curated/`.
+        await writeFile(
+            path.join(repositoryRoot, "rulesync.jsonc"),
+            `{
+  // Comments and trailing commas are JSONC.
+  "sources": [
+    { "source": "pbakaus/impeccable", "skills": ["impeccable"] },
+    { "source": "acpx", "transport": "npm", "skills": ["acpx", "impeccable"], },
+  ],
+}
+`
+        );
+        assert.deepEqual(repository.loadCuratedSkills(), {
+            source: "rulesync.jsonc",
+            valid: true,
+            issues: [],
+            names: ["acpx", "impeccable"]
+        });
+
+        // A source without a named selection cannot be enumerated from the
+        // declaration, so the set is unknown rather than silently empty.
+        await writeFile(path.join(repositoryRoot, "rulesync.jsonc"), '{ "sources": [{ "source": "google/skills" }] }');
+        assert.deepEqual(repository.loadCuratedSkills(), {
+            source: "rulesync.jsonc",
+            valid: false,
+            issues: [
+                {
+                    location: "rulesync.jsonc sources[0]",
+                    message: "A curated source must select its skills by name in a non-empty `skills` array."
+                }
+            ],
+            names: []
+        });
+
+        await writeFile(path.join(repositoryRoot, "rulesync.jsonc"), '{ "sources": [{ "source": "x", "skills": ["Not A Name"] }] }');
+        assert.equal(repository.loadCuratedSkills().valid, false);
+        assert.match(String(repository.loadCuratedSkills().issues[0]?.message), /"Not A Name" is not a usable skill name/u);
+
+        await writeFile(path.join(repositoryRoot, "rulesync.jsonc"), '{ "sources": [');
+        const unparsable = repository.loadCuratedSkills();
+        assert.equal(unparsable.valid, false);
+        assert.match(String(unparsable.issues[0]?.location), /^rulesync\.jsonc line 1$/u);
+    } finally {
+        await rm(repositoryRoot, { recursive: true, force: true });
+    }
+});

@@ -1952,10 +1952,18 @@ function observedSkillUsage(): {
 }
 
 function skillsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, unknown> {
-    const catalog = new RuleSyncRepository(repositoryRoot).loadSkills();
+    const repository = new RuleSyncRepository(repositoryRoot);
+    const catalog = repository.loadSkills();
+    // Curated external skills are declared in the tracked `rulesync.jsonc` and
+    // materialized only by an install, so they are not canonical rows; a role
+    // assignment naming one still resolves, on any checkout. A declaration that
+    // cannot be read leaves the catalogue's names incomplete, which makes the
+    // response as invalid as a broken canonical source would.
+    const curated = repository.loadCuratedSkills();
+    const valid = catalog.valid === true ? curated.valid : catalog.valid;
     const assignments = configuredRoleExposure("skills");
     const rolesBySkill = new Map(assignments.map(({ name, roles }) => [name, roles]));
-    const catalogNames = new Set(catalog.skills.map((skill) => skill.name));
+    const catalogNames = new Set([...catalog.skills.map((skill) => skill.name), ...curated.names]);
     // The Console renders an assignment form per row, and that form has to post
     // the revision it was drawn from or it cannot detect a concurrent write. The
     // contract is one file shared by every row, so it is read once here rather
@@ -1974,8 +1982,8 @@ function skillsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, 
         // catalogue; both are changed in the repository and reconciled by the
         // standard workflow, so this collection is read-only.
         readOnly: true,
-        valid: catalog.valid,
-        issues: catalog.issues,
+        valid,
+        issues: [...catalog.issues, ...curated.issues],
         // The role assignments come from the execution contract, and the accessor
         // that reads it falls back to an empty contract when the read fails: an
         // empty contract and a contract nobody read look the same to a caller
@@ -2009,7 +2017,7 @@ function skillsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, 
         // and the catalogue's names. A catalogue that was not read leaves the join
         // unperformed, and an empty list there would say every assignment
         // resolves -- a claim the catalogue did not make.
-        unresolvedAssignments: catalog.valid === true ? assignments.filter(({ name }) => !catalogNames.has(name)) : null
+        unresolvedAssignments: valid === true ? assignments.filter(({ name }) => !catalogNames.has(name)) : null
     } satisfies ControlApiSkillsResponse;
 }
 
