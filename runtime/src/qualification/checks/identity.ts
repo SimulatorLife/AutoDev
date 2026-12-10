@@ -17,7 +17,7 @@ export const identityChecks: readonly QualificationCheck[] = [
         id: "identity.ingress-secret",
         area: "identity",
         title: "The ingress control secret is installed",
-        run: async (context) => {
+        run: (context) => {
             if (!readIngressControlSecret(context.codexHome)) {
                 return failed("The ingress control secret is not installed, so no management request can be authenticated.");
             }
@@ -28,7 +28,7 @@ export const identityChecks: readonly QualificationCheck[] = [
         id: "identity.keychain-secrets",
         area: "identity",
         title: "The managed secrets are present",
-        run: async (context) => {
+        run: (context) => {
             if (context.platform !== "darwin") {
                 return unsupported("The managed secrets are held in the macOS Keychain; this host has no supported equivalent.");
             }
@@ -46,7 +46,7 @@ export const identityChecks: readonly QualificationCheck[] = [
         id: "identity.conversations",
         area: "identity",
         title: "The verified conversation identities are readable",
-        run: async (context) => {
+        run: (context) => {
             const store = createChatgptConversationAliasStore(mcpGatewayDirectory(context.codexHome));
             const aliases = store.list();
             if (aliases.length === 0) {

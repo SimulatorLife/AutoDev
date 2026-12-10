@@ -24,7 +24,7 @@ export const commandsChecks: readonly QualificationCheck[] = [
         id: "commands.receipts",
         area: "commands",
         title: "Every recorded command receipt settled",
-        run: async (context) => {
+        run: (context) => {
             const report = collectRecoveryDiagnostics(context.codexHome);
             if (report.commandLeases.length === 0) {
                 return untested("No command has been executed on this host, so no receipt could be qualified.");
@@ -45,7 +45,7 @@ export const commandsChecks: readonly QualificationCheck[] = [
         id: "commands.freshness",
         area: "commands",
         title: "The gateway's published command evidence is fresh",
-        run: async (context) => {
+        run: (context) => {
             const evidence = readMcpGatewayRuntimeEvidence(context.codexHome);
             if (!evidence) {
                 return untested("The gateway has published no runtime evidence on this host.");

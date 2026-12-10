@@ -20,7 +20,7 @@ export const runtimeChecks: readonly QualificationCheck[] = [
         id: "runtime.source-generation",
         area: "runtime",
         title: "The installed Runtime source generation is published",
-        run: async (context) => {
+        run: (context) => {
             const generation = currentRuntimeSourceGeneration(context.codexHome);
             if (!generation) {
                 return failed(

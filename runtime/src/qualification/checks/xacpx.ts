@@ -46,7 +46,7 @@ export const xacpxChecks: readonly QualificationCheck[] = [
         id: "xacpx.coordinators",
         area: "xacpx",
         title: "The delegated coordinator journals are settled",
-        run: async (context) => {
+        run: (context) => {
             const report = collectRecoveryDiagnostics(context.codexHome);
             if (report.summary.blockedCoordinators > 0) {
                 const blockedCoordinators = report.xacpxCoordinators.filter((coordinator) => coordinator.recoveryState !== "none");

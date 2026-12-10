@@ -41,7 +41,7 @@ function runtimeHome(environment: NodeJS.ProcessEnv): string {
 }
 
 const defaultQualifyBackend: QualifyCommandBackend = {
-    qualify: async (options) => {
+    qualify: (options) => {
         const environment = process.env;
         const home = environment.HOME?.trim() || homedir();
         return runQualification({

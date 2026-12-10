@@ -17,7 +17,7 @@ export const routingChecks: readonly QualificationCheck[] = [
         id: "routing.registry",
         area: "routing",
         title: "The provider registry loads and validates",
-        run: async (context) => {
+        run: (context) => {
             let file: string;
             let providers: number;
             try {

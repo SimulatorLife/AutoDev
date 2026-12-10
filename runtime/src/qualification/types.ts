@@ -69,12 +69,16 @@ One capability a qualification run observes.
 The `id` is the check's stable identity across runs. It is the key a
 resumed run reuses, so it names the capability rather than the moment it was
 observed.
+
+A check that reads files and retained evidence answers synchronously, and one
+that asks a service answers with a promise. The contract accepts either, so a
+synchronous check does not have to declare itself asynchronous.
 */
 export interface QualificationCheck {
     readonly id: string;
     readonly area: QualificationArea;
     readonly title: string;
-    run(context: QualificationContext): Promise<QualificationOutcome>;
+    run(context: QualificationContext): QualificationOutcome | Promise<QualificationOutcome>;
 }
 
 /**

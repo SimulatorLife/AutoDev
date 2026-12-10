@@ -22,7 +22,7 @@ export const workspaceChecks: readonly QualificationCheck[] = [
         id: "workspaces.concurrency",
         area: "workspaces",
         title: "Two workspaces can hold concurrent leases",
-        run: async () => {
+        run: () => {
             const root = mkdtempSync(path.join(tmpdir(), "autodev-qualify-"));
             const first = path.join(root, "first");
             const second = path.join(root, "second");
@@ -59,7 +59,7 @@ export const workspaceChecks: readonly QualificationCheck[] = [
         id: "workspaces.admissions",
         area: "workspaces",
         title: "The admitted external workspaces are settled",
-        run: async (context) => {
+        run: (context) => {
             const state = readExternalWorkspaceState(context.codexHome);
             if (state.pending.length > 0) {
                 return blocked(

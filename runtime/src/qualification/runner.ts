@@ -225,12 +225,15 @@ class QualificationTimeout extends Error {
 
 /**
 Wait for a check, without waiting forever.
+
+A check that already answered synchronously is adopted as the answer it is, so
+the timeout only governs the checks that are still working.
 */
-async function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+async function withTimeout<T>(work: T | Promise<T>, timeoutMs: number): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     try {
         return await Promise.race([
-            work,
+            Promise.resolve(work),
             new Promise<never>((_resolve, reject) => {
                 timer = setTimeout(() => reject(new QualificationTimeout()), timeoutMs);
                 timer.unref?.();

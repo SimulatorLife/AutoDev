@@ -19,7 +19,7 @@ export const configChecks: readonly QualificationCheck[] = [
         id: "config.consumer",
         area: "config",
         title: "The consumer configuration is valid",
-        run: async (context) => {
+        run: (context) => {
             const read = readConsumerConfig({
                 environment: context.environment,
                 home: context.home
@@ -40,7 +40,7 @@ export const configChecks: readonly QualificationCheck[] = [
         id: "config.workspaces",
         area: "config",
         title: "The workspace catalogue is readable",
-        run: async (context) => {
+        run: (context) => {
             const catalogPath = resolveWorkspaceCatalogFilePath(context.repositoryRoot, context.environment, context.home);
             const read = readWorkspaceCatalogFile(catalogPath);
             if (read.status !== "valid") {
@@ -54,7 +54,7 @@ export const configChecks: readonly QualificationCheck[] = [
         id: "config.execution-contract",
         area: "config",
         title: "The installed execution contract is present",
-        run: async (context) => {
+        run: (context) => {
             const contract = path.join(context.codexHome, "config", "execution-contract.json");
             if (!existsSync(contract)) {
                 return failed(
@@ -69,7 +69,7 @@ export const configChecks: readonly QualificationCheck[] = [
         id: "config.goal-store",
         area: "config",
         title: "The goal store directory is readable",
-        run: async (context) => {
+        run: (context) => {
             const store = path.join(context.codexHome, "mcp-gateway", "goals");
             if (!existsSync(store)) {
                 return untested(`No goal store has been created at ${store}.`);

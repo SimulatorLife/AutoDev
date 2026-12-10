@@ -16,7 +16,7 @@ export const goalChecks: readonly QualificationCheck[] = [
         id: "goals.lifecycle",
         area: "goals",
         title: "The recorded goals' evidence has settled",
-        run: async (context) => {
+        run: (context) => {
             const goals = listGatewayOperatorGoals(context.codexHome);
             if (goals.length === 0) {
                 return untested("No goal has been recorded on this host.");
@@ -46,7 +46,7 @@ export const goalChecks: readonly QualificationCheck[] = [
         id: "goals.recovery",
         area: "goals",
         title: "The supervised turn reservations have settled",
-        run: async (context) => {
+        run: (context) => {
             const report = collectRecoveryDiagnostics(context.codexHome);
             const unverified = report.specializedTurns.reservations.filter((reservation) => reservation.state === "unverified");
             if (unverified.length > 0) {
