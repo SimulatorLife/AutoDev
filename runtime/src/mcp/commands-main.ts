@@ -1269,7 +1269,14 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         explicitProfile
     );
     const effective = effectiveCommands({ role, workspaceId, commandProfile, catalogue });
-    const executables = resolveTrustedExecutables([...effective.values().map((entry) => entry.executable)], environment, home);
+    const executables = resolveTrustedExecutables(
+        effective
+            .values()
+            .map((entry) => entry.executable)
+            .toArray(),
+        environment,
+        home
+    );
     const scope: ApprovedCommandScope = {
         workspace,
         scratch: commandScratchRoot(runDirectory),
@@ -1396,7 +1403,10 @@ async function runCommandsMain(): Promise<void> {
         configureCommandExecutionTelemetry(resolved.role, resolved.workspaceId);
         const running = await startCommandsServer(resolved, new StdioServerTransport());
         const registered = new Set(running.server.commandIds);
-        const unavailable = [...effectiveCommands(resolved).keys()].filter((id) => !registered.has(id));
+        const unavailable = effectiveCommands(resolved)
+            .keys()
+            .filter((id) => !registered.has(id))
+            .toArray();
         if (unavailable.length > 0) {
             process.stderr.write(`autodev commands mcp: unavailable command tools: ${unavailable.join(", ")}\n`);
         }

@@ -422,7 +422,7 @@ export class CommandProcessLedger {
             if (siblings) siblings.push(pid);
             else children.set(record.parent, [pid]);
         }
-        const frontier = [...this.tracked.values()];
+        const frontier = this.tracked.values().toArray();
         const add = (pid: number, depth: number): void => {
             if (pid === brokerPid || (isRootExited && pid === rootPid) || this.tracked.has(pid)) return;
             const record = processes.get(pid);
@@ -453,7 +453,7 @@ export class CommandProcessLedger {
                 // A group with surviving but unanchored members is ambiguous, not
                 // empty. They may be previously unseen descendants or a reused
                 // numeric group. Never signal them or certify settlement.
-                if ([...processes.values()].some((record) => record.group === rootGroup && !isZombie(record))) this.unverifiedGroupMembers = true;
+                if (processes.values().some((record) => record.group === rootGroup && !isZombie(record))) this.unverifiedGroupMembers = true;
                 this.rootGroup = undefined;
             }
         }

@@ -545,7 +545,7 @@ export class PlaytestAdapterClient {
         if (
             EPISODE_START_METHODS.has(method) &&
             (this.resetInFlight ||
-                [...this.inflight.values()].some((entry) => EPISODE_START_METHODS.has(entry.method) || entry.method === GAME_STEP_METHOD))
+                this.inflight.values().some((entry) => EPISODE_START_METHODS.has(entry.method) || entry.method === GAME_STEP_METHOD))
         ) {
             return Promise.resolve(
                 this.transportErrorResult(
@@ -643,7 +643,11 @@ export class PlaytestAdapterClient {
   if the process must not continue after cancellation.
   */
     async cancelInflightRequests(): Promise<PlaytestAdapterCancellationReport> {
-        const requestIds = [...this.inflight.values()].filter((entry) => entry.method !== "game.cancel").map((entry) => entry.id);
+        const requestIds = this.inflight
+            .values()
+            .filter((entry) => entry.method !== "game.cancel")
+            .map((entry) => entry.id)
+            .toArray();
         const results = await Promise.all(requestIds.map((id) => this.cancel(id)));
         return {
             results,

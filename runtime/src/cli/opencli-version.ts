@@ -190,7 +190,10 @@ export function opencliVersionDrift(input: {
     const drift: OpencliVersionDrift[] = [];
 
     const patched = parsePatchedDependencies(input.workspace);
-    const opencliEntries = [...patched.entries()].filter(([key]) => key.startsWith(`${OPENCLI_PACKAGE}@`));
+    const opencliEntries = patched
+        .entries()
+        .filter(([key]) => key.startsWith(`${OPENCLI_PACKAGE}@`))
+        .toArray();
     const expectedKey = opencliPatchKey(version);
     if (opencliEntries.length === 0)
         drift.push({
