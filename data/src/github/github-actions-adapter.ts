@@ -533,7 +533,7 @@ export class GithubActionsAdapter {
             const paginationError = paginationConflictResponse(response);
             if (paginationError) return paginationError;
 
-            if (response.ok && method === "GET" && response.status !== 204) {
+            if (method === "GET" && response.ok && response.status !== 204) {
                 if (url.pathname.endsWith("/actions/workflows") || url.pathname.endsWith("/actions/runs")) {
                     const collectionField = url.pathname.endsWith("/actions/workflows") ? "workflows" : "workflow_runs";
                     const invalidPayload = invalidSuccessPayload(body.bytes, collectionField);

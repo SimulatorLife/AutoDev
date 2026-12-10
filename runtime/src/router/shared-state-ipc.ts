@@ -518,7 +518,7 @@ export class SharedRouterStateServer {
             case "authorize_specialized_turn": {
                 const owner = client?.generationId;
                 const { id, pid } = payload;
-                if (!client?.isStandalone || !owner || typeof id !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+                if (!owner || typeof id !== "string" || typeof pid !== "number" || !client?.isStandalone || !Number.isSafeInteger(pid) || pid <= 0) {
                     throw new Error("Invalid specialized supervisor registration.");
                 }
                 return { ok: this.recovery().authorize(id, owner, pid) };
@@ -548,13 +548,13 @@ export class SharedRouterStateServer {
                 const { id, provider, model, subject, sessionId, pid, transport } = payload;
                 const isBounded = (value: unknown): boolean => typeof value === "string" && value.length > 0 && value.length <= 512;
                 if (
+                    typeof pid !== "number" ||
                     !owner ||
                     !isBounded(id) ||
                     !isBounded(provider) ||
                     !isBounded(model) ||
                     !isBounded(subject) ||
                     !isBounded(sessionId) ||
-                    typeof pid !== "number" ||
                     !Number.isSafeInteger(pid) ||
                     pid <= 0 ||
                     (transport !== undefined && transport !== "opencli" && transport !== "acp" && transport !== "smart-direct") ||
@@ -602,7 +602,7 @@ export class SharedRouterStateServer {
             case "bind_managed_executor": {
                 const owner = client?.generationId;
                 const { id, existingId } = payload;
-                if (!owner || client?.isStandalone || typeof id !== "string" || (existingId !== undefined && typeof existingId !== "string")) {
+                if (typeof id !== "string" || !owner || client?.isStandalone || (existingId !== undefined && typeof existingId !== "string")) {
                     throw new Error("Invalid managed executor binding request.");
                 }
                 return this.recovery().bindExecutor(id, owner, existingId);
@@ -610,7 +610,7 @@ export class SharedRouterStateServer {
             case "register_managed_executor": {
                 const owner = client?.generationId;
                 const { id, pid } = payload;
-                if (!owner || client?.isStandalone || typeof id !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+                if (typeof id !== "string" || !owner || typeof pid !== "number" || client?.isStandalone || !Number.isSafeInteger(pid) || pid <= 0) {
                     throw new Error("Invalid managed executor registration request.");
                 }
                 return { ok: this.recovery().registerExecutor(id, owner, pid) };

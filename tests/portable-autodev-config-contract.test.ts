@@ -140,7 +140,7 @@ test("six required sections are present and shaped", async () => {
     const sourceTopLevelSections = new Set(EXPECTED_SECTIONS);
     for (const [key, value] of Object.entries(portable)) {
         // hooks is a container of named entries tested separately.
-        if (!value || typeof value !== "object" || Array.isArray(value) || key === "hooks") continue;
+        if (key === "hooks" || !value || typeof value !== "object" || Array.isArray(value)) continue;
         assert.ok(sourceTopLevelSections.has(key), `portable source declared a new top-level section ${key} not pinned by the contract fixture`);
     }
 });
