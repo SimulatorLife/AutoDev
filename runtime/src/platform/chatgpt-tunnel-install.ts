@@ -206,7 +206,11 @@ export function tunnelMetadata(binary: string, arguments_: string[], environment
     // OpenAI's tunnel-client 0.0.21 `admin tunnels get` only reads
     // CONTROL_PLANE_API_KEY / OPENAI_API_KEY / OPENAI_ADMIN_KEY; adapt at this
     // external subprocess boundary without exposing CONTROL_PLANE_API_KEY elsewhere.
-    if (arguments_[0] === "get" && childEnvironment[CHATGPT_TUNNEL_API_KEY_ENV]) {
+    if (
+        arguments_[0] === "get" &&
+        Object.hasOwn(childEnvironment, CHATGPT_TUNNEL_API_KEY_ENV) &&
+        childEnvironment[CHATGPT_TUNNEL_API_KEY_ENV] !== ""
+    ) {
         childEnvironment.CONTROL_PLANE_API_KEY = childEnvironment[CHATGPT_TUNNEL_API_KEY_ENV];
         delete childEnvironment[CHATGPT_TUNNEL_API_KEY_ENV];
     }

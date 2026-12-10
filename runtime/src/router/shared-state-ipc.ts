@@ -255,12 +255,12 @@ export class SharedRouterStateServer {
     private buildDiskSnapshot(): Record<string, unknown> {
         const out: Record<string, unknown> = {};
         for (const key of ROUTING_POLICY_KEYS) {
-            if (key in this.persistedSections) {
+            if (Object.hasOwn(this.persistedSections, key)) {
                 out[key] = this.persistedSections[key];
             }
         }
         for (const key of PASS_THROUGH_PERSISTED_KEYS) {
-            if (key in this.persistedSections) {
+            if (Object.hasOwn(this.persistedSections, key)) {
                 out[key] = this.persistedSections[key];
             }
         }
@@ -714,7 +714,7 @@ export class SharedRouterStateServer {
                     throw new Error("routingPolicy object is required");
                 }
                 for (const key of ROUTING_POLICY_KEYS) {
-                    if (key in payload.routingPolicy) {
+                    if (Object.hasOwn(payload.routingPolicy, key)) {
                         this.persistedSections[key] = cloneRecord(payload.routingPolicy[key]);
                     }
                 }
@@ -769,7 +769,7 @@ export class SharedRouterStateServer {
                 let isQuotaChanged = false;
                 if (isRecord(payload.sections)) {
                     for (const key of PASS_THROUGH_PERSISTED_KEYS) {
-                        if (!(key in payload.sections)) continue;
+                        if (!Object.hasOwn(payload.sections, key)) continue;
                         if (key === "quotaPoll") {
                             const merged = mergeQuotaPollPersistence(this.persistedSections[key], payload.sections[key]);
                             if (merged && JSON.stringify(merged) !== JSON.stringify(this.persistedSections[key])) {

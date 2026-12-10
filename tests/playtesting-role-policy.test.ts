@@ -84,7 +84,7 @@ test("playtest-analyst is granted none of smart's capabilities", () => {
     assert.equal(smart.readOnly, false);
     assert.equal(smart.shell, true);
     assert.ok("exa" in smart.mcp);
-    for (const server of ["lsp", "playwright", "cocoindex-code", "codegraphcontext"]) assert.ok(server in smart.mcp, server);
+    for (const server of ["lsp", "playwright", "cocoindex-code", "codegraphcontext"]) assert.ok(Object.hasOwn(smart.mcp, server), server);
     assert.equal(analyst.readOnly, true);
     assert.equal(analyst.shell, false);
     assert.equal(analyst.hooks, false);

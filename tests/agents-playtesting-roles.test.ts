@@ -28,7 +28,7 @@ function assertBoundedPlaytestRole(subagent: RuleSyncSubagent): void {
     assert.equal(subagent.hooks, false);
     assert.equal(subagent.webResearch, undefined);
     assert.deepEqual(Object.keys(subagent.mcp), ["playtest"]);
-    for (const name of FORBIDDEN_SERVERS) assert.equal(name in subagent.mcp, false, `${subagent.name} must not be granted ${name}`);
+    for (const name of FORBIDDEN_SERVERS) assert.equal(Object.hasOwn(subagent.mcp, name), false, `${subagent.name} must not be granted ${name}`);
     assert.equal(subagent.skills.includes("orchestration"), false);
 }
 
