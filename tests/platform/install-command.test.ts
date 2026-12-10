@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
+import { qualifiedBrowserBridgeRemediation, runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
 import { installedGlobalMcpTargets, runtimeModules } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
@@ -66,6 +66,22 @@ test("manual ingress restart option is no longer needed", async () => {
     await assert.rejects(() => runInstallCommand(["--restart-router-ingress"]), /unsupported install option/u);
 });
 
+test("an unqualified Browser Bridge fails the install with the route to a qualified one", () => {
+    const previous = process.env.AUTODEV_HOME;
+    try {
+        delete process.env.AUTODEV_HOME;
+        const defaulted = qualifiedBrowserBridgeRemediation("/tmp/autodev-install-home");
+        assert.match(defaulted, /pnpm run opencli:bridge:build/u);
+        assert.match(defaulted, /chrome:\/\/extensions/u);
+        assert.match(defaulted, /\/tmp\/autodev-install-home\/\.autodev\/browser-bridge/u);
+        process.env.AUTODEV_HOME = "/tmp/autodev-explicit-home";
+        assert.match(qualifiedBrowserBridgeRemediation("/tmp/autodev-install-home"), /\/tmp\/autodev-explicit-home\/browser-bridge/u);
+    } finally {
+        if (previous === undefined) delete process.env.AUTODEV_HOME;
+        else process.env.AUTODEV_HOME = previous;
+    }
+});
+
 test("tunnel disable rejects options that require installation", async () => {
     await assert.rejects(() => runInstallCommand(["--materialize-only", "--disable-chatgpt-tunnel"]), /requires a normal install/);
     await assert.rejects(() => runInstallCommand(["--enable-chatgpt-tunnel", "--disable-chatgpt-tunnel"]), /Choose only one/);
@@ -79,7 +95,10 @@ function withInstallerFixture(
     run: (fixture: {
         repoRoot: string;
         envOutputFile: string;
-        execInstall: (arguments_?: readonly string[], extraEnvironment?: NodeJS.ProcessEnv) => SpawnSyncReturns<string>;
+        execInstall: (options?: {
+            readonly arguments_?: readonly string[];
+            readonly extraEnvironment?: NodeJS.ProcessEnv;
+        }) => SpawnSyncReturns<string>;
     }) => void
 ): void {
     const temporaryDirectory = mkdtempSync(path.join(tmpdir(), "autodev-install-env-"));
@@ -113,7 +132,13 @@ function withInstallerFixture(
         ].join("\n")
     );
     try {
-        const execInstall = (arguments_: readonly string[] = [], extraEnvironment: NodeJS.ProcessEnv = {}) => {
+        const execInstall = ({
+            arguments_ = [],
+            extraEnvironment = {}
+        }: {
+            readonly arguments_?: readonly string[];
+            readonly extraEnvironment?: NodeJS.ProcessEnv;
+        } = {}) => {
             const baseEnvironment: NodeJS.ProcessEnv = {
                 HOME: root,
                 PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
@@ -155,7 +180,7 @@ test("scripts/install.sh loads repository-root .env via --env-file-if-exists and
             { mode: 0o600 }
         );
 
-        const fromDotenv = execInstall(["--enable-chatgpt-tunnel"]);
+        const fromDotenv = execInstall({ arguments_: ["--enable-chatgpt-tunnel"] });
         assert.equal(fromDotenv.status, 0, fromDotenv.stderr);
         const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
             args: string[];
@@ -174,11 +199,14 @@ test("scripts/install.sh loads repository-root .env via --env-file-if-exists and
         });
 
         const explicitCodexHome = path.join(repoRoot, "explicit-codex");
-        const overridden = execInstall(["--check"], {
-            CODEX_HOME: explicitCodexHome,
-            AUTODEV_CHATGPT_ORGANIZATION_ID: "org_explicit",
-            AUTODEV_CHATGPT_TUNNEL_API_KEY: "runtime_explicit",
-            AUTODEV_TEST_EMPTY_OVERRIDE: ""
+        const overridden = execInstall({
+            arguments_: ["--check"],
+            extraEnvironment: {
+                CODEX_HOME: explicitCodexHome,
+                AUTODEV_CHATGPT_ORGANIZATION_ID: "org_explicit",
+                AUTODEV_CHATGPT_TUNNEL_API_KEY: "runtime_explicit",
+                AUTODEV_TEST_EMPTY_OVERRIDE: ""
+            }
         });
         assert.equal(overridden.status, 0, overridden.stderr);
         const loadedOverride = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
@@ -288,7 +316,7 @@ test("package installer forwards check and explicit tunnel options unchanged", (
 
 test("scripts/install.sh continues cleanly when repository-root .env is absent", () => {
     withInstallerFixture(({ repoRoot, envOutputFile, execInstall }) => {
-        const result = execInstall(["--materialize-only"]);
+        const result = execInstall({ arguments_: ["--materialize-only"] });
         assert.equal(result.status, 0, result.stderr);
         const loaded = JSON.parse(readFileSync(envOutputFile, "utf8")) as {
             args: string[];

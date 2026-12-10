@@ -313,3 +313,26 @@ new file mode 100644
 +    },
 +  };
 +}
+diff --git a/extension/src/chrome-web-navigation-document-id.d.ts b/extension/src/chrome-web-navigation-document-id.d.ts
+new file mode 100644
+--- /dev/null
++++ b/extension/src/chrome-web-navigation-document-id.d.ts
+@@ -0,0 +1,18 @@
++/**
++Chrome 106 added the browser-owned document identity to `webNavigation.getFrame`.
++Upstream 2.0.3 pins `@types/chrome` 0.0.287, whose `GetFrameDetails` does not
++declare it, so the patched extension states the request shape it relies on.
++*/
++declare namespace chrome {
++    namespace webNavigation {
++        interface GetFrameDetails {
++            /**
++             * The UUID of the document. If the frameId and/or tabId are provided
++             * they will be validated to match the document found by provided
++             * document ID.
++             * @since Chrome 106
++             */
++            documentId?: string;
++        }
++    }
++}

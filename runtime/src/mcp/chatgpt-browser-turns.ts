@@ -446,9 +446,14 @@ export async function checkChatgptBrowserBridgeReadiness(): Promise<OpencliBrows
     try {
         await readExplicitBindingCapability(daemon, readiness.contextId);
     } catch {
+        // The connected extension answered, but not with the capability
+        // AutoDev's explicit conversation binding needs. Name the extension the
+        // operator actually has loaded: the stock bridge cannot serve this path.
+        const connected = readiness.extensionVersion ? `Browser Bridge ${readiness.extensionVersion}` : "The connected Browser Bridge";
         return {
             state: "incompatible",
-            detail: "Browser Bridge lacks explicit conversation binding and private enrollment proof; install the qualified extension."
+            detail: `${connected} does not implement explicit conversation binding and private enrollment proof; install the qualified extension.`,
+            ...(readiness.extensionVersion && { extensionVersion: readiness.extensionVersion })
         };
     }
     return readiness;

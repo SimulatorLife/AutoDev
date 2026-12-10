@@ -35,9 +35,19 @@ test("bridge readiness distinguishes connectivity and command journal compatibil
     assert.deepEqual(await checkOpencliBrowserBridgeReadiness(daemon({ state: "ready", status })), {
         state: "ready",
         contextId: "fixture-profile",
-        detail: "Browser Bridge 1.0.27 connected."
+        detail: "Browser Bridge 1.0.27 connected.",
+        extensionVersion: "1.0.27"
     });
     assert.equal((await checkOpencliBrowserBridgeReadiness(daemon({ state: "ready", status }), "other-profile")).state, "not_connected");
+});
+
+test("bridge readiness names the connected extension the operator can replace", async () => {
+    const connected = await checkOpencliBrowserBridgeReadiness(daemon({ state: "ready", status }));
+    assert.equal(connected.extensionVersion, "1.0.27");
+    const incompatible = await checkOpencliBrowserBridgeReadiness(daemon({ state: "ready", status }, false));
+    assert.equal(incompatible.extensionVersion, "1.0.27");
+    const disconnected = await checkOpencliBrowserBridgeReadiness(daemon({ state: "no-extension", status }));
+    assert.equal(disconnected.extensionVersion, "1.0.27");
 });
 
 test("daemon cold starts coalesce and disconnection does not restart it", async () => {

@@ -7,8 +7,17 @@ import type * as daemonClient from "@jackwener/opencli/browser/daemon-client";
 type OpencliDaemon = typeof daemonClient;
 
 export type OpencliBrowserBridgeReadiness =
-    | { readonly state: "ready"; readonly detail: string; readonly contextId: string }
-    | { readonly state: "on_demand" | "not_connected" | "incompatible"; readonly detail: string };
+    | { readonly state: "ready"; readonly detail: string; readonly contextId: string; readonly extensionVersion?: string }
+    | { readonly state: "on_demand" | "not_connected" | "incompatible"; readonly detail: string; readonly extensionVersion?: string };
+
+/**
+The extension version the daemon reported, when it reported one. The operator
+needs it to tell a stock bridge from the qualified one.
+*/
+function observedExtensionVersion(extensionVersion: string | null | undefined): { readonly extensionVersion?: string } {
+    const version = extensionVersion?.trim();
+    return version ? { extensionVersion: version } : {};
+}
 
 /**
 Coordinate one daemon-only cold start. Neither a failed browser connection
@@ -22,8 +31,12 @@ export function createOpencliBridgeReadiness(
     return async (contextId) => {
         const current = await check(contextId);
         if (current.state !== "on_demand") return current;
-        starting ??= Promise.resolve().then(() => startDaemon(contextId)).finally(() => {
-            starting = null;
+        starting ??= Promise.try(async () => {
+            try {
+                await startDaemon(contextId);
+            } finally {
+                starting = null;
+            }
         });
         try {
             await starting;
@@ -47,18 +60,32 @@ export async function checkOpencliBrowserBridgeReadiness(
             health.state === "profile-required"
                 ? "More than one Chrome profile runs the OpenCLI Browser Bridge; keep it enabled in exactly one."
                 : "Open Chrome with the OpenCLI Browser Bridge extension enabled.";
-        return { state: "not_connected", detail: `Browser Bridge ${health.state}. ${hint}` };
+        return {
+            state: "not_connected",
+            detail: `Browser Bridge ${health.state}. ${hint}`,
+            ...observedExtensionVersion(health.status?.extensionVersion)
+        };
     }
     const { extensionVersion, extensionCompatRange } = health.status ?? {};
     if (!daemon.supportsCommandJournal(extensionVersion, extensionCompatRange)) {
         return {
             state: "incompatible",
-            detail: `The Browser Bridge extension ${extensionVersion ?? "(unknown version)"} predates command journaling (${daemon.MIN_JOURNAL_EXTENSION_VERSION}); update it in Chrome.`
+            detail: `The Browser Bridge extension ${extensionVersion ?? "(unknown version)"} predates command journaling (${daemon.MIN_JOURNAL_EXTENSION_VERSION}); update it in Chrome.`,
+            ...observedExtensionVersion(extensionVersion)
         };
     }
     const observedContextId = health.status.contextId?.trim();
     if (!observedContextId || (contextId !== undefined && contextId !== observedContextId)) {
-        return { state: "not_connected", detail: "Browser Bridge did not confirm the required profile identity." };
+        return {
+            state: "not_connected",
+            detail: "Browser Bridge did not confirm the required profile identity.",
+            ...observedExtensionVersion(extensionVersion)
+        };
     }
-    return { state: "ready", contextId: observedContextId, detail: `Browser Bridge ${extensionVersion ?? ""} connected.`.replace("  ", " ") };
+    return {
+        state: "ready",
+        contextId: observedContextId,
+        detail: `Browser Bridge ${extensionVersion ?? ""} connected.`.replace("  ", " "),
+        ...observedExtensionVersion(extensionVersion)
+    };
 }
