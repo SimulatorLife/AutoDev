@@ -341,7 +341,7 @@ test("quota status ignores non-routing and single-model scopes when provider-wid
     assert.equal(exhausted.size, 0);
 });
 
-test("an exhausted weekly window marks a provider exhausted even while its 5h window is free", () => {
+test("MiniMax stays quota-exhausted when either model-family window is exhausted despite an unblocked Runtime model", () => {
     const weeklyClaude = exhaustedQuotaProvider({
         windows: [
             {
@@ -408,10 +408,42 @@ test("an exhausted weekly window marks a provider exhausted even while its 5h wi
         limitingWindowId: "model:general:7d"
     });
 
-    const markup = renderProvidersView(quotaReport([modelScopedMinimax]), ["minimax"], [healthyProviderRecord("minimax")]);
+    const runtimeReadyMinimax = {
+        ...healthyProviderRecord("minimax"),
+        routingQuota: {
+            models: [{ model: "minimax-m2.5", exclusion: null }]
+        }
+    };
+    const markup = renderProvidersView(quotaReport([modelScopedMinimax]), ["minimax"], [runtimeReadyMinimax]);
     const row = rowFor(markup, "minimax");
     assert.match(row, />Quota exhausted</u);
     assert.doesNotMatch(row, />Ready</u);
+
+    const minimaxFiveHourExhausted: QuotaAxiProvider = {
+        ...modelScopedMinimax,
+        windows: [
+            { id: "model:general:5h", label: "general 5h", kind: "model", percentRemaining: 0 },
+            { id: "model:general:7d", label: "general 7d", kind: "model", percentRemaining: 100 }
+        ],
+        quotaSemantics: {
+            status: "known",
+            effectiveAvailability: [
+                {
+                    scope: "model:general",
+                    status: "known",
+                    boundedBy: ["model:general:5h", "model:general:7d"],
+                    runway: {
+                        status: "exhausted_now",
+                        limitingWindowId: "model:general:5h"
+                    }
+                }
+            ]
+        }
+    };
+    const fiveHourMarkup = renderProvidersView(quotaReport([minimaxFiveHourExhausted]), ["minimax"], [runtimeReadyMinimax]);
+    const fiveHourRow = rowFor(fiveHourMarkup, "minimax");
+    assert.match(fiveHourRow, />Quota exhausted</u);
+    assert.doesNotMatch(fiveHourRow, />Ready</u);
 });
 
 test("a model-scoped provider stays usable while any of its model scopes is live", () => {
@@ -1103,7 +1135,7 @@ test("ProviderDetailView shows Quota exhausted for a fresh provider-wide exhaust
     assert.match(readyMarkup, /name="returnTo" value="\/providers\/claude"/);
 });
 
-test("Runtime routing quota decisions supersede the raw report for provider status", () => {
+test("Runtime routing exclusions add exhaustion without clearing a fresh exhausted quota scope", () => {
     const provider = healthyProviderRecord("claude");
     const blocked = {
         ...provider,
@@ -1130,7 +1162,11 @@ test("Runtime routing quota decisions supersede the raw report for provider stat
         routingQuota: { models: [{ model: "claude-opus-4-7", exclusion: null }] }
     };
     const exhaustedProvider = exhaustedQuotaProvider();
-    const allowedRow = rowFor(renderProvidersView(quotaReport([exhaustedProvider]), ["claude"], [allowed]), "claude");
+    const allowedRow = rowFor(renderProvidersView(null, ["claude"], [allowed]), "claude");
     assert.match(allowedRow, />Ready</u);
     assert.doesNotMatch(allowedRow, />Quota exhausted</u);
+
+    const exhaustedReportRow = rowFor(renderProvidersView(quotaReport([exhaustedProvider]), ["claude"], [allowed]), "claude");
+    assert.match(exhaustedReportRow, />Quota exhausted</u);
+    assert.doesNotMatch(exhaustedReportRow, />Ready</u);
 });

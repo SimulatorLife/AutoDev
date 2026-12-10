@@ -1,8 +1,9 @@
 /**
 The read-only session diagnostics routes of the Control API.
 
-These routes are the single source the Console, the CLI and the
-`autodev-session-diagnostics` skill read a session's evidence from. They are
+These routes are the single source the Console and Runtime CLI read a
+session's evidence from. The repository-only AutoDev MCP reads these same
+authenticated responses for the session-diagnostics skill. They are
 read-only, so both the `viewer` and the `operator` role may read them, and
 every route answers `format=json` (the default) or `format=text`.
 

@@ -1,12 +1,21 @@
 import { realpathSync } from "node:fs";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+    SESSION_FLEET_SCAN_LIMIT,
+    SESSION_HOOK_DENIAL_WINDOW_DAYS,
+    SESSION_RECENT_LIMIT,
+    type SessionDiagnosticsReport,
+    sessionDiagnosticsReportSchema
+} from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 import { errorMessage } from "../shared/error-message.ts";
 import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
+import { type AutoDevelopmentDiagnosticsQuery, readAutoDevelopmentDiagnostics } from "./autodev-diagnostics.ts";
+import { compareSessionInvestigations } from "./autodev-investigation-compare.ts";
 
 const ROLE_ENV = "AUTODEV_AGENT_ROLE";
 const WORKSPACE_ENV = "AUTODEV_MCP_WORKSPACE";
@@ -52,11 +61,13 @@ function jsonResult(value: unknown, isError = false) {
 export interface AutoDevelopmentMcpOptions {
     readonly environment?: NodeJS.ProcessEnv;
     readonly request?: typeof requestXacpxOrchestration;
+    readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: { readonly environment?: NodeJS.ProcessEnv }) => Promise<unknown>;
 }
 
 export function createAutoDevelopmentMcpServer({
     environment = process.env,
-    request = requestXacpxOrchestration
+    request = requestXacpxOrchestration,
+    diagnostics = readAutoDevelopmentDiagnostics
 }: AutoDevelopmentMcpOptions = {}): McpServer {
     const server = new McpServer({ name: "autodev", version: "1.0.0" });
     let registration: Promise<void> | undefined;
@@ -83,6 +94,15 @@ export function createAutoDevelopmentMcpServer({
     const callRouter = async (scope: AutoDevelopmentMcpScope, method: string, parameters: Record<string, unknown>): Promise<unknown> => {
         await ensureCoordinator(scope);
         return request(socketPath, method, parameters);
+    };
+
+    const readDiagnostics = async (query: AutoDevelopmentDiagnosticsQuery) => {
+        try {
+            resolveAutoDevelopmentMcpScope(environment);
+            return jsonResult(await diagnostics(query, { environment }));
+        } catch (error) {
+            return jsonResult({ error: errorMessage(error) }, true);
+        }
     };
 
     server.registerTool(
@@ -133,6 +153,116 @@ export function createAutoDevelopmentMcpServer({
                     })
                 });
                 return jsonResult(result);
+            } catch (error) {
+                return jsonResult({ error: errorMessage(error) }, true);
+            }
+        }
+    );
+
+    server.registerTool(
+        "get_session_diagnostics",
+        {
+            title: "Get AutoDev session diagnostics",
+            description:
+                "Read a bounded, redacted diagnostics report for one session or thread from the canonical Runtime diagnostics API. Prompt bodies and credentials are not returned.",
+            inputSchema: z
+                .object({
+                    sessionId: z.string().trim().min(1),
+                    includeEfficiency: z.boolean().optional(),
+                    includeFailures: z.boolean().optional(),
+                    allFailures: z.boolean().optional(),
+                    includeItems: z.boolean().optional(),
+                    includeEvents: z.boolean().optional()
+                })
+                .strict(),
+            annotations: { readOnlyHint: true, openWorldHint: false }
+        },
+        ({ sessionId, includeEfficiency, includeFailures, allFailures, includeItems, includeEvents }) =>
+            readDiagnostics({
+                kind: "session",
+                sessionId,
+                ...(includeEfficiency !== undefined && { includeEfficiency }),
+                ...(includeFailures !== undefined && { includeFailures }),
+                ...(allFailures !== undefined && { allFailures }),
+                ...(includeItems !== undefined && { includeItems }),
+                ...(includeEvents !== undefined && { includeEvents })
+            })
+    );
+
+    server.registerTool(
+        "list_recent_sessions",
+        {
+            title: "List recent AutoDev sessions",
+            description: "List the newest bounded session summaries from the canonical Runtime diagnostics API.",
+            inputSchema: z
+                .object({
+                    limit: z.number().int().min(1).max(SESSION_RECENT_LIMIT).default(10)
+                })
+                .strict(),
+            annotations: { readOnlyHint: true, openWorldHint: false }
+        },
+        ({ limit }) => readDiagnostics({ kind: "recent", limit })
+    );
+
+    server.registerTool(
+        "scan_recent_sessions",
+        {
+            title: "Scan recent AutoDev sessions",
+            description: "Read the bounded fleet diagnostics scan from the canonical Runtime diagnostics API.",
+            inputSchema: z
+                .object({
+                    limit: z.number().int().min(1).max(SESSION_FLEET_SCAN_LIMIT).default(10)
+                })
+                .strict(),
+            annotations: { readOnlyHint: true, openWorldHint: false }
+        },
+        ({ limit }) => readDiagnostics({ kind: "scan", limit })
+    );
+
+    server.registerTool(
+        "list_hook_denials",
+        {
+            title: "List recent AutoDev hook denials",
+            description: "Read the canonical PreToolUse denial summary for a bounded number of days.",
+            inputSchema: z
+                .object({
+                    sinceDays: z.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7)
+                })
+                .strict(),
+            annotations: { readOnlyHint: true, openWorldHint: false }
+        },
+        ({ sinceDays }) => readDiagnostics({ kind: "hooks", sinceDays })
+    );
+
+    server.registerTool(
+        "compare_session_investigations",
+        {
+            title: "Compare session investigation metrics",
+            description:
+                "Compare observed tool-call, token, file-read, search, and code-context metrics for two sessions. Missing observations remain missing; the comparison is descriptive and does not establish causation.",
+            inputSchema: z
+                .object({
+                    beforeSessionId: z.string().trim().min(1),
+                    afterSessionId: z.string().trim().min(1)
+                })
+                .strict(),
+            annotations: { readOnlyHint: true, openWorldHint: false }
+        },
+        async ({ beforeSessionId, afterSessionId }) => {
+            try {
+                resolveAutoDevelopmentMcpScope(environment);
+                const [before, after] = await Promise.all([
+                    diagnostics({ kind: "session", sessionId: beforeSessionId, includeEfficiency: true }, { environment }),
+                    diagnostics({ kind: "session", sessionId: afterSessionId, includeEfficiency: true }, { environment })
+                ]);
+                const beforeReport = sessionDiagnosticsReportSchema.safeParse(before);
+                const afterReport = sessionDiagnosticsReportSchema.safeParse(after);
+                if (!beforeReport.success || !afterReport.success) {
+                    throw new Error("The AutoDev diagnostics API returned an invalid session report.");
+                }
+                return jsonResult(
+                    compareSessionInvestigations(beforeReport.data as SessionDiagnosticsReport, afterReport.data as SessionDiagnosticsReport)
+                );
             } catch (error) {
                 return jsonResult({ error: errorMessage(error) }, true);
             }

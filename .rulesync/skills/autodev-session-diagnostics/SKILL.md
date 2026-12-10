@@ -11,16 +11,26 @@ Use `autodev-request-capture` for offline wire-request reproduction. For current
 
 ## 1. Obtain authoritative evidence
 
-Prefer the configured diagnostics surfaces: the read-only Control API, Runtime diagnostics CLI, or Console session-scoped diagnostics. These should use the single diagnostics engine, not independent ad hoc parsers. Check the deployed version and actual coverage; distinguish historical Codex records from current pinned ACP sessions and xacpx task lifecycle. Do not assume every provider produces the same records.
+In an authorized AutoDev repository orchestrator session, use the internal `autodev` MCP first. These tools read the existing authenticated Control API and diagnostics engine; they do not maintain a second report parser or store.
 
-Where authorized and available, start with the summary rather than a raw event dump:
+- Call `tools.mcp__autodev__list_recent_sessions` when the relevant session ID is unknown.
+- Call `tools.mcp__autodev__get_session_diagnostics` for one session or thread. Start with default summary fields; request `includeFailures`, `includeEfficiency`, `includeItems`, or `includeEvents` only when they answer a specific question.
+- Call `tools.mcp__autodev__scan_recent_sessions` to compare bounded fleet-level outcomes or find related failures.
+- Call `tools.mcp__autodev__list_hook_denials` for permission and PreToolUse denial patterns.
+- Call `tools.mcp__autodev__compare_session_investigations` with before/after session IDs to compare observed investigation metrics. It fetches both reports itself; do not save JSON files and run a local comparison script.
+
+The Control API contract excludes prompt bodies and credentials. Its deployment version and coverage still matter: distinguish historical Codex records from current pinned ACP sessions and XACPX task lifecycle. Do not assume every provider produces the same records.
+
+If the AutoDev MCP is unavailable, use the Runtime diagnostics CLI against the same engine:
 
 ```bash
 pnpm autodev -- diagnostics <id> --efficiency --failures
 pnpm autodev -- diagnostics --recent 10
 ```
 
-The bundled `scripts/session-trace.ts` wrapper uses the same diagnostics engine; see the historical reference for its supported arguments and existing report fields. If the available engine does not cover the active execution path, name the gap and obtain evidence from the owning runtime or authorized telemetry surface instead of inventing a result.
+The former `session-trace.ts` and `investigation-compare.ts` skill scripts now live as AutoDev MCP operations. The remaining scripts are isolated development probes, not normal session-reporting paths: use `mcp-probe.ts`, `rule-loading-probe.ts`, or `git-write-access-probe.ts` only when their specific startup, rule-loading, or write-boundary question requires a controlled throwaway environment.
+
+If the available engine does not cover the active execution path, name the gap and obtain evidence from the owning Runtime or authorized telemetry surface instead of inventing a result.
 
 ## 2. Evidence map
 

@@ -7,9 +7,9 @@ router's rotated logs, the hook log and the live runtime.
 Readers use Core's `isRecord` to recognize keyed objects and validate the
 fields they consume locally.
 
-Every consumer of a session's diagnostics reads it through here: the
-Control API that serves the Console, the CLI, and the skill wrapper's
-offline fallback.
+The Control API and Runtime CLI read evidence through this engine. The
+repository-only AutoDev MCP reads the authenticated Control API report, and
+the session-diagnostics skill uses that MCP surface.
 */
 
 export * from "./change-attribution.ts";

@@ -1,11 +1,12 @@
 /**
 The unified session diagnostics contract.
 
-One session's evidence is read from several authoritative places -- the
-Codex rollouts, the router's rotated logs, the hook log, and the live router
--- and three consumers read it: the Console's `/usage` page, the
-`autodev-session-diagnostics` skill, and `pnpm autodev -- diagnostics`. Those
-three used to have three different shapes, so a fact could be true in one
+One session's evidence is read from several authoritative places: the
+Codex rollouts, the router's rotated logs, the hook log, and (inside the
+running Runtime) the live router. The Console's `/usage` page, the Runtime
+CLI, and the repository-only AutoDev MCP expose that evidence through this
+shared contract; the `autodev-session-diagnostics` skill uses the MCP surface.
+These consumers used to have different shapes, so a fact could be true in one
 surface and missing from another.
 
 This module is the single shape they all speak. It is pure: no filesystem,

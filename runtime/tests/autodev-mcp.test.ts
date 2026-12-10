@@ -8,12 +8,14 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
+import type { AutoDevelopmentDiagnosticsQuery } from "../src/mcp/autodev-diagnostics.ts";
 import { createAutoDevelopmentMcpServer } from "../src/mcp/autodev-server.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const TOOL_NAME_COLLATOR = new Intl.Collator();
 
 function objectResult(result: unknown): Record<string, unknown> {
     assert.ok(typeof result === "object" && result !== null);
@@ -76,6 +78,7 @@ test("AutoDev MCP exposes router settings and forwards updates through the XACPX
         rmSync(temporaryDirectory, { recursive: true, force: true });
     });
 
+    const diagnosticQueries: AutoDevelopmentDiagnosticsQuery[] = [];
     const server = createAutoDevelopmentMcpServer({
         environment: {
             ...process.env,
@@ -84,6 +87,10 @@ test("AutoDev MCP exposes router settings and forwards updates through the XACPX
             AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
             AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession,
             XACPX_ORCHESTRATION_SOCKET: socketPath
+        },
+        diagnostics: async (query) => {
+            diagnosticQueries.push(query);
+            return { query, source: "test" };
         }
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -95,10 +102,34 @@ test("AutoDev MCP exposes router settings and forwards updates through the XACPX
 
         const { tools } = await client.listTools();
         assert.deepEqual(
-            tools.map((tool) => tool.name),
-            ["list_model_providers", "update_provider_routing"],
-            "the Router MCP does not create or manage delegated children"
+            tools.map((tool) => tool.name).sort(TOOL_NAME_COLLATOR.compare),
+            [
+                "compare_session_investigations",
+                "get_session_diagnostics",
+                "list_hook_denials",
+                "list_model_providers",
+                "list_recent_sessions",
+                "scan_recent_sessions",
+                "update_provider_routing"
+            ],
+            "AutoDev MCP exposes settings and diagnostics, while XACPX owns delegated-child lifecycle"
         );
+
+        const recent = await client.callTool({ name: "list_recent_sessions", arguments: { limit: 3 } });
+        assert.notEqual(recent.isError, true, JSON.stringify(recent));
+        assert.deepEqual(diagnosticQueries, [{ kind: "recent", limit: 3 }]);
+
+        const report = await client.callTool({
+            name: "get_session_diagnostics",
+            arguments: { sessionId: "diag-test", includeEfficiency: true, includeFailures: true }
+        });
+        assert.notEqual(report.isError, true, JSON.stringify(report));
+        assert.deepEqual(diagnosticQueries[1], {
+            kind: "session",
+            sessionId: "diag-test",
+            includeEfficiency: true,
+            includeFailures: true
+        });
 
         const listed = await client.callTool({ name: "list_model_providers", arguments: { role: "worker" } });
         assert.notEqual(listed.isError, true, JSON.stringify(listed));
@@ -158,10 +189,15 @@ test("AutoDev MCP refuses non-orchestrator or non-repository scopes before coord
         }
     ]) {
         const rpcMethods: string[] = [];
+        let diagnosticCalls = 0;
         const server = createAutoDevelopmentMcpServer({
             environment,
             request: async (_socketPath, method) => {
                 rpcMethods.push(method);
+                return {};
+            },
+            diagnostics: async () => {
+                diagnosticCalls += 1;
                 return {};
             }
         });
@@ -172,7 +208,10 @@ test("AutoDev MCP refuses non-orchestrator or non-repository scopes before coord
             await client.connect(clientTransport);
             const result = await client.callTool({ name: "list_model_providers", arguments: {} });
             assert.equal(result.isError, true);
+            const diagnosticResult = await client.callTool({ name: "list_recent_sessions", arguments: {} });
+            assert.equal(diagnosticResult.isError, true);
             assert.deepEqual(rpcMethods, []);
+            assert.equal(diagnosticCalls, 0);
         } finally {
             await client.close();
             await server.close();

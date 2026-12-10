@@ -129,17 +129,17 @@ export function resolveProviderStatus(provider: ControlApiProviderRecord, quotaE
     if (activeFailure !== null) return activeFailureStatus(activeFailure);
     const readiness = providerHealthReadiness(provider.health);
     const runtimeModels = provider.routingQuota?.models;
-    // When Runtime publishes exact decisions, never derive an alternative
-    // allocation verdict from a raw (possibly stale/ambiguous) report.
+    // Runtime candidate exclusions can add an exhaustion verdict, but they
+    // cannot clear a fresh provider-level quota scope that is already exhausted.
     const runtimeExhaustion =
         runtimeModels?.length && runtimeModels.every((model) => model.exclusion !== null) ? (runtimeModels[0]?.exclusion ?? undefined) : undefined;
-    const exhaustion = runtimeModels === undefined ? quotaExhaustion : runtimeExhaustion;
+    const exhaustion = runtimeExhaustion ?? quotaExhaustion;
     if (exhaustion !== undefined) {
         return {
             verdict: "quota-exhausted",
             tone: "unavailable",
             label: "Quota exhausted",
-            title: `Quota scope ${exhaustion.scope} is exhausted (limiting window: ${exhaustion.limitingWindowId}). ${runtimeModels === undefined ? "This scoped report does not change Runtime health or routing." : "Runtime excludes all configured allocation candidates covered by this evidence."}`
+            title: `Quota scope ${exhaustion.scope} is exhausted (limiting window: ${exhaustion.limitingWindowId}). ${runtimeExhaustion === undefined ? "This scoped report does not change Runtime health or routing." : "Runtime excludes all configured allocation candidates covered by this evidence."}`
         };
     }
     if (readiness === "not-observed") {

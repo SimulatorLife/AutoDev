@@ -1,9 +1,10 @@
 /**
 The text rendering of the session diagnostics.
 
-The same report is rendered by the Control API's `?format=text` response, by
-`pnpm autodev -- diagnostics`, and by the skill wrapper. When each of those
-formatted its own copy, the CLI and the HTTP answer described the same
+The same report is rendered by the Control API's `?format=text` response
+and by `pnpm autodev -- diagnostics`. The repository-only AutoDev MCP reads
+the API's canonical JSON report; it does not add another renderer. When the CLI
+and HTTP response each formatted their own copy, they described the same
 session differently -- which is exactly the drift this module removes.
 
 Everything here is pure: no clock, no filesystem, no network. The engine that
