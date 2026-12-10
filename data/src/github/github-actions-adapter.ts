@@ -582,7 +582,7 @@ export class GithubActionsAdapter {
 
     async listWorkflows(owner: string, repository_: string, token?: string): Promise<readonly GithubApiWorkflow[]> {
         const repository = this.validateRepository(owner, repository_);
-        return this.withOctokit(token, async (octokit) => {
+        const workflows = await this.withOctokit(token, async (octokit) => {
             const result = await collectPaginatedItems(
                 octokit.paginate.iterator(octokit.rest.actions.listRepoWorkflows, {
                     ...repository,
@@ -596,6 +596,7 @@ export class GithubActionsAdapter {
             validateWorkflowCount(result.totalCount, result.items.length);
             return result.items.map(parseApiWorkflow);
         });
+        return workflows;
     }
 
     async listRecentRuns(
@@ -606,7 +607,7 @@ export class GithubActionsAdapter {
     ): Promise<readonly GithubWorkflowRun[]> {
         const repository = this.validateRepository(owner, repository_);
         const limit = boundedRunsLimit(options.limit);
-        return this.withOctokit(token, async (octokit) => {
+        const runs = await this.withOctokit(token, async (octokit) => {
             const result = await collectPaginatedItems(
                 octokit.paginate.iterator(octokit.rest.actions.listWorkflowRunsForRepo, {
                     ...repository,
@@ -619,6 +620,7 @@ export class GithubActionsAdapter {
             );
             return result.items.map((item, index) => parseWorkflowRun(item, index)).slice(0, limit);
         });
+        return runs;
     }
 
     async fetchRuntimeSnapshot(
@@ -660,7 +662,7 @@ export class GithubActionsAdapter {
     async getWorkflow(owner: string, repository_: string, workflowId: number, token?: string): Promise<GithubApiWorkflow> {
         const repository = this.validateRepository(owner, repository_);
         const validWorkflowId = this.validateWorkflowId(workflowId);
-        return this.withOctokit(token, async (octokit) => {
+        const workflow = await this.withOctokit(token, async (octokit) => {
             const response = await octokit.rest.actions.getWorkflow({
                 ...repository,
                 workflow_id: validWorkflowId,
@@ -668,6 +670,7 @@ export class GithubActionsAdapter {
             });
             return parseApiWorkflow(response.data, 0);
         });
+        return workflow;
     }
 
     async setWorkflowEnabled(owner: string, repository_: string, workflowId: number, enabled: boolean, token: string | undefined): Promise<void> {

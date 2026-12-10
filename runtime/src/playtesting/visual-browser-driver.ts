@@ -357,7 +357,7 @@ covers the whole open, so every step runs under the same absolute deadline:
 a browser that never answers costs the episode its budget and not one
 millisecond more.
 */
-async function withinOpenBudget<T>(operation: Promise<T>, deadlineAt: number, now: () => number): Promise<T> {
+function withinOpenBudget<T>(operation: Promise<T>, deadlineAt: number, now: () => number): Promise<T> {
     const remainingMs = deadlineAt - now();
     if (remainingMs <= 0) {
         throw new PlaytestVisualBrowserDriverError("browser-open-timeout", "The approved episode budget was spent before the visual browser opened.");

@@ -569,12 +569,12 @@ async function reconcile(
         !(await dependencies.wait(
             {
                 sleep,
-                probe: async () => {
+                probe: () => {
                     try {
                         observation.metadata = dependencies.metadata(binary, ["get", id], runtimeEnvironment);
-                        return true;
+                        return Promise.resolve(true);
                     } catch (error) {
-                        if (!existingId && error instanceof TunnelMetadataError && error.isTransient) return false;
+                        if (!existingId && error instanceof TunnelMetadataError && error.isTransient) return Promise.resolve(false);
                         throw error;
                     }
                 }

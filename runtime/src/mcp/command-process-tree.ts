@@ -565,7 +565,7 @@ export class CommandProcessTree {
                 permanentFailure ??= new Error("Unanchored executor group members prevent verified settlement.");
             return live;
         };
-        const inspect = async (): Promise<CommandProcessNode[]> => {
+        const inspect = (): Promise<CommandProcessNode[]> => {
             if (this.host.now() >= deadline) throw new Error("Command process cleanup exceeded its observation budget.");
             return observeCleanup();
         };
