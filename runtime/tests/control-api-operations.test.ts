@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+    type AutoDevelopmentOperationAudit,
     CONTROL_API_OPERATIONS_PATH,
-    didHandleAutoDevelopmentOperationsRequest,
-    type AutoDevelopmentOperationAudit
+    didHandleAutoDevelopmentOperationsRequest
 } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";

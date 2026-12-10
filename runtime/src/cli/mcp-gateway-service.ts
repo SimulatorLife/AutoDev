@@ -9,6 +9,8 @@ to the Router layer's XACPX discovery gateway, which the platform layer may
 not depend on itself.
 */
 // Keep the service import in the same materialized generation as this entrypoint.
+import { z } from "zod";
+
 import {
     defaultMcpGatewayDependencies,
     ensureMcpGateway,
@@ -16,8 +18,6 @@ import {
     runMcpGatewayDaemon,
     type ServicePaths
 } from "../platform/mcp-gateway-service.ts";
-import { z } from "zod";
-
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 

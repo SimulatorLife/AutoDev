@@ -17,7 +17,6 @@ state instead of fabricating values.
 */
 import nodePath from "node:path";
 
-import createClient from "openapi-fetch";
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CHANGE_ATTRIBUTION_PATH,
@@ -141,14 +140,14 @@ import {
     isSessionFleetScanResponse,
     isSessionHookDenialsResponse,
     LOCAL_CONTROL_API_ACTOR,
-    SESSION_EVENTS_PAGE_DEFAULT,
-    SESSION_ITEMS_PAGE_DEFAULT,
     type ProviderRole,
     type ProviderRolePriority,
     QUALIFICATION_CONTROL_PATH,
     RECOVERY_DIAGNOSTICS_PATH,
     type RecoveryDiagnosticsReportContract,
     recoveryDiagnosticsReportSchema,
+    SESSION_EVENTS_PAGE_DEFAULT,
+    SESSION_ITEMS_PAGE_DEFAULT,
     type SessionChangeAttributionReport,
     type SessionDiagnosticsReport,
     type SessionFleetScanResponse,
@@ -156,6 +155,7 @@ import {
     TASK_LOOKUP_PATH
 } from "@simulatorlife/autodev-core";
 import { DelegateBackoff, handleWhen, retry, TaskCancelledError, timeout, TimeoutStrategy, wrap } from "cockatiel";
+import createClient from "openapi-fetch";
 
 import type { operations as AutoDevelopmentOperations, paths as AutoDevelopmentOperationPaths } from "./operations-openapi.ts";
 import { readSecretFromFile } from "./secret-file.ts";

@@ -68,8 +68,8 @@ import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/nati
 import { KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
 import {
-    MCP_SERVER_COCOINDEX,
     MCP_SERVER_AUTODEV,
+    MCP_SERVER_COCOINDEX,
     MCP_SERVER_CODEGRAPHCONTEXT,
     MCP_SERVER_COMMANDS,
     MCP_SERVER_FILESYSTEM,
