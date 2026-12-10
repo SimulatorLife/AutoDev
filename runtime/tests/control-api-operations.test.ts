@@ -55,7 +55,7 @@ test("viewers receive the generated OpenAPI document but cannot mutate through t
         assert.equal(specificationResponse.statusCode, 200);
         assert.equal(typeof responseBody(specificationResponse)?.openapi, "string");
 
-        const mutationRoute = CONTROL_API_OPERATIONS_PATH + "/update_provider_routing";
+        const mutationRoute = CONTROL_API_OPERATIONS_PATH + "/update-provider-routing";
         const mutationRequest = makeRequest("PATCH", mutationRoute, { provider: "codex", enabled: false });
         Object.assign(mutationRequest.headers, {
             authorization: "Bearer " + SERVICE_TOKEN,
@@ -68,7 +68,7 @@ test("viewers receive the generated OpenAPI document but cannot mutate through t
 });
 
 test("the Control API forwards an authenticated read through Incur and preserves query parameters", async () => {
-    const route = CONTROL_API_OPERATIONS_PATH + "/list_recent_sessions";
+    const route = CONTROL_API_OPERATIONS_PATH + "/list-recent-sessions";
     const incoming = makeRequest("GET", route + "?limit=3");
     Object.assign(incoming.headers, {
         authorization: "Bearer private-service-token",
@@ -94,7 +94,7 @@ test("the Control API forwards an authenticated read through Incur and preserves
 
     assert.equal(handled, true);
     assert.equal(received?.method, "GET");
-    assert.equal(received?.url, "http://127.0.0.1/list_recent_sessions?limit=3");
+    assert.equal(received?.url, "http://127.0.0.1/list-recent-sessions?limit=3");
     assert.equal(received?.headers.get("authorization"), null, "Control API credentials stay at the gateway");
     assert.equal(received?.headers.get("x-autodev-actor"), null);
     assert.equal(response.statusCode, 200);
@@ -103,7 +103,7 @@ test("the Control API forwards an authenticated read through Incur and preserves
 });
 
 test("operators reach the canonical Incur mutation handler and the Control API audits its outcome", async () => {
-    const route = CONTROL_API_OPERATIONS_PATH + "/update_provider_routing";
+    const route = CONTROL_API_OPERATIONS_PATH + "/update-provider-routing";
     const incoming = makeRequest("PATCH", route, {
         provider: "codex",
         scope: "subagent",
@@ -132,15 +132,15 @@ test("operators reach the canonical Incur mutation handler and the Control API a
     );
 
     assert.equal(received?.method, "PATCH");
-    assert.equal(received?.url, "http://127.0.0.1/update_provider_routing");
+    assert.equal(received?.url, "http://127.0.0.1/update-provider-routing");
     assert.deepEqual(await received?.json(), { provider: "codex", scope: "subagent", priority: 1 });
     assert.equal(received?.headers.get("authorization"), null);
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(audit, [{ actor: { actor: "operator", role: "operator" }, operation: "update_provider_routing", outcome: "ok" }]);
+    assert.deepEqual(audit, [{ actor: { actor: "operator", role: "operator" }, operation: "update-provider-routing", outcome: "ok" }]);
 });
 
 test("viewers are refused before a mutating Incur operation executes", async () => {
-    const route = CONTROL_API_OPERATIONS_PATH + "/update_provider_routing";
+    const route = CONTROL_API_OPERATIONS_PATH + "/update-provider-routing";
     const incoming = makeRequest("PATCH", route, {
         provider: "codex",
         enabled: false
@@ -211,7 +211,7 @@ test("the Control API streams Incur MCP responses without buffering", async () =
 });
 
 test("the Control API aborts Incur execution when the client disconnects", async () => {
-    const route = CONTROL_API_OPERATIONS_PATH + "/update_provider_routing";
+    const route = CONTROL_API_OPERATIONS_PATH + "/update-provider-routing";
     const incoming = makeRequest("PATCH", route, { provider: "codex", enabled: false });
     const response = responseRecorder();
     let forwardedSignal: AbortSignal | undefined;

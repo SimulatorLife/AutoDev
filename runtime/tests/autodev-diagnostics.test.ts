@@ -3,7 +3,8 @@ import test from "node:test";
 
 import type { SessionDiagnosticsReport } from "@simulatorlife/autodev-core";
 
-import { type AutoDevelopmentDiagnosticsQuery, readAutoDevelopmentDiagnostics } from "../src/mcp/autodev-diagnostics.ts";
+import { readAutoDevelopmentDiagnostics } from "../src/mcp/autodev-diagnostics.ts";
+import type { AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
 import { compareSessionInvestigations } from "../src/mcp/autodev-investigation-compare.ts";
 
 const CONTROL_API_BASE_URL = "http://127.0.0.1:4101";

@@ -2,8 +2,14 @@ import { realpathSync } from "node:fs";
 
 import { Cli, z } from "incur";
 import {
+    CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+    CHANGE_ATTRIBUTION_PAGE_LIMIT,
+    SESSION_EVENTS_PAGE_DEFAULT,
+    SESSION_EVENTS_PAGE_LIMIT,
     SESSION_FLEET_SCAN_LIMIT,
     SESSION_HOOK_DENIAL_WINDOW_DAYS,
+    SESSION_ITEMS_PAGE_DEFAULT,
+    SESSION_ITEMS_PAGE_LIMIT,
     SESSION_RECENT_LIMIT,
     type SessionDiagnosticsReport,
     sessionDiagnosticsReportSchema,
@@ -16,7 +22,7 @@ import { errorMessage } from "../shared/error-message.ts";
 import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
-import { type AutoDevelopmentDiagnosticsQuery, readAutoDevelopmentDiagnostics } from "../mcp/autodev-diagnostics.ts";
+import { readAutoDevelopmentDiagnostics } from "../mcp/autodev-diagnostics.ts";
 import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
 
 const ROLE_ENV = "AUTODEV_AGENT_ROLE";
@@ -53,6 +59,44 @@ export function resolveAutoDevelopmentMcpScope(environment: NodeJS.ProcessEnv = 
     }
     return { workspace, coordinatorSession };
 }
+
+const sessionDiagnosticsOptionsSchema = z
+    .object({
+        sessionId: z.string().trim().min(1),
+        includeEfficiency: z.boolean().default(false),
+        includeFailures: z.boolean().default(false),
+        allFailures: z.boolean().default(false),
+        includeItems: z.boolean().default(false),
+        itemsLimit: z.coerce.number().int().min(1).max(SESSION_ITEMS_PAGE_LIMIT).default(SESSION_ITEMS_PAGE_DEFAULT),
+        itemsOffset: z.coerce.number().int().min(0).max(100_000).default(0),
+        includeEvents: z.boolean().default(false),
+        eventsLimit: z.coerce.number().int().min(1).max(SESSION_EVENTS_PAGE_LIMIT).default(SESSION_EVENTS_PAGE_DEFAULT),
+        eventsOffset: z.coerce.number().int().min(0).max(100_000).default(0),
+        changesLimit: z.coerce.number().int().min(1).max(CHANGE_ATTRIBUTION_PAGE_LIMIT).default(CHANGE_ATTRIBUTION_PAGE_DEFAULT),
+        changesOffset: z.coerce.number().int().min(0).max(100_000).default(0),
+        threadId: z.string().trim().min(1).optional(),
+        taskScope: z.string().trim().min(1).optional(),
+        offline: z.boolean().default(false)
+    })
+    .strict();
+
+const recentSessionsOptionsSchema = z
+    .object({ limit: z.coerce.number().int().min(1).max(SESSION_RECENT_LIMIT).default(10) })
+    .strict();
+
+const fleetSessionScanOptionsSchema = z
+    .object({ limit: z.coerce.number().int().min(1).max(SESSION_FLEET_SCAN_LIMIT).default(10) })
+    .strict();
+
+const hookDenialsOptionsSchema = z
+    .object({ sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7) })
+    .strict();
+
+export type AutoDevelopmentDiagnosticsQuery =
+    | ({ readonly kind: "session" } & z.input<typeof sessionDiagnosticsOptionsSchema>)
+    | ({ readonly kind: "recent" } & z.input<typeof recentSessionsOptionsSchema>)
+    | ({ readonly kind: "scan" } & z.input<typeof fleetSessionScanOptionsSchema>)
+    | ({ readonly kind: "hooks" } & z.input<typeof hookDenialsOptionsSchema>);
 
 export interface AutoDevelopmentOperationsOptions {
     readonly environment?: NodeJS.ProcessEnv;
@@ -197,14 +241,14 @@ export function createAutoDevelopmentCli({
         version: "1.0.0",
         mcp: { name: "autodev", stateless: true, tools: { discovery: "direct" } }
     })
-        .command("list_model_providers", {
+        .command("list-model-providers", {
             description: [
                 "Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models,",
                 "eligibility, capacity limits, and model-API host readiness for one role."
             ].join(" "),
             options: z.object({ role: z.string().trim().min(1).optional() }).strict(),
             output: providerInventorySchema,
-            mcp: { title: "List AutoDev model providers" },
+            mcp: { title: "List AutoDev model providers", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -216,14 +260,14 @@ export function createAutoDevelopmentCli({
                     );
                 })
         })
-        .command("update_provider_routing", {
+        .command("update-provider-routing", {
             description: [
                 "Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort,",
                 "or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools."
             ].join(" "),
             options: providerRoutingUpdateSchema,
             output: providerInventorySchema,
-            mcp: { title: "Update AutoDev provider routing" },
+            mcp: { title: "Update AutoDev provider routing", annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -243,62 +287,45 @@ export function createAutoDevelopmentCli({
                     );
                 })
         })
-        .command("get_session_diagnostics", {
+        .command("get-session-diagnostics", {
             description: [
                 "Read a bounded, redacted diagnostics report for one session or thread from the canonical Runtime diagnostics API.",
                 "Prompt bodies and credentials are not returned."
             ].join(" "),
-            options: z
-                .object({
-                    sessionId: z.string().trim().min(1),
-                    includeEfficiency: z.boolean().optional(),
-                    includeFailures: z.boolean().optional(),
-                    allFailures: z.boolean().optional(),
-                    includeItems: z.boolean().optional(),
-                    includeEvents: z.boolean().optional()
-                })
-                .strict(),
+            options: sessionDiagnosticsOptionsSchema,
             output: sessionDiagnosticsReportSchema,
-            mcp: { title: "Get AutoDev session diagnostics" },
+            mcp: { title: "Get AutoDev session diagnostics", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
-                    const query = {
-                        kind: "session" as const,
-                        sessionId: options.sessionId,
-                        ...(options.includeEfficiency !== undefined && { includeEfficiency: options.includeEfficiency }),
-                        ...(options.includeFailures !== undefined && { includeFailures: options.includeFailures }),
-                        ...(options.allFailures !== undefined && { allFailures: options.allFailures }),
-                        ...(options.includeItems !== undefined && { includeItems: options.includeItems }),
-                        ...(options.includeEvents !== undefined && { includeEvents: options.includeEvents })
-                    };
-                    return readDiagnostics(query, sessionDiagnosticsReportSchema);
+                    const { sessionId, ...queryOptions } = options;
+                    return readDiagnostics({ kind: "session", sessionId, ...queryOptions }, sessionDiagnosticsReportSchema);
                 })
         })
-        .command("list_recent_sessions", {
+        .command("list-recent-sessions", {
             description: "List the newest bounded session summaries from the canonical Runtime diagnostics API.",
-            options: z.object({ limit: z.coerce.number().int().min(1).max(SESSION_RECENT_LIMIT).default(10) }).strict(),
+            options: recentSessionsOptionsSchema,
             output: sessionRecentListResponseSchema,
-            mcp: { title: "List recent AutoDev sessions" },
+            mcp: { title: "List recent AutoDev sessions", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "recent", limit: options.limit }, sessionRecentListResponseSchema))
         })
-        .command("scan_recent_sessions", {
+        .command("get-recent-session-scan", {
             description: "Read the bounded fleet diagnostics scan from the canonical Runtime diagnostics API.",
-            options: z.object({ limit: z.coerce.number().int().min(1).max(SESSION_FLEET_SCAN_LIMIT).default(10) }).strict(),
+            options: fleetSessionScanOptionsSchema,
             output: sessionFleetScanResponseSchema,
-            mcp: { title: "Scan recent AutoDev sessions" },
+            mcp: { title: "Scan recent AutoDev sessions", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "scan", limit: options.limit }, sessionFleetScanResponseSchema))
         })
-        .command("list_hook_denials", {
+        .command("list-hook-denials", {
             description: "Read the canonical PreToolUse denial summary for a bounded number of days.",
-            options: z.object({ sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7) }).strict(),
+            options: hookDenialsOptionsSchema,
             output: sessionHookDenialsResponseSchema,
-            mcp: { title: "List recent AutoDev hook denials" },
+            mcp: { title: "List recent AutoDev hook denials", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "hooks", sinceDays: options.sinceDays }, sessionHookDenialsResponseSchema))
         })
-        .command("compare_session_investigations", {
+        .command("get-session-investigation-comparison", {
             description: [
                 "Compare observed tool-call, token, file-read, search, and code-context metrics for two sessions.",
                 "Missing observations remain missing; the comparison is descriptive and does not establish causation."
@@ -310,7 +337,7 @@ export function createAutoDevelopmentCli({
                 })
                 .strict(),
             output: investigationComparisonSchema,
-            mcp: { title: "Compare session investigation metrics" },
+            mcp: { title: "Compare session investigation metrics", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);

@@ -17,7 +17,9 @@ state instead of fabricating values.
 */
 import nodePath from "node:path";
 
+import createClient from "openapi-fetch";
 import {
+    CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CHANGE_ATTRIBUTION_PATH,
     CHATGPT_CONVERSATION_LOOKUP_PATH,
     CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
@@ -139,6 +141,8 @@ import {
     isSessionFleetScanResponse,
     isSessionHookDenialsResponse,
     LOCAL_CONTROL_API_ACTOR,
+    SESSION_EVENTS_PAGE_DEFAULT,
+    SESSION_ITEMS_PAGE_DEFAULT,
     type ProviderRole,
     type ProviderRolePriority,
     QUALIFICATION_CONTROL_PATH,
@@ -153,6 +157,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { DelegateBackoff, handleWhen, retry, TaskCancelledError, timeout, TimeoutStrategy, wrap } from "cockatiel";
 
+import type { operations as AutoDevelopmentOperations, paths as AutoDevelopmentOperationPaths } from "./operations-openapi.ts";
 import { readSecretFromFile } from "./secret-file.ts";
 
 export type ControlApiResult<T> =
@@ -573,22 +578,28 @@ async function readControlApiBinaryFrame(
     }
 }
 
-async function readControlApiFailure<T>(response: Response): Promise<ControlApiResult<T>> {
+function controlApiFailureFromBody<T>(status: number, raw: unknown): ControlApiResult<T> {
     let body: Partial<ControlApiError> = {};
+    if (raw !== null && typeof raw === "object") {
+        const nested = (raw as { readonly error?: unknown }).error;
+        body = nested !== null && typeof nested === "object" ? (nested as Partial<ControlApiError>) : (raw as Partial<ControlApiError>);
+    }
+    return {
+        kind: status === 401 || status === 403 ? "unauthorized" : "http-error",
+        status,
+        code: body.code ?? `autodev_control_api_${status}`,
+        message: body.message ?? `AutoDev Control API rejected the request with status ${status}.`
+    };
+}
+
+async function readControlApiFailure<T>(response: Response): Promise<ControlApiResult<T>> {
+    let body: unknown;
     try {
-        const raw = (await response.json()) as Partial<ControlApiError> | { readonly error?: Partial<ControlApiError> };
-        if (raw && typeof raw === "object") {
-            body = "error" in raw && raw.error && typeof raw.error === "object" ? raw.error : (raw as Partial<ControlApiError>);
-        }
+        body = await response.json();
     } catch {
         // HTTP status is authoritative even when the error body is unreadable.
     }
-    return {
-        kind: response.status === 401 || response.status === 403 ? "unauthorized" : "http-error",
-        status: response.status,
-        code: body.code ?? `autodev_control_api_${response.status}`,
-        message: body.message ?? `AutoDev Control API rejected the request with status ${response.status}.`
-    };
+    return controlApiFailureFromBody(response.status, body);
 }
 
 /**
@@ -688,8 +699,65 @@ export const CONTROL_API_PATHS = {
     playtesting: "/control/playtesting",
     playtestingReadiness: "/control/playtesting/readiness",
     playtestingInitialization: "/control/playtesting/initialize",
-    diagnostics: "/control/diagnostics"
+    diagnostics: "/control/diagnostics",
+    operations: "/control/operations"
 } as const;
+
+function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options: FetchControlApiOptions) {
+    const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    return createClient<AutoDevelopmentOperationPaths>({
+        baseUrl: `${config.baseUrl}${CONTROL_API_PATHS.operations}`,
+        headers: {
+            Authorization: `Bearer ${config.serviceToken}`,
+            "X-AutoDev-Actor": LOCAL_CONTROL_API_ACTOR,
+            Accept: "application/json"
+        },
+        fetch: (request) => fetchImpl(request, { cache: "no-store", signal: request.signal })
+    });
+}
+
+type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
+type IncurOperationResponse = {
+    readonly response: Response;
+    readonly data?: { readonly ok: true; readonly data: unknown } | undefined;
+    readonly error?: unknown;
+};
+type IncurOperationRequest = (
+    client: AutoDevelopmentOperationsClient,
+    signal: AbortSignal
+) => Promise<IncurOperationResponse>;
+
+async function fetchIncurOperation(
+    request: IncurOperationRequest,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions
+): Promise<ControlApiResult<unknown>> {
+    const client = createAutoDevelopmentOperationsClient(config, options);
+    return executeControlApiRequest(
+        async (signal) => {
+            try {
+                const result = await request(client, signal);
+                if (!result.response.ok) return controlApiFailureFromBody(result.response.status, result.error);
+                const envelope = result.data;
+                if (envelope === undefined || envelope.ok !== true || !("data" in envelope)) {
+                    return {
+                        kind: INVALID_RESPONSE_KIND,
+                        code: "autodev_control_api_invalid_operation_envelope",
+                        message: "AutoDev Control API returned an incompatible Incur operation response."
+                    };
+                }
+                return { kind: "ok", data: envelope.data };
+            } catch (error) {
+                if (error instanceof SyntaxError) {
+                    return { kind: "unreachable", message: "AutoDev Control API returned a non-JSON body." };
+                }
+                throw error;
+            }
+        },
+        options,
+        options.maxRetries ?? 2
+    );
+}
 
 export function controlApiFailureCode(result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>): string {
     if (result.kind !== "unreachable") return result.code;
@@ -1717,48 +1785,9 @@ const DIAGNOSTICS_CONTROL_API_TIMEOUT_MS = 20_000;
 /**
 The bounded query a session's diagnostics read accepts.
 */
-export interface SessionDiagnosticsQuery {
-    readonly includeEfficiency?: boolean;
-    readonly includeFailures?: boolean;
-    readonly allFailures?: boolean;
-    readonly includeEvents?: boolean;
-    readonly eventsLimit?: number;
-    readonly eventsOffset?: number;
-    readonly includeItems?: boolean;
-    readonly itemsLimit?: number;
-    readonly itemsOffset?: number;
-    readonly changesLimit?: number | undefined;
-    readonly changesOffset?: number | undefined;
-    readonly threadId?: string | undefined;
-    readonly offline?: boolean;
-    /**
-  Scope the report to one delegated task's window of the session.
-  */
-    readonly taskScope?: string | undefined;
-}
+type SessionDiagnosticsOperationQuery = NonNullable<AutoDevelopmentOperations["getGetSessionDiagnostics"]["parameters"]["query"]>;
 
-function diagnosticsQueryString(query: SessionDiagnosticsQuery): string {
-    const parameters = new URLSearchParams();
-    const flag = (name: string, value: boolean | undefined): void => {
-        if (value === undefined) return;
-        parameters.set(name, value ? "1" : "0");
-    };
-    flag("includeEfficiency", query.includeEfficiency);
-    flag("includeFailures", query.includeFailures);
-    flag("allFailures", query.allFailures);
-    flag("includeEvents", query.includeEvents);
-    flag("includeItems", query.includeItems);
-    flag("offline", query.offline);
-    if (query.eventsLimit !== undefined) parameters.set("eventsLimit", String(query.eventsLimit));
-    if (query.eventsOffset !== undefined) parameters.set("eventsOffset", String(query.eventsOffset));
-    if (query.itemsLimit !== undefined) parameters.set("itemsLimit", String(query.itemsLimit));
-    if (query.itemsOffset !== undefined) parameters.set("itemsOffset", String(query.itemsOffset));
-    if (query.changesLimit !== undefined) parameters.set("changesLimit", String(query.changesLimit));
-    if (query.changesOffset !== undefined) parameters.set("changesOffset", String(query.changesOffset));
-    if (query.taskScope !== undefined) parameters.set("taskScope", query.taskScope);
-    if (query.threadId !== undefined) parameters.set("threadId", query.threadId);
-    return parameters.toString();
-}
+export type SessionDiagnosticsQuery = Partial<Omit<SessionDiagnosticsOperationQuery, "sessionId">>;
 
 /**
 Read one session's unified diagnostics.
@@ -1772,12 +1801,33 @@ export async function fetchSessionDiagnostics(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<SessionDiagnosticsReport>> {
-    const parameters = diagnosticsQueryString(query);
-    const path = `${CONTROL_API_PATHS.diagnostics}/sessions/${encodeURIComponent(sessionId)}${parameters.length > 0 ? `?${parameters}` : ""}`;
-    const result = await fetchControlApi<unknown>(path, config, {
-        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
-        ...options
-    });
+    const result = await fetchIncurOperation(
+        (client, signal) =>
+            client.GET("/get-session-diagnostics", {
+                params: {
+                    query: {
+                        sessionId,
+                        includeEfficiency: query.includeEfficiency ?? false,
+                        includeFailures: query.includeFailures ?? false,
+                        allFailures: query.allFailures ?? false,
+                        includeItems: query.includeItems ?? false,
+                        itemsLimit: query.itemsLimit ?? SESSION_ITEMS_PAGE_DEFAULT,
+                        itemsOffset: query.itemsOffset ?? 0,
+                        includeEvents: query.includeEvents ?? false,
+                        eventsLimit: query.eventsLimit ?? SESSION_EVENTS_PAGE_DEFAULT,
+                        eventsOffset: query.eventsOffset ?? 0,
+                        changesLimit: query.changesLimit ?? CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+                        changesOffset: query.changesOffset ?? 0,
+                        ...(query.threadId !== undefined && { threadId: query.threadId }),
+                        ...(query.taskScope !== undefined && { taskScope: query.taskScope }),
+                        offline: query.offline ?? false
+                    }
+                },
+                signal
+            }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
     if (result.kind !== "ok") return result;
     if (isSessionDiagnosticsReport(result.data)) {
         return { kind: "ok", data: result.data };
@@ -1909,11 +1959,11 @@ export async function fetchFleetSessionScan(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<SessionFleetScanResponse>> {
-    const path = `${CONTROL_API_PATHS.diagnostics}/sessions/scan?limit=${encodeURIComponent(String(limit))}`;
-    const result = await fetchControlApi<unknown>(path, config, {
-        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
-        ...options
-    });
+    const result = await fetchIncurOperation(
+        (client, signal) => client.GET("/get-recent-session-scan", { params: { query: { limit } }, signal }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
     if (result.kind !== "ok") return result;
     if (isSessionFleetScanResponse(result.data)) {
         return { kind: "ok", data: result.data };
@@ -1933,11 +1983,11 @@ export async function fetchHookDenials(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<SessionHookDenialsResponse>> {
-    const path = `${CONTROL_API_PATHS.diagnostics}/hooks?sinceDays=${encodeURIComponent(String(sinceDays))}`;
-    const result = await fetchControlApi<unknown>(path, config, {
-        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
-        ...options
-    });
+    const result = await fetchIncurOperation(
+        (client, signal) => client.GET("/list-hook-denials", { params: { query: { sinceDays } }, signal }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
     if (result.kind !== "ok") return result;
     if (isSessionHookDenialsResponse(result.data)) {
         return { kind: "ok", data: result.data };

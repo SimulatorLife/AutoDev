@@ -5,7 +5,12 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { AutoDevelopmentDiagnosticsQuery } from "../src/mcp/autodev-diagnostics.ts";
+import {
+    CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+    SESSION_EVENTS_PAGE_DEFAULT,
+    SESSION_ITEMS_PAGE_DEFAULT
+} from "@simulatorlife/autodev-core";
+import type { AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
@@ -22,6 +27,7 @@ type RpcResponse = {
         readonly protocolVersion?: string;
         readonly tools?: readonly {
             readonly name: string;
+            readonly annotations?: { readonly readOnlyHint?: boolean };
             readonly inputSchema?: { readonly properties?: Record<string, { readonly default?: unknown }> };
         }[];
     };
@@ -296,27 +302,27 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.deepEqual(mcpOperationNames, httpOperationNames, "Incur publishes the same operation inventory over MCP and HTTP");
     assert.ok(mcpOperationNames.length > 0, "the first-party MCP surface has an operation inventory");
 
-    const recent = await mcpToolCall(client, "list_recent_sessions", { limit: 3 });
+    const recent = await mcpToolCall(client, "list-recent-sessions", { limit: 3 });
     assert.notEqual(recent?.isError, true, JSON.stringify(recent));
     assert.deepEqual(diagnosticQueries, [{ kind: "recent", limit: 3 }]);
 
-    const invalidRecent = await mcpToolCall(client, "list_recent_sessions", { limit: 0 });
+    const invalidRecent = await mcpToolCall(client, "list-recent-sessions", { limit: 0 });
     assert.equal(invalidRecent?.isError, true, "MCP validates options against the canonical Incur schema");
     assert.deepEqual(diagnosticQueries, [{ kind: "recent", limit: 3 }], "invalid input never reaches the operation handler");
 
-    const cliOutput = await runIncurCli(cli, ["list_recent_sessions", "--limit", "3", "--json"]);
+    const cliOutput = await runIncurCli(cli, ["list-recent-sessions", "--limit", "3", "--json"]);
     const cliEnvelope = JSON.parse(cliOutput) as { readonly data?: unknown };
     const cliData = cliEnvelope.data ?? cliEnvelope;
     assert.deepEqual(cliData, objectResult(recent), "the CLI returns the same operation result as MCP");
     assert.deepEqual(diagnosticQueries[1], { kind: "recent", limit: 3 });
 
-    const apiRecent = await cli.fetch(new Request("http://autodev.test/list_recent_sessions?limit=3"));
+    const apiRecent = await cli.fetch(new Request("http://autodev.test/list-recent-sessions?limit=3"));
     assert.equal(apiRecent.status, 200);
     const apiEnvelope = (await apiRecent.json()) as { readonly data?: unknown };
     assert.deepEqual(apiEnvelope.data, objectResult(recent), "the HTTP API returns the same operation result as MCP");
     assert.deepEqual(diagnosticQueries[2], { kind: "recent", limit: 3 });
 
-    const report = await mcpToolCall(client, "get_session_diagnostics", {
+    const report = await mcpToolCall(client, "get-session-diagnostics", {
         sessionId: "diag-test",
         includeEfficiency: true,
         includeFailures: true
@@ -326,10 +332,20 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         kind: "session",
         sessionId: "diag-test",
         includeEfficiency: true,
-        includeFailures: true
+        includeFailures: true,
+        allFailures: false,
+        includeItems: false,
+        itemsLimit: SESSION_ITEMS_PAGE_DEFAULT,
+        itemsOffset: 0,
+        includeEvents: false,
+        eventsLimit: SESSION_EVENTS_PAGE_DEFAULT,
+        eventsOffset: 0,
+        changesLimit: CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+        changesOffset: 0,
+        offline: false
     });
 
-    const listed = await mcpToolCall(client, "list_model_providers", { role: "worker" });
+    const listed = await mcpToolCall(client, "list-model-providers", { role: "worker" });
     assert.notEqual(listed?.isError, true, JSON.stringify(listed));
     const inventory = objectResult(listed);
     const codex = (inventory.providers as Array<Record<string, unknown>>).find((provider) => provider.id === "codex");
@@ -340,10 +356,10 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.ok(codex.discovery);
     assert.doesNotMatch(JSON.stringify(codex), /apiKey|credential|baseUrl|envKey/iu);
 
-    const missingScope = await mcpToolCall(client, "update_provider_routing", { provider: "codex", model: "gpt-6-luna" });
+    const missingScope = await mcpToolCall(client, "update-provider-routing", { provider: "codex", model: "gpt-6-luna" });
     assert.equal(missingScope?.isError, true, "a model change requires a routing scope or named subagent role");
 
-    const updated = await mcpToolCall(client, "update_provider_routing", {
+    const updated = await mcpToolCall(client, "update-provider-routing", {
         provider: "codex",
         scope: "subagent",
         priority: 1,
@@ -385,13 +401,11 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
             Record<
                 string,
                 {
-                    readonly requestBody?: {
-                        readonly content?: {
-                            "application/json"?: {
-                                readonly schema?: { readonly properties?: { readonly limit?: { readonly default?: unknown } } };
-                            };
-                        };
-                    };
+                    readonly parameters?: readonly {
+                        readonly in?: string;
+                        readonly name?: string;
+                        readonly schema?: { readonly default?: unknown };
+                    }[];
                 }
             >
         >;
@@ -407,23 +421,31 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
         mcpTools.map((tool) => tool.name).sort(TOOL_NAME_COLLATOR.compare),
         "OpenAPI and MCP inventories come from the same Incur definitions"
     );
-    const recentTool = mcpTools.find((tool) => tool.name === "list_recent_sessions");
+    const recentTool = mcpTools.find((tool) => tool.name === "list-recent-sessions");
     const mcpLimitDefault = recentTool?.inputSchema?.properties?.limit?.default;
     const recentRoute = Object.entries(specification.paths ?? {}).find(
-        ([route]) => route.split("/").filter(Boolean).at(-1) === "list_recent_sessions"
+        ([route]) => route.split("/").filter(Boolean).at(-1) === "list-recent-sessions"
     )?.[1];
+    assert.deepEqual(Object.keys(recentRoute ?? {}), ["get"], "read operations use their generated HTTP read method");
+    assert.equal(recentTool?.annotations?.readOnlyHint, true, "MCP marks the same operation read-only");
     const httpLimitDefault = Object.values(recentRoute ?? {})
-        .map((operation) => operation.requestBody?.content?.["application/json"]?.schema?.properties?.limit?.default)
-        .find((defaultValue) => defaultValue !== undefined);
+        .flatMap((operation) => operation.parameters ?? [])
+        .find((parameter) => parameter.in === "query" && parameter.name === "limit")?.schema?.default;
     assert.equal(httpLimitDefault, mcpLimitDefault, "OpenAPI carries the same default as the MCP tool schema");
 
-    const recent = await cli.fetch(new Request("http://autodev.test/list_recent_sessions?limit=3"));
+    const mutationRoute = Object.entries(specification.paths ?? {}).find(
+        ([route]) => route.split("/").filter(Boolean).at(-1) === "update-provider-routing"
+    )?.[1];
+    assert.deepEqual(Object.keys(mutationRoute ?? {}), ["patch"], "mutations use their generated HTTP write method");
+    assert.equal(mcpTools.find((tool) => tool.name === "update-provider-routing")?.annotations?.readOnlyHint, false);
+
+    const recent = await cli.fetch(new Request("http://autodev.test/list-recent-sessions?limit=3"));
     assert.equal(recent.status, 200);
     const envelope = (await recent.json()) as { readonly data?: { readonly limit?: number } };
     assert.equal(envelope.data?.limit, 3);
     assert.deepEqual(diagnosticQueries, [{ kind: "recent", limit: 3 }]);
 
-    const invalid = await cli.fetch(new Request("http://autodev.test/list_recent_sessions?limit=0"));
+    const invalid = await cli.fetch(new Request("http://autodev.test/list-recent-sessions?limit=0"));
     assert.ok(invalid.status >= 400, "HTTP rejects the same invalid limit as MCP");
     assert.deepEqual(diagnosticQueries, [{ kind: "recent", limit: 3 }], "invalid HTTP input never reaches the operation handler");
 });
@@ -458,9 +480,9 @@ test("Incur operations refuse non-orchestrator or non-repository scopes before c
         });
 
         const client = await connectMcp(cli);
-        const result = await mcpToolCall(client, "list_model_providers", {});
+        const result = await mcpToolCall(client, "list-model-providers", {});
         assert.equal(result?.isError, true);
-        const diagnosticResult = await mcpToolCall(client, "list_recent_sessions", {});
+        const diagnosticResult = await mcpToolCall(client, "list-recent-sessions", {});
         assert.equal(diagnosticResult?.isError, true);
         assert.deepEqual(rpcMethods, []);
         assert.equal(diagnosticCalls, 0);

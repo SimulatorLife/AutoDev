@@ -41,8 +41,11 @@ call whose grant is missing, forged, expired or for another role.
 Install reconciliation pins its Supergateway executable, probe and local backend
 commands to the immutable Runtime generation running the reconciliation CLI.
 It does not build a candidate from the mutable `$CODEX_HOME/src` link, whose
-target another install can advance during a probe. The LaunchAgent and its
-backends likewise use one physical generation.
+target another install can advance during a probe. The installed gateway CLI
+imports its platform service from within that same physical generation. The
+LaunchAgent and its backends likewise use one physical generation, and the
+generation check loads the CLI and its policy-review dependency from the
+published tree.
 
 The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
 

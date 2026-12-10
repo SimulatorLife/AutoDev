@@ -8,13 +8,14 @@ library: it is the one place that binds the platform layer's gateway service
 to the Router layer's XACPX discovery gateway, which the platform layer may
 not depend on itself.
 */
+// Keep the service import in the same materialized generation as this entrypoint.
 import {
     defaultMcpGatewayDependencies,
     ensureMcpGateway,
     isMcpGatewayReady,
     runMcpGatewayDaemon,
     type ServicePaths
-} from "@simulatorlife/autodev-runtime/platform";
+} from "../platform/mcp-gateway-service.ts";
 import { z } from "zod";
 
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";

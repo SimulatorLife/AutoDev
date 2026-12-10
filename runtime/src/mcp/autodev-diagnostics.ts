@@ -6,25 +6,12 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
+import type { AutoDevelopmentDiagnosticsQuery } from "../operations/autodev.ts";
 
 const CONTROL_API_PATH = "/control/diagnostics";
 const DEFAULT_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
 const LOCAL_CONTROL_API_ACTOR = "autodev-local";
 const REQUEST_TIMEOUT_MS = 20_000;
-
-export type AutoDevelopmentDiagnosticsQuery =
-    | {
-          readonly kind: "session";
-          readonly sessionId: string;
-          readonly includeEfficiency?: boolean;
-          readonly includeFailures?: boolean;
-          readonly allFailures?: boolean;
-          readonly includeItems?: boolean;
-          readonly includeEvents?: boolean;
-      }
-    | { readonly kind: "recent"; readonly limit: number }
-    | { readonly kind: "scan"; readonly limit: number }
-    | { readonly kind: "hooks"; readonly sinceDays: number };
 
 export interface AutoDevelopmentDiagnosticsOptions {
     readonly environment?: NodeJS.ProcessEnv;
@@ -55,14 +42,12 @@ function controlApiBaseUrl(environment: NodeJS.ProcessEnv): URL {
 function diagnosticsPath(query: AutoDevelopmentDiagnosticsQuery): string {
     switch (query.kind) {
         case "session": {
-            const parameters = new URLSearchParams({
-                format: "json",
-                includeEfficiency: query.includeEfficiency ? "1" : "0",
-                includeFailures: query.includeFailures || query.allFailures ? "1" : "0",
-                allFailures: query.allFailures ? "1" : "0",
-                includeItems: query.includeItems ? "1" : "0",
-                includeEvents: query.includeEvents ? "1" : "0"
-            });
+            const parameters = new URLSearchParams({ format: "json" });
+            for (const [name, value] of Object.entries(query)) {
+                if (name === "kind" || name === "sessionId" || value === undefined) continue;
+                parameters.set(name, typeof value === "boolean" ? (value ? "1" : "0") : String(value));
+            }
+            parameters.set("includeFailures", query.includeFailures || query.allFailures ? "1" : "0");
             return `${CONTROL_API_PATH}/sessions/${encodeURIComponent(query.sessionId)}?${parameters.toString()}`;
         }
         case "recent": {

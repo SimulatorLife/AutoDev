@@ -194,12 +194,13 @@ test("new relative, self-export and lazy dependencies are materialized without r
     }
 });
 
-test("the generated Runtime loads the ChatGPT backend and its goal-progress dependency", () => {
+test("the generated Runtime loads its gateway entrypoint and backend dependencies", () => {
     const home = mkdtempSync(join(tmpdir(), "autodev-runtime-load-"));
     try {
         // This exercises the real source publication, with the checkout's
         // installed dependencies. Production dependency deployment is tested separately.
         const tree = runtimeSourceTree(repositoryRoot, home, join(repositoryRoot, "runtime/node_modules"));
+        assert.ok(tree.files.has("platform/mcp-gateway-policy-review.ts"));
         assert.ok(tree.files.has("mcp/chatgpt-goal-progress.ts"));
         assert.ok(tree.files.has("mcp/command-supervisor.ts"));
         materializeRuntimeSourceGeneration(home, tree);
@@ -208,7 +209,7 @@ test("the generated Runtime loads the ChatGPT backend and its goal-progress depe
             [
                 "--input-type=module",
                 "-e",
-                'await import("./src/mcp/chatgpt-backend-pool.ts"); const progress = await import("./src/mcp/chatgpt-goal-progress.ts"); if (typeof progress.appendGoalMutationReceipt !== "function") process.exitCode = 1;'
+                'await import("./src/cli/mcp-gateway-service.ts"); await import("./src/mcp/chatgpt-backend-pool.ts"); const progress = await import("./src/mcp/chatgpt-goal-progress.ts"); if (typeof progress.appendGoalMutationReceipt !== "function") process.exitCode = 1;'
             ],
             { cwd: home, encoding: "utf8", timeout: 30_000 }
         );

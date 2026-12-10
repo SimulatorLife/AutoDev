@@ -549,6 +549,13 @@ function rowFor(markup: string, id: string): string {
     return row;
 }
 
+function quotaStateFor(row: string, id: string): string {
+    const marker = `data-provider-quota-state="${id}"`;
+    const start = row.indexOf(marker);
+    assert.notEqual(start, -1, `no quota state for ${id}`);
+    return row.slice(start, row.indexOf("</td>", start));
+}
+
 function quotaBlockFor(row: string, id: string): string {
     const marker = `data-provider-quota="${id}"`;
     const start = row.indexOf(marker);
@@ -662,6 +669,27 @@ test("a provider whose quota read was refused says so instead of showing nothing
     assert.equal((row.match(/<time dateTime=/gu) ?? []).length, 1);
     assert.match(row, /Claude quota endpoint rate limited/u);
     assert.equal(progressBarsIn(row).length, 0);
+});
+
+test("a stale quota reading says when it was taken, and a state with no moment shows no empty time", () => {
+    const refreshedAt = "2026-12-10T18:00:00.000Z";
+    const markup = renderProvidersView(
+        quotaReport([
+            { provider: "claude", windows: [], state: { status: "stale", stale: true, refreshedAt } },
+            { provider: "codex", windows: [], state: { status: "unavailable", stale: false } }
+        ]),
+        ["claude", "codex"]
+    );
+
+    const stale = quotaStateFor(rowFor(markup, "claude"), "claude");
+    assert.match(stale, />Quota stale</u);
+    assert.match(stale, new RegExp(`<time dateTime="${refreshedAt}"`, "u"));
+    assert.doesNotMatch(stale, /data-not-observed/u);
+
+    const unavailable = quotaStateFor(rowFor(markup, "codex"), "codex");
+    assert.match(unavailable, />Quota unavailable</u);
+    assert.doesNotMatch(unavailable, /<time dateTime=/u);
+    assert.doesNotMatch(unavailable, /data-not-observed/u);
 });
 
 test("a quota read state never becomes a quota verdict", () => {
@@ -1050,7 +1078,9 @@ test("provider rows omit verbose quota debug metadata and raw ISO timestamps", (
         const quota = quotaBlockFor(rowFor(markup, id), id);
         assert.equal(progressBarsIn(quota).length, 1);
         assert.match(quota, />5h 20% used</u);
-        assert.equal((quota.match(/<time dateTime=/gu) ?? []).length, 1);
+        // One time for the window's reset, one for when the stale reading was taken.
+        assert.equal((quota.match(/<time dateTime=/gu) ?? []).length, 2);
+        assert.doesNotMatch(quota, /data-not-observed/u);
     }
 
     assert.doesNotMatch(

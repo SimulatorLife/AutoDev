@@ -39,6 +39,17 @@ jobs:
       - name: Install AutoDev dependencies
         run: pnpm install --frozen-lockfile
 
+      # Incur publishes the OpenAPI document the Console's generated client
+      # types are derived from. The generated file is committed, so a change
+      # to the document that does not regenerate it leaves the Console
+      # compiling against a client that no longer describes the API. The
+      # check regenerates in memory and compares, so it fails on the drift
+      # itself instead of on whichever consumer of the types happens to
+      # break first, and it runs before the gates below so the failure
+      # names the drift rather than a downstream symptom.
+      - name: Check generated Incur operation types
+        run: pnpm check:operation-types
+
       - name: Test pinned Supergateway MCP integration
         env:
           AUTODEV_TEST_SUPERGATEWAY: "1"

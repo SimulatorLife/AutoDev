@@ -29,9 +29,9 @@ test("Incur CLI help lists the same operations exposed through its generated API
         assert.ok(help.output.includes(operation), `Incur CLI help omits ${operation}`);
     }
 
-    const recentHelp = await captureCli(["list_recent_sessions", "--help"]);
+    const recentHelp = await captureCli(["list-recent-sessions", "--help"]);
     assert.match(recentHelp.output, /--limit/u);
 
-    const invalid = await captureCli(["list_recent_sessions", "--limit", "0"]);
+    const invalid = await captureCli(["list-recent-sessions", "--limit", "0"]);
     assert.notEqual(invalid.status, 0, "the CLI rejects the same invalid limit as HTTP and MCP");
 });

@@ -119,6 +119,20 @@ test("physical attempt spans retain only a source-confirmed conversation thread 
     assert.equal(attempts[1]?.attributes["gen_ai.conversation.id"], undefined);
 });
 
+test("an attempt a bridge timed carries its queue and on-site durations in seconds, and an untimed one carries neither", () => {
+    installExporter();
+    const timed = startAttemptSpan({ provider: "opencli-chatgpt", model: "opencli-model", selection: "primary", attemptNumber: 1 });
+    endAttemptSpan(timed, { status: "ok", phases: { queuedMs: 1500, onSiteMs: 42_250 } });
+    const untimed = startAttemptSpan({ provider: "claude", model: "claude-model", selection: "primary", attemptNumber: 1 });
+    endAttemptSpan(untimed, { status: "ok" });
+
+    const [opencli, acp] = findAttemptSpans(snapshotSpans());
+    assert.equal(opencli?.attributes["autodev.provider.queue.duration"], 1.5);
+    assert.equal(opencli?.attributes["autodev.provider.site.duration"], 42.25);
+    assert.equal(Object.hasOwn(acp?.attributes ?? {}, "autodev.provider.queue.duration"), false);
+    assert.equal(Object.hasOwn(acp?.attributes ?? {}, "autodev.provider.site.duration"), false);
+});
+
 test("reading the allocation verdict records no allocation span", () => {
     installExporter();
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, process.env);

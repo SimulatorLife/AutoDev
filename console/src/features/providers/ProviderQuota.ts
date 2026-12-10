@@ -208,9 +208,11 @@ export interface ProviderQuotaReadState {
   */
     readonly label: string;
     /**
-  When the report asks for the read to be retried.
+  The one moment the state is about, when the state has one: when a stale
+  reading was taken, or when a refused read may be retried. Null for a state
+  that has no such moment; the cell then shows no time at all.
   */
-    readonly retryAt: string | null;
+    readonly instant: { readonly label: string; readonly value: string | null } | null;
     /**
   The report's own explanation, for the hover title.
   */
@@ -248,6 +250,25 @@ const QUOTA_READ_STATE_EXPLANATION: Readonly<Record<string, string>> = {
     stale: "This quota reading is stale: it was taken earlier and has not been refreshed."
 };
 
+function quotaTimestamp(value: string | undefined): string | null {
+    return value !== undefined && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+/**
+The moment a read state is about.
+
+A stale reading is a reading taken earlier, so its moment is when it was
+taken. A rate-limited read is one the endpoint asked to be retried, so its
+moment is the retry time, shown as unreported when the report gives none. The
+other states are about neither, and carry no time rather than an empty one.
+*/
+function quotaReadStateInstant(status: string, state: QuotaAxiProvider["state"] | undefined): ProviderQuotaReadState["instant"] {
+    if (status === "stale") return { label: "Quota read at", value: quotaTimestamp(state?.refreshedAt) };
+    if (status === "rate_limited") return { label: "Quota retry time", value: quotaTimestamp(state?.retryAfter) };
+    const retryAt = quotaTimestamp(state?.retryAfter);
+    return retryAt === null ? null : { label: "Quota retry time", value: retryAt };
+}
+
 /**
 The read state of every provider in the report whose reading is not fresh.
 
@@ -269,11 +290,9 @@ function quotaReadStates(report: QuotaAxiSnapshot | null): ReadonlyMap<string, P
         if (label === undefined) continue;
         const error = (entry.state?.error ?? "").trim();
         const explanation = QUOTA_READ_STATE_EXPLANATION[status] ?? "";
-        const retryAfter = entry.state?.retryAfter;
-        const retryAt = retryAfter ?? null;
         const state: ProviderQuotaReadState = {
             label,
-            retryAt: retryAt !== null && Number.isFinite(Date.parse(retryAt)) ? retryAt : null,
+            instant: quotaReadStateInstant(status, entry.state),
             title: error === "" ? explanation : `${explanation} The quota report says: ${error}.`
         };
         const providerRows = entry.provider === "agy" ? ANTIGRAVITY_PROVIDERS : [entry.provider];
@@ -343,10 +362,12 @@ function ProviderQuotaReadStateLine({
                 },
                 state.label
             ),
-            React.createElement(InstantDisplay, {
-                value: state.retryAt,
-                label: "Quota retry time"
-            })
+            state.instant
+                ? React.createElement(InstantDisplay, {
+                      value: state.instant.value,
+                      label: state.instant.label
+                  })
+                : null
         )
     );
 }
