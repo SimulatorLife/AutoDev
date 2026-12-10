@@ -1375,13 +1375,13 @@ export async function startCommandsServer(
     return {
         server,
         close() {
-            closing ??= Promise.resolve().then(async () => {
+            closing ??= (async () => {
                 try {
                     await server.close();
                 } finally {
                     await registry?.close();
                 }
-            });
+            })();
             return closing;
         }
     };

@@ -359,7 +359,11 @@ export async function verifyChatgptConversation(options: {
             submitted: sendResult === true
         };
     } finally {
-        await options.driver.unbind(target).catch(() => {});
+        try {
+            await options.driver.unbind(target);
+        } catch {
+            // Best effort: unbinding must not mask the verification result.
+        }
     }
 }
 

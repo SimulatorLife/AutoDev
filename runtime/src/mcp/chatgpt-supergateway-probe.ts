@@ -353,7 +353,11 @@ async function probeLocalSurface(
         reportPhase("local endpoint tools/list and capability validation");
         await verifyApprovedMcpInventory(client, expected);
     } finally {
-        await client.close().catch(() => {});
+        try {
+            await client.close();
+        } catch {
+            // Best effort: the probe already holds the evidence it collected.
+        }
     }
 }
 
@@ -555,20 +559,30 @@ async function probeConfiguredSupergateway(
         await Promise.all(Array.from({ length: localWorkerCount }, probeNext));
     } finally {
         await didStopChild(child, { termGraceMs: 3000, killGraceMs: 3000 });
-        await pool.close().catch(() => {});
+        try {
+            await pool.close();
+        } catch {
+            // Best effort: a failed pool close must not mask the probe verdict.
+        }
     }
 }
 
-if (isEntryPoint(import.meta.url)) {
-    const [, , executable, configFile] = process.argv;
-    if (!executable || !configFile) throw new Error("Expected Supergateway executable and config");
+const runSupergatewayProbeEntry = async (executable: string, configFile: string): Promise<void> => {
     let phase = "startup";
-    probeSupergateway(executable, configFile, undefined, (current) => {
-        phase = current;
-    }).catch(() => {
+    try {
+        await probeSupergateway(executable, configFile, undefined, (current) => {
+            phase = current;
+        });
+    } catch {
         // Only locally constructed phase labels; never print upstream errors,
         // protocol payloads, arguments, credential values or file contents.
         process.stderr.write(`Supergateway MCP preflight failed (${phase})\n`);
         process.exitCode = 1;
-    });
+    }
+};
+
+if (isEntryPoint(import.meta.url)) {
+    const [, , executable, configFile] = process.argv;
+    if (!executable || !configFile) throw new Error("Expected Supergateway executable and config");
+    await runSupergatewayProbeEntry(executable, configFile);
 }

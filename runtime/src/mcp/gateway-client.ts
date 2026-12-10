@@ -329,7 +329,11 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         process.stdin.off("close", stop);
         process.off("SIGINT", stop);
         process.off("SIGTERM", stop);
-        await local.close().catch(() => {});
+        try {
+            await local.close();
+        } catch {
+            // Best effort: the local stdio transport may already be gone.
+        }
         // DELETE is the SDK's native explicit session termination. Bound the
         // cleanup even when a stale or unreachable gateway does not respond.
         const deadline = setTimeout(() => {
@@ -337,22 +341,34 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         }, 1000);
         deadline.unref();
         try {
-            await upstream.terminateSession().catch(() => {});
+            await upstream.terminateSession();
+        } catch {
+            // Best effort: the bounded close below still runs.
         } finally {
             clearTimeout(deadline);
-            await upstream.close().catch(() => {});
+            try {
+                await upstream.close();
+            } catch {
+                // Best effort: shutdown has already been reported to the operator.
+            }
             process.stdout.off("error", stop);
         }
     }
 }
 
+const runGatewayClientEntry = async (context: GatewayClientContext): Promise<void> => {
+    try {
+        await runGatewayClient(context);
+    } catch (error: unknown) {
+        writeErrorLine(`autodev mcp: ${errorMessage(error)}`);
+        process.exitCode = 2;
+    }
+};
+
 if (isEntryPoint(import.meta.url)) {
-    runGatewayClient({
+    await runGatewayClientEntry({
         server: process.argv[2] ?? "",
         env: process.env,
         cwd: process.cwd()
-    }).catch((error: unknown) => {
-        writeErrorLine(`autodev mcp: ${errorMessage(error)}`);
-        process.exitCode = 2;
     });
 }
