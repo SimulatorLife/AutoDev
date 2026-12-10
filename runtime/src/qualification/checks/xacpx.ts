@@ -26,9 +26,7 @@ export const xacpxChecks: readonly QualificationCheck[] = [
             if (reports.length === 0) {
                 return blocked("No published gateway surface could be qualified for XACPX delegation.");
             }
-            const broken = reports.filter(
-                (report) => report.status !== "ok" && report.status !== "peer-capability-unavailable" && report.status !== "unexpected-peer-list"
-            );
+            const broken = reports.filter((report) => !["ok", "peer-capability-unavailable", "unexpected-peer-list"].includes(report.status));
             if (broken.length > 0) {
                 return failed(
                     `XACPX admission failed for ${broken.map((report) => `${report.role} (${report.status})`).join(", ")}.`,

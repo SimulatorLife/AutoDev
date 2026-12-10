@@ -85,9 +85,7 @@ export const gatewayChecks: readonly QualificationCheck[] = [
             if (reports.length === 0) {
                 return blocked("The gateway published no role surface to qualify.");
             }
-            const broken = reports.filter(
-                (report) => report.status !== "ok" && report.status !== "delegation-unavailable" && report.status !== "contract-incomplete"
-            );
+            const broken = reports.filter((report) => !["ok", "delegation-unavailable", "contract-incomplete"].includes(report.status));
             if (broken.length > 0) {
                 return failed(
                     `The gateway's tool listing failed for ${broken.map((report) => `${report.role} (${report.status})`).join(", ")}.`,
