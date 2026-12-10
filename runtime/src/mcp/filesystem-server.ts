@@ -53,7 +53,7 @@ const localDirectoryPolicy = z.object({
 Load the canonical policy bundled with this Runtime generation. Source
 checkouts read their own declaration. Never load it from the active workspace.
 */
-export function localFilesystemReadOnlyDirectories(runtimeSource: string, home: string): string[] {
+export function localFilesystemReadOnlyDirectories(runtimeSource: string, home: string, codexHome?: string): string[] {
     const source = realpathSync(runtimeSource);
     const sourceRoot = resolveRuntimeSourceRoot(path.join(source, "mcp"));
     const checkoutSource = path.join(sourceRoot, "runtime", "src");
@@ -61,8 +61,14 @@ export function localFilesystemReadOnlyDirectories(runtimeSource: string, home: 
     const contents = parseJsoncObject(readFileSync(file, "utf8"), file);
     const policy = localDirectoryPolicy.parse(contents);
     const userHome = realpathSync(home);
+    const configuredCodexHome = path.resolve(codexHome ?? path.join(userHome, ".codex"));
+    const codexHomeStat = statSync(configuredCodexHome, { throwIfNoEntry: false });
+    const userCodexHome = codexHomeStat?.isDirectory() ? realpathSync(configuredCodexHome) : configuredCodexHome;
+    const codexHomePrefix = "~/.codex/";
     return policy["autodev-filesystem"].localReadOnlyDirectories.flatMap((directory) => {
-        const candidate = path.join(userHome, directory.slice(2));
+        const candidate = directory.startsWith(codexHomePrefix)
+            ? path.join(userCodexHome, directory.slice(codexHomePrefix.length))
+            : path.join(userHome, directory.slice(2));
         // A provider directory redirected elsewhere is not in the declared subtree.
         if (!statSync(candidate, { throwIfNoEntry: false })?.isDirectory()) return [];
         return realpathSync(candidate) === candidate ? [candidate] : [];

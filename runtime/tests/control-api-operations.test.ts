@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+    CONTROL_API_OPERATIONS_PATH,
+    didHandleAutoDevelopmentOperationsRequest,
+    type AutoDevelopmentOperationAudit
+} from "../src/control-api/operations.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+
+const SERVICE_TOKEN = "s".repeat(64);
+
+async function withControlApiConfig<T>(run: () => Promise<T>): Promise<T> {
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
+    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
+    process.env.AUTODEV_CONTROL_VIEWERS = "viewer";
+    process.env.AUTODEV_CONTROL_OPERATORS = "operator";
+    try {
+        return await run();
+    } finally {
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
+        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
+        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
+        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+    }
+}
+
+test("the Control API requires its bearer credential before admitting the Incur operations surface", async () => {
+    const request = makeRequest("GET", CONTROL_API_OPERATIONS_PATH + "/openapi.json");
+    Object.assign(request.headers, {
+        authorization: "Bearer invalid",
+        "x-autodev-actor": "viewer"
+    });
+    const response = responseRecorder();
+
+    await withControlApiConfig(() => didHandleControlApiRequest(request, response, CONTROL_API_OPERATIONS_PATH + "/openapi.json"));
+
+    assert.equal(response.statusCode, 401);
+});
+
+test("viewers receive the generated OpenAPI document but cannot mutate through the Control API", async () => {
+    await withControlApiConfig(async () => {
+        const specificationRequest = makeRequest("GET", CONTROL_API_OPERATIONS_PATH + "/openapi.json");
+        Object.assign(specificationRequest.headers, {
+            authorization: "Bearer " + SERVICE_TOKEN,
+            "x-autodev-actor": "viewer"
+        });
+        const specificationResponse = responseRecorder();
+        await didHandleControlApiRequest(
+            specificationRequest,
+            specificationResponse,
+            CONTROL_API_OPERATIONS_PATH + "/openapi.json"
+        );
+        assert.equal(specificationResponse.statusCode, 200);
+        assert.equal(typeof responseBody(specificationResponse)?.openapi, "string");
+
+        const mutationRoute = CONTROL_API_OPERATIONS_PATH + "/update_provider_routing";
+        const mutationRequest = makeRequest("PATCH", mutationRoute, { provider: "codex", enabled: false });
+        Object.assign(mutationRequest.headers, {
+            authorization: "Bearer " + SERVICE_TOKEN,
+            "x-autodev-actor": "viewer"
+        });
+        const mutationResponse = responseRecorder();
+        await didHandleControlApiRequest(mutationRequest, mutationResponse, mutationRoute);
+        assert.equal(mutationResponse.statusCode, 403);
+    });
+});
+
+test("the Control API forwards an authenticated read through Incur and preserves query parameters", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/list_recent_sessions";
+    const incoming = makeRequest("GET", route + "?limit=3");
+    Object.assign(incoming.headers, {
+        authorization: "Bearer private-service-token",
+        "x-autodev-actor": "viewer"
+    });
+    let received: Request | undefined;
+    const audit: AutoDevelopmentOperationAudit[] = [];
+
+    const response = responseRecorder();
+    const handled = await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            fetch: async (request) => {
+                received = request;
+                return Response.json({ ok: true, data: { limit: 3 } });
+            },
+            audit: (record) => audit.push(record)
+        }
+    );
+
+    assert.equal(handled, true);
+    assert.equal(received?.method, "GET");
+    assert.equal(received?.url, "http://127.0.0.1/list_recent_sessions?limit=3");
+    assert.equal(received?.headers.get("authorization"), null, "Control API credentials stay at the gateway");
+    assert.equal(received?.headers.get("x-autodev-actor"), null);
+    assert.equal(response.statusCode, 200);
+    assert.equal((responseBody(response)?.data as { limit: number }).limit, 3);
+    assert.deepEqual(audit, [], "read operations do not create mutation audit records");
+});
+
+test("operators reach the canonical Incur mutation handler and the Control API audits its outcome", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/update_provider_routing";
+    const incoming = makeRequest("PATCH", route, {
+        provider: "codex",
+        scope: "subagent",
+        priority: 1
+    });
+    Object.assign(incoming.headers, {
+        authorization: "Bearer private-service-token",
+        "x-autodev-actor": "operator"
+    });
+    let received: Request | undefined;
+    const audit: AutoDevelopmentOperationAudit[] = [];
+
+    const response = responseRecorder();
+    await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "operator", role: "operator" },
+        {
+            fetch: async (request) => {
+                received = request;
+                return Response.json({ ok: true });
+            },
+            audit: (record) => audit.push(record)
+        }
+    );
+
+    assert.equal(received?.method, "PATCH");
+    assert.equal(received?.url, "http://127.0.0.1/update_provider_routing");
+    assert.deepEqual(await received?.json(), { provider: "codex", scope: "subagent", priority: 1 });
+    assert.equal(received?.headers.get("authorization"), null);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(audit, [{ actor: { actor: "operator", role: "operator" }, operation: "update_provider_routing", outcome: "ok" }]);
+});
+
+test("viewers are refused before a mutating Incur operation executes", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/update_provider_routing";
+    const incoming = makeRequest("PATCH", route, {
+        provider: "codex",
+        enabled: false
+    });
+    const audit: AutoDevelopmentOperationAudit[] = [];
+    let called = false;
+    const response = responseRecorder();
+
+    await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            fetch: async () => {
+                called = true;
+                return Response.json({ ok: true });
+            },
+            audit: (record) => audit.push(record)
+        }
+    );
+
+    assert.equal(response.statusCode, 403);
+    assert.equal(called, false);
+    assert.equal(audit[0]?.outcome, "denied");
+});

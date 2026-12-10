@@ -1,0 +1,326 @@
+import { realpathSync } from "node:fs";
+
+import { Cli, z } from "incur";
+import {
+    SESSION_FLEET_SCAN_LIMIT,
+    SESSION_HOOK_DENIAL_WINDOW_DAYS,
+    SESSION_RECENT_LIMIT,
+    type SessionDiagnosticsReport,
+    sessionDiagnosticsReportSchema,
+    sessionFleetScanResponseSchema,
+    sessionHookDenialsResponseSchema,
+    sessionRecentListResponseSchema
+} from "@simulatorlife/autodev-core";
+
+import { errorMessage } from "../shared/error-message.ts";
+import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
+import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
+import { type AutoDevelopmentDiagnosticsQuery, readAutoDevelopmentDiagnostics } from "../mcp/autodev-diagnostics.ts";
+import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
+
+const ROLE_ENV = "AUTODEV_AGENT_ROLE";
+const WORKSPACE_ENV = "AUTODEV_MCP_WORKSPACE";
+const INTERNAL_REPOSITORY_ENV = "AUTODEV_INTERNAL_REPO_ROOT";
+const COORDINATOR_ENV = "AUTODEV_XACPX_COORDINATOR_SESSION";
+
+export interface AutoDevelopmentMcpScope {
+    readonly workspace: string;
+    readonly coordinatorSession: string;
+}
+
+/**
+The gateway supplies the role, active workspace and AutoDev checkout root.
+This operation set has no authority when it is run outside that exact
+repository scope.
+*/
+export function resolveAutoDevelopmentMcpScope(environment: NodeJS.ProcessEnv = process.env): AutoDevelopmentMcpScope {
+    const role = environment[ROLE_ENV]?.trim().toLowerCase();
+    if (role !== "orchestrator") throw new Error("The AutoDev MCP is available only to the orchestrator role.");
+    const workspace = environment[WORKSPACE_ENV]?.trim();
+    const repositoryRoot = environment[INTERNAL_REPOSITORY_ENV]?.trim();
+    const coordinatorSession = environment[COORDINATOR_ENV]?.trim();
+    if (!workspace || !repositoryRoot || !coordinatorSession) {
+        throw new Error("The AutoDev MCP requires a gateway-admitted AutoDev repository coordinator scope.");
+    }
+    try {
+        if (realpathSync(workspace) !== realpathSync(repositoryRoot)) {
+            throw new Error("The AutoDev MCP is available only while the AutoDev repository is the active workspace.");
+        }
+    } catch (error) {
+        if (error instanceof Error && error.message.startsWith("The AutoDev MCP")) throw error;
+        throw new Error("The AutoDev MCP could not verify the active repository scope.", { cause: error });
+    }
+    return { workspace, coordinatorSession };
+}
+
+export interface AutoDevelopmentOperationsOptions {
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly request?: typeof requestXacpxOrchestration;
+    readonly diagnostics?: (
+        query: AutoDevelopmentDiagnosticsQuery,
+        options?: { readonly environment?: NodeJS.ProcessEnv }
+    ) => Promise<unknown>;
+}
+
+const nullableString = z.string().nullable();
+const providerPrioritySchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal("auto"), z.literal("disabled")]).nullable();
+const providerInventorySchema = z
+    .object({
+        observedAt: z.string(),
+        role: z.string(),
+        scope: z.enum(["orchestrator", "subagent"]),
+        roleEnabled: z.boolean(),
+        selection: z
+            .object({
+                provider: z.string(),
+                model: nullableString,
+                reasoningEffort: nullableString
+            })
+            .nullable(),
+        providers: z.array(
+            z
+                .object({
+                    id: z.string(),
+                    enabled: z.boolean(),
+                    enabledForScope: z.boolean(),
+                    priorities: z.object({
+                        orchestrator: z.object({ configured: providerPrioritySchema, effectiveGroup: z.number().nullable() }).strict(),
+                        subagent: z.object({ configured: providerPrioritySchema, effectiveGroup: z.number().nullable() }).strict()
+                    }).strict(),
+                    assigned: z
+                        .object({
+                            model: nullableString,
+                            modelSource: z.string(),
+                            reasoningEffort: nullableString
+                        })
+                        .strict(),
+                    effective: z
+                        .object({
+                            model: z.string(),
+                            reasoningEffort: nullableString,
+                            selected: z.boolean()
+                        })
+                        .nullable(),
+                    eligibility: z.object({ status: z.string(), reason: z.string(), detail: z.string() }).strict(),
+                    discovery: z.object({ status: z.string(), models: z.array(z.record(z.string(), z.unknown())) }).strict(),
+                    capacity: z
+                        .object({
+                            maxConcurrentRequests: z.number().nullable(),
+                            limits: z.record(z.string(), z.unknown()).nullable()
+                        })
+                        .strict(),
+                    modelApi: z.unknown().nullable()
+                })
+                .strict()
+        )
+    })
+    .strict();
+
+const metricNames = ["toolCalls", "tokens", "filesRead", "repeatedReads", "searches", "repeatedSearches", "ccc", "cgc", "lsp"] as const;
+const metricNameSchema = z.enum(metricNames);
+const metricSummarySchema = z.object({
+    observed: z.number().int().nonnegative(),
+    missing: z.number().int().nonnegative(),
+    unavailableThreads: z.number().int().nonnegative(),
+    total: z.number().nullable(),
+    mean: z.number().nullable()
+}).strict();
+const investigationSummarySchema = z.object({
+    threads: z.number().int().nonnegative(),
+    observedThreads: z.number().int().nonnegative(),
+    unavailableThreads: z.number().int().nonnegative(),
+    metrics: z.record(metricNameSchema, metricSummarySchema)
+}).strict();
+const investigationComparisonSchema = z
+    .object({
+        note: z.string(),
+        before: investigationSummarySchema,
+        after: investigationSummarySchema,
+        deltas: z.record(metricNameSchema, z.object({ total: z.number().nullable(), mean: z.number().nullable() }).strict())
+    })
+    .strict();
+
+type OperationErrorContext = {
+    readonly error: (options: { readonly code: string; readonly message: string }) => never;
+};
+
+async function execute<T>(context: OperationErrorContext, operation: () => Promise<T>): Promise<T> {
+    try {
+        return await operation();
+    } catch (error) {
+        return context.error({ code: "autodev_operation_failed", message: errorMessage(error) });
+    }
+}
+
+export function createAutoDevelopmentCli({
+    environment = process.env,
+    request = requestXacpxOrchestration,
+    diagnostics = readAutoDevelopmentDiagnostics
+}: AutoDevelopmentOperationsOptions = {}) {
+    const socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
+    let registration: Promise<void> | undefined;
+
+    const registerCoordinator = async (scope: AutoDevelopmentMcpScope): Promise<void> => {
+        await request(socketPath, "coordinator.register_external", {
+            coordinatorSession: scope.coordinatorSession,
+            workspace: scope.workspace
+        });
+    };
+
+    const ensureCoordinator = async (scope: AutoDevelopmentMcpScope): Promise<void> => {
+        registration ??= registerCoordinator(scope);
+        const pending = registration;
+        try {
+            await pending;
+        } catch (error) {
+            if (registration === pending) registration = undefined;
+            throw error;
+        }
+    };
+
+    const callRouter = async (scope: AutoDevelopmentMcpScope, method: string, parameters: Record<string, unknown>): Promise<unknown> => {
+        await ensureCoordinator(scope);
+        return request(socketPath, method, parameters);
+    };
+
+    const readDiagnostics = async <T extends z.ZodType>(
+        query: AutoDevelopmentDiagnosticsQuery,
+        outputSchema: T
+    ): Promise<z.output<T>> => {
+        resolveAutoDevelopmentMcpScope(environment);
+        return outputSchema.parse(await diagnostics(query, { environment }));
+    };
+
+    return Cli.create("operations", {
+        description: "AutoDev first-party operations.",
+        version: "1.0.0",
+        mcp: { name: "autodev", stateless: true, tools: { discovery: "direct" } }
+    })
+        .command("list_model_providers", {
+            description:
+                "Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models, eligibility, capacity limits, and model-API host readiness for one role.",
+            options: z.object({ role: z.string().trim().min(1).optional() }).strict(),
+            output: providerInventorySchema,
+            mcp: { title: "List AutoDev model providers" },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return providerInventorySchema.parse(
+                        await callRouter(scope, "provider.list", {
+                            coordinatorSession: scope.coordinatorSession,
+                            role: options.role ?? "default"
+                        })
+                    );
+                })
+        })
+        .command("update_provider_routing", {
+            description:
+                "Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort, or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools.",
+            options: providerRoutingUpdateSchema,
+            output: providerInventorySchema,
+            mcp: { title: "Update AutoDev provider routing" },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return providerInventorySchema.parse(
+                        await callRouter(scope, "provider.update", {
+                            coordinatorSession: scope.coordinatorSession,
+                            provider: options.provider.trim(),
+                            ...(options.enabled !== undefined && { enabled: options.enabled }),
+                            ...(options.scope && { scope: options.scope }),
+                            ...(options.agentRole && { agentRole: options.agentRole.trim() }),
+                            ...(options.priority !== undefined && { priority: options.priority }),
+                            ...(options.model !== undefined && { model: options.model === null ? null : options.model.trim() }),
+                            ...(options.reasoningEffort !== undefined && {
+                                reasoningEffort: options.reasoningEffort === null ? null : options.reasoningEffort.trim()
+                            })
+                        })
+                    );
+                })
+        })
+        .command("get_session_diagnostics", {
+            description:
+                "Read a bounded, redacted diagnostics report for one session or thread from the canonical Runtime diagnostics API. Prompt bodies and credentials are not returned.",
+            options: z
+                .object({
+                    sessionId: z.string().trim().min(1),
+                    includeEfficiency: z.boolean().optional(),
+                    includeFailures: z.boolean().optional(),
+                    allFailures: z.boolean().optional(),
+                    includeItems: z.boolean().optional(),
+                    includeEvents: z.boolean().optional()
+                })
+                .strict(),
+            output: sessionDiagnosticsReportSchema,
+            mcp: { title: "Get AutoDev session diagnostics" },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    const query = {
+                        kind: "session" as const,
+                        sessionId: options.sessionId,
+                        ...(options.includeEfficiency !== undefined && { includeEfficiency: options.includeEfficiency }),
+                        ...(options.includeFailures !== undefined && { includeFailures: options.includeFailures }),
+                        ...(options.allFailures !== undefined && { allFailures: options.allFailures }),
+                        ...(options.includeItems !== undefined && { includeItems: options.includeItems }),
+                        ...(options.includeEvents !== undefined && { includeEvents: options.includeEvents })
+                    };
+                    return readDiagnostics(query, sessionDiagnosticsReportSchema);
+                })
+        })
+        .command("list_recent_sessions", {
+            description: "List the newest bounded session summaries from the canonical Runtime diagnostics API.",
+            options: z.object({ limit: z.coerce.number().int().min(1).max(SESSION_RECENT_LIMIT).default(10) }).strict(),
+            output: sessionRecentListResponseSchema,
+            mcp: { title: "List recent AutoDev sessions" },
+            run: ({ options, error }) =>
+                execute({ error }, () => readDiagnostics({ kind: "recent", limit: options.limit }, sessionRecentListResponseSchema))
+        })
+        .command("scan_recent_sessions", {
+            description: "Read the bounded fleet diagnostics scan from the canonical Runtime diagnostics API.",
+            options: z.object({ limit: z.coerce.number().int().min(1).max(SESSION_FLEET_SCAN_LIMIT).default(10) }).strict(),
+            output: sessionFleetScanResponseSchema,
+            mcp: { title: "Scan recent AutoDev sessions" },
+            run: ({ options, error }) =>
+                execute({ error }, () => readDiagnostics({ kind: "scan", limit: options.limit }, sessionFleetScanResponseSchema))
+        })
+        .command("list_hook_denials", {
+            description: "Read the canonical PreToolUse denial summary for a bounded number of days.",
+            options: z
+                .object({ sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7) })
+                .strict(),
+            output: sessionHookDenialsResponseSchema,
+            mcp: { title: "List recent AutoDev hook denials" },
+            run: ({ options, error }) =>
+                execute({ error }, () => readDiagnostics({ kind: "hooks", sinceDays: options.sinceDays }, sessionHookDenialsResponseSchema))
+        })
+        .command("compare_session_investigations", {
+            description:
+                "Compare observed tool-call, token, file-read, search, and code-context metrics for two sessions. Missing observations remain missing; the comparison is descriptive and does not establish causation.",
+            options: z
+                .object({
+                    beforeSessionId: z.string().trim().min(1),
+                    afterSessionId: z.string().trim().min(1)
+                })
+                .strict(),
+            output: investigationComparisonSchema,
+            mcp: { title: "Compare session investigation metrics" },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    const [before, after] = await Promise.all([
+                        diagnostics({ kind: "session", sessionId: options.beforeSessionId, includeEfficiency: true }, { environment }),
+                        diagnostics({ kind: "session", sessionId: options.afterSessionId, includeEfficiency: true }, { environment })
+                    ]);
+                    const beforeReport = sessionDiagnosticsReportSchema.safeParse(before);
+                    const afterReport = sessionDiagnosticsReportSchema.safeParse(after);
+                    if (!beforeReport.success || !afterReport.success) {
+                        throw new Error("The AutoDev diagnostics API returned an invalid session report.");
+                    }
+                    return compareSessionInvestigations(
+                        beforeReport.data as SessionDiagnosticsReport,
+                        afterReport.data as SessionDiagnosticsReport
+                    );
+                })
+        });
+}

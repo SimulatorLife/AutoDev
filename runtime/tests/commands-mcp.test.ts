@@ -2169,9 +2169,9 @@ function selectorWorkspace(): string {
     return workspace;
 }
 
-function installedCommands() {
+function installedCommands(profile = "autodev") {
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
-    return resolveProfileCommands(parseCommandCatalogueText(readFileSync(cataloguePath, "utf8")), "autodev");
+    return resolveProfileCommands(parseCommandCatalogueText(readFileSync(cataloguePath, "utf8")), profile);
 }
 
 function assertRejected(run: () => unknown, code: string): void {
@@ -2194,6 +2194,28 @@ test("an explicit false switch is the same call as omitting it", () => {
         }
     } finally {
         rmSync(workspace, { recursive: true, force: true });
+    }
+});
+
+test("pnpm dependency installs can be scoped to selected workspaces and their dependencies", () => {
+    for (const profile of ["autodev", "pnpm-node"] as const) {
+        const commands = installedCommands(profile);
+        const workspace = selectorWorkspace();
+        try {
+            assert.deepEqual(resolveCommandInvocation(commands.install_dependencies!, {}, workspace), {
+                argv: ["install", "--no-frozen-lockfile"],
+                selection: null
+            });
+            assert.deepEqual(
+                resolveCommandInvocation(commands.install_dependencies!, { workspaces: ["@fixture/app"] }, workspace),
+                {
+                    argv: ["install", "--no-frozen-lockfile", "--filter=./app..."],
+                    selection: { workspaces: ["app"] }
+                }
+            );
+        } finally {
+            rmSync(workspace, { recursive: true, force: true });
+        }
     }
 });
 

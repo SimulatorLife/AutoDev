@@ -214,7 +214,9 @@ import { readControlApiJsonObject } from "./json-request-body.ts";
 import { didHandlePlaytestingControlApiRequest, type PlaytestingControlRepository } from "./playtesting.ts";
 import { didHandlePlaytestingHumanStudyControlApiRequest, type PlaytestingHumanStudyRepository } from "./playtesting-human-studies.ts";
 import { didHandlePlaytestingRunControlRequest, isPlaytestingRunControlPath } from "./playtesting-run-control.ts";
+import { CONTROL_API_OPERATIONS_PATH, didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import { QualificationRunUnavailableError, qualificationView } from "./qualification.ts";
+import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { didHandleWorkspacePlaytestingApprovalRequest } from "./workspace-playtesting.ts";
 import { didHandleWorkspaceVisualPlaytestTargetRequest } from "./workspace-visual-playtesting.ts";
 
@@ -292,6 +294,7 @@ export const CONTROL_API_PATHS = {
     playtestingInitialization: "/control/playtesting/initialize",
     concurrency: "/control/runtime/concurrency",
     diagnostics: "/control/diagnostics",
+    operations: CONTROL_API_OPERATIONS_PATH,
     qualification: QUALIFICATION_CONTROL_PATH
 } as const;
 
@@ -6784,6 +6787,33 @@ export async function didHandleControlApiRequest(
     const method = request.method ?? "GET";
     const actor = actorForControlRequest(request, response, method, pathname);
     if (!actor) return true;
+    if (pathname === CONTROL_API_OPERATIONS_PATH || pathname.startsWith(CONTROL_API_OPERATIONS_PATH + "/")) {
+        const repositoryRoot = options.repositoryRoot ?? DEFAULT_REPO_ROOT;
+        const coordinatorSession =
+            "control-api-" + createHash("sha256").update(actor.actor).digest("hex").slice(0, 32);
+        const environment: NodeJS.ProcessEnv = {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: repositoryRoot,
+            AUTODEV_INTERNAL_REPO_ROOT: repositoryRoot,
+            AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
+        };
+        const operations = createAutoDevelopmentCli({ environment });
+        return didHandleAutoDevelopmentOperationsRequest(request, response, pathname, actor, {
+            fetch: (forwardedRequest) => operations.fetch(forwardedRequest),
+            audit: (record) =>
+                auditMutation({
+                    actor: record.actor.actor,
+                    actorVerified: true,
+                    role: record.actor.role,
+                    action: "autodev_operation",
+                    resource: record.operation,
+                    outcome: record.outcome,
+                    changes: record.outcome === "ok" ? { operation: record.operation } : null,
+                    ...(record.outcome !== "ok" && { reason: record.outcome })
+                })
+        });
+    }
     if (pathname === CHATGPT_TUNNEL_CONTROL_PATH) return isChatgptTunnelRoute(request, response, actor, method, options);
     if (pathname === EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH) return isExternalWorkspaceAdmissionsRoute(request, response, actor, method, options);
     if (pathname === CHATGPT_GOALS_CONTROL_PATH) return isChatgptGoalsRoute(request, response, actor, method, options);

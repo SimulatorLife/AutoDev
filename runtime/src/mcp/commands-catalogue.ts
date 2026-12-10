@@ -170,28 +170,34 @@ export type CommandSelectors = NonNullable<z.infer<typeof commandSelectorsSchema
 One element of an argument template:
 
 - a literal string, or `{name}` naming a *required* string option;
-- `{ each, prefix? }`: one element per selected value of a selector or a
-  string option (none when it is absent). Without a `--name=` prefix the
-  values are positional and must follow an end-of-options `--`;
+- `{ each, prefix?, suffix? }`: one element per selected value of a selector or a
+  string option (none when it is absent). Literal prefixes and suffixes stay in
+  the same argument; without a `--name=` prefix the values are positional and
+  must follow an end-of-options `--`;
 - `{ when, equals?, args, otherwise? }`: `args` when any named option or
   selector is present (a boolean is present when true; with `equals`, the
   single named enum option must have that value), else `otherwise`.
 */
 type CommandArgumentTemplate =
     | string
-    | { readonly each: string; readonly prefix?: string | undefined }
+    | { readonly each: string; readonly prefix?: string | undefined; readonly suffix?: string | undefined }
     | {
           readonly when: readonly string[];
           readonly equals?: string | undefined;
           readonly args: readonly CommandArgumentTemplate[];
           readonly otherwise?: readonly CommandArgumentTemplate[] | undefined;
       };
-const optionPrefixPattern = /^--[a-z][a-z0-9-]{0,63}=$/u;
+const optionPrefixPattern = /^--[a-z][a-z0-9-]{0,63}=[A-Za-z0-9_./-]{0,64}$/u;
+const argumentSuffixPattern = /^[A-Za-z0-9_.-]{1,32}$/u;
 const referenceName = z.union([parameterName, z.enum(COMMAND_SELECTOR_NAMES)]);
 const argumentTemplateSchema: z.ZodType<CommandArgumentTemplate> = z.lazy(() =>
     z.union([
         argvElement,
-        z.strictObject({ each: referenceName, prefix: z.string().regex(optionPrefixPattern).optional() }),
+        z.strictObject({
+            each: referenceName,
+            prefix: z.string().regex(optionPrefixPattern).optional(),
+            suffix: z.string().regex(argumentSuffixPattern).optional()
+        }),
         z.strictObject({
             when: z.array(referenceName).min(1).max(8),
             equals: z.string().min(1).max(256).optional(),
@@ -806,7 +812,9 @@ export function expandCommandArguments(definition: Pick<CommandDefinition, "args
             }
             if ("each" in template) {
                 const selected = isSelectorName(template.each) ? values[template.each] : [values.options[template.each]];
-                return selected.filter((value): value is string => typeof value === "string").map((value) => `${template.prefix ?? ""}${value}`);
+                return selected
+                    .filter((value): value is string => typeof value === "string")
+                    .map((value) => `${template.prefix ?? ""}${value}${template.suffix ?? ""}`);
             }
             const isMatched =
                 template.equals === undefined

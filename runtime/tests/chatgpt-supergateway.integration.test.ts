@@ -1318,6 +1318,8 @@ function serviceFixture(root: string) {
     const workspace = path.join(home, "project");
     const paths = { home, codexHome, repositoryRoot: repository };
     const events: string[] = [];
+    const runtimeSources: string[] = [];
+    const supergatewaySources: string[] = [];
     const running = new Set<string>();
     const failReady = new Set<string>();
     const launchd = {
@@ -1342,8 +1344,14 @@ function serviceFixture(root: string) {
     const gatewayDependencies: McpGatewayDependencies = {
         platform: "darwin",
         launchd: () => launchd,
-        supergateway: () => "/fixture/supergateway",
-        backend: () => ({ command: "/fixture/filesystem", args: [] }),
+        supergateway: (runtimeSource) => {
+            supergatewaySources.push(runtimeSource);
+            return "/fixture/supergateway";
+        },
+        backend: (_server, _repositoryRoot, _workspace, _node, _home, _codexHome, options) => {
+            runtimeSources.push(options?.runtimeSource ?? "");
+            return { command: "/fixture/filesystem", args: [] };
+        },
         hasSecret: (name) => name === "CONTEXT7_API_KEY",
         discoverTools: async (server, _descriptor, _paths, _workspace, _node, environment) =>
             fixtureToolNamesForServer(server, environment.AUTODEV_AGENT_ROLE!),
@@ -1404,6 +1412,8 @@ function serviceFixture(root: string) {
         workspace,
         paths,
         events,
+        runtimeSources,
+        supergatewaySources,
         running,
         failReady,
         gatewayDeps: gatewayDependencies
@@ -1457,7 +1467,31 @@ function fakeSpawner(exitImmediately: string) {
 test("the MCP gateway service reviews role surfaces, reconciles idempotently, and runs without the tunnel", { timeout: 30_000 }, async () => {
     const root = createTemporaryRoot("mcp-gateway-install-");
     try {
-        const { codexHome, workspace, paths, events, running, gatewayDeps } = serviceFixture(root);
+        const {
+            codexHome,
+            workspace,
+            paths,
+            events,
+            runtimeSources,
+            supergatewaySources,
+            running,
+            gatewayDeps: fixtureGatewayDeps
+        } = serviceFixture(root);
+        const runtimeLink = path.join(codexHome, "src");
+        const alternateRuntimeSource = path.join(root, "alternate-runtime");
+        mkdirSync(alternateRuntimeSource);
+        let advancedRuntimeLink = false;
+        const gatewayDeps: McpGatewayDependencies = {
+            ...fixtureGatewayDeps,
+            run: (command, arguments_, options) => {
+                fixtureGatewayDeps.run!(command, arguments_, options);
+                if (!advancedRuntimeLink && arguments_[0]?.endsWith("chatgpt-supergateway-probe.ts")) {
+                    rmSync(runtimeLink);
+                    symlinkSync(alternateRuntimeSource, runtimeLink);
+                    advancedRuntimeLink = true;
+                }
+            }
+        };
         const directory = path.join(codexHome, "mcp-gateway");
         const stateFile = path.join(directory, "gateway.json");
         const plistFile = path.join(paths.home, "Library", "LaunchAgents", `${MCP_GATEWAY_LABEL}.plist`);
@@ -1472,11 +1506,23 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.equal(first.role, "orchestrator");
         assert.deepEqual(first.roles, ["orchestrator"]);
         assert.ok(running.has(MCP_GATEWAY_LABEL));
+        const runtimeSource = path.join(repository, "runtime", "src");
+        assert.ok(supergatewaySources.length > 0);
+        assert.ok(supergatewaySources.every((source) => source === runtimeSource));
+        assert.ok(runtimeSources.length > 0);
+        assert.ok(runtimeSources.every((source) => source === runtimeSource));
+        assert.equal(advancedRuntimeLink, true);
+        assert.ok(
+            readFileSync(plistFile, "utf8").includes(path.join(runtimeSource, "cli", "mcp-gateway-service.ts")),
+            "candidate LaunchAgent stays on the generation that ran its preflight"
+        );
+        rmSync(runtimeLink);
+        symlinkSync(runtimeSource, runtimeLink);
         assert.deepEqual(
             events.filter((event) => !event.startsWith("enable")),
             [
                 "supergateway checkConfig",
-                `${path.basename(process.execPath)} ${path.join(codexHome, "src/mcp/chatgpt-supergateway-probe.ts")}`,
+                `${path.basename(process.execPath)} ${path.join(repository, "runtime", "src", "mcp", "chatgpt-supergateway-probe.ts")}`,
                 `stop ${MCP_GATEWAY_LABEL}`,
                 `start ${MCP_GATEWAY_LABEL}`
             ]

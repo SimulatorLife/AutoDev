@@ -120,6 +120,11 @@ test(
         assert.deepEqual(Object.keys(testSchema.properties ?? {}).sort(compareStrings), ["paths", "testNamePattern", "workspaces"]);
         assert.equal(testSchema.properties?.paths?.type, "array");
         assert.equal(testSchema.required, undefined);
+        const installTool = listed.tools.find((tool) => tool.name === "install_dependencies")!;
+        const installSchema = installTool.inputSchema as { properties?: Record<string, { type?: string }>; required?: string[] };
+        assert.deepEqual(Object.keys(installSchema.properties ?? {}), ["workspaces"]);
+        assert.equal(installSchema.properties?.workspaces?.type, "array");
+        assert.equal(installSchema.required, undefined);
         // The commit tool declares its parameter rather than accepting free argv.
         const commit = listed.tools.find((tool) => tool.name === "git_commit")!;
         const schema = commit.inputSchema as {

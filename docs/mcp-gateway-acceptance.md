@@ -38,6 +38,12 @@ session grant for the client's role, and attaches that grant to every call. The
 gateway provisions the backend confined to the granted workspace and refuses a
 call whose grant is missing, forged, expired or for another role.
 
+Install reconciliation pins its Supergateway executable, probe and local backend
+commands to the immutable Runtime generation running the reconciliation CLI.
+It does not build a candidate from the mutable `$CODEX_HOME/src` link, whose
+target another install can advance during a probe. The LaunchAgent and its
+backends likewise use one physical generation.
+
 The canonical declaration `.rulesync/mcp.jsonc` states this twice, on purpose:
 
 - `mcpServers` — the registrations clients project. Every entry is the
@@ -424,6 +430,11 @@ so the local clients' traffic cannot depend on the external ingress.
 - The backend set. A write to the canonical declaration through the Control
   API changes the gateway's backend and reconciles the running service, so a
   change an operator makes is the change the gateway serves.
+- The LaunchAgent writes `stdout.log` and `stderr.log` under
+  `$CODEX_HOME/mcp-gateway/logs/`. The local Filesystem MCP resolves the
+  policy's `~/.codex/` paths against the active `CODEX_HOME` (defaulting to
+  `~/.codex`) and mounts only that subdirectory read-only; gateway credentials,
+  state and observations remain in the private `$CODEX_HOME/mcp-gateway/` root.
 
 ## Deliberate exceptions
 

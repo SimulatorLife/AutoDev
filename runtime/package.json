@@ -160,6 +160,7 @@
     "acpx": "0.23.0",
     "cockatiel": "catalog:",
     "execa": "10.2.1",
+    "incur": "0.11.0",
     "fs-ext": "2.1.1",
     "lsp-mcp-server": "^1.1.28",
     "p-queue": "^10.0.0",

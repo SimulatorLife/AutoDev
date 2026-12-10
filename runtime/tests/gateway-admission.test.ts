@@ -19,7 +19,7 @@ import {
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
 import { admitWorkspace, issueSessionGrant, newGrantSession, SESSION_GRANT_META_KEY, verifySessionGrant } from "../src/mcp/session-grant.ts";
-import { localAdmissionPaths, readLocalAdmission } from "../src/shared/local-admission.ts";
+import { localAdmissionPaths, mcpGatewayLogsDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { assertJsonRpcError, readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
 const SECRET = "test-admission-secret";
@@ -71,6 +71,11 @@ test("admission keys are stable and invalid existing files are never overwritten
     assert.equal(readLocalAdmission(codexHome), null);
     assert.throws(() => ensureLocalAdmission(codexHome));
     assert.equal(readFileSync(secretFile, "utf8"), "");
+});
+
+test("gateway logs have a dedicated path inside the private service directory", () => {
+    const codexHome = path.join("/home", "user", ".codex");
+    assert.equal(mcpGatewayLogsDirectory(codexHome), path.join(codexHome, "mcp-gateway", "logs"));
 });
 
 test("local gateway URLs require private state and literal role/server identifiers", () => {

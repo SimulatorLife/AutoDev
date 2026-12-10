@@ -164,7 +164,12 @@ launchd services and the live provider surfaces still carry the previous state.
   credentials, and rewrites the metadata's tarball URLs back to itself. The
   confined command may open exactly that one loopback port and nothing else.
   The package store is per workspace, so one workspace cannot poison another's
-  cache.
+  cache. The `autodev` and `pnpm-node` install commands expose a validated optional `workspaces`
+  selector: pnpm installs the selected package directories and their transitive
+  workspace dependencies, while a call without a selector retains the
+  full-workspace install. This selector scopes package resolution; it does not
+  grant agents control over package proxies owned by the host or another
+  service.
 - **A regression suite can serve local IPC, and only that command can.** A
   validation command that declares `allowsLocalListening` (only `test` does)
   may bind, accept and connect on loopback TCP and on Unix sockets inside its

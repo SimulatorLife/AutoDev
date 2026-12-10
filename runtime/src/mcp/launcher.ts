@@ -259,10 +259,13 @@ repository's own skills stay as editable as the rest of it.
 directories: a client that sends its own roots can narrow them, never widen
 them past the workspace.
 */
-export function filesystemDirectoryArguments(workspace: string, repositoryRoot: string, home = homedir()): string[] {
+export function filesystemDirectoryArguments(workspace: string, repositoryRoot: string, home = homedir(), codexHome?: string): string[] {
     const root = physicalPath(workspace);
     const readOnly = [
-        ...new Set([...resolveSkillRoots(repositoryRoot).map(physicalPath), ...localFilesystemReadOnlyDirectories(RUNTIME_SOURCE_DIRECTORY, home)])
+        ...new Set([
+            ...resolveSkillRoots(repositoryRoot).map(physicalPath),
+            ...localFilesystemReadOnlyDirectories(RUNTIME_SOURCE_DIRECTORY, home, codexHome)
+        ])
     ].filter((directory) => !arePathsOverlapping(directory, root));
     return ["--confine-roots", ...readOnly.flatMap((directory) => ["--read-only-dir", directory]), "--", root];
 }
@@ -399,7 +402,7 @@ function runMcpCommand(
         ...(name === MCP_SERVER_FILESYSTEM
             ? environment[MCP_FILESYSTEM_WORKSPACE_ONLY_ENV] === "1"
                 ? ["--confine-roots", "--", physicalPath(workspace)]
-                : filesystemDirectoryArguments(workspace, repositoryRoot, environment.HOME || homedir())
+                : filesystemDirectoryArguments(workspace, repositoryRoot, environment.HOME || homedir(), environment.CODEX_HOME)
             : [])
     ];
     const options = {

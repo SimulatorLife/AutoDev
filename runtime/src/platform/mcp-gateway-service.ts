@@ -70,7 +70,12 @@ import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
-import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission } from "../shared/local-admission.ts";
+import {
+    localAdmissionPaths,
+    mcpGatewayDirectory,
+    mcpGatewayLogsDirectory,
+    readLocalAdmission
+} from "../shared/local-admission.ts";
 import { resolveRemoteMcpHeaders } from "../shared/mcp-headers.ts";
 import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
@@ -114,6 +119,11 @@ export const MCP_GATEWAY_ROLE_ENV = "AUTODEV_MCP_GATEWAY_ROLE";
 // Comma-separated additional roles the gateway publishes a surface for.
 export const MCP_GATEWAY_ROLES_ENV = "AUTODEV_MCP_GATEWAY_ROLES";
 export const MCP_GATEWAY_POLICY_FILE_ENV = "AUTODEV_MCP_GATEWAY_POLICY_FILE";
+
+/**
+The immutable Runtime source generation executing gateway reconciliation.
+*/
+const GATEWAY_RUNTIME_SOURCE = realpathSync(path.resolve(import.meta.dirname, ".."));
 
 /**
 The shapes the service's readiness probe reads: a whitespace-separated
@@ -309,9 +319,8 @@ export function resolveSupergateway(sourceRoot: string): string {
 }
 
 /**
-The installed Runtime tree the gateway and its backends run from. The
-installer itself runs from the editable checkout; nothing it renders for
-the service may point back there.
+The mutable `$CODEX_HOME/src` link to the currently published Runtime
+generation. Use the executing generation when pinning candidate processes.
 */
 export function installedRuntimeSource(paths: ServicePaths): string {
     return path.join(paths.codexHome, RUNTIME_SOURCE_LINK);
@@ -572,7 +581,7 @@ function discoverServerTools(
                       const backend = backendResolver(server, paths.repositoryRoot, workspace, node, paths.home, paths.codexHome, {
                           role,
                           readOnly: isReadOnly,
-                          runtimeSource: installedRuntimeSource(paths)
+                          runtimeSource: GATEWAY_RUNTIME_SOURCE
                       });
                       return new StdioClientTransport({
                           command: backend.command,
@@ -744,7 +753,7 @@ async function resolveReviewedFromRoleContract(
         catalogue,
         secretAvailability(catalogue, hasSecret, environment),
         commandCatalogue,
-        realpathSync(installedRuntimeSource(paths)),
+        GATEWAY_RUNTIME_SOURCE,
         workspace
     );
     const contract = roleContract(role);
@@ -1036,17 +1045,25 @@ export function serviceLaunchAgentPath(paths: ServicePaths, label: string): stri
     return path.join(paths.home, "Library", "LaunchAgents", label + ".plist");
 }
 
-function gatewayLaunchValues(paths: ServicePaths, state: McpGatewayState, values: LaunchAgentValues): LaunchAgentValues {
+function gatewayLaunchValues(
+    paths: ServicePaths,
+    state: McpGatewayState,
+    values: LaunchAgentValues,
+    runtimeSource?: string
+): LaunchAgentValues {
     return {
         ...values,
         service: {
             node: state.node,
-            runner: installedServiceRunner(paths, "cli/mcp-gateway-service.ts"),
+            runner:
+                runtimeSource === undefined
+                    ? installedServiceRunner(paths, "cli/mcp-gateway-service.ts")
+                    : path.join(runtimeSource, "cli/mcp-gateway-service.ts"),
             repositoryRoot: paths.repositoryRoot,
             codexHome: paths.codexHome,
             workingDirectory: state.workspace,
             servicePath: state.servicePath,
-            logDirectory: mcpGatewayDirectory(paths.codexHome)
+            logDirectory: mcpGatewayLogsDirectory(paths.codexHome)
         }
     };
 }
@@ -1142,7 +1159,7 @@ function renderGateway(
         dependencies.backend(server, paths.repositoryRoot, workspace, node, paths.home, paths.codexHome, {
             role: backendRole,
             readOnly: roleContract(backendRole).readOnly === true,
-            runtimeSource: installedRuntimeSource(paths)
+            runtimeSource: GATEWAY_RUNTIME_SOURCE
         });
     const localSurfaces = {
         roles: local,
@@ -1266,7 +1283,10 @@ export async function ensureMcpGateway(
     if (dependencies.platform !== "darwin") throw new Error("The AutoDev MCP gateway service currently requires macOS");
     const directory = mcpGatewayDirectory(paths.codexHome);
     ensurePrivateDirectory(directory);
-    const state: McpGatewayState = await withInstallLock(directory, () => reconcileGateway(paths, directory, environment, config, dependencies));
+    const state: McpGatewayState = await withInstallLock(directory, () => {
+        ensurePrivateDirectory(mcpGatewayLogsDirectory(paths.codexHome));
+        return reconcileGateway(paths, directory, environment, config, dependencies);
+    });
     return state;
 }
 
@@ -1329,7 +1349,7 @@ async function reconcileGateway(
     const launchValues = dependencies.launchValues(paths);
     const node = launchValues.nodeBin;
     const catalogue = readBridgeMcpCatalogue(paths.codexHome);
-    const supergateway = dependencies.supergateway(installedRuntimeSource(paths));
+    const supergateway = dependencies.supergateway(GATEWAY_RUNTIME_SOURCE);
     const mcpPort = servicePort(environment[MCP_GATEWAY_PORT_ENV]?.trim() || prior?.mcpPort, DEFAULT_CHATGPT_MCP_PORT, MCP_GATEWAY_PORT_ENV);
     const servicePath = serviceSearchPath(paths.home, [node, supergateway]);
     const gatewayEnvironment = chatgptSupergatewayEnvironment(paths, workspace, node, servicePath, { role });
@@ -1496,13 +1516,17 @@ async function reconcileGateway(
                 timeoutMs: 30_000
             });
             stage = "supergateway MCP probe";
-            dependencies.run(node, [path.join(paths.codexHome, "src/mcp/chatgpt-supergateway-probe.ts"), supergateway, config], {
+            dependencies.run(node, [path.join(GATEWAY_RUNTIME_SOURCE, "mcp/chatgpt-supergateway-probe.ts"), supergateway, config], {
                 cwd: workspace,
                 env: gatewayEnvironment,
                 timeoutMs: 60_000
             });
             const candidatePlist = path.join(generation, MCP_GATEWAY_LABEL + ".plist");
-            renderLaunchAgent(serviceTemplatePath(paths, MCP_GATEWAY_LABEL), candidatePlist, gatewayLaunchValues(paths, state, launchValues));
+            renderLaunchAgent(
+                serviceTemplatePath(paths, MCP_GATEWAY_LABEL),
+                candidatePlist,
+                gatewayLaunchValues(paths, state, launchValues, GATEWAY_RUNTIME_SOURCE)
+            );
 
             stage = "command drain";
             const runningPid = wasRunning ? launchdJobPid(launchd.print(MCP_GATEWAY_LABEL)) : null;
@@ -1652,7 +1676,7 @@ export async function runMcpGatewayDaemon(
                     // Launchd runs this module from a physical source generation.
                     // A failed or concurrent install may already have repointed src;
                     // dynamic backends must use the same generation as this daemon.
-                    runtimeSource: path.resolve(import.meta.dirname, ".."),
+                    runtimeSource: GATEWAY_RUNTIME_SOURCE,
                     ...(dependencies.backend && { backend: dependencies.backend })
                 })
             });

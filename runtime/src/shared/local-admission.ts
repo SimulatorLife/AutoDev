@@ -26,6 +26,13 @@ export function mcpGatewayDirectory(codexHome: string): string {
 }
 
 /**
+The LaunchAgent stdout and stderr directory, separate from gateway credentials and state.
+*/
+export function mcpGatewayLogsDirectory(codexHome: string): string {
+    return path.join(mcpGatewayDirectory(codexHome), "logs");
+}
+
+/**
 The gateway's local admission files: the key every local surface requires
 (never given to the ChatGPT tunnel) and the secret session grants are signed
 with.

@@ -16,6 +16,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
+import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { CONFIG_SUBCOMMANDS, dispatchConfigCommand } from "./config.ts";
 import { runDiagnosticsCommand } from "./diagnostics.ts";
@@ -141,6 +142,7 @@ reading `--help` is enough rather than running a command to fail.
 */
 const COMMAND_ROWS: readonly (readonly [string, string])[] = [
     ["check", ""],
+    ["operations", ""],
     ["config", CONFIG_SUBCOMMANDS.join("|")],
     ["workspaces", WORKSPACE_SUBCOMMANDS.join("|")],
     ["render", RENDER_TARGETS.join("|")],
@@ -264,6 +266,27 @@ export function runMain(argv: string[] | undefined, backends: CliBackends = {}):
         return 0;
     }
     if (command === "check") return checkRepository();
+    if (command === "operations") {
+        const hasGatewayScope = [
+            process.env.AUTODEV_AGENT_ROLE,
+            process.env.AUTODEV_MCP_WORKSPACE,
+            process.env.AUTODEV_INTERNAL_REPO_ROOT,
+            process.env.AUTODEV_XACPX_COORDINATOR_SESSION
+        ].some((value) => value !== undefined);
+        const repositoryRoot =
+            process.env.AUTODEV_INTERNAL_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
+        const environment: NodeJS.ProcessEnv = hasGatewayScope
+            ? process.env
+            : {
+                ...process.env,
+                AUTODEV_AGENT_ROLE: "orchestrator",
+                AUTODEV_MCP_WORKSPACE: process.cwd(),
+                AUTODEV_INTERNAL_REPO_ROOT: repositoryRoot,
+                AUTODEV_XACPX_COORDINATOR_SESSION: `autodev-cli-${process.pid}`
+            };
+        const operationArguments = [subcommand, ...rest].filter((value): value is string => value !== undefined);
+        return createAutoDevelopmentCli({ environment }).serve(operationArguments).then(() => process.exitCode ?? 0);
+    }
     if (command === "config") {
         return dispatchConfigCommand(subcommand ?? "", rest);
     }

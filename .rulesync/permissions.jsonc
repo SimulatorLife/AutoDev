@@ -160,9 +160,11 @@
   },
   // The local filesystem MCP grants existing directories only. Keep these
   // narrower than the CLI read globs because the MCP grants entire subtrees.
+  // The gateway grant is its logs-only child; its parent remains private.
   "autodev-filesystem": {
     "localReadOnlyDirectories": [
       "~/.codex/prompts",
+      "~/.codex/mcp-gateway/logs",
       "~/.claude/skills",
       "~/.claude/plans",
       "~/.minimax/.builtin-skills",

@@ -136,10 +136,11 @@ function filesystemReadOnlyRoots(
     repositoryRoot: string,
     runtimeSource: string,
     home: string,
+    codexHome: string,
     options: ExternalMcpBackendOptions
 ): string[] {
     const skills = options.skillRoots ?? resolveSkillRoots(repositoryRoot);
-    const providerRoots = options.surface === "local" ? localFilesystemReadOnlyDirectories(runtimeSource, home) : [];
+    const providerRoots = options.surface === "local" ? localFilesystemReadOnlyDirectories(runtimeSource, home, codexHome) : [];
     const roots = [...skills.filter((directory) => existsSync(directory)), ...providerRoots];
     return [...new Set(roots.map(physicalPath))].filter((directory) => !arePathsOverlapping(directory, workspace));
 }
@@ -175,6 +176,7 @@ export function externalMcpBackend(
             binary,
             options,
             physicalHome,
+            physicalCodexHome,
             physicalWorkspace,
             readOnly,
             repositoryRoot,
@@ -338,6 +340,7 @@ function filesystemMcpBackend(input: {
     readonly repositoryRoot: string;
     readonly physicalWorkspace: string;
     readonly physicalHome: string;
+    readonly physicalCodexHome: string;
     readonly binary: string;
     readonly readOnly: boolean;
     readonly options: ExternalMcpBackendOptions;
@@ -362,6 +365,7 @@ function filesystemMcpBackend(input: {
         input.repositoryRoot,
         input.runtimeSource,
         input.physicalHome,
+        input.physicalCodexHome,
         input.options
     );
     return {

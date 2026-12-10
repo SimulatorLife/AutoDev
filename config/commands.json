@@ -321,12 +321,32 @@
     "profiles": {
         "autodev": {
             "install_dependencies": {
-                "description": "Install dependencies and regenerate the lockfile.",
+                "description": "Install dependencies and regenerate the lockfile. Optionally limit installation to the selected packages and their workspace dependencies.",
                 "executable": "pnpm",
-                "args": ["install", "--no-frozen-lockfile"],
+                "args": [
+                    {
+                        "when": ["workspaces"],
+                        "args": [
+                            "install",
+                            "--no-frozen-lockfile",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--filter=./",
+                                "suffix": "..."
+                            }
+                        ],
+                        "otherwise": ["install", "--no-frozen-lockfile"]
+                    }
+                ],
                 "timeoutMs": 600000,
                 "executionClass": "dependency_install",
-                "concurrency": "exclusive"
+                "concurrency": "exclusive",
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root) or package name. Includes their transitive workspace dependencies.",
+                        "maxItems": 16
+                    }
+                }
             },
             "typecheck": {
                 "description": "Run type checking. With no selector, checks every project. `workspaces` and `paths` check the selected packages, the packages owning the selected paths, and every package that depends on them.",
@@ -770,12 +790,32 @@
         },
         "pnpm-node": {
             "install_dependencies": {
-                "description": "Install dependencies with pnpm.",
+                "description": "Install dependencies with pnpm, optionally limited to selected workspace packages and their dependencies.",
                 "executable": "pnpm",
-                "args": ["install", "--no-frozen-lockfile"],
+                "args": [
+                    {
+                        "when": ["workspaces"],
+                        "args": [
+                            "install",
+                            "--no-frozen-lockfile",
+                            {
+                                "each": "workspaces",
+                                "prefix": "--filter=./",
+                                "suffix": "..."
+                            }
+                        ],
+                        "otherwise": ["install", "--no-frozen-lockfile"]
+                    }
+                ],
                 "timeoutMs": 600000,
                 "executionClass": "dependency_install",
-                "concurrency": "exclusive"
+                "concurrency": "exclusive",
+                "selectors": {
+                    "workspaces": {
+                        "description": "pnpm workspace packages by directory (\".\" for the root) or package name. Includes their transitive workspace dependencies.",
+                        "maxItems": 16
+                    }
+                }
             },
             "typecheck": {
                 "description": "Run project type checking via pnpm.",
