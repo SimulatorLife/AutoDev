@@ -15,6 +15,7 @@ import {
 import React from "react";
 
 import { EmptyState } from "../status/EmptyState.ts";
+import { presentValue } from "../status/StatusBadge.ts";
 
 /**
 How a cell lays out its content inside the column.
@@ -388,7 +389,7 @@ eagerly. Every other template (a string) goes through `flexRender`.
 */
 function cellContent<T extends RowData>(cell: Cell<DataTableFeatures, T, unknown>): React.ReactNode {
     const template = cell.column.columnDef.cell;
-    return typeof template === "function" ? (template(cell.getContext()) as React.ReactNode) : flexRender(template, cell.getContext());
+    return presentValue(typeof template === "function" ? (template(cell.getContext()) as React.ReactNode) : flexRender(template, cell.getContext()));
 }
 
 /**

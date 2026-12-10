@@ -20,7 +20,9 @@ function status(overrides: Record<string, unknown>) {
 }
 
 function lastErrorCell(markup: string): string | undefined {
-    return /data-field="last-error"[^>]*>([^<]*)</u.exec(markup)?.[1];
+    const cell = /data-field="last-error"[^>]*>(.*?)<\/dd>/u.exec(markup)?.[1];
+    // The unobserved placeholder is a muted dash whose meaning is its title.
+    return cell?.includes('data-not-observed="true"') ? "Not observed" : cell;
 }
 
 test("a reconciliation observation that recorded no error reads as None, not Not observed", () => {

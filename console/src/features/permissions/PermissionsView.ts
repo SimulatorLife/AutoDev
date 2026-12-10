@@ -8,6 +8,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { Tag } from "../../components/status/Tag.ts";
+import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { CHIP_TONE_CLASS, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { MONO_ID_CLASS, MONO_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
@@ -57,14 +58,6 @@ export interface PermissionsViewProperties {
     readonly executionContractObserved: boolean;
 }
 
-/**
-What a fact that was not observed reads as.
-
-One label, because a page that writes it out differently in two places is a
-page whose two places do not agree.
-*/
-const NOT_OBSERVED = "Not observed";
-
 function accessLabel(readOnly: RoleCapabilityMatrix["readOnly"]): string {
     return readOnly ? "Read-only" : "Read / Write";
 }
@@ -78,7 +71,7 @@ composed is pending: the operator's change is recorded and the product is
 not running it yet.
 */
 function appliedStateLabel(policy: PermissionPolicy | null, applied: PermissionPolicy | null): string {
-    if (policy === null) return NOT_OBSERVED;
+    if (policy === null) return NOT_OBSERVED_LABEL;
     if (applied === null) return "Pending";
     const isSame =
         applied.approvalPolicy === policy.approvalPolicy &&
@@ -154,19 +147,19 @@ export function PermissionsView({
     const policyValues = React.createElement(
         DetailGrid,
         { columns: 3 },
-        React.createElement(DetailValue, { label: "Approval policy" }, policy?.approvalPolicy ?? NOT_OBSERVED),
-        React.createElement(DetailValue, { label: "Approvals reviewer" }, policy?.approvalsReviewer ?? NOT_OBSERVED),
-        React.createElement(DetailValue, { label: "Web search" }, policy === null ? NOT_OBSERVED : policy.webSearch ? "Enabled" : "Disabled")
+        React.createElement(DetailValue, { label: "Approval policy" }, policy?.approvalPolicy ?? NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "Approvals reviewer" }, policy?.approvalsReviewer ?? NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "Web search" }, policy === null ? NOT_OBSERVED_LABEL : policy.webSearch ? "Enabled" : "Disabled")
     );
     const appliedStateCard = React.createElement(StatCard, {
         title: "Applied State",
         value: appliedStateLabel(policy, applied),
-        subtitle: applied === null ? NOT_OBSERVED : appliedSource
+        subtitle: applied === null ? NOT_OBSERVED_LABEL : appliedSource
     });
     const canonicalSourceCard = React.createElement(StatCard, {
         title: "Canonical Source",
-        value: policyStatus === "valid" ? "Readable" : NOT_OBSERVED,
-        subtitle: revision === null ? NOT_OBSERVED : `revision ${revision.slice(0, 12)}`
+        value: policyStatus === "valid" ? "Readable" : NOT_OBSERVED_LABEL,
+        subtitle: revision === null ? NOT_OBSERVED_LABEL : `revision ${revision.slice(0, 12)}`
     });
 
     return React.createElement(

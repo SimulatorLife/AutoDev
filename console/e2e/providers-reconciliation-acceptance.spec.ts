@@ -9,6 +9,8 @@ operation history the Runtime recorded for the provider.
 */
 import { expect, test } from "@playwright/test";
 
+import { expectNotObserved } from "./acceptance-helpers.ts";
+
 const PROVIDER_ROUTE = "/providers/claude";
 const RECONCILIATION = '[data-section="provider-reconciliation"]';
 const DESIRED_GENERATION = '[data-field="desired-generation"]';
@@ -33,7 +35,7 @@ test("the provider page reports the runtime's view of the provider", async ({ pa
     await expect(desired).toHaveText(GENERATION_PATTERN);
     // The observation is missing, and a missing observation reads as missing
     // rather than as an empty value.
-    await expect(observed).toHaveText("Not observed");
+    await expectNotObserved(observed);
 });
 
 test("the provider page states that no operation has been recorded for the provider", async ({ page }) => {

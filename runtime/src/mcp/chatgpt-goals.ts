@@ -1581,6 +1581,8 @@ function appendProgressEvaluation(
     return next.length > MAX_PROGRESS_EVALUATIONS ? next.slice(next.length - MAX_PROGRESS_EVALUATIONS) : next;
 }
 
+function clearPendingLiveness(liveness: ChatgptGoalContinuationLiveness): ChatgptGoalContinuationLiveness;
+function clearPendingLiveness(liveness: ChatgptGoalContinuationLiveness | null): ChatgptGoalContinuationLiveness | null;
 function clearPendingLiveness(liveness: ChatgptGoalContinuationLiveness | null): ChatgptGoalContinuationLiveness | null {
     if (!liveness) return null;
     return {
@@ -1618,7 +1620,14 @@ function accountSettledDispatch(
             lastDispatchAt: recordedAt
         },
         progressEvaluations: appendProgressEvaluation(goal.progressEvaluations, evaluation),
-        liveness: clearPendingLiveness(goal.liveness)
+        // A settled continuation is liveness evidence whichever path dispatched
+        // it, so it is recorded even on a goal whose liveness the browser
+        // coordinator never tracked.
+        liveness: {
+            ...clearPendingLiveness(goal.liveness ?? continuationLivenessSchema.parse({})),
+            lastSettlementAt: recordedAt,
+            lastSettlementSummary: `Continuation ${attempt.dispatchId} acknowledged at revision ${String(attempt.revision)}.`
+        }
     };
 }
 

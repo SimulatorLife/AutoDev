@@ -2,7 +2,7 @@
 
 import React from "react";
 
-import { NOT_OBSERVED_LABEL } from "../status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE } from "../status/StatusBadge.ts";
 
 /**
 One way the same value can be read: its visible text, and the noun the
@@ -64,7 +64,7 @@ export function InlineDisplayToggle({ label, representations, dataAttribute, tit
     const [index, setIndex] = React.useState(0);
     const current = representations[index] ?? representations[0];
     if (current === undefined) {
-        return React.createElement("span", null, NOT_OBSERVED_LABEL);
+        return React.createElement("span", null, NOT_OBSERVED_VALUE);
     }
     if (representations.length === 1) {
         return React.createElement("span", { "data-inline-display-value": dataAttribute ?? "true", title }, current.text);

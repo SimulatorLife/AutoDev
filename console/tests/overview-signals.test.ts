@@ -247,7 +247,7 @@ test("overview prioritizes unified live sessions and renders linked rows, verdic
     assert.match(html, /href="\/usage\?range=24H&amp;sessionId=session-desktop"/u);
     assert.match(html, /href="\/usage\?range=24H&amp;sessionId=session-chatgpt"/u);
     assert.doesNotMatch(html, /Native Tasks/u);
-    assert.match(html, /Running agents<\/dt><dd[^>]*>Not observed</u);
+    assert.match(html, /Running agents<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
     assert.match(html, /In-flight requests<\/dt><dd[^>]*>0</u);
     assert.match(html, /Some activity has no session ID/u);
     assert.match(html, /Quota exhausted<\/dt><dd[^>]*>1</u);
@@ -255,7 +255,7 @@ test("overview prioritizes unified live sessions and renders linked rows, verdic
     assert.match(html, /sess-1/u);
     assert.match(html, /<time[^>]*dateTime="2026-11-19T10:30:00.000Z"/u);
     assert.match(html, />2026-11-19 10:30:00 UTC<\/time>/u);
-    assert.match(html, /Failed attempts<\/dt><dd[^>]*>Not observed</u);
+    assert.match(html, /Failed attempts<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
     assert.match(html, /Provider attempts<\/dt><dd[^>]*>0</u);
     assert.doesNotMatch(html, /up to 5 minutes old|These are separate measurements|Bounded scan of/u);
 });
@@ -292,7 +292,7 @@ test("overview distinguishes an idle runtime from incomplete or unavailable sess
         sessionIdentitiesPartial: null,
         unattributedLiveActivityCount: null
     });
-    assert.match(unavailable, /Sessions<\/dt><dd[^>]*>Not observed/u);
+    assert.match(unavailable, /Sessions<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
     assert.match(unavailable, /Session list unavailable/u);
     assert.doesNotMatch(unavailable, /No active sessions/u);
     const truncated = render({
@@ -322,9 +322,9 @@ test("overview marks unusable quota counts not observed without redundant explan
                 }
             })
         );
-    assert.match(render("stale"), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
-    assert.match(render("invalid"), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
-    assert.match(render("missing"), /Quota exhausted<\/dt><dd[^>]*>Not observed/u);
+    assert.match(render("stale"), /Quota exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
+    assert.match(render("invalid"), /Quota exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
+    assert.match(render("missing"), /Quota exhausted<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
     assert.doesNotMatch(render("stale"), /Quota exhausted<\/dt><dd[^>]*>0</u);
 });
 

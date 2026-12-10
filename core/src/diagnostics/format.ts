@@ -349,7 +349,7 @@ function renderAcpPinsSection(pins: NonNullable<SessionDiagnosticsReport["acpPin
     for (const pin of pins) {
         const state = pin.closedAt ? `closed=${pin.closedAt}` : "active";
         lines.push(
-            `${INDENT}${pin.sessionId} (${pin.transport}) role=${pin.role} provider=${pin.provider} model=${pin.model} ${state}${pin.acpSessionId ? ` acp=${pin.acpSessionId}` : ""}`
+            `${INDENT}${pin.sessionId} (${pin.transport}) role=${pin.role} provider=${pin.provider} model=${pin.model} ${state}${pin.acpSessionId ? ` acp=${pin.acpSessionId}` : ""}${pin.opencliConversationId ? ` conversation=${pin.opencliConversationId}` : ""}`
         );
     }
     return lines;

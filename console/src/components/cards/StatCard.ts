@@ -1,6 +1,6 @@
 import React from "react";
 
-import { NOT_OBSERVED_LABEL } from "../status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE, presentValue } from "../status/StatusBadge.ts";
 import { MUTED_BODY_CLASS, SECTION_LABEL_CLASS } from "../ui/text-classes.ts";
 
 export interface StatCardProperties {
@@ -64,8 +64,8 @@ export function StatCard({ title, value, subtitle, trend, badge }: StatCardPrope
     // stays the row's baseline, and a subtitle that only repeats it is dropped
     // rather than printed twice. A real value -- including a measured zero -- is
     // untouched.
-    const isValueUnobserved = isUnobserved(value);
-    const isRedundantSubtitle = isValueUnobserved && subtitle === NOT_OBSERVED_LABEL;
+    const isValueUnobserved = value === NOT_OBSERVED_VALUE || isUnobserved(value);
+    const isRedundantSubtitle = isValueUnobserved && (subtitle === NOT_OBSERVED_VALUE || subtitle === NOT_OBSERVED_LABEL);
 
     // A card is a labelled fact, and this module already says what a labelled fact
     // is: `DetailGrid` is "the <dl> behind a row of label/value pairs" and
@@ -95,7 +95,7 @@ export function StatCard({ title, value, subtitle, trend, badge }: StatCardPrope
             className: isValueUnobserved ? MUTED_BODY_CLASS : "text-2xl font-bold text-fg tracking-tight",
             ...(isValueUnobserved && { "data-stat-unobserved": "true" })
         },
-        value
+        isValueUnobserved ? NOT_OBSERVED_VALUE : value
     );
     const trendLabel = trend
         ? React.createElement(
@@ -110,7 +110,7 @@ export function StatCard({ title, value, subtitle, trend, badge }: StatCardPrope
         "dd",
         { className: "mt-auto" },
         React.createElement("div", { className: "flex items-baseline gap-2" }, measurement, trendLabel),
-        subtitle && !isRedundantSubtitle ? React.createElement("p", { className: "mt-1 text-xs text-fg-muted" }, subtitle) : null
+        subtitle && !isRedundantSubtitle ? React.createElement("p", { className: "mt-1 text-xs text-fg-muted" }, presentValue(subtitle)) : null
     );
     return React.createElement(
         "dl",

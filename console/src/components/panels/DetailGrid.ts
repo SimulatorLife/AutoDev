@@ -1,5 +1,6 @@
 import React from "react";
 
+import { presentValue } from "../status/StatusBadge.ts";
 import { SECTION_LABEL_CLASS } from "../ui/text-classes.ts";
 
 /**
@@ -173,7 +174,7 @@ export function DetailValue({ label, children, dataAttributes, valueClassName, r
             ...dataAttributes
         },
         React.createElement("dt", { className: SECTION_LABEL_CLASS }, label),
-        React.createElement("dd", classes === null ? null : { className: classes }, children)
+        React.createElement("dd", classes === null ? null : { className: classes }, presentValue(children))
     );
 }
 
@@ -227,6 +228,6 @@ export function FieldBox({ label, children, valueClassName, className }: FieldBo
             className: `${FIELD_BOX_CLASS}${className === undefined ? "" : ` ${className}`}`
         },
         React.createElement("dt", { className: SECTION_LABEL_CLASS }, label),
-        React.createElement("dd", classes === null ? null : { className: classes }, children)
+        React.createElement("dd", classes === null ? null : { className: classes }, presentValue(children))
     );
 }

@@ -11,7 +11,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { CHIP_CLASS, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
@@ -667,19 +667,19 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                 // A catalogue whose role projection was never read holds the entries
                 // the RuleSync source alone declared, and the number of those is
                 // exactly right for what arrived and incomplete for what did not.
-                value: catalogueObserved ? tools.length : NOT_OBSERVED_LABEL
+                value: catalogueObserved ? tools.length : NOT_OBSERVED_VALUE
             }),
             React.createElement(StatCard, {
                 title: "Native entries",
-                value: catalogueObserved ? sourceCounts.native : NOT_OBSERVED_LABEL
+                value: catalogueObserved ? sourceCounts.native : NOT_OBSERVED_VALUE
             }),
             React.createElement(StatCard, {
                 title: "MCP entries",
-                value: catalogueObserved ? sourceCounts.mcp : NOT_OBSERVED_LABEL
+                value: catalogueObserved ? sourceCounts.mcp : NOT_OBSERVED_VALUE
             }),
             React.createElement(StatCard, {
                 title: "Plugin entries",
-                value: catalogueObserved ? sourceCounts.plugin : NOT_OBSERVED_LABEL
+                value: catalogueObserved ? sourceCounts.plugin : NOT_OBSERVED_VALUE
             })
         ),
         React.createElement(

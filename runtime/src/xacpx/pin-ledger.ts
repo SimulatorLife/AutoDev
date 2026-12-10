@@ -106,6 +106,10 @@ export class AcpPinLedgerPublisher {
             provider: pin.provider,
             model: pin.model,
             servedModel: null,
+            // A re-pin to the same route keeps the conversation it serves;
+            // a new route starts without one.
+            opencliConversationId:
+                existing?.provider === pin.provider && existing.model === pin.model ? (existing.opencliConversationId ?? null) : null,
             reasoningEffort: pin.reasoningEffort,
             transport: pin.transport,
             cwd: pin.cwd,
@@ -125,6 +129,19 @@ export class AcpPinLedgerPublisher {
             ...existing,
             acpSessionId,
             servedModel,
+            updatedAt: this.now().toISOString()
+        });
+        writeLedgerSnapshot(file, this.snapshot());
+    }
+
+    recordOpencliConversation(sessionId: string, conversationId: string): void {
+        const file = this.fileResolver();
+        this.ensureSeeded(file);
+        const existing = this.entries.get(sessionId);
+        if (!existing || existing.opencliConversationId === conversationId) return;
+        this.entries.set(sessionId, {
+            ...existing,
+            opencliConversationId: conversationId,
             updatedAt: this.now().toISOString()
         });
         writeLedgerSnapshot(file, this.snapshot());

@@ -7,7 +7,7 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { hookAppliedEventPanel, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
@@ -131,9 +131,9 @@ export function HookEventDetailView({
             // The source's own state is a fact about the read: a declaration
             // that was not read has no state, and one that was read and found
             // invalid is not the same as one that was read and found sound.
-            sourceValidity === null ? NOT_OBSERVED_LABEL : sourceValidity ? "Valid" : "Invalid"
+            sourceValidity === null ? NOT_OBSERVED_VALUE : sourceValidity ? "Valid" : "Invalid"
         ),
-        React.createElement(DetailValue, { label: "Revision" }, revision ?? NOT_OBSERVED_LABEL)
+        React.createElement(DetailValue, { label: "Revision" }, revision ?? NOT_OBSERVED_VALUE)
     );
     return React.createElement(
         PageBody,

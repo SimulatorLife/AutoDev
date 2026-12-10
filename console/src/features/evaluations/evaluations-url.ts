@@ -31,7 +31,7 @@ export const OUTCOME_FILTER_LABELS: Readonly<Record<EvaluationOutcomeFilter, str
     all: "All outcomes",
     passed: "Passed",
     failed: "Failed",
-    "not-observed": "Not observed"
+    "not-observed": "No verdict"
 };
 
 /**

@@ -9,7 +9,7 @@ import React from "react";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, presentValue } from "../../components/status/StatusBadge.ts";
 import { DataTable } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
@@ -33,7 +33,9 @@ function fact(label: string, value: string, note?: string): React.JSX.Element {
         "div",
         { key: label, className: `${NESTED_PANEL_CLASS} min-w-0` },
         h("dt", { className: MUTED_META_CLASS }, label),
-        h("dd", { className: "m-0 mt-1 text-lg font-semibold tabular-nums text-fg" }, value),
+        // A fact grid is a value slot, so an unobserved fact is the shared
+        // placeholder rather than the word repeated across the grid.
+        h("dd", { className: "m-0 mt-1 text-lg font-semibold tabular-nums text-fg" }, presentValue(value)),
         note === undefined ? null : h("p", { className: `${MUTED_META_CLASS} mt-1 break-words` }, note)
     );
 }

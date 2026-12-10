@@ -86,7 +86,7 @@ test("the page keeps the three verdicts apart", async ({ page }) => {
     // 40 here; a page that counted them as passes would say the same.
     await expect(statCard(page, "Passed")).toContainText("20");
     await expect(statCard(page, "Failed")).toContainText("20");
-    await expect(statCard(page, "Not observed")).toContainText("20");
+    await expect(statCard(page, "No verdict")).toContainText("20");
 
     // The pass rate is over the runs that carried a verdict, and it says how
     // many that was, so the percentage cannot be read over the whole window.

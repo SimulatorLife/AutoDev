@@ -1,5 +1,7 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
 
+import { expectNotObserved } from "./acceptance-helpers.ts";
+
 const NOT_OBSERVED = "Not observed";
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const USAGE_FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT ?? "4312"}`;
@@ -42,7 +44,7 @@ produced.
 */
 async function assertStatIsUnobserved(page: Page, title: string): Promise<void> {
     const value = statValue(page, title);
-    await expect(value).toHaveText(NOT_OBSERVED);
+    await expectNotObserved(value);
     await expect(value).toHaveAttribute("data-stat-unobserved", "true");
 }
 
@@ -106,7 +108,7 @@ test("a partial snapshot shows the measured metric beside the unobserved ones", 
     // The signals the source did not report are absent, not zero. A cost of
     // nothing is not a measured cost of zero, so it reads as not observed.
     await Promise.all(["Estimated Cost", "P95 Latency", "Cache-read Rate"].map((title) => assertStatIsUnobserved(page, title)));
-    await expect(statValue(page, "Input / Output Tokens")).toHaveText(`${NOT_OBSERVED} / ${NOT_OBSERVED}`);
+    await expectNotObserved(statValue(page, "Input / Output Tokens"));
     await expect(page.locator(STAT_GRID).getByText("$0.00")).toHaveCount(0);
 });
 
@@ -365,14 +367,14 @@ test("context compactions show the provider breakdown and mark provider filters 
     await expect(statValue(page, "Context Compactions")).toHaveText("Not applicable");
 });
 
-test("MCP servers distinguish live use, exposed-never-used, and stale gateway observations", async ({ page, request }) => {
+test("MCP servers distinguish live use, no calls observed, and stale gateway observations", async ({ page, request }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/usage");
 
     const table = page.getByRole("region", { name: "MCP servers" }).getByRole("table");
     await expect(table).toBeVisible();
     await expect(table.locator('[data-mcp-usage-state="used"]')).toHaveCount(1);
-    await expect(table.locator('[data-mcp-usage-state="exposed-never-used"]')).toHaveCount(1);
+    await expect(table.locator('[data-mcp-usage-state="no-calls-observed"]')).toHaveCount(1);
     await expect(page.locator("[data-mcp-runtime-stale]")).toHaveCount(0);
 
     await setMcpRuntimeState(request, "stale");

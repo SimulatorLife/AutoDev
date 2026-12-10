@@ -29,7 +29,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
@@ -146,25 +146,25 @@ function sessionColumns(range: string): readonly ColumnDef<DataTableFeatures, Re
         {
             id: "threads",
             header: "Threads",
-            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.threads) : NOT_OBSERVED_LABEL),
+            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.threads) : NOT_OBSERVED_VALUE),
             meta: { weight: 80, align: "tokens" }
         },
         {
             id: "tokens",
             header: "Tokens",
-            cell: ({ row: { original: row } }) => (row.rollout ? tokens(row.rollout.totalTokens) : NOT_OBSERVED_LABEL),
+            cell: ({ row: { original: row } }) => (row.rollout ? tokens(row.rollout.totalTokens) : NOT_OBSERVED_VALUE),
             meta: { weight: 90, align: "tokens" }
         },
         {
             id: "cache",
             header: "Cache %",
-            cell: ({ row: { original: row } }) => (row.rollout ? percent(row.rollout.cacheHitPct) : NOT_OBSERVED_LABEL),
+            cell: ({ row: { original: row } }) => (row.rollout ? percent(row.rollout.cacheHitPct) : NOT_OBSERVED_VALUE),
             meta: { weight: 80, align: "tokens" }
         },
         {
             id: "compactions",
             header: "Compactions",
-            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.compactions) : NOT_OBSERVED_LABEL),
+            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.compactions) : NOT_OBSERVED_VALUE),
             meta: { weight: 100, align: "tokens" }
         },
         {
@@ -182,19 +182,19 @@ function sessionColumns(range: string): readonly ColumnDef<DataTableFeatures, Re
                                     children: row.rollout.topFailureCategory
                                 })
                       )
-                    : NOT_OBSERVED_LABEL,
+                    : NOT_OBSERVED_VALUE,
             meta: { weight: 180, align: "tokens" }
         },
         {
             id: "hooks",
             header: "Hook blocks",
-            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.preToolUseBlocks) : NOT_OBSERVED_LABEL),
+            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.preToolUseBlocks) : NOT_OBSERVED_VALUE),
             meta: { weight: 100, align: "tokens" }
         },
         {
             id: "requests",
             header: "Router requests",
-            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.routerRequests) : NOT_OBSERVED_LABEL),
+            cell: ({ row: { original: row } }) => (row.rollout ? String(row.rollout.routerRequests) : NOT_OBSERVED_VALUE),
             meta: { weight: 120, align: "tokens" }
         }
     ];

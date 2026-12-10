@@ -1964,6 +1964,7 @@ export class XacpxSessionManager {
                         throw new Error("OpenCLI response does not match the pinned conversation.");
                     }
                     opencli.conversationId = result.conversationId;
+                    this.pinLedger?.recordOpencliConversation(request.sessionId, result.conversationId);
                 } catch (error) {
                     isOpencliCancelled = controller.signal.aborted;
                     if (isTicketSettled) {

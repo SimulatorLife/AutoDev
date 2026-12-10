@@ -11,7 +11,7 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { PathText } from "../../components/tables/PathText.ts";
@@ -255,12 +255,12 @@ function observedStatCards(isObserved: boolean, use: number | null, failures: nu
     return [
         React.createElement(StatCard, {
             title: "Usage Evidence",
-            value: use !== null && isObserved ? use : NOT_OBSERVED_LABEL,
+            value: use !== null && isObserved ? use : NOT_OBSERVED_VALUE,
             subtitle: use !== null && isObserved ? "SKILL.md reads delivered to an agent" : "Awaiting OTel evidence"
         }),
         React.createElement(StatCard, {
             title: "Observed Failures",
-            value: failures !== null && isObserved ? failures : NOT_OBSERVED_LABEL,
+            value: failures !== null && isObserved ? failures : NOT_OBSERVED_VALUE,
             subtitle: failures !== null && isObserved ? "SKILL.md reads that failed" : "Awaiting OTel evidence"
         })
     ];
@@ -286,7 +286,7 @@ export function SkillsView({
     // invoke it.
     const installedSkills = skills.filter((skill) => skill.scope !== null);
     const configuredCount = configuredSkillCount(sourceValidity, installedSkills.length);
-    const assignedCount = sourceValidity === true && executionContractObserved ? eligibleSkills.size : NOT_OBSERVED_LABEL;
+    const assignedCount = sourceValidity === true && executionContractObserved ? eligibleSkills.size : NOT_OBSERVED_VALUE;
 
     // What the Runtime has observed. The totals are over the skills that were
     // observed, and a skill with no observation contributes nothing rather than

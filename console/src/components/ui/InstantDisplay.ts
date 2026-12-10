@@ -2,7 +2,7 @@
 
 import React from "react";
 
-import { NOT_OBSERVED_LABEL } from "../status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE } from "../status/StatusBadge.ts";
 import { InlineDisplayToggle } from "./InlineDisplayToggle.ts";
 import { instantLabel, isReadableInstant, localInstantText, relativeInstantText } from "./instant.ts";
 
@@ -86,7 +86,7 @@ time computed in the server's zone. A moment the source did not record reads
 export function InstantDisplay({ value, label = "Time" }: InstantDisplayProperties): React.JSX.Element {
     const now = React.useSyncExternalStore(subscribeClock, readClock, readServerClock);
     if (value === null || value === undefined || value.trim() === "") {
-        return React.createElement("span", null, NOT_OBSERVED_LABEL);
+        return React.createElement("span", null, NOT_OBSERVED_VALUE);
     }
     const readable = isReadableInstant(value);
     // A calendar date names a day, not a moment: "3 hours ago" or a local clock

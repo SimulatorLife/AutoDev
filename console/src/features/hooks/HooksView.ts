@@ -10,7 +10,7 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
-import { NOT_OBSERVED_LABEL, statusBadgeLabel } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE, statusBadgeLabel } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { ENTITY_LINK_CLASS, MONO_ID_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { hookAppliedEventPanel, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
@@ -222,7 +222,7 @@ export function HooksView({
         title: "Applied hooks",
         value:
             applied === null
-                ? NOT_OBSERVED_LABEL
+                ? NOT_OBSERVED_VALUE
                 : // The Console's word for the state, not the wire's key for it.
                   // The card beside this one says "Valid" rather than "valid", and
                   // a reader who saw "pending" beside it would read the two as

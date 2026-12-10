@@ -4,7 +4,7 @@ import React from "react";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { FieldBox } from "../../components/panels/DetailGrid.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
 /**
@@ -51,11 +51,11 @@ export function McpAppliedConfig({
               // The labels name the applied configuration, because the panel
               // above it labels the declaration's fields with the same names:
               // "Command" on its own would not say which of the two it is.
-              React.createElement(FieldBox, { label: "Applied command" }, server.command ?? NOT_OBSERVED_LABEL),
-              React.createElement(FieldBox, { label: "Applied arguments" }, server.args.length > 0 ? server.args.join(" ") : NOT_OBSERVED_LABEL),
-              React.createElement(FieldBox, { label: "Applied endpoint URL" }, server.url ?? NOT_OBSERVED_LABEL),
-              React.createElement(FieldBox, { label: "Applied working directory" }, server.cwd ?? NOT_OBSERVED_LABEL),
-              React.createElement(FieldBox, { label: "Applied bearer token environment variable" }, server.bearerTokenEnvVar ?? NOT_OBSERVED_LABEL)
+              React.createElement(FieldBox, { label: "Applied command" }, server.command ?? NOT_OBSERVED_VALUE),
+              React.createElement(FieldBox, { label: "Applied arguments" }, server.args.length > 0 ? server.args.join(" ") : NOT_OBSERVED_VALUE),
+              React.createElement(FieldBox, { label: "Applied endpoint URL" }, server.url ?? NOT_OBSERVED_VALUE),
+              React.createElement(FieldBox, { label: "Applied working directory" }, server.cwd ?? NOT_OBSERVED_VALUE),
+              React.createElement(FieldBox, { label: "Applied bearer token environment variable" }, server.bearerTokenEnvVar ?? NOT_OBSERVED_VALUE)
           )
         : React.createElement("p", { className: MUTED_META_CLASS }, "This server is not in the configuration the Runtime published.");
     return React.createElement(

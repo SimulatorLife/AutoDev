@@ -51,7 +51,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pagination } from "../../components/navigation/Pagination.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
@@ -374,6 +374,27 @@ function scopedSessionPin(report: SessionDiagnosticsReport): AcpPinRecord | unde
 const NOT_APPLICABLE_LABEL = "Not applicable";
 
 /**
+The OpenCLI transport drives the operator's own ChatGPT conversation: the
+site confirms no model and reports no token usage, so those fields are
+facts of the transport, not readings that failed to arrive.
+*/
+const BROWSER_TRANSPORT_UNREPORTED_LABEL = "Not reported (browser transport)";
+
+function pinServedModel(pin: { readonly transport: string; readonly servedModel?: string | null | undefined }): React.ReactNode {
+    if (pin.servedModel) return pin.servedModel;
+    return pin.transport === "opencli" ? BROWSER_TRANSPORT_UNREPORTED_LABEL : NOT_OBSERVED_VALUE;
+}
+
+function pinTransportSession(pin: {
+    readonly transport: string;
+    readonly acpSessionId: string | null;
+    readonly opencliConversationId?: string | null | undefined;
+}): React.ReactNode {
+    const id = pin.transport === "opencli" ? pin.opencliConversationId : pin.acpSessionId;
+    return id ?? NOT_OBSERVED_VALUE;
+}
+
+/**
 A lifecycle instant in the header, or the nearest one the source did observe,
 labelled as what it is.
 
@@ -436,7 +457,7 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number): Rea
         DetailGrid,
         { columns: 3 },
         React.createElement(DetailValue, { label: "Session" }, report.rootSessionId ?? report.requestedId),
-        React.createElement(DetailValue, { label: "Workspace" }, workspace ?? NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "Workspace" }, workspace ?? NOT_OBSERVED_VALUE),
         React.createElement(DetailValue, { label: "Threads" }, isNativeWithoutThreads ? NOT_APPLICABLE_LABEL : String(report.aggregates.threadCount)),
         React.createElement(
             DetailValue,
@@ -453,7 +474,7 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number): Rea
         React.createElement(
             DetailValue,
             { label: "CLI version" },
-            root?.cliVersion ?? (isHostWithoutCli ? NOT_APPLICABLE_LABEL : NOT_OBSERVED_LABEL)
+            root?.cliVersion ?? (isHostWithoutCli ? NOT_APPLICABLE_LABEL : NOT_OBSERVED_VALUE)
         ),
         React.createElement(DetailValue, { label: "Client" }, formatClientSurface(report.clientSurface)),
         React.createElement(DetailValue, { label: "Live" }, React.createElement(Tag, { children: live })),
@@ -462,7 +483,7 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number): Rea
                   React.createElement(DetailValue, { key: "pin-session", label: "Worker session" }, pin.sessionId),
                   React.createElement(DetailValue, { key: "pin-provider", label: "Worker provider" }, pin.provider),
                   React.createElement(DetailValue, { key: "pin-model", label: "Allocated model" }, pin.model),
-                  React.createElement(DetailValue, { key: "served-model", label: "Provider-confirmed model" }, pin.servedModel ?? NOT_OBSERVED_LABEL)
+                  React.createElement(DetailValue, { key: "served-model", label: "Provider-confirmed model" }, pinServedModel(pin))
               ]
             : [])
     );
@@ -490,7 +511,7 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
               { href: `/usage?${new URLSearchParams({ goalId: task.goalId })}`, className: ACTION_LINK_CLASS },
               task.goalId
           )
-        : NOT_OBSERVED_LABEL;
+        : NOT_OBSERVED_VALUE;
     const parentValue = React.createElement(
         NavigationLink,
         { href: sessionHrefFor(task.coordinatorSession), className: ACTION_LINK_CLASS },
@@ -501,8 +522,8 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
         { href: sessionHrefFor(task.workerSession), className: ACTION_LINK_CLASS },
         task.workerSession
     );
-    const endedValue = task.endedAt === null ? NOT_OBSERVED_LABEL : React.createElement(InstantDisplay, { value: task.endedAt, label: "Ended" });
-    const durationValue = task.durationMs === null ? NOT_OBSERVED_LABEL : formatDurationMs(task.durationMs);
+    const endedValue = task.endedAt === null ? NOT_OBSERVED_VALUE : React.createElement(InstantDisplay, { value: task.endedAt, label: "Ended" });
+    const durationValue = task.durationMs === null ? NOT_OBSERVED_VALUE : formatDurationMs(task.durationMs);
     const statusValue = task.status.replaceAll("_", " ");
     const eventsValue = String(task.events.length);
     const startedValue = React.createElement(InstantDisplay, { value: task.createdAt, label: "Started" });
@@ -524,7 +545,7 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
             React.createElement(DetailValue, { label: "Status" }, statusValue),
             React.createElement(DetailValue, { label: "Role" }, task.role),
             React.createElement(DetailValue, { label: "Agent" }, task.agent),
-            React.createElement(DetailValue, { label: "Workspace" }, task.workspace ?? NOT_OBSERVED_LABEL),
+            React.createElement(DetailValue, { label: "Workspace" }, task.workspace ?? NOT_OBSERVED_VALUE),
             // The coordinator's task record names a group only for a batch
             // delegation; a single delegated task records no group.
             React.createElement(DetailValue, { label: "Group" }, task.groupId ?? "None (single task)"),
@@ -614,7 +635,7 @@ function threadColumns(
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: thread } }) => thread.role ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: thread } }) => thread.role ?? NOT_OBSERVED_VALUE,
             meta: { weight: 90, align: "tokens" }
         },
         {
@@ -798,19 +819,28 @@ function childSessionHref(state: SessionDiagnosticsViewState, childSessionId: st
 const FIRST_OBSERVED_LABEL = "First observed";
 const LAST_OBSERVED_LABEL = "Last observed";
 
-function renderNativeSummaryGrid(native: NonNullable<SessionDiagnosticsReport["nativeSession"]>): React.JSX.Element {
+function renderNativeSummaryGrid(
+    native: NonNullable<SessionDiagnosticsReport["nativeSession"]>,
+    clientSurface: SessionDiagnosticsReport["clientSurface"]
+): React.JSX.Element {
     const workspaceValue =
         native.workspaceHistory && native.workspaceHistory.length > 1
             ? native.workspaceHistory.join(" → ")
-            : (native.workspace ?? NOT_OBSERVED_LABEL);
+            : (native.workspace ?? NOT_OBSERVED_VALUE);
     const firstObservedValue = native.firstObservedAt
         ? React.createElement(InstantDisplay, { value: native.firstObservedAt, label: FIRST_OBSERVED_LABEL })
-        : NOT_OBSERVED_LABEL;
+        : NOT_OBSERVED_VALUE;
     const lastObservedValue = React.createElement(InstantDisplay, { value: native.lastObservedAt, label: LAST_OBSERVED_LABEL });
     return React.createElement(
         DetailGrid,
         { columns: 4 },
-        React.createElement(DetailValue, { label: "Model" }, native.model ?? NOT_OBSERVED_LABEL),
+        // ChatGPT sends no model with its MCP calls, which are all the gateway sees
+        // of a ChatGPT session; any other host's absent model is a missing reading.
+        React.createElement(
+            DetailValue,
+            { label: "Model" },
+            native.model ?? (clientSurface === "chatgpt" ? "Not reported by ChatGPT" : NOT_OBSERVED_VALUE)
+        ),
         React.createElement(DetailValue, { label: "Workspace" }, workspaceValue),
         React.createElement(DetailValue, { label: FIRST_OBSERVED_LABEL }, firstObservedValue),
         React.createElement(DetailValue, { label: LAST_OBSERVED_LABEL }, lastObservedValue)
@@ -945,7 +975,7 @@ function renderMcpActivityPanel(
         React.createElement(StatCard, {
             title: "Distinct tools",
             value: breakdownCount(toolCalls, (rows) => rows.length),
-            subtitle: isToolsObserved ? `Across ${count(serverCount)} MCP server(s)` : NOT_OBSERVED_LABEL
+            subtitle: isToolsObserved ? `Across ${count(serverCount)} MCP server(s)` : NOT_OBSERVED_VALUE
         }),
         React.createElement(StatCard, {
             title: "Skill reads",
@@ -1008,8 +1038,8 @@ function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | und
     const isTotalTokensObserved = childUsage.inputTokens !== null || childUsage.outputTokens !== null;
     const totalTokens = isTotalTokensObserved ? (childUsage.inputTokens ?? 0) + (childUsage.outputTokens ?? 0) : null;
     const cacheSubtitle = childUsage.cacheReadInputTokens === null ? "Cache reads not observed" : `${tokens(childUsage.cacheReadInputTokens)} cached`;
-    const totalSubtitle = totalTokens === null ? NOT_OBSERVED_LABEL : `${tokens(totalTokens)} total`;
-    const costValue = childUsage.estimatedCostUsd === null ? NOT_OBSERVED_LABEL : COST_FORMATTER.format(childUsage.estimatedCostUsd);
+    const totalSubtitle = totalTokens === null ? NOT_OBSERVED_VALUE : `${tokens(totalTokens)} total`;
+    const costValue = childUsage.estimatedCostUsd === null ? NOT_OBSERVED_VALUE : COST_FORMATTER.format(childUsage.estimatedCostUsd);
     const requestsCard = React.createElement(StatCard, {
         title: "Child model requests",
         value: count(childUsage.modelRequests),
@@ -1073,7 +1103,7 @@ function renderOverview(
               React.createElement(
                   "div",
                   { className: PANEL_CONTENT_STACK_CLASS },
-                  renderNativeSummaryGrid(report.nativeSession),
+                  renderNativeSummaryGrid(report.nativeSession, report.clientSurface),
                   React.createElement(
                       "p",
                       { className: MUTED_BODY_CLASS },
@@ -1129,7 +1159,7 @@ function renderOverview(
                           {
                               id: "workspace",
                               header: "Workspace",
-                              cell: ({ row: { original: task } }) => task.workspace ?? NOT_OBSERVED_LABEL,
+                              cell: ({ row: { original: task } }) => task.workspace ?? NOT_OBSERVED_VALUE,
                               meta: { weight: 120, align: "tokens" }
                           },
                           {
@@ -1145,7 +1175,7 @@ function renderOverview(
                                             },
                                             task.workerSession
                                         )
-                                      : NOT_OBSERVED_LABEL,
+                                      : NOT_OBSERVED_VALUE,
                               meta: { weight: 200, align: "tokens" }
                           },
                           {
@@ -1161,7 +1191,7 @@ function renderOverview(
                                             },
                                             task.goalId.slice(0, 8)
                                         )
-                                      : NOT_OBSERVED_LABEL,
+                                      : NOT_OBSERVED_VALUE,
                               meta: { weight: 110, align: "tokens" }
                           },
                           {
@@ -1216,7 +1246,7 @@ function renderOverview(
                                             },
                                             peer.goalId.slice(0, 8)
                                         )
-                                      : NOT_OBSERVED_LABEL,
+                                      : NOT_OBSERVED_VALUE,
                               meta: { weight: 110, align: "tokens" }
                           },
                           {
@@ -1343,7 +1373,7 @@ function renderOverview(
                               {
                                   id: "servedModel",
                                   header: "Provider-confirmed model",
-                                  cell: ({ row: { original: pin } }) => pin.servedModel ?? NOT_OBSERVED_LABEL,
+                                  cell: ({ row: { original: pin } }) => pinServedModel(pin),
                                   meta: { weight: 180, align: "tokens" }
                               },
                               {
@@ -1351,8 +1381,10 @@ function renderOverview(
                                   header: "Measured tokens",
                                   cell: ({ row: { original: pin } }) => {
                                       const usage = childUsageById.get(pin.sessionId);
-                                      if (!usage || !usage.available) return NOT_OBSERVED_LABEL;
-                                      if (usage.inputTokens === null && usage.outputTokens === null) return NOT_OBSERVED_LABEL;
+                                      if (pin.transport === "opencli" && (!usage || !usage.available || (usage.inputTokens === null && usage.outputTokens === null)))
+                                          return BROWSER_TRANSPORT_UNREPORTED_LABEL;
+                                      if (!usage || !usage.available) return NOT_OBSERVED_VALUE;
+                                      if (usage.inputTokens === null && usage.outputTokens === null) return NOT_OBSERVED_VALUE;
                                       return `${tokens(usage.inputTokens)} in / ${tokens(usage.outputTokens)} out`;
                                   },
                                   meta: { weight: 150, align: "tokens" }
@@ -1365,8 +1397,10 @@ function renderOverview(
                               },
                               {
                                   id: "acpSession",
-                                  header: "ACP session ID",
-                                  cell: ({ row: { original: pin } }) => pin.acpSessionId ?? NOT_OBSERVED_LABEL,
+                                  // ACP's session ID, or the ChatGPT conversation an OpenCLI
+                                  // session is pinned to: each transport's own session identity.
+                                  header: "Transport session",
+                                  cell: ({ row: { original: pin } }) => pinTransportSession(pin),
                                   meta: { weight: 200, align: "tokens" }
                               },
                               {
@@ -1500,7 +1534,7 @@ function turnColumns(): readonly ColumnDef<DataTableFeatures, SessionThreadTrace
         {
             id: "turn",
             header: "Turn",
-            cell: ({ row: { original: turn } }) => turn.turnId || NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: turn } }) => turn.turnId || NOT_OBSERVED_VALUE,
             meta: { weight: 160, align: "tokens" }
         },
         {
@@ -1622,13 +1656,13 @@ function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRo
             { label: "Skill catalog" },
             `${count(efficiency?.prompt.skillsCatalogBytes ?? 0)} bytes across ${count(efficiency?.prompt.skillsLoaded ?? 0)} skills`
         ),
-        React.createElement(DetailValue, { label: "SKILL.md reads" }, threadSkillReads(thread).map(skillReadLabel).join(", ") || NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "SKILL.md reads" }, threadSkillReads(thread).map(skillReadLabel).join(", ") || NOT_OBSERVED_VALUE),
         React.createElement(
             DetailValue,
             { label: "Skills loaded by root" },
             Object.entries(efficiency?.prompt.skillsByRoot ?? {})
                 .map(([root, loaded]) => `${root}: ${loaded}`)
-                .join(" · ") || NOT_OBSERVED_LABEL
+                .join(" · ") || NOT_OBSERVED_VALUE
         ),
         React.createElement(
             DetailValue,
@@ -1637,14 +1671,14 @@ function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRo
                 ? `${count(thread.investigation.toolCalls)} calls, ${count(
                       thread.investigation.filesRead
                   )} files read, ${count(thread.investigation.repeatedReads)} repeated`
-                : NOT_OBSERVED_LABEL
+                : NOT_OBSERVED_VALUE
         ),
         React.createElement(
             DetailValue,
             { label: "Context searches" },
             thread.investigation.observed
                 ? `${count(thread.investigation.searches)} searches, ${count(thread.investigation.repeatedSearches)} repeated`
-                : NOT_OBSERVED_LABEL
+                : NOT_OBSERVED_VALUE
         ),
         React.createElement(
             DetailValue,
@@ -1653,7 +1687,7 @@ function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRo
                 ? `ccc ${count(thread.investigation.context.ccc)} · cgc ${count(
                       thread.investigation.context.cgc
                   )} · lsp ${count(thread.investigation.context.lsp)}`
-                : NOT_OBSERVED_LABEL
+                : NOT_OBSERVED_VALUE
         )
     );
 }
@@ -1757,7 +1791,7 @@ function renderNativeObservedTurnsPanel(turns: readonly NativeObservedTurn[] | u
                     id: "interTurn",
                     header: "Inter-turn",
                     cell: ({ row: { original: turn } }) =>
-                        turn.interTurnMs === null ? NOT_OBSERVED_LABEL : `${Math.round(turn.interTurnMs / 100) / 10}s`,
+                        turn.interTurnMs === null ? NOT_OBSERVED_VALUE : `${Math.round(turn.interTurnMs / 100) / 10}s`,
                     meta: { weight: 100, align: "tokens" }
                 },
                 {
@@ -1779,7 +1813,7 @@ function renderNativeObservedTurnsPanel(turns: readonly NativeObservedTurn[] | u
                                   },
                                   turn.goalId.slice(0, 8)
                               )
-                            : NOT_OBSERVED_LABEL,
+                            : NOT_OBSERVED_VALUE,
                     meta: { weight: 100, align: "tokens" }
                 }
             ],
@@ -1952,7 +1986,7 @@ function routerFailureColumns(): readonly ColumnDef<DataTableFeatures, RouterFai
         {
             id: "status",
             header: "Status",
-            cell: ({ row: { original: row } }) => (row.status === null ? NOT_OBSERVED_LABEL : String(row.status)),
+            cell: ({ row: { original: row } }) => (row.status === null ? NOT_OBSERVED_VALUE : String(row.status)),
             meta: { weight: 80, align: "tokens" }
         },
         {
@@ -2052,7 +2086,7 @@ function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvi
                           {
                               id: "role",
                               header: "Role",
-                              cell: ({ row: { original: span } }) => span.role ?? NOT_OBSERVED_LABEL,
+                              cell: ({ row: { original: span } }) => span.role ?? NOT_OBSERVED_VALUE,
                               meta: { weight: 100, align: "tokens" }
                           },
                           {
@@ -2156,25 +2190,25 @@ function renderRequests(report: SessionDiagnosticsReport, state: SessionDiagnost
                     {
                         id: "provider",
                         header: "Provider",
-                        cell: ({ row: { original: event } }) => event.provider ?? NOT_OBSERVED_LABEL,
+                        cell: ({ row: { original: event } }) => event.provider ?? NOT_OBSERVED_VALUE,
                         meta: { weight: 120, align: "tokens" }
                     },
                     {
                         id: "model",
                         header: "Model",
-                        cell: ({ row: { original: event } }) => event.model ?? NOT_OBSERVED_LABEL,
+                        cell: ({ row: { original: event } }) => event.model ?? NOT_OBSERVED_VALUE,
                         meta: { weight: 140, align: "tokens" }
                     },
                     {
                         id: "outcome",
                         header: "Outcome",
-                        cell: ({ row: { original: event } }) => event.outcome ?? NOT_OBSERVED_LABEL,
+                        cell: ({ row: { original: event } }) => event.outcome ?? NOT_OBSERVED_VALUE,
                         meta: { weight: 110, align: "tokens" }
                     },
                     {
                         id: "elapsed",
                         header: "Elapsed (ms)",
-                        cell: ({ row: { original: event } }) => (event.elapsedMs === null ? NOT_OBSERVED_LABEL : String(event.elapsedMs)),
+                        cell: ({ row: { original: event } }) => (event.elapsedMs === null ? NOT_OBSERVED_VALUE : String(event.elapsedMs)),
                         meta: { weight: 110, align: "tokens" }
                     }
                 ],
@@ -2304,37 +2338,37 @@ function spanColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionSpanSu
                           },
                           span.goalId
                       )
-                    : NOT_OBSERVED_LABEL,
+                    : NOT_OBSERVED_VALUE,
             meta: { weight: 180, align: "tokens" }
         },
         {
             id: "provider",
             header: "Provider",
-            cell: ({ row: { original: span } }) => span.provider ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: span } }) => span.provider ?? NOT_OBSERVED_VALUE,
             meta: { weight: 110, align: "tokens" }
         },
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: span } }) => span.role ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: span } }) => span.role ?? NOT_OBSERVED_VALUE,
             meta: { weight: 100, align: "tokens" }
         },
         {
             id: "input",
             header: "Input",
-            cell: ({ row: { original: span } }) => (span.inputTokens === null ? NOT_OBSERVED_LABEL : COUNT_FORMATTER.format(span.inputTokens)),
+            cell: ({ row: { original: span } }) => (span.inputTokens === null ? NOT_OBSERVED_VALUE : COUNT_FORMATTER.format(span.inputTokens)),
             meta: { weight: 90, align: "tokens" }
         },
         {
             id: "output",
             header: "Output",
-            cell: ({ row: { original: span } }) => (span.outputTokens === null ? NOT_OBSERVED_LABEL : COUNT_FORMATTER.format(span.outputTokens)),
+            cell: ({ row: { original: span } }) => (span.outputTokens === null ? NOT_OBSERVED_VALUE : COUNT_FORMATTER.format(span.outputTokens)),
             meta: { weight: 90, align: "tokens" }
         },
         {
             id: "cost",
             header: "Cost",
-            cell: ({ row: { original: span } }) => (span.costUsd === null ? NOT_OBSERVED_LABEL : COST_FORMATTER.format(span.costUsd)),
+            cell: ({ row: { original: span } }) => (span.costUsd === null ? NOT_OBSERVED_VALUE : COST_FORMATTER.format(span.costUsd)),
             meta: { weight: 100, align: "tokens" }
         }
     ];
@@ -2487,7 +2521,7 @@ export function SessionDiagnosticsView({
             return React.createElement(
                 "div",
                 { className: PANEL_CONTENT_STACK_CLASS },
-                renderNativeSummaryGrid(report.nativeSession),
+                renderNativeSummaryGrid(report.nativeSession, report.clientSurface),
                 React.createElement(
                     "p",
                     { className: MUTED_BODY_CLASS },

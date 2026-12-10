@@ -15,12 +15,12 @@ import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.t
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
 import { countValue, scopedCount } from "../../components/status/observed-count.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { DataTable, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { PROVIDERS_PATH, providersPath } from "../../lib/provider-paths.ts";
-import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
+import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState } from "./provider-cli-version.ts";
 import {
     providerDiscoverySummaries,
@@ -193,12 +193,12 @@ function ProvidersTab({
         }),
         React.createElement(StatCard, {
             title: "Cooling down",
-            value: healthObserved && records.length > 0 ? records.filter((p) => p.health?.cooldown).length : NOT_OBSERVED_LABEL,
+            value: healthObserved && records.length > 0 ? records.filter((p) => p.health?.cooldown).length : NOT_OBSERVED_VALUE,
             subtitle: healthObserved ? "Live router evidence" : "No router evidence"
         }),
         React.createElement(StatCard, {
             title: "Active Agent Instances",
-            value: runtime?.liveAgents === undefined || runtime.liveAgents === null ? NOT_OBSERVED_LABEL : runtime.liveAgents.count,
+            value: runtime?.liveAgents === undefined || runtime.liveAgents === null ? NOT_OBSERVED_VALUE : runtime.liveAgents.count,
             subtitle:
                 runtime?.liveAgents === undefined || runtime.liveAgents === null ? "No live activity source" : "Runtime live sessions and subagents"
         })
@@ -386,7 +386,7 @@ function ModelsTab({
                           {
                               id: "activeAgents",
                               header: "Active Agents",
-                              cell: ({ row: { original: model } }) => liveAgentCount(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`),
+                              cell: ({ row: { original: model } }) => liveAgentCountValue(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`),
                               meta: {
                                   cellTitle: (model) => liveAgentRoleBreakdown(runtime?.liveAgents, "byModelRole", `${model.provider}/${model.id}`)
                               }

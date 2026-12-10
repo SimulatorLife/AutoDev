@@ -17,12 +17,12 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { modelPath, providerPath } from "../../lib/provider-paths.ts";
-import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
+import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";
 import {
     type ProviderModelDiscoveryState,
@@ -133,7 +133,13 @@ The Agent CLI panel, shown only for model-API providers: the provider is an
 endpoint without its own harness, so the operator picks which registered host
 CLI its turns run in.
 */
-function ProviderHostPanel({ provider, returnTo }: { readonly provider: ControlApiProviderRecord; readonly returnTo: string }): React.JSX.Element | null {
+function ProviderHostPanel({
+    provider,
+    returnTo
+}: {
+    readonly provider: ControlApiProviderRecord;
+    readonly returnTo: string;
+}): React.JSX.Element | null {
     if (provider.modelApi === undefined) return null;
     return React.createElement(
         "section",
@@ -383,7 +389,7 @@ function RoutePanel({ provider }: { readonly provider: ControlApiProviderRecord 
         React.createElement(
             DetailGrid,
             { columns: 2 },
-            React.createElement(DetailValue, { label: "Base URL" }, provider.route?.baseUrl ?? NOT_OBSERVED_LABEL),
+            React.createElement(DetailValue, { label: "Base URL" }, provider.route?.baseUrl ?? NOT_OBSERVED_VALUE),
             React.createElement(
                 DetailValue,
                 { label: "Health URL" },
@@ -392,7 +398,7 @@ function RoutePanel({ provider }: { readonly provider: ControlApiProviderRecord 
                 // `undefined`, which is not `null`. A strict check falls through to
                 // `.healthUrl` and throws. Nothing in the contract requires `route`, so
                 // absent and explicitly-null have to render the same way here.
-                provider.route == null ? NOT_OBSERVED_LABEL : (provider.route.healthUrl ?? "None configured")
+                provider.route == null ? NOT_OBSERVED_VALUE : (provider.route.healthUrl ?? "None configured")
             ),
             React.createElement(DetailValue, { label: "Credential" }, credentialBadge)
         )
@@ -526,7 +532,7 @@ export function ProviderDetailView({
         {
             title: liveAgentRoleBreakdown(runtime?.liveAgents, "byProviderRole", provider.id)
         },
-        liveAgentCount(runtime?.liveAgents, "byProvider", provider.id)
+        liveAgentCountValue(runtime?.liveAgents, "byProvider", provider.id)
     );
     // The CLI's release is the provider's own fact, and it is the first
     // thing an operator looks for when the provider behaves differently

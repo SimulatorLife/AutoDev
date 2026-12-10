@@ -1,10 +1,9 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
-import { doesDocumentFitViewport, waitForPageContent } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport, expectNotObserved, waitForPageContent } from "./acceptance-helpers.ts";
 
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const SKILL_NAME = "code-review";
-const NOT_OBSERVED = "Not observed";
 const STAT_GRID = "[data-stat-grid]";
 /**
 The live agent count, read as the label and the value it carries.
@@ -14,7 +13,7 @@ observed") and the detail page as a definition list -- an "Active instances"
 term beside a "Not observed" value -- so the assertion has to accept both
 shapes rather than one of them.
 */
-const ACTIVE_INSTANCES_NOT_OBSERVED = /Active instances:?\s*Not observed/u;
+const ACTIVE_INSTANCES_NOT_OBSERVED = /Active instances:? ?\u{2013}Not observed/u;
 const SKILL_SOURCE_PATTERN = /Review a diff for defects\./u;
 const PROMPT_SOURCE_PATTERN = /Review the pending diff and report what changed\./u;
 
@@ -116,7 +115,7 @@ test("the agent detail shows the agent's own configuration and its convergence",
     // observed rather than measured as zero.
     await expect(page.locator('[data-live-agent-role="default"]')).toContainText(ACTIVE_INSTANCES_NOT_OBSERVED);
     // The value on its own is the not-observed label rather than a count.
-    await expect(page.locator('[data-live-agent-role="default"]').getByText(NOT_OBSERVED, { exact: true })).toBeVisible();
+    await expectNotObserved(page.locator('[data-live-agent-role="default"]'));
 
     await expect(page.locator('[data-section="agent-reconciliation"]')).toBeVisible();
     await expect(page.getByText("Convergence", { exact: true })).toBeVisible();

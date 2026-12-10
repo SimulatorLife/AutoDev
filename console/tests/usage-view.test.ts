@@ -204,7 +204,7 @@ test("Usage renders Git output without double-counting file subsets or hiding pa
     assert.match(markup, /Subset of files changed/u);
     assert.match(markup, /Partial diff measurements were observed for 1 commit/u);
     assert.match(markup, /line totals are unavailable/u);
-    assert.match(markup, /Not observed \/ Not observed/u);
+    assert.match(markup, /Lines Added \/ Removed<\/dt>[\s\S]{0,400}?data-stat-unobserved="true"/u);
     assert.match(markup, /reached its result limit/u);
     assert.match(markup, /Commits by workspace/u);
     assert.match(markup, /Commits by provider/u);

@@ -10,11 +10,11 @@ import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.t
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE,StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { liveAgentCount } from "../live-agent-count.ts";
+import { liveAgentCountValue } from "../live-agent-count.ts";
 import { AgentEnablementControl } from "./AgentEnablementControl.ts";
 import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
@@ -39,23 +39,6 @@ export interface AgentsViewProperties {
     readonly controlRefusal?: ControlFailureNoticeProperties["refusal"];
 }
 
-/**
-An Agent's convergence is measured once an enablement change is applied and
-observed. Before that the Runtime has nothing to reconcile.
-*/
-const NO_APPLIED_CHANGE_LABEL = "No applied change";
-
-function agentConvergenceValue(agentCount: number, converged: number, reconciled: number): string | number {
-    if (agentCount === 0) return NOT_OBSERVED_LABEL;
-    return reconciled === agentCount ? converged : `${String(converged)} of ${String(reconciled)}`;
-}
-
-function agentConvergenceSubtitle(agentCount: number, reconciled: number): string {
-    if (agentCount === 0) return "No reconciliation observation";
-    if (reconciled === agentCount) return "Desired vs actual";
-    return `${String(agentCount - reconciled)} with ${NO_APPLIED_CHANGE_LABEL.toLowerCase()}`;
-}
-
 export function AgentsView({
     agents,
     providers,
@@ -67,11 +50,9 @@ export function AgentsView({
     const readinessObserved = agents.length > 0 && agents.every((agent) => agent.status === "ready" || agent.status === "unavailable");
     const readyAgents = agents.filter((agent) => agent.status === "ready").length;
     const convergedAgents = agents.filter((agent) => agent.convergence === "converged").length;
-    const reconciledAgents = agents.filter((agent) => agent.convergence !== NOT_OBSERVED_STATUS).length;
-    const convergenceValue = agentConvergenceValue(agents.length, convergedAgents, reconciledAgents);
-    const convergenceSubtitle = agentConvergenceSubtitle(agents.length, reconciledAgents);
+    const convergenceObserved = agents.length > 0 && agents.every((agent) => agent.convergence !== NOT_OBSERVED_STATUS);
 
-    const inFlightCount = runtime === undefined ? NOT_OBSERVED_LABEL : runtime.inFlightRequestCount;
+    const inFlightCount = runtime === undefined ? NOT_OBSERVED_VALUE : runtime.inFlightRequestCount;
     const emptyMessage = agentEmptyMessage(executionContractObserved);
 
     const columns: ColumnDef<DataTableFeatures, AgentDefinition>[] = [
@@ -101,7 +82,8 @@ export function AgentsView({
                             className: `${MUTED_META_CLASS} tabular-nums`,
                             "data-live-agent-role": agent.role
                         },
-                        `Active instances: ${liveAgentCount(runtime?.liveAgents, "byRole", agent.role)}`
+                        "Active instances: ",
+                        liveAgentCountValue(runtime?.liveAgents, "byRole", agent.role)
                     ),
                     React.createElement(AgentEnablementControl, {
                         role: agent.role,
@@ -199,14 +181,7 @@ export function AgentsView({
         {
             id: "convergence",
             header: "Convergence",
-            // The Runtime reports an Agent's convergence only once an enablement
-            // change has been applied and observed; until then there is nothing
-            // to reconcile, which is what the badge says.
-            cell: ({ row: { original: agent } }) =>
-                React.createElement(StatusBadge, {
-                    status: agent.convergence,
-                    ...(agent.convergence === NOT_OBSERVED_STATUS && { label: NO_APPLIED_CHANGE_LABEL })
-                }),
+            cell: ({ row: { original: agent } }) => React.createElement(StatusBadge, { status: agent.convergence }),
             meta: {
                 // "Not observed" measures 128px as a badge, and its 101px header is the
                 // longest on the page, so this column is bounded by its header at the floor
@@ -306,22 +281,22 @@ export function AgentsView({
             { columns: 4 },
             React.createElement(StatCard, {
                 title: "Ready Agents",
-                value: readinessObserved ? readyAgents : NOT_OBSERVED_LABEL,
+                value: readinessObserved ? readyAgents : NOT_OBSERVED_VALUE,
                 subtitle: readinessObserved ? "Runtime health" : "No runtime health probe"
             }),
             React.createElement(StatCard, {
                 title: "Converged Agents",
-                value: convergenceValue,
-                subtitle: convergenceSubtitle
+                value: convergenceObserved ? convergedAgents : NOT_OBSERVED_LABEL,
+                subtitle: convergenceObserved ? "Desired vs actual" : "No reconciliation observation"
             }),
             React.createElement(StatCard, {
                 title: "In-Flight Requests",
                 value: inFlightCount,
-                subtitle: runtime === undefined ? NOT_OBSERVED_LABEL : "Active router turns"
+                subtitle: runtime === undefined ? NOT_OBSERVED_VALUE : "Active router turns"
             }),
             React.createElement(StatCard, {
                 title: "Active Agent Instances",
-                value: runtime?.liveAgents === undefined || runtime.liveAgents === null ? NOT_OBSERVED_LABEL : runtime.liveAgents.count,
+                value: runtime?.liveAgents === undefined || runtime.liveAgents === null ? NOT_OBSERVED_VALUE : runtime.liveAgents.count,
                 subtitle:
                     runtime?.liveAgents === undefined || runtime.liveAgents === null
                         ? "No live activity source"
@@ -372,7 +347,7 @@ export function AgentsView({
                           className: MUTED_META_CLASS,
                           "data-status": "not-observed"
                       },
-                      NOT_OBSERVED_LABEL
+                      NOT_OBSERVED_VALUE
                   )
                 : runtimeHealthGrid(runtime)
         )
@@ -451,7 +426,7 @@ function runtimeHealthGrid(runtime: ControlApiRuntimeResponse): React.JSX.Elemen
             },
             runtime.concurrency.lastDenial === undefined || runtime.concurrency.lastDenial === null
                 ? "None observed"
-                : (runtime.concurrency.lastDenial.reason ?? NOT_OBSERVED_LABEL)
+                : (runtime.concurrency.lastDenial.reason ?? NOT_OBSERVED_VALUE)
         )
     );
 }

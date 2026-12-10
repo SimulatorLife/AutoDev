@@ -35,7 +35,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { gridRowClass, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
@@ -568,7 +568,7 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
         {
             id: "provider",
             header: "Provider",
-            cell: ({ row: { original: attempt } }) => attempt.provider ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: attempt } }) => attempt.provider ?? NOT_OBSERVED_VALUE,
             meta: {
                 weight: 120,
                 align: "tokens"
@@ -577,7 +577,7 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
         {
             id: "model",
             header: "Model",
-            cell: ({ row: { original: attempt } }) => attempt.model ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: attempt } }) => attempt.model ?? NOT_OBSERVED_VALUE,
             meta: {
                 weight: 210,
                 align: "tokens"
@@ -586,7 +586,7 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: attempt } }) => attempt.role ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: attempt } }) => attempt.role ?? NOT_OBSERVED_VALUE,
             meta: {
                 weight: 120,
                 align: "tokens"
@@ -677,7 +677,7 @@ function traceSpanColumns(selection: UsageFilterSelection, selectedSpanId: strin
         {
             id: "operation",
             header: "Operation",
-            cell: ({ row: { original: span } }) => span.spanName || NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: span } }) => span.spanName || NOT_OBSERVED_VALUE,
             meta: {
                 weight: 190,
                 align: "tokens"
@@ -686,7 +686,7 @@ function traceSpanColumns(selection: UsageFilterSelection, selectedSpanId: strin
         {
             id: "service",
             header: "Service",
-            cell: ({ row: { original: span } }) => span.serviceName || NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: span } }) => span.serviceName || NOT_OBSERVED_VALUE,
             meta: {
                 weight: 130,
                 align: "tokens"
@@ -1101,13 +1101,11 @@ function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.E
 The line totals, in the colours a diff's lines are read in.
 
 Git's numstat reports both halves of a diff or neither, so a window with a
-partial diff has no line measurement at all. That is shown as the label it is
-rather than as a coloured zero, which would read as "no lines were added".
+partial diff has no line measurement at all. That is shown as the unobserved
+placeholder rather than as a coloured zero, which would read as "no lines were added".
 */
 function renderGitLineCounts(metrics: UsageGitChangeMetrics): React.ReactNode {
-    if (metrics.linesAdded === null || metrics.linesRemoved === null) {
-        return `${formatCount(metrics.linesAdded)} / ${formatCount(metrics.linesRemoved)}`;
-    }
+    if (metrics.linesAdded === null || metrics.linesRemoved === null) return NOT_OBSERVED_VALUE;
     return React.createElement(DiffCounts, {
         parts: [
             { value: metrics.linesAdded, tone: "added", label: "Added lines" },
@@ -1121,7 +1119,7 @@ function renderGitLineCounts(metrics: UsageGitChangeMetrics): React.ReactNode {
 One file count, in the colour its direction wears.
 */
 function renderGitFileCount(value: number | null, tone: DiffTone, label: string): React.ReactNode {
-    if (value === null) return NOT_OBSERVED_LABEL;
+    if (value === null) return NOT_OBSERVED_VALUE;
     return React.createElement(DiffCounts, { parts: [{ value, tone, label }] });
 }
 
@@ -1771,7 +1769,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
             header: "Used by roles",
             cell: ({ row: { original: server } }) =>
                 server.usedByRoles === null
-                    ? NOT_OBSERVED_LABEL
+                    ? NOT_OBSERVED_VALUE
                     : chipList({
                           items: server.usedByRoles,
                           // The sources answered and no role's call was among

@@ -260,7 +260,7 @@ test("SessionDiagnosticsView renders the observed client surface and falls back 
         ...base,
         clientSurface: null
     });
-    assert.match(unobserved, />Client<\/dt><dd[^>]*>Not observed</);
+    assert.match(unobserved, />Client<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/);
 });
 
 test("UsageFleetDiagnosticsView recent sessions table renders a Client column", () => {
@@ -445,4 +445,37 @@ test("a native session whose last tool_start is still being renewed reads as a t
         }
     };
     assert.match(render("overview", undefined, report), /Tool call in flight/u);
+});
+
+test("an OpenCLI worker reports its conversation and names the fields its browser transport never reports", () => {
+    const base = sessionDiagnosticsReport();
+    const child = {
+        sessionId: "child-worker-opencli",
+        parentSessionId: "native:chatgpt:aaaaaaaaaaaaaaaaaaaaaaaa",
+        acpSessionId: null,
+        opencliConversationId: "6938f1a2-0000-8000-8000-000000000001",
+        role: "worker",
+        provider: "opencli-chatgpt",
+        model: "opencli-chatgpt-fast",
+        servedModel: null,
+        reasoningEffort: null,
+        transport: "opencli" as const,
+        cwd: "/repo",
+        createdAt: "2026-12-10T10:00:00.000Z",
+        updatedAt: "2026-12-10T10:00:05.000Z",
+        closedAt: null
+    };
+    const report = {
+        ...base,
+        requestedId: child.sessionId,
+        clientSurface: "chatgpt" as const,
+        acpPins: [child],
+        nativeSession: { startedAt: null, lastObservedAt: child.updatedAt, endedAt: null, model: null, workspace: "repo" }
+    };
+    const overview = render("overview", undefined, report);
+    assert.match(overview, />Provider-confirmed model<\/dt><dd[^>]*>Not reported \(browser transport\)</u);
+    assert.match(overview, />Model<\/dt><dd[^>]*>Not reported by ChatGPT</u);
+    const markup = ["overview", "children", "threads", "router"].map((tab) => render(tab, undefined, report)).join("");
+    assert.match(markup, /Transport session/u);
+    assert.match(markup, /6938f1a2-0000-8000-8000-000000000001/u);
 });

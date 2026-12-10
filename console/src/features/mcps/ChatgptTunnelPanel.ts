@@ -5,7 +5,13 @@ import { Button } from "../../components/forms/Button.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
+import {
+    NOT_OBSERVED_LABEL,
+    NOT_OBSERVED_VALUE,
+    NOT_OBSERVED_STATUS,
+    StatusBadge,
+    type StatusBadgeStatus
+} from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
 
@@ -100,7 +106,7 @@ function tunnelDetails(status: ChatgptTunnelStatus): React.ReactElement {
     return React.createElement(
         DetailGrid,
         { columns: 2 },
-        React.createElement(DetailValue, { label: "Tunnel" }, status.tunnelId ?? NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "Tunnel" }, status.tunnelId ?? NOT_OBSERVED_VALUE),
         React.createElement(
             DetailValue,
             { label: "Published channels", valueClassName: null },

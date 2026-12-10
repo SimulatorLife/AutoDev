@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
+import { doesDocumentFitViewport, expectNotObserved } from "./acceptance-helpers.ts";
 
 const UNSUPPORTED_MODEL_ID = "claude-preview-unroutable";
 const STALE_AVAILABILITY_TITLE = /availability is stale/u;
@@ -13,7 +13,6 @@ const PROVIDERS_URL = /\/providers$/u;
 const PROVIDERS_MODELS_URL = /\/providers\?tab=models$/u;
 const CLAUDE_PROVIDER_ID = "claude";
 const MODEL_ID = "sonnet";
-const NOT_OBSERVED = "Not observed";
 const PROVIDERS_TAB_URL = "/providers?tab=providers";
 const PROVIDER_DETAIL_URL_PATTERN = /\/providers\/[A-Za-z0-9._-]+$/u;
 
@@ -269,6 +268,6 @@ test("the model detail is the model's own page, not its provider's", async ({ pa
     await expect(details.locator('[data-status="not-observed"]')).toBeVisible();
     // The Runtime published no live projection, so the live agent count is not
     // observed rather than measured as zero.
-    await expect(details.locator('dt:text-is("Active agents")').locator("xpath=following-sibling::dd[1]")).toHaveText(NOT_OBSERVED);
+    await expectNotObserved(details.locator('dt:text-is("Active agents")').locator("xpath=following-sibling::dd[1]"));
     expect(await doesDocumentFitViewport(page)).toBe(true);
 });

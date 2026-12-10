@@ -19,7 +19,13 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
+import {
+    NOT_OBSERVED_LABEL,
+    NOT_OBSERVED_VALUE,
+    NOT_OBSERVED_STATUS,
+    StatusBadge,
+    type StatusBadgeStatus
+} from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
 
@@ -275,7 +281,7 @@ function formatLiveness(goal: ChatgptGoalOperatorView): React.ReactNode {
     // no liveness to report; its record may also predate liveness tracking.
     if (!liveness) {
         if (goal.status === "completed" || goal.status === "cancelled") return "Not applicable (goal settled)";
-        return goal.observedUsage.continuationsDispatched === 0 ? "No continuation tracked yet" : NOT_OBSERVED_LABEL;
+        return goal.observedUsage.continuationsDispatched === 0 ? "No continuation tracked yet" : NOT_OBSERVED_VALUE;
     }
     const parts: React.ReactNode[] = [];
     if (liveness.waitReason) {
@@ -363,7 +369,7 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(DetailValue, { label: "Conversation" }, conversationSpan),
         React.createElement(DetailValue, { label: "Workspace" }, workspaceSpan),
         goal.objective && goal.objective !== goal.title ? React.createElement(DetailValue, { label: "Original objective" }, goal.objective) : null,
-        React.createElement(DetailValue, { label: "Role" }, goal.role ?? NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "Role" }, goal.role ?? NOT_OBSERVED_VALUE),
         React.createElement(DetailValue, { label: "Reported progress" }, progressText),
         React.createElement(DetailValue, { label: "Continuation budget" }, budgetText),
         goal.liveness === undefined ? null : React.createElement(DetailValue, { label: "Continuation liveness" }, formatLiveness(goal)),
@@ -378,7 +384,7 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(
             DetailValue,
             { label: "Commands recovery" },
-            goal.commandsRecovery ? COMMANDS_RECOVERY_LABELS[goal.commandsRecovery] : NOT_OBSERVED_LABEL
+            goal.commandsRecovery ? COMMANDS_RECOVERY_LABELS[goal.commandsRecovery] : NOT_OBSERVED_VALUE
         ),
         React.createElement(DetailValue, { label: "Workspace session delegation" }, delegatedWorkDetails(goal.delegatedWork))
     );
@@ -600,7 +606,7 @@ function diagnosticProbeCard(probe: ChatgptGoalProbeEvidence): React.ReactElemen
                 ambiguity.reason === "rpc_error" ? `Host RPC error ${String(ambiguity.rpcErrorCode)}` : probeAmbiguityLabel[ambiguity.reason]
             ),
         React.createElement(DetailValue, { label: "Widget report time" }, probeTimestamp(probe.widgetReportedAt)),
-        React.createElement(DetailValue, { label: "Ordinary Chat delivery" }, NOT_OBSERVED_LABEL),
+        React.createElement(DetailValue, { label: "Ordinary Chat delivery" }, NOT_OBSERVED_VALUE),
         React.createElement(DetailValue, { label: "Widget resource" }, probe.widgetResourceUri ?? PROBE_NOT_RECORDED)
     );
     return React.createElement(

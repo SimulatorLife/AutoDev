@@ -14,7 +14,7 @@ import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { FIELD_BOX_CLASS, FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { CHIP_TONE_CLASS } from "../../components/tables/Chips.ts";
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
@@ -358,7 +358,7 @@ function ObservedActivity({
         React.createElement(
             FieldBox,
             { label: "Roles observed" },
-            observation.roles.length === 0 ? NOT_OBSERVED_LABEL : observation.roles.map((role) => role.role).join(", ")
+            observation.roles.length === 0 ? NOT_OBSERVED_VALUE : observation.roles.map((role) => role.role).join(", ")
         )
     );
     const roleList =

@@ -18,7 +18,13 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailDrawer } from "../../components/panels/DetailDrawer.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import {
+    NOT_OBSERVED_LABEL,
+    NOT_OBSERVED_STATUS,
+    NOT_OBSERVED_VALUE,
+    StatusBadge,
+    type StatusBadgeVariant
+} from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
@@ -170,6 +176,12 @@ colour can never disagree with the word beside it.
 */
 const PASSED_LABEL = "Passed";
 const FAILED_LABEL = "Failed";
+/**
+The verdict of a result that recorded neither a pass nor a fail. It is a
+category of retained result, counted and filtered like the other two, so it
+is named as one rather than with the Console's missing-evidence word.
+*/
+const NO_VERDICT_LABEL = "No verdict";
 
 /**
 A verdict's status and its word, derived together.
@@ -185,7 +197,7 @@ function verdictOf(passed: boolean | null | undefined): {
 } {
     if (passed === true) return { status: "valid", label: PASSED_LABEL };
     if (passed === false) return { status: "invalid", label: FAILED_LABEL };
-    return { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL };
+    return { status: "pending", label: NO_VERDICT_LABEL };
 }
 
 function outcomeBadge(evaluation: EvaluationResult): React.JSX.Element {
@@ -513,7 +525,7 @@ function traceColumns(nav: EvaluationsNav, selectedSpanId: string): readonly Col
         {
             id: "name",
             header: "Operation",
-            cell: ({ row: { original: span } }) => span.spanName || NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: span } }) => span.spanName || NOT_OBSERVED_VALUE,
             meta: {
                 weight: 200,
                 align: "tokens"
@@ -522,7 +534,7 @@ function traceColumns(nav: EvaluationsNav, selectedSpanId: string): readonly Col
         {
             id: "service",
             header: "Service",
-            cell: ({ row: { original: span } }) => span.serviceName || NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: span } }) => span.serviceName || NOT_OBSERVED_VALUE,
             meta: {
                 weight: 130,
                 align: "tokens"
@@ -1048,7 +1060,7 @@ function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures,
         },
         {
             id: "not-observed",
-            header: "Not observed",
+            header: NO_VERDICT_LABEL,
             // A zero here is not an achievement, so it is a plain count rather than a
             // success badge. Colouring `0` green read as "this target is healthy" on a
             // row whose only other reading was a pass rate -- a claim about quality
@@ -1059,7 +1071,7 @@ function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures,
                 return counts.notObserved === 0
                     ? React.createElement("span", { className: MONO_VALUE_CLASS }, "0")
                     : React.createElement(StatusBadge, {
-                          status: NOT_OBSERVED_STATUS,
+                          status: "pending",
                           label: String(counts.notObserved)
                       });
             },
@@ -1777,7 +1789,7 @@ export function EvaluationsView({
             React.createElement(StatCard, { title: "Passed", value: counts.passed }),
             React.createElement(StatCard, { title: "Failed", value: counts.failed }),
             React.createElement(StatCard, {
-                title: NOT_OBSERVED_LABEL,
+                title: NO_VERDICT_LABEL,
                 value: counts.notObserved
             }),
             React.createElement(StatCard, {

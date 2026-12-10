@@ -1065,7 +1065,7 @@ test("an unobserved stat reads as an absence, not as a large measurement", () =>
             subtitle: NOT_OBSERVED_LABEL
         })
     );
-    assert.equal(repeated.split(NOT_OBSERVED_LABEL).length - 1, 1, "the unobserved label must not be printed twice");
+    assert.equal(repeated.split('data-not-observed="true"').length - 1, 1, "the unobserved placeholder must not be printed twice");
     assert.match(repeated, /data-stat-unobserved="true"/);
     assert.doesNotMatch(repeated, /text-2xl/, "an absent measurement must not wear a measurement's type scale");
 
@@ -1810,7 +1810,7 @@ test("Agent detail renders the reconciliation its own response requires of it", 
     assert.match(unobserved, /aria-label="Reconciliation state"/);
     // Absent evidence is an absence, not an empty value that reads as "none".
     assert.match(unobserved, /The Runtime has not observed this agent&#x27;s applied state/);
-    assert.match(unobserved, /data-field="desired-generation">Not observed</, "an unobserved generation must read as not observed");
+    assert.match(unobserved, /data-field="desired-generation"><span[^>]*data-not-observed="true"/, "an unobserved generation must read as not observed");
     assert.equal(/data-field="last-error"><\/dd>/.test(unobserved), false, "an absent last error must not render as an empty value");
 
     // Observed evidence reaches the page too: a status that is only ever
@@ -2015,7 +2015,7 @@ test("Prompt detail surfaces the Runtime-derived reconciliation for the resource
     assert.match(markup, /Applied generation gen-2 is not observed yet\./);
     assert.match(markup, /data-field="desired-generation"[^>]*>gen-2</);
     // An unobserved generation must never render as an empty value.
-    assert.match(markup, /data-field="observed-generation"[^>]*>Not observed</);
+    assert.match(markup, /data-field="observed-generation"[^>]*><span[^>]*data-not-observed="true"/);
 
     // The labelled facts must give the value the room, not split the row evenly.
     // At `1fr 1fr` the label "Desired generation" occupied half a wide panel to
@@ -7401,7 +7401,7 @@ test("EvaluationsView with empty results renders the explicit empty state", () =
     const markup = renderEvaluations({ evaluations: [] });
     assert.match(markup, /No evaluation results are present in the available history/);
     assert.match(markup, /data-evaluation-pass-rate-observed="false"/);
-    assert.match(markup, /Not observed/);
+    assert.match(markup, /Pass Rate<\/dt>[\s\S]{0,200}?>No results</);
     assert.equal(markup.includes("100%"), false);
 });
 
@@ -7529,8 +7529,8 @@ test("EvaluationsView keeps missing verdicts unobserved", () => {
         ]
     });
     assert.match(markup, /data-evaluation-pass-rate-observed="false"/);
-    assert.match(markup, /Not observed/);
-    assert.match(markup, /quality: 0\.99 · Not observed/);
+    // A result without a verdict is its own category, named as one.
+    assert.match(markup, /quality: 0\.99 · No verdict/);
     // Assert on the badge, not the word. The filter bar offers "Failed" as a
     // selectable outcome, so the string alone can no longer distinguish "this run
     // failed" from "the operator may filter to failed runs". `data-status` is the
@@ -9658,7 +9658,7 @@ test("the pass-rate denominator counts only supplied verdicts", () => {
     // failed and unobserved populations without counting rows.
     assert.match(markup, /<dt[^>]*>Passed<\/dt>[\s\S]{0,400}?>1</);
     assert.match(markup, /<dt[^>]*>Failed<\/dt>[\s\S]{0,400}?>3</);
-    assert.match(markup, /Not observed<\/dt>[\s\S]{0,400}?>2</);
+    assert.match(markup, /No verdict<\/dt>[\s\S]{0,400}?>2</);
 });
 
 test("every filter axis is offered and every link states what it keeps", () => {
@@ -10988,7 +10988,7 @@ test("the hook event's page names the canonical source's own state and revision"
     );
     // A source that could not be read has no state and no revision, and the
     // page says "not observed" rather than claiming a valid declaration.
-    assert.match(unread, /Canonical source<\/dt><dd[^>]*>Not observed/u);
+    assert.match(unread, /Canonical source<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
     assert.doesNotMatch(unread, new RegExp("a".repeat(64), "u"));
     const invalid = renderToStaticMarkup(
         React.createElement(HookEventDetailView, {
@@ -12227,7 +12227,11 @@ test("ProvidersView renders configuration columns and live provider counts", () 
         const start = markup.indexOf(marker);
         assert.notEqual(start, -1);
         const cell = markup.slice(start, markup.indexOf("</span>", start));
-        assert.ok(cell.endsWith(">Not observed"), "provider health cannot substitute for the missing canonical Runtime live-count projection");
+        // An absent live count is the shared placeholder -- a muted dash that
+        // still carries the state -- and never a number borrowed from the
+        // provider's health.
+        assert.match(cell, /data-not-observed="true"/u, "provider health cannot substitute for the missing canonical Runtime live-count projection");
+        assert.doesNotMatch(cell, />Not observed</u);
     }
 
     // The contract asks for a help affordance on the Roles and Agent Limits

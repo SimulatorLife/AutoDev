@@ -11,7 +11,13 @@ import React from "react";
 
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { FieldBox } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import {
+    NOT_OBSERVED_LABEL,
+    NOT_OBSERVED_VALUE,
+    NOT_OBSERVED_STATUS,
+    StatusBadge,
+    type StatusBadgeVariant
+} from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 
@@ -467,8 +473,8 @@ export function McpRuntimeEvidence({
             )
         );
     }
-    const initAttempts = evidence.initAttempts === null ? NOT_OBSERVED_LABEL : String(evidence.initAttempts);
-    const toolDiscoveryAttempts = evidence.toolDiscoveryAttempts === null ? NOT_OBSERVED_LABEL : String(evidence.toolDiscoveryAttempts);
+    const initAttempts = evidence.initAttempts === null ? NOT_OBSERVED_VALUE : String(evidence.initAttempts);
+    const toolDiscoveryAttempts = evidence.toolDiscoveryAttempts === null ? NOT_OBSERVED_VALUE : String(evidence.toolDiscoveryAttempts);
     return React.createElement(
         "div",
         { className: FLEX_COLUMN_DETAILS_CLASS },
@@ -479,7 +485,7 @@ export function McpRuntimeEvidence({
         React.createElement(
             "dl",
             { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
-            React.createElement(FieldBox, { label: "Last seen" }, evidence.lastSeenAt ?? NOT_OBSERVED_LABEL),
+            React.createElement(FieldBox, { label: "Last seen" }, evidence.lastSeenAt ?? NOT_OBSERVED_VALUE),
             React.createElement(FieldBox, { label: "Last status" }, evidence.lastStatus),
             React.createElement(FieldBox, { label: "Initialization attempts" }, initAttempts),
             React.createElement(FieldBox, { label: "Tool discovery attempts" }, toolDiscoveryAttempts)

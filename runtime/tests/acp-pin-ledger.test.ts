@@ -110,3 +110,37 @@ test("resolveGatewayClient carries CODEX_THREAD_ID in launch grants without clai
         rmSync(home, { recursive: true, force: true });
     }
 });
+
+test("the pin ledger records an OpenCLI session's conversation as its transport session", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-pin-ledger-opencli-"));
+    try {
+        const ledgerPath = path.join(home, "acp-pins.json");
+        const ledger = new AcpPinLedgerPublisher(ledgerPath);
+        const seed = {
+            sessionId: "child-worker-opencli",
+            parentSessionId: null,
+            role: "worker",
+            provider: "opencli-chatgpt",
+            model: "opencli-chatgpt-fast",
+            reasoningEffort: null,
+            transport: "opencli" as const,
+            cwd: REPO_ROOT,
+            createdAt: "2026-12-10T00:00:00.000Z"
+        };
+        const read = () => parseAcpPinLedger(JSON.parse(readFileSync(ledgerPath, "utf8")))?.pins[0];
+        ledger.recordPin(seed);
+        assert.equal(read()?.opencliConversationId, null);
+
+        ledger.recordOpencliConversation(seed.sessionId, "6938f1a2-0000-8000-8000-000000000001");
+        assert.equal(read()?.opencliConversationId, "6938f1a2-0000-8000-8000-000000000001");
+        assert.equal(read()?.acpSessionId, null);
+
+        // A re-pin to the same route keeps its conversation; a new route does not.
+        ledger.recordPin(seed);
+        assert.equal(read()?.opencliConversationId, "6938f1a2-0000-8000-8000-000000000001");
+        ledger.recordPin({ ...seed, model: "opencli-chatgpt-balanced" });
+        assert.equal(read()?.opencliConversationId, null);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});

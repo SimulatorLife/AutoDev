@@ -4,7 +4,7 @@ import React from "react";
 
 import { usageSessionEntryHref } from "../../lib/routes.ts";
 import { NavigationLink } from "../navigation/NavigationLink.ts";
-import { NOT_OBSERVED_LABEL } from "../status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE } from "../status/StatusBadge.ts";
 import { InstantDisplay } from "../ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS } from "../ui/text-classes.ts";
 import type { DataTableFeatures } from "./DataTable.ts";
@@ -79,19 +79,19 @@ export function liveSessionColumns(
         {
             id: "provider",
             header: "Provider",
-            cell: ({ row: { original: session } }) => session.provider ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: session } }) => session.provider ?? NOT_OBSERVED_VALUE,
             meta: { weight: 120, align: "tokens" }
         },
         {
             id: "model",
             header: "Model",
-            cell: ({ row: { original: session } }) => session.model ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: session } }) => session.model ?? NOT_OBSERVED_VALUE,
             meta: { weight: 150, align: "tokens" }
         },
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: session } }) => session.role ?? NOT_OBSERVED_LABEL,
+            cell: ({ row: { original: session } }) => session.role ?? NOT_OBSERVED_VALUE,
             meta: { weight: 100, align: "tokens" }
         },
         {
@@ -103,7 +103,7 @@ export function liveSessionColumns(
                     {
                         "data-session-native-tasks": redactedSessionLabel(session.sessionId)
                     },
-                    nativeTasksLabel?.(session.sessionId) ?? NOT_OBSERVED_LABEL
+                    nativeTasksLabel?.(session.sessionId) ?? NOT_OBSERVED_VALUE
                 ),
             meta: { weight: 140, align: "tokens" }
         },

@@ -8,6 +8,7 @@ const ANTIGRAVITY_SERVER = "antigravity-cli";
 const DOCS_SERVER = "openaiDeveloperDocs";
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const NOT_OBSERVED = "Not observed";
+const NOT_CALLED_SINCE_GATEWAY_START = "Not called since gateway start";
 const CONNECTED_CLAIM = /^Connected$/u;
 
 /**
@@ -98,13 +99,15 @@ function detailTabs(page: Page): Locator {
     });
 }
 
-async function assertConnectionIsUnobserved(page: Page, server: string): Promise<void> {
+async function assertConnectionNotCalled(page: Page, server: string): Promise<void> {
     const row = serverRow(page, server);
     const cell = await cellInRow(page, row, CONNECTION_COLUMN);
     // The connection badge is the claim the column is about. The cell also
     // carries the server's pending calls and native tasks, so the badge is
-    // read rather than the whole cell.
-    await expect(cell.locator("[data-status]")).toHaveText(NOT_OBSERVED);
+    // read rather than the whole cell. The gateway connects a backend on its
+    // first call, so a server its live ledger has not served was not called
+    // since the gateway started -- an observed fact, not a missing reading.
+    await expect(cell.locator("[data-status]")).toHaveText(NOT_CALLED_SINCE_GATEWAY_START);
     await expect(cell.locator("[data-mcp-connection-observed]")).toHaveAttribute("data-mcp-connection-observed", "false");
 }
 
@@ -191,7 +194,7 @@ test("MCPs keeps the declared default state, the missing declaration and the con
     await expect(lspDeclaration).toHaveText("Canonical");
     const lspTransport = await cellInRow(page, lsp, "Transport");
     await expect(lspTransport).toHaveText("STDIO");
-    await assertConnectionIsUnobserved(page, LSP_SERVER);
+    await assertConnectionNotCalled(page, LSP_SERVER);
     const lspOverrides = await cellInRow(page, lsp, OVERRIDES_COLUMN);
     const lspOverride = lspOverrides.locator("[data-chips] > li > span[title]");
     await expect(lspOverride).toHaveText("codex");
@@ -225,8 +228,8 @@ test("MCPs keeps the declared default state, the missing declaration and the con
 
     // A row claims a connection only where the Runtime reported one.
     await expect(page.locator("tbody tr")).toHaveCount(3);
-    await assertConnectionIsUnobserved(page, LSP_SERVER);
-    await assertConnectionIsUnobserved(page, ANTIGRAVITY_SERVER);
+    await assertConnectionNotCalled(page, LSP_SERVER);
+    await assertConnectionNotCalled(page, ANTIGRAVITY_SERVER);
     await expect(page.getByText(CONNECTED_CLAIM)).toHaveCount(0);
 });
 
@@ -257,7 +260,8 @@ test("the MCP detail separates the declaration it has from the connection it has
 
     // Nothing on the page claims a live connection.
     await expect(page.getByText(CONNECTED_CLAIM)).toHaveCount(0);
-    await expect(page.locator('[data-section="mcp-overview"] [data-status="not-observed"]')).toHaveCount(1);
+    await expect(page.locator('[data-section="mcp-overview"] [data-status="not-observed"]')).toHaveCount(0);
+    await expect(page.locator('[data-section="mcp-overview"]').getByText(NOT_CALLED_SINCE_GATEWAY_START)).toBeVisible();
 });
 
 test("the MCP configuration tab shows the declaration's own fields and no others", async ({ page }) => {

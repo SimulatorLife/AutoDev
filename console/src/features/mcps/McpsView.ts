@@ -9,7 +9,7 @@ import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.t
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { chipList, StatusChip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { MONO_ID_LINK_CLASS } from "../../components/ui/text-classes.ts";
@@ -249,17 +249,17 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
         { columns: 3 },
         React.createElement(StatCard, {
             title: "Configured MCPs",
-            value: sourceValidity === true ? servers.length : sourceValidity === false ? "Invalid" : NOT_OBSERVED_LABEL,
+            value: sourceValidity === true ? servers.length : sourceValidity === false ? "Invalid" : NOT_OBSERVED_VALUE,
             subtitle: "RuleSync declaration"
         }),
         React.createElement(StatCard, {
             title: "Observed Servers",
-            value: observedServers ?? NOT_OBSERVED_LABEL,
+            value: observedServers ?? NOT_OBSERVED_VALUE,
             subtitle: observedServers === null ? "Runtime observation unavailable" : "Reached by the Runtime"
         }),
         React.createElement(StatCard, {
             title: "Runtime Health",
-            value: readyServers === null ? NOT_OBSERVED_LABEL : readyServers === 0 ? "None ready" : `${String(readyServers)} ready`,
+            value: readyServers === null ? NOT_OBSERVED_VALUE : readyServers === 0 ? "None ready" : `${String(readyServers)} ready`,
             subtitle: readyServers === null ? "No runtime observation" : "Runtime's own verdict"
         })
     );

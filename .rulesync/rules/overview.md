@@ -14,7 +14,7 @@ Discover capabilities in the active role and execution environment; do not assum
 
 Ensure to update any documentation and tests accordingly to your changes.
 
-Work from the codebase as it is now. Use git history (`git log -p`, `git show <sha>`, blame) only for scoped regression investigations, and bound its output (`--oneline -n`, `--stat`, a path filter).
+Work from the codebase as it is now. Use git history only for scoped regression investigations, and bound its output (e.g. a path filter).
 
 Don't add any legacy support or wrappers; just remove obsolete paths, collapse transitional layers, migrate remaining call sites to the new APIs, delete deprecated utilities, update tests to reflect the new ownership boundaries, and ensure the workspace responsibilities/boundaries strictly match the target/documented split without compatibility shims.
 

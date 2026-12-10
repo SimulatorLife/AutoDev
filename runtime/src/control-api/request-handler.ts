@@ -2404,8 +2404,26 @@ function agentConvergence(role: string, hasPrompt: boolean): ControlApiAgentReco
         return "error";
     }
     const enabled = ROUTING_POLICY.isAgentEnabled(role);
-    if (enabled === null || latest === null) {
+    if (enabled === null) {
         return "not-observed";
+    }
+    if (latest === null) {
+        // No enablement change was ever applied, so the desired state is the
+        // declared default -- every configured Agent is admitted unless it is
+        // disabled -- and the router's live admission is read now to compare.
+        // A router that disabled the role without a recorded change reads as
+        // pending drift, never as converged.
+        return buildReconciliationView({
+            evidence: {
+                desiredGeneration: "enabled=true",
+                observedGeneration: `enabled=${enabled ? "true" : "false"}`,
+                lastApplyAt: null,
+                lastObservationAt: new Date().toISOString(),
+                lastError: null
+            },
+            history: [],
+            hasObservation: true
+        }).status.convergence;
     }
     const observedGeneration = latest.observedGeneration === null ? null : `enabled=${enabled ? "true" : "false"}`;
     return buildReconciliationView({

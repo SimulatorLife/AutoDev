@@ -19,7 +19,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { CHIP_TONE_CLASS } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
@@ -943,10 +943,15 @@ export function GithubView({
                 React.createElement(
                     "div",
                     { className: "flex flex-col text-xs font-mono" },
-                    React.createElement(PathText, {
-                        path: run.headBranch ?? NOT_OBSERVED_LABEL,
-                        className: "text-fg-secondary break-normal"
-                    }),
+                    // A cell is a value slot: an unobserved branch is the shared
+                    // placeholder, not the word repeated down the column. `PathText`
+                    // needs a string, so the placeholder takes its place entirely.
+                    run.headBranch === null || run.headBranch === undefined
+                        ? NOT_OBSERVED_VALUE
+                        : React.createElement(PathText, {
+                              path: run.headBranch,
+                              className: "text-fg-secondary break-normal"
+                          }),
                     React.createElement("span", { className: MUTED_TEXT_CLASS }, run.headSha ? run.headSha.slice(0, 7) : "")
                 ),
             meta: {
@@ -990,7 +995,7 @@ export function GithubView({
                   }),
                   React.createElement(StatCard, {
                       title: "Recent Success Rate",
-                      value: stats.successRate === null ? NOT_OBSERVED_LABEL : `${Math.round(stats.successRate * 100)}%`,
+                      value: stats.successRate === null ? NOT_OBSERVED_VALUE : `${Math.round(stats.successRate * 100)}%`,
                       subtitle:
                           `From the same ${statsSampleDescription}: ${stats.successfulRuns} succeeded, ` +
                           `${stats.failedRuns} failed, ${stats.inProgressRuns} running, ` +

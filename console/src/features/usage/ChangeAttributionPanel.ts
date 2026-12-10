@@ -23,7 +23,7 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pagination } from "../../components/navigation/Pagination.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures } from "../../components/tables/DataTable.ts";
 import { DiffCounts } from "../../components/ui/DiffCounts.ts";
@@ -164,7 +164,7 @@ function buildEvidenceColumns(
                     const filesLabel = item.filesChanged === null ? "" : ` (${formatCount(item.filesChanged)} files)`;
                     return React.createElement("span", { className: MONO_XS_CLASS }, `${sha}${filesLabel}`);
                 }
-                const target = item.previousPath && item.path ? `${item.previousPath} -> ${item.path}` : (item.path ?? NOT_OBSERVED_LABEL);
+                const target = item.previousPath && item.path ? `${item.previousPath} -> ${item.path}` : (item.path ?? NOT_OBSERVED_VALUE);
                 return React.createElement("span", { className: `${MONO_XS_CLASS} break-all` }, target);
             }
         },
@@ -214,7 +214,7 @@ function buildEvidenceColumns(
                         item.sessionId
                     );
                 }
-                return React.createElement("span", { className: MUTED_META_CLASS }, NOT_OBSERVED_LABEL);
+                return React.createElement("span", { className: MUTED_META_CLASS }, NOT_OBSERVED_VALUE);
             }
         }
     ];

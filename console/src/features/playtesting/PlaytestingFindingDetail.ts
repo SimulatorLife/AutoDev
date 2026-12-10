@@ -22,7 +22,13 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailDrawer } from "../../components/panels/DetailDrawer.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import {
+    NOT_OBSERVED_LABEL,
+    NOT_OBSERVED_VALUE,
+    NOT_OBSERVED_STATUS,
+    StatusBadge,
+    type StatusBadgeVariant
+} from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
 import { evidenceKindLabel, evidenceStatusLabel, findingSeverityLabel, findingStatusLabel, verificationStageLabel } from "./playtesting-labels.ts";
 import {
@@ -188,7 +194,7 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
         }),
         React.createElement(DetailValue, {
             label: "Last verified build",
-            children: finding.lastVerifiedBuild === null ? NOT_OBSERVED_LABEL : finding.lastVerifiedBuild
+            children: finding.lastVerifiedBuild === null ? NOT_OBSERVED_VALUE : finding.lastVerifiedBuild
         })
     );
 
@@ -245,11 +251,11 @@ export function PlaytestingFindingDetail({ finding, scope }: PlaytestingFindingD
         }),
         React.createElement(DetailValue, {
             label: "Phase",
-            children: identity.scope.phase === null ? NOT_OBSERVED_LABEL : identity.scope.phase
+            children: identity.scope.phase === null ? NOT_OBSERVED_VALUE : identity.scope.phase
         }),
         React.createElement(DetailValue, {
             label: "Action",
-            children: signature.action === null ? NOT_OBSERVED_LABEL : signature.action
+            children: signature.action === null ? NOT_OBSERVED_VALUE : signature.action
         }),
         React.createElement(DetailValue, {
             label: "Witness",

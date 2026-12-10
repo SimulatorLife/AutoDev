@@ -1,7 +1,7 @@
 import React from "react";
 
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
 import type { UsageWorkspaceRequestSource } from "../usage/usage-api.ts";
 
@@ -97,7 +97,7 @@ export function workspaceRequestValue(reading: WorkspaceRequestReading | undefin
                 className: MUTED_META_CLASS,
                 "data-workspace-requests": "not-observed"
             },
-            NOT_OBSERVED_LABEL
+            NOT_OBSERVED_VALUE
         );
     }
     if (reading.kind === "unavailable") {

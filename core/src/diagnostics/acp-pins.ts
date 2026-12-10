@@ -17,6 +17,9 @@ export const acpPinRecordSchema = z.object({
     model: z.string().min(1).max(256),
     // The provider-confirmed identity is distinct from the Router's allocation.
     servedModel: z.string().min(1).max(256).nullable().optional(),
+    // The ChatGPT conversation an OpenCLI-transport session is pinned to: that
+    // transport's own session identity, as `acpSessionId` is ACP's.
+    opencliConversationId: z.string().min(1).max(256).nullable().optional(),
     reasoningEffort: z.string().min(1).max(64).nullable(),
     transport: z.enum(["acp", "opencli"]),
     cwd: z.string().min(1).max(1024),

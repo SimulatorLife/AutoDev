@@ -81,7 +81,7 @@ test("ChatgptGoalsPanel separates a goal that never continued from unobserved li
     const continuedHtml = renderToStaticMarkup(
         React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [{ ...continued, status: "open" as const }] } })
     );
-    assert.match(continuedHtml, /Continuation liveness<\/[a-z]+>\s*<[a-z][^>]*>Not observed/u);
+    assert.match(continuedHtml, /Continuation liveness<\/[a-z]+>\s*<[a-z][^>]*><span[^>]*data-not-observed="true"/u);
     // A settled goal will not continue again, so liveness does not apply.
     const settledHtml = renderToStaticMarkup(
         React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [{ ...continued, status: "completed" as const }] } })

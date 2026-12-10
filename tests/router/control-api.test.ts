@@ -2758,7 +2758,9 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.ok(configuredAgent);
         assert.equal(configuredAgent.status, "configured", "configuration without successful provider health evidence is not ready");
         assert.equal(configuredAgent.valid, true);
-        assert.equal(configuredAgent.convergence, "not-observed");
+        // No enablement change was applied, so the declared default (enabled) is
+        // compared against the router's live admission, which agrees.
+        assert.equal(configuredAgent.convergence, "converged");
 
         const agentDetail = await call("GET", CONTROL_API_PATHS.agents + "/orchestrator", { actor: "viewer-a" });
         assert.equal(agentDetail.response.statusCode, 200);
@@ -2767,7 +2769,7 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.equal(agentDetail.body.kind, "orchestrator");
         assert.equal(agentDetail.body.status, "configured");
         assert.equal(agentDetail.body.valid, true);
-        assert.equal(agentDetail.body.convergence, "not-observed");
+        assert.equal(agentDetail.body.convergence, "converged");
 
         const unknownAgent = await call("GET", CONTROL_API_PATHS.agents + "/nonexistent-role-xyz", { actor: "viewer-a" });
         assert.equal(unknownAgent.response.statusCode, 404);
@@ -4383,6 +4385,21 @@ test("Control API /control/chatgpt-tunnel exposes status and enforces operator a
         assert.equal(methodNotAllowed.response.headers.allow, "GET, POST");
     } finally {
         rmSync(root, { recursive: true, force: true });
+        restoreEnvironment(saved);
+    }
+});
+
+test("an Agent the router disabled without a recorded change reads as pending drift, not converged", async () => {
+    const saved = saveEnvironment();
+    const priorState = ROUTING_POLICY.runtimeState();
+    try {
+        configure();
+        assert.equal(ROUTING_POLICY.setAgentEnabled("orchestrator", false), true);
+        const detail = await call("GET", CONTROL_API_PATHS.agents + "/orchestrator", { actor: "viewer-a" });
+        assert.equal(detail.response.statusCode, 200);
+        assert.equal(detail.body.convergence, "pending");
+    } finally {
+        ROUTING_POLICY.restoreRuntimeState(priorState);
         restoreEnvironment(saved);
     }
 });

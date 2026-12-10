@@ -5,7 +5,7 @@ import { SECTION_HEADING_CLASS } from "../../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../../components/layout/Panel.ts";
 import { NavigationLink } from "../../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge } from "../../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE, NOT_OBSERVED_STATUS, StatusBadge } from "../../../components/status/StatusBadge.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../../components/ui/text-classes.ts";
 import { providerUsagePath, type ProviderUsageReading } from "./summary.ts";
 
@@ -59,7 +59,7 @@ function usageEvidence(reading: ProviderUsageReading): React.ReactNode {
             React.createElement(
                 DetailValue,
                 { label: "Failed attempts · last 7 days" },
-                reading.failures === null ? NOT_OBSERVED_LABEL : PROVIDER_USAGE_COUNT_FORMATTER.format(reading.failures)
+                reading.failures === null ? NOT_OBSERVED_VALUE : PROVIDER_USAGE_COUNT_FORMATTER.format(reading.failures)
             )
         );
     }

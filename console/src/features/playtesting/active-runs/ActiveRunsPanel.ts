@@ -18,7 +18,7 @@ import { CALLOUT_BAR_WARNING_CLASS } from "../../../components/layout/Callout.ts
 import { SECTION_HEADING_CLASS } from "../../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../../components/layout/Panel.ts";
 import { DetailGrid, DetailValue } from "../../../components/panels/DetailGrid.ts";
-import { NOT_OBSERVED_LABEL, StatusBadge } from "../../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE, StatusBadge } from "../../../components/status/StatusBadge.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../../components/ui/text-classes.ts";
 import { CANCELLATION_REASON_LABELS, runStateBadgeTone, runStateLabel } from "../playtesting-run-messages.ts";
 import type { PlaytestingScope } from "../playtesting-url.ts";
@@ -65,12 +65,12 @@ function runProgress(run: PlaytestingActiveRun, scope: PlaytestingScope, wallTim
     const elapsedValue = React.createElement(
         "dd",
         { className: "mt-1 font-mono text-sm" },
-        elapsedMs === null ? NOT_OBSERVED_LABEL : formatElapsed(elapsedMs)
+        elapsedMs === null ? NOT_OBSERVED_VALUE : formatElapsed(elapsedMs)
     );
     const budgetValue = React.createElement(
         "dd",
         { className: "mt-1 font-mono text-sm" },
-        budgetRemainingMs === null ? NOT_OBSERVED_LABEL : formatElapsed(budgetRemainingMs)
+        budgetRemainingMs === null ? NOT_OBSERVED_VALUE : formatElapsed(budgetRemainingMs)
     );
     const elapsedTerm = React.createElement("div", null, React.createElement("dt", { className: MUTED_META_CLASS }, "Elapsed"), elapsedValue);
     const budgetTerm = React.createElement(
@@ -105,7 +105,7 @@ function runProgress(run: PlaytestingActiveRun, scope: PlaytestingScope, wallTim
                           key,
                           label,
                           valueClassName: "text-sm text-fg break-words",
-                          children: typeof value === "number" ? String(value) : NOT_OBSERVED_LABEL
+                          children: typeof value === "number" ? String(value) : NOT_OBSERVED_VALUE
                       });
                   })
               )

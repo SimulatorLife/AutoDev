@@ -14,10 +14,10 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice } from "../../components/status/ControlFailureNotice.ts";
 import { ConvergenceBadge } from "../../components/status/ConvergenceBadge.ts";
-import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_STATUS,StatusBadge } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { modelPath, providerPath } from "../../lib/provider-paths.ts";
-import { liveAgentCount, liveAgentRoleBreakdown } from "../live-agent-count.ts";
+import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { ModelToggle } from "./ModelToggle.ts";
 import { providerModelAvailability, type ProviderModelDiscoveryState } from "./provider-model-discovery.ts";
 import { ProviderModelAvailabilityBadge } from "./ProviderModelAvailabilityBadge.ts";
@@ -118,7 +118,7 @@ export function ModelDetailView({ model, provider, modelDiscovery, runtime, cont
             {
                 title: liveAgentRoleBreakdown(runtime?.liveAgents, "byModelRole", `${model.provider}/${model.id}`)
             },
-            liveAgentCount(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`)
+            liveAgentCountValue(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`)
         )
     );
     const providerRolesValue = React.createElement(DetailValue, { label: "Provider roles" }, React.createElement(ProviderRoleState, { provider }));

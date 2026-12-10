@@ -1,5 +1,6 @@
 import React from "react";
 
+import { MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
 import { ACCENT_TONE_CLASS, ERROR_TONE_CLASS, NEUTRAL_TONE_CLASS, SUCCESS_TONE_CLASS, WARNING_TONE_CLASS } from "../ui/tones.ts";
 
 export type StatusBadgeVariant = "configured" | "valid" | "invalid" | "ready" | "unavailable" | "converged" | "pending" | "error" | "not-observed";
@@ -105,6 +106,38 @@ callers that compare against it while still checking the key against the
 union, so the constant cannot drift from the table it indexes.
 */
 export const NOT_OBSERVED_STATUS = "not-observed" satisfies StatusBadgeVariant;
+
+/**
+What the Console renders in a value slot that has no evidence.
+
+A muted en dash, so an unobserved value reads as an empty cell rather than a
+loud phrase repeated across every table and grid. The meaning is not lost:
+`NOT_OBSERVED_LABEL` stays its hover title and its screen-reader text, so
+the dash is never a bare shape, and `data-not-observed` marks it for tests
+and tooling. Use `NOT_OBSERVED_LABEL` only where a plain string is required
+(a `<select>` option, an attribute, an accessible name).
+*/
+export const NOT_OBSERVED_VALUE: React.ReactElement = React.createElement(
+    "span",
+    { className: MUTED_TEXT_CLASS, title: NOT_OBSERVED_LABEL, "data-not-observed": "true" },
+    React.createElement("span", { "aria-hidden": "true" }, "\u{2013}"),
+    React.createElement("span", { className: "sr-only" }, NOT_OBSERVED_LABEL)
+);
+
+/**
+The node a value slot renders for a value.
+
+Formatters across the Console return the plain string `NOT_OBSERVED_LABEL`
+for an absent measurement, because their results also feed attributes,
+options and composed sentences. The shared value slots (`StatCard`,
+`DetailValue`, `FieldBox`, `DataTable` cells) pass what they render through
+here, so a value that is exactly the missing-evidence word shows as the
+muted placeholder everywhere, while a sentence that merely mentions it is
+left as written.
+*/
+export function presentValue(value: React.ReactNode): React.ReactNode {
+    return value === NOT_OBSERVED_LABEL ? NOT_OBSERVED_VALUE : value;
+}
 
 /**
 The word each variant renders when the caller supplies no `label` of its own.

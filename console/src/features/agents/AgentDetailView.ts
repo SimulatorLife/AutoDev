@@ -15,10 +15,10 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
-import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE,StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { liveAgentCount } from "../live-agent-count.ts";
+import { liveAgentCountValue } from "../live-agent-count.ts";
 import { AgentEnablementControl } from "./AgentEnablementControl.ts";
 import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
@@ -108,7 +108,7 @@ export function AgentDetailView({
     const activeInstances = React.createElement(
         DetailValue,
         { label: "Active instances" },
-        liveAgentCount(runtime?.liveAgents, "byRole", agent.role)
+        liveAgentCountValue(runtime?.liveAgents, "byRole", agent.role)
     );
 
     const runtimeGrid = React.createElement(
@@ -161,7 +161,7 @@ export function AgentDetailView({
         React.createElement(
             DetailValue,
             { label: "Active subagent threads" },
-            concurrency?.activeSubagentThreads === undefined ? NOT_OBSERVED_LABEL : String(concurrency.activeSubagentThreads)
+            concurrency?.activeSubagentThreads === undefined ? NOT_OBSERVED_VALUE : String(concurrency.activeSubagentThreads)
         )
     );
 

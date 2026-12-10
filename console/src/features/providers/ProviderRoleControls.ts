@@ -11,7 +11,7 @@ import React from "react";
 import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectField.ts";
 import { HierarchicalSelect, type HierarchicalSelectProperties as HierarchicalSelectProperties } from "../../components/forms/HierarchicalSelect.ts";
 import { Icon, type IconName } from "../../components/icons/Icon.ts";
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import {
     DECLARED_MODEL_LABEL,
@@ -282,7 +282,7 @@ function RoleEffortSelect({
                 }),
                 "data-role-effort-placeholder": `${provider}-${role}`
             },
-            assignment.model === null ? "Auto" : NOT_OBSERVED_LABEL
+            assignment.model === null ? "Auto" : NOT_OBSERVED_VALUE
         );
     }
 

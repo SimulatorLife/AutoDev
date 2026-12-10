@@ -480,6 +480,13 @@ test("continuation budget holds uncertain attempts and charges accepted turns on
         outcome: "acknowledged"
     });
     assert.equal(store.get(BINDING_A).goal?.observedUsage.continuationsDispatched, 1);
+    // The acknowledged continuation is liveness evidence even though no
+    // browser coordinator ever tracked this goal's liveness.
+    const liveness = store.get(BINDING_A).goal?.liveness;
+    assert.ok(liveness);
+    assert.equal(liveness.pendingTurnKey, null);
+    assert.equal(liveness.lastSettlementAt, store.get(BINDING_A).goal?.observedUsage.lastDispatchAt);
+    assert.match(liveness.lastSettlementSummary ?? "", new RegExp(`Continuation ${second.dispatchId} acknowledged`, "u"));
     assert.equal(
         store.settleContinuationDispatch(BINDING_A, {
             dispatchId: second.dispatchId,

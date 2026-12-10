@@ -3,7 +3,7 @@ import React from "react";
 
 import { InstantDisplay } from "../ui/InstantDisplay.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
-import { NOT_OBSERVED_LABEL, StatusBadge, type StatusBadgeVariant } from "./StatusBadge.ts";
+import { NOT_OBSERVED_VALUE, StatusBadge, type StatusBadgeVariant } from "./StatusBadge.ts";
 
 /**
 Convergence verdict as the shared status vocabulary.
@@ -64,7 +64,7 @@ Render one reconciliation field. `null` means the Runtime has not observed it,
 which must never render as an empty value that could read as "none".
 */
 function fieldValue(value: React.ReactNode): React.ReactNode {
-    return value ?? NOT_OBSERVED_LABEL;
+    return value ?? NOT_OBSERVED_VALUE;
 }
 
 /**

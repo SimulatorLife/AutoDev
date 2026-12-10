@@ -130,6 +130,7 @@ interface UsageWidget {
     readonly valuePath?: string;
     readonly xAxis?: string;
     readonly yAxis?: string;
+    readonly groupAxes?: readonly string[];
 }
 
 function unobserved(key: string): UsageWidget {
@@ -150,6 +151,18 @@ the breakdown is internally consistent with the count it sits beside.
 */
 function observedWidgets(): readonly UsageWidget[] {
     return [
+        {
+            // The durable MCP read answered for the range and saw no calls, so a
+            // server the live ledger has not served either reads "No calls
+            // observed" rather than unobserved.
+            key: "mcp-by-server",
+            querySucceeded: true,
+            observed: true,
+            partial: false,
+            rows: [],
+            yAxis: "calls",
+            groupAxes: ["server", "role"]
+        },
         {
             key: "logical-requests",
             querySucceeded: true,

@@ -1,6 +1,6 @@
 import React from "react";
 
-import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS } from "../../components/ui/text-classes.ts";
 import {
     DECLARED_MODEL_LABEL,
@@ -83,7 +83,7 @@ export function ProviderModelDiscoveryBadge({ discovery }: { readonly discovery:
         }
         case "not-observed": {
             status = NOT_OBSERVED_STATUS;
-            label = "Not observed";
+            label = NOT_OBSERVED_LABEL;
             title = discovery.reason;
             break;
         }

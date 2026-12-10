@@ -4,7 +4,7 @@ both the JSX badges and the Node tests can import one owner.
 */
 import type { ControlApiPlaytestingCancellationReason, ControlApiPlaytestingRunState } from "@simulatorlife/autodev-core";
 
-import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
+import { NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 
 const UNREADABLE_RESPONSE_MESSAGE = "The Console could not validate the server response.";
 
@@ -12,7 +12,7 @@ const UNREADABLE_RESPONSE_MESSAGE = "The Console could not validate the server r
 A state the Console cannot interpret is absent evidence, not a value the
 product invented. It uses the one spelling for that.
 */
-const NOT_A_RUN_STATE_LABEL = NOT_OBSERVED_LABEL;
+const NOT_A_RUN_STATE_LABEL = NOT_OBSERVED_VALUE;
 
 /**
 Prefer the server's own message; never invent one for a body the Console
