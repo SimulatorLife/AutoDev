@@ -95,9 +95,14 @@ export function handleFatalProcessError(phase: string, reason: unknown): void {
             syscall: info.syscall
         })
     );
-    fatalExitPromise = persistRouterStateNow()
-        .catch(() => undefined)
-        .finally(() => process.exit(1));
+    fatalExitPromise = (async () => {
+        try {
+            await persistRouterStateNow();
+        } catch {
+            // The process is exiting either way; a failed persist cannot change that.
+        }
+        process.exit(1);
+    })();
 }
 
 export function createControlApiServer(): Server {
@@ -190,7 +195,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
         const cliDirectories = [findAgyBinary(process.env), findClaudeBinary(process.env)]
             .filter((executable) => executable !== null)
             .map((executable) => path.dirname(executable));
-        quotaAxiRefresh = new Promise<void>((resolve, reject) => {
+        const refresh = new Promise<void>((resolve, reject) => {
             // A provider whose vendor named a retry moment, or whose last read is
             // younger than its read interval, is not asked on this tick; it keeps
             // its entry meanwhile. The poll owns the read: it captures the
@@ -241,9 +246,14 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                     writeErrorLine(`AutoDev quota-axi read failed: ${errorMessage(error)}`);
                     reject(error);
                 });
-        }).finally(() => {
-            quotaAxiRefresh = null;
         });
+        quotaAxiRefresh = (async () => {
+            try {
+                await refresh;
+            } finally {
+                quotaAxiRefresh = null;
+            }
+        })();
         return quotaAxiRefresh;
     };
     if (IS_MAIN) {
@@ -262,9 +272,13 @@ export function startRouterServer(port = PORT, host = HOST): Server {
     );
     const closePlaytestingSafely = (): Promise<void> => {
         if (playtestingShutdown !== null) return playtestingShutdown;
-        playtestingShutdown = closePlaytesting().catch(() => {
-            writeErrorLine("playtest-run-control: shutdown cancellation failed.");
-        });
+        playtestingShutdown = (async () => {
+            try {
+                await closePlaytesting();
+            } catch {
+                writeErrorLine("playtest-run-control: shutdown cancellation failed.");
+            }
+        })();
         return playtestingShutdown;
     };
 
@@ -273,20 +287,25 @@ export function startRouterServer(port = PORT, host = HOST): Server {
             const ipc = xacpxIpcServer;
             xacpxIpcServer = null;
             xacpxIpcShutdown = (async () => {
-                await ipc?.close();
-            })().catch(() => {
-                writeErrorLine("XACPX shutdown could not verify all coordinator cleanup.");
-            });
+                try {
+                    await ipc?.close();
+                } catch {
+                    writeErrorLine("XACPX shutdown could not verify all coordinator cleanup.");
+                }
+            })();
         }
         return xacpxIpcShutdown;
     };
 
     const closeXacpxSafely = (): Promise<void> => {
-        xacpxShutdown ??= closeXacpxIpcSafely()
-            .then(() => SHARED_XACPX_SESSION_MANAGER.closeAllSessions())
-            .catch(() => {
+        xacpxShutdown ??= (async () => {
+            try {
+                await closeXacpxIpcSafely();
+                await SHARED_XACPX_SESSION_MANAGER.closeAllSessions();
+            } catch {
                 writeErrorLine("XACPX shutdown could not verify all executor cleanup.");
-            });
+            }
+        })();
         return xacpxShutdown;
     };
 

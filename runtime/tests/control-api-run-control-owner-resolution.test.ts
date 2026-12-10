@@ -61,7 +61,11 @@ async function dispatch(method: string, pathname: string, options: ControlApiReq
     try {
         // The stub owner is not a real run owner, so a run-control dispatch may
         // fail after resolving it; only the resolution itself is under test.
-        await didHandleControlApiRequest(request(method, pathname, body), responseRecorder(), pathname, options).catch(() => undefined);
+        try {
+            await didHandleControlApiRequest(request(method, pathname, body), responseRecorder(), pathname, options);
+        } catch {
+            // Only the owner resolution is under test; a later dispatch failure is expected.
+        }
     } finally {
         setDefaultPersistenceManager(originalPersistence);
         for (const [name, value] of [

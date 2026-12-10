@@ -89,7 +89,11 @@ export async function startRouterIngressProcess(environment: NodeJS.ProcessEnv =
             ingress.server.closeAllConnections();
             await new Promise<void>((resolve) => ingress.server.close(() => resolve()));
         }
-        await supervisor.close().catch(() => undefined);
+        try {
+            await supervisor.close();
+        } catch {
+            // Preserve the original startup failure; cleanup is best effort.
+        }
         throw error;
     }
 

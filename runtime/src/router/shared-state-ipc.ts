@@ -952,7 +952,11 @@ export class SharedRouterStateServer {
         if (this.recoveryTimer) clearInterval(this.recoveryTimer);
         this.recoveryTimer = undefined;
         this.persistence.cancelScheduledPersist();
-        await this.persistence.persistNow().catch(() => false);
+        try {
+            await this.persistence.persistNow();
+        } catch {
+            // Best effort: a failed persist must not block closing the socket.
+        }
         try {
             await closeSocket();
         } finally {
