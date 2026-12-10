@@ -8,7 +8,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models, eligibility, capacity limits, and model-API host readiness for one role. */
+        /**
+        Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models, eligibility, capacity limits, and model-API host readiness for one role.
+        */
         get: operations["getListModelProviders"];
         put?: never;
         post?: never;
@@ -31,7 +33,9 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort, or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools. */
+        /**
+        Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort, or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools.
+        */
         patch: operations["patchUpdateProviderRouting"];
         trace?: never;
     };
@@ -42,7 +46,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a bounded, redacted diagnostics report for one session or thread from the canonical Runtime diagnostics API. Prompt bodies and credentials are not returned. */
+        /**
+        Read a bounded, redacted diagnostics report for one session or thread from the canonical Runtime diagnostics API. Prompt bodies and credentials are not returned.
+        */
         get: operations["getGetSessionDiagnostics"];
         put?: never;
         post?: never;
@@ -59,7 +65,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the newest bounded session summaries from the canonical Runtime diagnostics API. */
+        /**
+        List the newest bounded session summaries from the canonical Runtime diagnostics API.
+        */
         get: operations["getListRecentSessions"];
         put?: never;
         post?: never;
@@ -76,7 +84,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the bounded fleet diagnostics scan from the canonical Runtime diagnostics API. */
+        /**
+        Read the bounded fleet diagnostics scan from the canonical Runtime diagnostics API.
+        */
         get: operations["getGetRecentSessionScan"];
         put?: never;
         post?: never;
@@ -93,7 +103,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the canonical PreToolUse denial summary for a bounded number of days. */
+        /**
+        Read the canonical PreToolUse denial summary for a bounded number of days.
+        */
         get: operations["getListHookDenials"];
         put?: never;
         post?: never;
@@ -110,7 +122,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Compare observed tool-call, token, file-read, search, and code-context metrics for two sessions. Missing observations remain missing; the comparison is descriptive and does not establish causation. */
+        /**
+        Compare observed tool-call, token, file-read, search, and code-context metrics for two sessions. Missing observations remain missing; the comparison is descriptive and does not establish causation.
+        */
         get: operations["getGetSessionInvestigationComparison"];
         put?: never;
         post?: never;
@@ -143,19 +157,25 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Command completed successfully. */
+            /**
+            @description Command completed successfully.
+            */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: true;
                         data: {
                             observedAt: string;
                             role: string;
-                            /** @enum {string} */
+                            /**
+                            @enum {string}
+                            */
                             scope: "orchestrator" | "subagent";
                             roleEnabled: boolean;
                             selection: {
@@ -214,14 +234,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. */
+            /**
+            @description Validation error.
+            */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -236,14 +260,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Command failed. */
+            /**
+            @description Command failed.
+            */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -272,7 +300,9 @@ export interface operations {
                 "application/json": {
                     provider: string;
                     enabled?: boolean;
-                    /** @enum {string} */
+                    /**
+                    @enum {string}
+                    */
                     scope?: "orchestrator" | "subagent";
                     agentRole?: string;
                     priority?: 1 | 2 | 3 | "auto" | "disabled";
@@ -282,19 +312,25 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Command completed successfully. */
+            /**
+            @description Command completed successfully.
+            */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: true;
                         data: {
                             observedAt: string;
                             role: string;
-                            /** @enum {string} */
+                            /**
+                            @enum {string}
+                            */
                             scope: "orchestrator" | "subagent";
                             roleEnabled: boolean;
                             selection: {
@@ -353,14 +389,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. */
+            /**
+            @description Validation error.
+            */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -375,14 +415,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Command failed. */
+            /**
+            @description Command failed.
+            */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -424,28 +468,38 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Command completed successfully. */
+            /**
+            @description Command completed successfully.
+            */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: true;
                         data: {
-                            /** @constant */
+                            /**
+                            @constant
+                            */
                             schema: "autodev-session-diagnostics-v3";
                             found: boolean;
                             requestedId: string;
                             rootSessionId: string | null;
                             clientSurface: ("codex_desktop" | "codex_cli" | "codex_exec" | "codex_vscode" | "claude_code" | "minimax_code" | "chatgpt" | "other") | null;
                             scope?: {
-                                /** @constant */
+                                /**
+                                @constant
+                                */
                                 kind: "session";
                                 id: string;
                             } | {
-                                /** @constant */
+                                /**
+                                @constant
+                                */
                                 kind: "task";
                                 id: string;
                                 parentSessionId: string;
@@ -469,7 +523,9 @@ export interface operations {
                                     endedAt: string;
                                     durationMs: number;
                                     interTurnMs: number | null;
-                                    /** @enum {string} */
+                                    /**
+                                    @enum {string}
+                                    */
                                     outcome: "completed" | "cancelled";
                                     goalId: string | null;
                                     continuationDispatchId: string | null;
@@ -486,7 +542,9 @@ export interface operations {
                                 servedModel?: string | null;
                                 opencliConversationId?: string | null;
                                 reasoningEffort: string | null;
-                                /** @enum {string} */
+                                /**
+                                @enum {string}
+                                */
                                 transport: "acp" | "opencli";
                                 cwd: string;
                                 createdAt: string;
@@ -531,14 +589,20 @@ export interface operations {
                                 updatedAt: string;
                             }[];
                             changeAttribution?: {
-                                /** @constant */
+                                /**
+                                @constant
+                                */
                                 schema: "autodev-change-attribution-report-v1";
                                 coverage: {
-                                    /** @enum {string} */
+                                    /**
+                                    @enum {string}
+                                    */
                                     status: "observed" | "partial" | "unavailable";
                                     capturedPaths: string[];
                                     gaps: string[];
-                                    /** Format: date-time */
+                                    /**
+                                    Format: date-time
+                                    */
                                     observedAt: string;
                                     truncated: boolean;
                                 };
@@ -553,7 +617,9 @@ export interface operations {
                                     filesRenamed: number;
                                     linesAdded: number | null;
                                     linesRemoved: number | null;
-                                    /** @enum {string} */
+                                    /**
+                                    @enum {string}
+                                    */
                                     lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     committedFilesChanged: number;
                                     uncommittedFilesTouched: number;
@@ -564,7 +630,9 @@ export interface operations {
                                         mutationEvents: number;
                                         linesAdded: number | null;
                                         linesRemoved: number | null;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     }[];
                                     byActor: {
@@ -576,7 +644,9 @@ export interface operations {
                                         mutationEvents: number;
                                         linesAdded: number | null;
                                         linesRemoved: number | null;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     }[];
                                 };
@@ -591,7 +661,9 @@ export interface operations {
                                     filesRenamed: number;
                                     linesAdded: number | null;
                                     linesRemoved: number | null;
-                                    /** @enum {string} */
+                                    /**
+                                    @enum {string}
+                                    */
                                     lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     committedFilesChanged: number;
                                     uncommittedFilesTouched: number;
@@ -602,7 +674,9 @@ export interface operations {
                                         mutationEvents: number;
                                         linesAdded: number | null;
                                         linesRemoved: number | null;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     }[];
                                     byActor: {
@@ -614,7 +688,9 @@ export interface operations {
                                         mutationEvents: number;
                                         linesAdded: number | null;
                                         linesRemoved: number | null;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     }[];
                                 };
@@ -629,7 +705,9 @@ export interface operations {
                                     filesRenamed: number;
                                     linesAdded: number | null;
                                     linesRemoved: number | null;
-                                    /** @enum {string} */
+                                    /**
+                                    @enum {string}
+                                    */
                                     lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     committedFilesChanged: number;
                                     uncommittedFilesTouched: number;
@@ -640,7 +718,9 @@ export interface operations {
                                         mutationEvents: number;
                                         linesAdded: number | null;
                                         linesRemoved: number | null;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     }[];
                                     byActor: {
@@ -652,22 +732,32 @@ export interface operations {
                                         mutationEvents: number;
                                         linesAdded: number | null;
                                         linesRemoved: number | null;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         lineMeasurementStatus: "complete" | "partial" | "unavailable" | "none";
                                     }[];
                                 };
                                 eventsPage: {
                                     items: {
                                         eventId: string;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         kind: "file_mutation" | "git_commit";
-                                        /** Format: date-time */
+                                        /**
+                                        Format: date-time
+                                        */
                                         timestamp: string;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         scopeRelation: "direct" | "delegated";
                                         workspaceKey: string | null;
                                         worktreeId: string;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         source: "mcp_filesystem" | "mcp_commands";
                                         tool: string;
                                         operation: string;
@@ -678,7 +768,9 @@ export interface operations {
                                         filesChanged: number | null;
                                         linesAdded: number | null;
                                         linesRemoved: number | null;
-                                        /** @enum {string} */
+                                        /**
+                                        @enum {string}
+                                        */
                                         lineStatus: "measured" | "binary" | "unavailable";
                                         partial: boolean;
                                         role: string | null;
@@ -736,7 +828,9 @@ export interface operations {
                                     tool: string;
                                     callId: string;
                                     detail: string;
-                                    /** @enum {string} */
+                                    /**
+                                    @enum {string}
+                                    */
                                     category?: "pretooluse-hook" | "json-wrap-syntax" | "syntax-error" | "apply-patch" | "spawn-limit" | "delegation-unavailable" | "missing-tool" | "transport-closed" | "aborted" | "other";
                                     input?: string;
                                 }[];
@@ -806,11 +900,15 @@ export interface operations {
                             router: {
                                 thread: string;
                                 model: string | null;
-                                /** @enum {string} */
+                                /**
+                                @enum {string}
+                                */
                                 matchedBy: "acp-pin" | "thread" | "model-window";
                                 pinSessionId?: string;
                                 pinRole?: string;
-                                /** @enum {string} */
+                                /**
+                                @enum {string}
+                                */
                                 pinTransport?: "acp" | "opencli";
                                 requests: number;
                                 byProvider: {
@@ -1020,14 +1118,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. */
+            /**
+            @description Validation error.
+            */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1042,14 +1144,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Command failed. */
+            /**
+            @description Command failed.
+            */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1077,17 +1183,23 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Command completed successfully. */
+            /**
+            @description Command completed successfully.
+            */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: true;
                         data: {
-                            /** @constant */
+                            /**
+                            @constant
+                            */
                             schema: "autodev-session-recent-v1";
                             limit: number;
                             sessions: {
@@ -1106,14 +1218,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. */
+            /**
+            @description Validation error.
+            */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1128,14 +1244,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Command failed. */
+            /**
+            @description Command failed.
+            */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1163,17 +1283,23 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Command completed successfully. */
+            /**
+            @description Command completed successfully.
+            */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: true;
                         data: {
-                            /** @constant */
+                            /**
+                            @constant
+                            */
                             schema: "autodev-session-fleet-scan-v1";
                             limit: number;
                             sessions: {
@@ -1239,14 +1365,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. */
+            /**
+            @description Validation error.
+            */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1261,14 +1391,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Command failed. */
+            /**
+            @description Command failed.
+            */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1296,17 +1430,23 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Command completed successfully. */
+            /**
+            @description Command completed successfully.
+            */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: true;
                         data: {
-                            /** @constant */
+                            /**
+                            @constant
+                            */
                             schema: "autodev-session-hook-denials-v1";
                             summary: {
                                 logFile: string;
@@ -1338,14 +1478,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. */
+            /**
+            @description Validation error.
+            */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1360,14 +1504,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Command failed. */
+            /**
+            @description Command failed.
+            */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1396,14 +1544,18 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Command completed successfully. */
+            /**
+            @description Command completed successfully.
+            */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: true;
                         data: {
                             note: string;
@@ -1449,14 +1601,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. */
+            /**
+            @description Validation error.
+            */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;
@@ -1471,14 +1627,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Command failed. */
+            /**
+            @description Command failed.
+            */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
+                        /**
+                        @constant
+                        */
                         ok: false;
                         error: {
                             code: string;

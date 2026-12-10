@@ -1251,7 +1251,9 @@ export function resolveCommandRecoveryScope(options: CommandsServerOptions): Omi
     };
 }
 
-/** Resolve execution-only resources after establishing the durable recovery scope. */
+/**
+Resolve execution-only resources after establishing the durable recovery scope.
+*/
 export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCommandsScope {
     const environment = options.env ?? process.env;
     const home = options.home ?? (environment.HOME?.trim() || homedir());

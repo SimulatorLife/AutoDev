@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import openapiTS, { astToString } from "openapi-typescript";
 
 import { createAutoDevelopmentCli } from "../runtime/src/operations/autodev.ts";
+import { toMultilineBlockComments } from "./operation-types-formatting.ts";
 
 const outputPath = fileURLToPath(new URL("../console/src/lib/server/operations-openapi.ts", import.meta.url));
 const cli = createAutoDevelopmentCli({ environment: {} });
@@ -14,7 +15,7 @@ if (!response.ok) {
 }
 
 const specification = (await response.json()) as Parameters<typeof openapiTS>[0];
-const generated = `// Generated from Incur's OpenAPI document. Do not edit directly.\n\n${astToString(await openapiTS(specification))}`;
+const generated = `// Generated from Incur's OpenAPI document. Do not edit directly.\n\n${toMultilineBlockComments(astToString(await openapiTS(specification)))}`;
 
 if (process.argv.includes("--check")) {
     let current: string;
