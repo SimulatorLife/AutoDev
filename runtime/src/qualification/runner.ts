@@ -209,8 +209,8 @@ async function observeCheck(
         status: outcome.status,
         generation: context.generation,
         observedAt,
-        ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
-        ...(outcome.remediation === undefined ? {} : { remediation: outcome.remediation })
+        ...(outcome.detail !== undefined && { detail: outcome.detail }),
+        ...(outcome.remediation !== undefined && { remediation: outcome.remediation })
     };
 }
 

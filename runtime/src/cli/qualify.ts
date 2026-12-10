@@ -50,8 +50,8 @@ const defaultQualifyBackend: QualifyCommandBackend = {
             stateHome: autodevStateHome(environment, home),
             repositoryRoot: resolveRuntimeSourceRoot(import.meta.dirname),
             environment,
-            ...(options.areas ? { areas: options.areas } : {}),
-            ...(options.resume === undefined ? {} : { resume: options.resume })
+            ...(options.areas && { areas: options.areas }),
+            ...(options.resume !== undefined && { resume: options.resume })
         });
     }
 };
@@ -86,7 +86,7 @@ export function parseQualifyArguments(arguments_: readonly string[]): QualifyCom
         throw new ConfigError(`unsupported qualify argument: ${argument}`);
     }
     return {
-        ...(areas.length > 0 ? { areas } : {}),
+        ...(areas.length > 0 && { areas }),
         resume,
         json
     };
