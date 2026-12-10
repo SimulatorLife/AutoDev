@@ -19,8 +19,8 @@ import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { autodevStateHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { formatQualificationRun, runQualification } from "../qualification/index.ts";
 
+import { formatQualificationRun, runQualification } from "../qualification/index.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 
 export interface QualifyCommandOptions {

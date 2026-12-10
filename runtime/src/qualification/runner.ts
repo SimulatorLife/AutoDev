@@ -15,17 +15,18 @@ discarded rather than reused.
 import { randomUUID } from "node:crypto";
 
 import {
-    qualificationCounts,
-    qualificationVerdict,
     QUALIFICATION_AREAS,
     type QualificationArea,
+    qualificationCounts,
     type QualificationEvidence,
-    type QualificationRun
+    type QualificationRun,
+    qualificationVerdict
 } from "@simulatorlife/autodev-core";
+
 import { defaultQualificationChecks } from "./checks/index.ts";
 import { qualificationGeneration } from "./generation.ts";
-import type { QualificationCheck, QualificationContext, QualificationOutcome } from "./types.ts";
 import { readQualificationRun, writeQualificationRun } from "./store.ts";
+import type { QualificationCheck, QualificationContext, QualificationOutcome } from "./types.ts";
 
 /**
 How long one check may take before the run stops waiting for it.

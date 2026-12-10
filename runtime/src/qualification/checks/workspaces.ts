@@ -14,8 +14,7 @@ import path from "node:path";
 
 import { readExternalWorkspaceState } from "../../mcp/external-workspace-state.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../../shared/runtime-directory-lease.ts";
-
-import { blocked, failed, passed, unsupported, untested, type QualificationCheck } from "../types.ts";
+import { blocked, failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
 
 export const workspaceChecks: readonly QualificationCheck[] = [
     {

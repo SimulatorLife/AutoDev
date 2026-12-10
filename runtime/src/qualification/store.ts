@@ -12,7 +12,8 @@ state under the AutoDev state home.
 */
 import path from "node:path";
 
-import { qualificationRunSchema, type QualificationRun } from "@simulatorlife/autodev-core";
+import { type QualificationRun, qualificationRunSchema } from "@simulatorlife/autodev-core";
+
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 
 /**

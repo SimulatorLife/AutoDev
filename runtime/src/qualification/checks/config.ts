@@ -9,10 +9,9 @@ a source's shape is a change to one reader and not to every consumer.
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { readConsumerConfig, readWorkspaceCatalogFile } from "@simulatorlife/autodev-data";
-import { resolveWorkspaceCatalogFilePath } from "@simulatorlife/autodev-data";
+import { readConsumerConfig, readWorkspaceCatalogFile, resolveWorkspaceCatalogFilePath } from "@simulatorlife/autodev-data";
 
-import { blocked, failed, passed, untested, type QualificationCheck } from "../types.ts";
+import { blocked, failed, passed, type QualificationCheck, untested } from "../types.ts";
 
 export const configChecks: readonly QualificationCheck[] = [
     {

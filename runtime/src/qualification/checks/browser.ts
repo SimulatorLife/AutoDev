@@ -9,8 +9,7 @@ AutoDev needs. Qualification keeps that distinction instead of collapsing it
 into a single boolean.
 */
 import { checkChatgptBrowserBridgeReadiness } from "../../mcp/chatgpt-browser-turns.ts";
-
-import { blocked, failed, passed, untested, unsupported, type QualificationCheck } from "../types.ts";
+import { blocked, failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
 
 export const browserChecks: readonly QualificationCheck[] = [
     {

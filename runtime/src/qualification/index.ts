@@ -7,11 +7,11 @@ journal from this layer.
 */
 export { defaultQualificationChecks, QUALIFICATION_CHECKS } from "./checks/index.ts";
 export { formatQualificationRun, qualificationEvidence } from "./format.ts";
-export { qualificationGeneration, QUALIFICATION_UNINSTALLED_GENERATION } from "./generation.ts";
+export { QUALIFICATION_UNINSTALLED_GENERATION, qualificationGeneration } from "./generation.ts";
 export { QUALIFICATION_CHECK_TIMEOUT_MS, type QualificationRunOptions, runQualification } from "./runner.ts";
 export {
-    qualificationDirectory,
     QUALIFICATION_RUN_FILE,
+    qualificationDirectory,
     qualificationRunFile,
     type QualificationRunRead,
     readQualificationRun,

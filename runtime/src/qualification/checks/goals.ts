@@ -8,8 +8,7 @@ is never quietly counted as one.
 */
 import { listGatewayOperatorGoals } from "../../mcp/chatgpt-goal-operator.ts";
 import { collectRecoveryDiagnostics } from "../../router/recovery-diagnostics.ts";
-
-import { blocked, failed, passed, untested, type QualificationCheck } from "../types.ts";
+import { blocked, failed, passed, type QualificationCheck, untested } from "../types.ts";
 
 export const goalChecks: readonly QualificationCheck[] = [
     {
