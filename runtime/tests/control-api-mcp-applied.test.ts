@@ -132,13 +132,15 @@ async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
 
 async function readApplied(options: { readonly repositoryRoot: string; readonly codexHome: string }): Promise<Record<string, unknown>> {
     const response = responseRecorder();
+    const route = "/control/operations/get-mcp-applied";
     await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(request("GET", "/control/mcp-applied"), response, "/control/mcp-applied", options);
+        await didHandleControlApiRequest(request("GET", route), response, route, options);
     });
     assert.equal(response.statusCode, 200);
-    const body = responseBody(response);
-    assert.ok(body, "the applied read must answer with a body");
-    return body;
+    const envelope = responseBody(response);
+    assert.ok(envelope?.ok === true, "the applied read must answer with an Incur success envelope");
+    assert.ok(envelope.data && typeof envelope.data === "object" && !Array.isArray(envelope.data), "the applied read must carry a response body");
+    return envelope.data as Record<string, unknown>;
 }
 
 test("the applied MCP read converges when the applied catalogue matches the declaration", async () => {
@@ -227,11 +229,22 @@ test("the applied MCP read names a server the declaration does not have", async 
     );
 });
 
-test("the applied MCP read is refused without the operator credential", async () => {
+test("the applied MCP operation is refused without the Control API credential", async () => {
     const options = fixture(APPLIED);
+    const route = "/control/operations/get-mcp-applied";
     const response = responseRecorder();
-    await didHandleControlApiRequest(makeRequest("GET", "/control/mcp-applied"), response, "/control/mcp-applied", options);
+    await didHandleControlApiRequest(makeRequest("GET", route), response, route, options);
     assert.notEqual(response.statusCode, 200);
+});
+
+test("the direct applied MCP route is retired without a compatibility path", async () => {
+    const options = fixture(APPLIED);
+    const route = "/control/mcp-applied";
+    const response = responseRecorder();
+    await withControlApiCredential(async () => {
+        await didHandleControlApiRequest(request("GET", route), response, route, options);
+    });
+    assert.equal(response.statusCode, 404);
 });
 
 test("the applied MCP read publishes header names, never values, and still reconciles on values", async () => {

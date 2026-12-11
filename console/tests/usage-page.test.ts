@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
+import { CONTROL_API_MCP_RUNTIME_OPERATION_NAME } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -1102,8 +1103,8 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
                     ]
                 });
             }
-            if (url === "http://control.test/control/mcp-runtime") {
-                return Response.json({
+            if (isControlOperationRequest(url, CONTROL_API_MCP_RUNTIME_OPERATION_NAME)) {
+                return incurSuccessResponse({
                     schema: "autodev-control-mcp-runtime-v4",
                     source: "runtime.telemetry",
                     publishedAt: null,
@@ -1138,7 +1139,7 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
         // page does not read it.
         assert.doesNotMatch(pending, /data-mcp-inventory-status/u);
         assert.ok(requests.includes("http://control.test/control/operations/get-mcp-catalog"));
-        assert.ok(requests.includes("http://control.test/control/mcp-runtime"));
+        assert.ok(requests.some((url) => isControlOperationRequest(url, CONTROL_API_MCP_RUNTIME_OPERATION_NAME)));
         assert.match(markup, /data-mcp-inventory-status="observed"/u);
         assert.match(markup, /playwright/u);
         assert.match(markup, /data-mcp-usage-state="used"/u);
@@ -1163,7 +1164,10 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
             if (url === "http://openlit.test/api/autodev/usage") {
                 return Response.json(usageResponse);
             }
-            if (url === "http://control.test/control/operations/get-mcp-catalog" || url === "http://control.test/control/mcp-runtime") {
+            if (
+                url === "http://control.test/control/operations/get-mcp-catalog" ||
+                isControlOperationRequest(url, CONTROL_API_MCP_RUNTIME_OPERATION_NAME)
+            ) {
                 return new Response("unavailable", { status: 503 });
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);
@@ -1180,7 +1184,7 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
     }
 });
 
-test("UsagePage Active Sessions loads nativeTaskScopes and degrades independently when /control/mcp-runtime fails", async (t) => {
+test("UsagePage Active Sessions loads nativeTaskScopes and degrades independently when get-mcp-runtime fails", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     const runtimePayload = {
@@ -1228,8 +1232,8 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
             if (isControlOperationRequest(url, "get-runtime-status")) {
                 return incurSuccessResponse(runtimePayload);
             }
-            if (url === "http://control.test/control/mcp-runtime") {
-                return Response.json({
+            if (isControlOperationRequest(url, CONTROL_API_MCP_RUNTIME_OPERATION_NAME)) {
+                return incurSuccessResponse({
                     schema: "autodev-control-mcp-runtime-v4",
                     source: "mcp-gateway",
                     publishedAt: "2026-11-29T12:00:05.000Z",
@@ -1281,7 +1285,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
             if (isControlOperationRequest(url, "get-runtime-status")) {
                 return incurSuccessResponse(runtimePayload);
             }
-            if (url === "http://control.test/control/mcp-runtime") {
+            if (isControlOperationRequest(url, CONTROL_API_MCP_RUNTIME_OPERATION_NAME)) {
                 return new Response("unavailable", { status: 503 });
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);

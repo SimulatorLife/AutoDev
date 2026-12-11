@@ -8,6 +8,11 @@ import { fileURLToPath } from "node:url";
 
 import {
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_MCP_APPLIED_OPERATION_NAME,
+    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
+    CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
+    CONTROL_API_HOOKS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
@@ -34,7 +39,17 @@ import {
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { agentEnablementView } from "../src/control-api/agents-catalog.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
-import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import {
+    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES,
+    GITHUB_CONTROL_OPERATION_NAMES,
+    PROVIDER_ROUTING_OPERATION_NAME,
+    createAutoDevelopmentCli
+} from "../src/operations/autodev.ts";
+import {
+    AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA,
+    type AutoDevelopmentOperationPolicyMetadata,
+    registerAutoDevelopmentOperationPolicy
+} from "../src/operations/policy-metadata.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
@@ -48,12 +63,47 @@ const EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API
 const AGENT_ENABLEMENT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
 const PERMISSIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`;
 const ROUTING_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_ROUTING_OPERATION_NAME}`;
+const MCP_APPLIED_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MCP_APPLIED_OPERATION_NAME}`;
+const MCP_RUNTIME_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MCP_RUNTIME_OPERATION_NAME}`;
+const HOOKS_APPLIED_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_HOOKS_APPLIED_OPERATION_NAME}`;
 const operationsCli = createAutoDevelopmentCli({ environment: process.env });
 const readOnlyPostCli = Cli.create("operations").command("compare-session-investigations", {
-    options: z.object({ beforeSessionId: z.string() }).strict(),
-    mcp: { annotations: { readOnlyHint: true } },
+    options: registerAutoDevelopmentOperationPolicy(z.object({ beforeSessionId: z.string() }).strict(), { readOnly: true }),
+    mcp: { annotations: { readOnlyHint: false } },
     run: ({ options }) => options
 });
+
+function canonicalOperationPolicies(cli: Cli.Cli): Map<string, AutoDevelopmentOperationPolicyMetadata> {
+    type IncurCommandEntry = Record<string, unknown>;
+    const policies = new Map<string, AutoDevelopmentOperationPolicyMetadata>();
+    const commands = Cli.toCommands.get(cli);
+    if (!commands) return policies;
+
+    const addPolicy = (namePath: string[], entry: IncurCommandEntry): void => {
+        const schema = entry.options;
+        if (!schema || typeof schema !== "object") return;
+        const metadata = AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(schema as z.ZodType);
+        if (metadata) policies.set(namePath.join("_"), metadata);
+    };
+
+    const visit = (entries: ReadonlyMap<string, unknown>, prefix: string[] = []): void => {
+        for (const [name, value] of entries) {
+            if (!value || typeof value !== "object") continue;
+            const entry = value as IncurCommandEntry;
+            if ("_alias" in entry || "_fetch" in entry) continue;
+            const namePath = [...prefix, name];
+            if (entry._group === true) {
+                if (entry.root && typeof entry.root === "object") addPolicy(namePath, entry.root as IncurCommandEntry);
+                if (entry.commands instanceof Map) visit(entry.commands as ReadonlyMap<string, unknown>, namePath);
+            } else {
+                addPolicy(namePath, entry);
+            }
+        }
+    };
+
+    visit(commands);
+    return policies;
+}
 
 async function withControlApiConfig<T>(run: () => Promise<T>): Promise<T> {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -404,7 +454,7 @@ test("prompt and skill reads return the same canonical data through CLI, MCP, an
     }
 });
 
-test("permissions and routing reads match across CLI, MCP, and the authenticated gateway after direct routes retire", async () => {
+test("read operations match across CLI, MCP, and the authenticated gateway after direct routes retire", async () => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-control-read-"));
     try {
         await withControlApiConfig(async () => {
@@ -458,7 +508,11 @@ test("permissions and routing reads match across CLI, MCP, and the authenticated
 
             for (const [operation, route] of [
                 [CONTROL_API_PERMISSIONS_OPERATION_NAME, PERMISSIONS_OPERATION_PATH],
-                [CONTROL_API_ROUTING_OPERATION_NAME, ROUTING_OPERATION_PATH]
+                [CONTROL_API_ROUTING_OPERATION_NAME, ROUTING_OPERATION_PATH],
+                [CONTROL_API_MCP_APPLIED_OPERATION_NAME, MCP_APPLIED_OPERATION_PATH],
+                [CONTROL_API_MCP_RUNTIME_OPERATION_NAME, MCP_RUNTIME_OPERATION_PATH],
+                [CONTROL_API_HOOKS_OPERATION_NAME, `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_HOOKS_OPERATION_NAME}`],
+                [CONTROL_API_HOOKS_APPLIED_OPERATION_NAME, HOOKS_APPLIED_OPERATION_PATH]
             ] as const) {
                 const expected = await runCli(operation);
                 assert.deepEqual(await runMcp(operation), expected, operation + " MCP result matches CLI");
@@ -477,7 +531,7 @@ test("permissions and routing reads match across CLI, MCP, and the authenticated
                 assert.deepEqual(responseBody(response)?.data, expected, operation + " authenticated HTTP result matches CLI");
             }
 
-            for (const route of ["/control/permissions", "/control/routing"]) {
+            for (const route of ["/control/permissions", "/control/routing", "/control/mcps", "/control/mcp-applied", "/control/mcp-runtime", "/control/hooks", "/control/hooks-applied"]) {
                 const incoming = makeRequest("GET", route);
                 Object.assign(incoming.headers, {
                     authorization: "Bearer " + SERVICE_TOKEN,
@@ -659,7 +713,7 @@ test("GET /control/evaluations is retired without a compatibility path", async (
     assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_unknown_path");
 });
 
-test("viewers can POST an Incur read-only operation even when OpenAPI classifies its route as POST", async () => {
+test("viewers can POST a schema-marked read-only operation even when its MCP hint says writable", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/compare-session-investigations";
     const incoming = makeRequest("POST", route, { beforeSessionId: "before" });
     const response = responseRecorder();
@@ -686,10 +740,35 @@ test("viewers can POST an Incur read-only operation even when OpenAPI classifies
     assert.equal(received?.method, "POST");
     assert.deepEqual(await received?.json(), { beforeSessionId: "before" });
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(audit, [], "MCP readOnlyHint, not the HTTP verb, defines the viewer policy");
+    assert.deepEqual(audit, [], "canonical input-schema metadata defines access; MCP annotations remain client hints");
+
+    const mcpRoute = CONTROL_API_OPERATIONS_PATH + "/mcp";
+    const mcpIncoming = makeRequest("POST", mcpRoute, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "compare-session-investigations", arguments: { beforeSessionId: "before" } }
+    });
+    const mcpResponse = responseRecorder();
+    let mcpWasFetched = false;
+    await didHandleAutoDevelopmentOperationsRequest(
+        mcpIncoming,
+        mcpResponse,
+        mcpRoute,
+        { actor: "viewer", role: "viewer" },
+        {
+            cli: readOnlyPostCli,
+            fetch: async () => {
+                mcpWasFetched = true;
+                return Response.json({ ok: true });
+            }
+        }
+    );
+    assert.equal(mcpResponse.statusCode, 200, mcpResponse.body);
+    assert.equal(mcpWasFetched, true);
 });
 
-test("viewer MCP tool calls follow Incur readOnlyHint annotations", async () => {
+test("viewer MCP tool calls use canonical methods and operator metadata", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/mcp";
     const readIncoming = makeRequest("POST", route, {
         jsonrpc: "2.0",
@@ -764,6 +843,40 @@ test("viewer MCP tool calls follow Incur readOnlyHint annotations", async () => 
             reason: "operator_required"
         }
     ]);
+});
+
+test("viewer MCP access does not trust a readOnlyHint on a writable Incur operation", async () => {
+    const cli = Cli.create("operations").command("create-report", {
+        options: z.object({}).strict(),
+        mcp: { annotations: { readOnlyHint: true } },
+        run: () => ({ created: true })
+    });
+    const route = CONTROL_API_OPERATIONS_PATH + "/mcp";
+    const incoming = makeRequest("POST", route, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "create-report", arguments: {} }
+    });
+    const response = responseRecorder();
+    let wasCalled = false;
+
+    await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            cli,
+            fetch: async () => {
+                wasCalled = true;
+                return Response.json({ ok: true });
+            }
+        }
+    );
+
+    assert.equal(response.statusCode, 403);
+    assert.equal(wasCalled, false);
 });
 
 test("unsupported HTTP methods on generated routes return their Incur-derived Allow method", async () => {
@@ -946,6 +1059,86 @@ test("viewers are refused before a mutating Incur operation executes", async () 
     assert.equal(response.statusCode, 403);
     assert.equal(wasCalled, false);
     assert.equal(audit[0]?.outcome, "denied");
+    assert.equal(audit[0]?.reason, "operator_required", "the gateway reads the required role from the canonical input schema");
+});
+
+test("canonical operation input schemas carry gateway role and body-limit metadata", () => {
+    const policies = canonicalOperationPolicies(operationsCli);
+    const expectedOperatorNames = [
+        "admit-external-workspace",
+        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.pause,
+        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.resume,
+        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.cancel,
+        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.clear,
+        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.reconcile,
+        "begin-chatgpt-conversation-verification",
+        "update-workspace-catalog-entry",
+        PROVIDER_ROUTING_OPERATION_NAME,
+        GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement,
+        GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement,
+        CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+        CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+        "revoke-external-workspace",
+        "list-chatgpt-conversation-aliases"
+    ].sort((left, right) => left.localeCompare(right));
+    const actualOperatorNames = [...policies]
+        .filter(([, metadata]) => metadata.requiredRole === "operator")
+        .map(([name]) => name)
+        .sort((left, right) => left.localeCompare(right));
+    assert.deepEqual(actualOperatorNames, expectedOperatorNames);
+
+    const actualBodyLimits = [...policies]
+        .filter(([, metadata]) => metadata.maxRequestBodyBytes !== undefined)
+        .map(([name, metadata]) => [name, metadata.maxRequestBodyBytes] as const)
+        .sort(([left], [right]) => left.localeCompare(right));
+    const expectedBodyLimits = new Map<string, number>([
+        ["admit-external-workspace", 32_768],
+        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.pause, 32_768],
+        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.resume, 32_768],
+        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.cancel, 32_768],
+        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.clear, 32_768],
+        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.reconcile, 32_768],
+        ["begin-chatgpt-conversation-verification", 8192],
+        [CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME, 4096],
+        [GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement, 4096],
+        [GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement, 4096],
+        ["revoke-external-workspace", 32_768]
+    ]);
+    assert.deepEqual(
+        actualBodyLimits,
+        [...expectedBodyLimits].sort(([left], [right]) => left.localeCompare(right))
+    );
+});
+
+test("canonical input-schema body limits are enforced by the HTTP gateway", async () => {
+    const operation = GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement;
+    const route = CONTROL_API_OPERATIONS_PATH + "/" + operation;
+    const incoming = makeRequest("PATCH", route, {
+        jobId: "build",
+        enabled: true,
+        expectedRevision: "a".repeat(16),
+        padding: "x".repeat(5000)
+    });
+    const response = responseRecorder();
+    let wasCalled = false;
+
+    await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "operator", role: "operator" },
+        {
+            cli: operationsCli,
+            fetch: async () => {
+                wasCalled = true;
+                return Response.json({ ok: true });
+            }
+        }
+    );
+
+    assert.equal(response.statusCode, 413);
+    assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_payload_too_large");
+    assert.equal(wasCalled, false);
 });
 
 test("the Control API streams Incur MCP responses without buffering", async () => {

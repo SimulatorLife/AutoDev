@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,24 +10,35 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import {
+    chatgptPoolServerKey,
     chatgptSupergatewayEnvironment,
     renderChatgptBackendPoolConfig,
     renderChatgptSupergatewayConfig,
     supergatewayConfigSchema
 } from "../src/config/render-chatgpt-supergateway.ts";
+import { classifyMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "../src/mcp/backend-startup-diagnostics.ts";
 import { CHATGPT_MCP_POOL_PORT_ENV, CHATGPT_MCP_POOL_TOKEN_ENV, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import { preflightFailureKind, probeSupergateway } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { runtimeModules, runtimeSourceTree } from "../src/platform/install-materializer.ts";
 import { resolveSupergateway } from "../src/platform/mcp-gateway-service.ts";
+import { materializeRuntimeDependencyClosure } from "../src/platform/runtime-dependency-closure.ts";
+import { runtimeTarget } from "../src/platform/runtime-files.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
-import { MCP_SERVER_AUTODEV } from "../src/shared/tool-names.ts";
+import { MCP_SERVER_AUTODEV, MCP_SERVER_FILESYSTEM } from "../src/shared/tool-names.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RUNTIME_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const AUTODEV_MCP_ENTRYPOINT = fileURLToPath(new URL("../src/mcp/autodev-main.ts", import.meta.url));
+
+function temporaryFixtureRoot(prefix: string): string {
+    const directory = mkdtempSync(path.join(tmpdir(), prefix));
+    return realpathSync(directory);
+}
 
 async function allocateLoopbackPort(): Promise<number> {
     const server = createNetServer();
@@ -47,12 +58,182 @@ async function stopProcess(process: ChildProcess | undefined): Promise<void> {
     assert.ok(stopped, "Supergateway fixture did not exit after SIGKILL.");
 }
 
-function appendLog(current: string, chunk: Buffer | string): string {
-    return (current + String(chunk)).slice(-8192);
+function materializeRuntimeSource(root: string, nodeModules = path.join(REPOSITORY_ROOT, "runtime", "node_modules")): string {
+    const runtimeSource = path.join(root, "runtime-source");
+    const tree = runtimeSourceTree(REPOSITORY_ROOT, root, nodeModules);
+    // Match the installed layout, including executable assets outside runtime/src.
+    for (const module of runtimeModules(REPOSITORY_ROOT)) {
+        if (module.startsWith("runtime/src/")) continue;
+        const target = runtimeTarget(module, root);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, readFileSync(path.join(REPOSITORY_ROOT, module)));
+    }
+    for (const [relativePath, content] of tree.files) {
+        const target = path.join(runtimeSource, relativePath);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, content);
+    }
+    symlinkSync(tree.nodeModules, path.join(runtimeSource, "node_modules"), "dir");
+    return runtimeSource;
 }
 
+async function verifyStagedAutoDevelopmentInventory(
+    command: string,
+    arguments_: readonly string[],
+    cwd: string,
+    environment: Record<string, string>,
+    expectedTools: readonly string[]
+): Promise<void> {
+    const client = new Client({ name: "staged-autodev-entrypoint-check", version: "1.0.0" });
+    const transport = new StdioClientTransport({
+        command,
+        args: [...arguments_],
+        cwd,
+        env: environment,
+        stderr: "pipe"
+    });
+    let stderr = "";
+    transport.stderr?.on("data", (chunk: Buffer | string) => {
+        stderr = (stderr + String(chunk)).slice(-MCP_STARTUP_STDERR_LIMIT);
+    });
+    try {
+        await client.connect(transport, { timeout: 20_000 });
+        const listed = await client.listTools();
+        assert.deepEqual(
+            listed.tools.map((tool) => tool.name).filter((name) => expectedTools.includes(name)),
+            expectedTools,
+            "the staged AutoDev MCP entrypoint must list its complete approved inventory"
+        );
+    } catch (error) {
+        const name = error instanceof Error ? error.name : "UnknownError";
+        const diagnostic = classifyMcpBackendStartupFailure(stderr);
+        // Do not attach raw child or transport error messages to startup diagnostics.
+        assert.fail(`The staged AutoDev MCP entrypoint failed its stdio inventory check (${name}): ${diagnostic}`);
+    } finally {
+        await Promise.allSettled([client.close(), transport.close()]);
+    }
+}
+
+test("Supergateway preflight identifies a missing backend without leaking its stderr", { timeout: 60_000 }, async (t) => {
+    const root = temporaryFixtureRoot("autodev-operation-failure-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const failedScript = path.join(root, "failed.mjs");
+    const healthyScript = path.join(root, "healthy.mjs");
+    writeFileSync(failedScript, String.raw`process.stderr.write("Error [ERR_MODULE_NOT_FOUND]: fixture-secret-value\n"); process.exitCode = 1;`);
+    writeFileSync(
+        healthyScript,
+        String.raw`
+import { createInterface } from "node:readline";
+createInterface({input: process.stdin}).on("line", (line) => {
+    const request = JSON.parse(line);
+    if (request.id === undefined) return;
+    const result = request.method === "initialize"
+        ? { protocolVersion: request.params.protocolVersion, capabilities: {tools:{}}, serverInfo: {name:"fixture", version:"1"} }
+        : { tools: [{ name:"read_text_file", inputSchema:{type:"object"} }] };
+    process.stdout.write(JSON.stringify({jsonrpc:"2.0", id:request.id, result}) + "\n");
+});
+`
+    );
+    const grants = { [MCP_SERVER_AUTODEV]: ["list-model-providers"], [MCP_SERVER_FILESYSTEM]: ["read_text_file"] };
+    const catalogue = {
+        [MCP_SERVER_AUTODEV]: { command: process.execPath, args: [failedScript] },
+        [MCP_SERVER_FILESYSTEM]: { command: process.execPath, args: [healthyScript] }
+    };
+    const role = "orchestrator";
+    const configPath = path.join(root, "supergateway.json");
+    const keyFile = path.join(root, "supergateway.key");
+    const poolConfigPath = path.join(root, "backend-pool.json");
+    writeFileSync(keyFile, "fixture-api-key\n", { mode: 0o600 });
+    writeFileSync(
+        configPath,
+        renderChatgptSupergatewayConfig(catalogue, [{ role, grants, reviewed: grants }], REPOSITORY_ROOT, {
+            port: await allocateLoopbackPort(),
+            apiKeyFile: keyFile
+        })
+    );
+    const routeKey = (server: string) => chatgptPoolServerKey(role, server);
+    writeFileSync(
+        poolConfigPath,
+        JSON.stringify({
+            version: 1,
+            surface: { primaryRole: role, servers: Object.fromEntries(Object.keys(grants).map((server) => [server, { [role]: routeKey(server) }])) },
+            servers: Object.fromEntries(
+                Object.entries(catalogue).map(([server, launch]) => [
+                    routeKey(server),
+                    {
+                        kind: "stdio",
+                        server,
+                        ...launch,
+                        cwd: root,
+                        tools: grants[server as keyof typeof grants]
+                    }
+                ])
+            )
+        })
+    );
+    await assert.rejects(
+        probeSupergateway(resolveSupergateway(path.join(RUNTIME_ROOT, "src")), configPath, {
+            HOME: root,
+            CODEX_HOME: root,
+            PATH: process.env.PATH ?? "/usr/bin:/bin"
+        }),
+        (error: unknown) => {
+            const diagnostic = preflightFailureKind(error);
+            assert.match(diagnostic, /tool_inventory_mismatch/u);
+            assert.match(diagnostic, /missing-namespaces=autodev/u);
+            assert.match(diagnostic, /backend-startup=autodev:module-not-found/u);
+            assert.doesNotMatch(diagnostic, /fixture-secret-value/u);
+            return true;
+        }
+    );
+});
+
+test("[host] the AutoDev MCP starts from the deployed production dependency closure", { timeout: 180_000 }, async (t) => {
+    const root = temporaryFixtureRoot("autodev-operation-deployed-");
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const home = path.join(root, "home");
+    const codexHome = path.join(home, ".codex");
+    mkdirSync(codexHome, { recursive: true });
+    const { nodeModules } = materializeRuntimeDependencyClosure(REPOSITORY_ROOT, codexHome);
+    const runtimeSource = materializeRuntimeSource(codexHome, nodeModules);
+    const environment = {
+        ...chatgptSupergatewayEnvironment(
+            { home, codexHome, repositoryRoot: REPOSITORY_ROOT },
+            REPOSITORY_ROOT,
+            process.execPath,
+            process.env.PATH ?? "/usr/bin:/bin",
+            { role: "orchestrator", coordinatorSession: "operation-deployed" }
+        ),
+        AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+        AUTODEV_DISABLE_KEYCHAIN: "1"
+    };
+    const expected = ["list-model-providers", "update-provider-routing"];
+    await verifyStagedAutoDevelopmentInventory(
+        process.execPath,
+        [path.join(runtimeSource, "mcp", "autodev-main.ts")],
+        REPOSITORY_ROOT,
+        environment,
+        expected
+    );
+    // On macOS also qualify the exact sandboxed gateway admission launcher.
+    if (process.platform !== "darwin") return;
+    ensureLocalAdmission(codexHome);
+    const admission = createGatewayAdmission({
+        repositoryRoot: REPOSITORY_ROOT,
+        node: process.execPath,
+        home,
+        codexHome,
+        catalogueWorkspace: REPOSITORY_ROOT,
+        runtimeSource
+    });
+    const launch = admission.provision(MCP_SERVER_AUTODEV, "orchestrator", REPOSITORY_ROOT, undefined, "external");
+    await verifyStagedAutoDevelopmentInventory(launch.command, launch.args, launch.cwd, { ...environment, ...launch.env }, expected);
+});
+
 test("the production AutoDev MCP inventory is served through pinned Supergateway over Streamable HTTP", { timeout: 120_000 }, async (t) => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-operation-supergateway-")));
+    const root = temporaryFixtureRoot("autodev-operation-supergateway-");
+    const runtimeSource = materializeRuntimeSource(root);
+    const autodevEntrypoint = path.join(runtimeSource, "mcp", "autodev-main.ts");
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
     const conversationId = "operation-supergateway-stdio";
@@ -98,7 +279,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     const catalogue = {
         [MCP_SERVER_AUTODEV]: {
             command: process.execPath,
-            args: [AUTODEV_MCP_ENTRYPOINT]
+            args: [autodevEntrypoint]
         }
     };
     const port = await allocateLoopbackPort();
@@ -120,12 +301,20 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         home,
         codexHome,
         catalogueWorkspace: REPOSITORY_ROOT,
-        runtimeSource: path.join(REPOSITORY_ROOT, "runtime", "src"),
+        runtimeSource,
         backend(server, _repositoryRoot, _workspace, node) {
-            assert.equal(server, MCP_SERVER_AUTODEV, "the fixture launches only the production AutoDev MCP server");
-            return { command: node, args: [AUTODEV_MCP_ENTRYPOINT] };
+            assert.equal(server, MCP_SERVER_AUTODEV, "the fixture launches only the staged production AutoDev MCP server");
+            return { command: node, args: [autodevEntrypoint] };
         }
     });
+    const catalogueLaunch = admission.provision(MCP_SERVER_AUTODEV, "orchestrator", REPOSITORY_ROOT, undefined, "external");
+    await verifyStagedAutoDevelopmentInventory(
+        catalogueLaunch.command,
+        catalogueLaunch.args,
+        catalogueLaunch.cwd,
+        { ...environment, ...catalogueLaunch.env },
+        operationGrants[MCP_SERVER_AUTODEV]
+    );
     admitExternalWorkspace({
         codexHome,
         env: { HOME: home, CODEX_HOME: codexHome },
@@ -149,6 +338,24 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         admission
     });
 
+    const routeClient = new Client({ name: "autodev-role-route-check", version: "1.0.0" });
+    const routeEndpoint = new URL(`http://127.0.0.1:${backendPool.port}/mcp/${chatgptPoolServerKey("orchestrator", MCP_SERVER_AUTODEV)}`);
+    const routeTransport = new StreamableHTTPClientTransport(routeEndpoint, {
+        requestInit: { headers: { authorization: `Bearer ${backendPool.token}` } }
+    });
+    try {
+        await routeClient.connect(routeTransport);
+        const routeTools = await routeClient.listTools();
+        assert.deepEqual(
+            routeTools.tools.map((tool) => tool.name),
+            operationGrants[MCP_SERVER_AUTODEV],
+            "the production role-scoped AutoDev route must list its complete approved inventory"
+        );
+    } finally {
+        await routeClient.close().catch(() => undefined);
+        await routeTransport.close().catch(() => undefined);
+    }
+
     let logs = "";
     const executable = resolveSupergateway(path.join(REPOSITORY_ROOT, "runtime", "src"));
     gateway = spawn(executable, ["--config", configPath, "--exitWithProcess", String(process.pid)], {
@@ -160,12 +367,11 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         },
         stdio: ["pipe", "pipe", "pipe"]
     });
-    gateway.stdout?.on("data", (chunk: Buffer | string) => {
-        logs = appendLog(logs, chunk);
-    });
-    gateway.stderr?.on("data", (chunk: Buffer | string) => {
-        logs = appendLog(logs, chunk);
-    });
+    const recordLog = (chunk: Buffer | string): void => {
+        logs = (logs + String(chunk)).slice(-MCP_STARTUP_STDERR_LIMIT);
+    };
+    gateway.stdout?.on("data", recordLog);
+    gateway.stderr?.on("data", recordLog);
 
     let ready = false;
     for (let attempt = 0; attempt < 100; attempt++) {

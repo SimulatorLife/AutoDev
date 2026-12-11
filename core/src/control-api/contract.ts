@@ -250,12 +250,17 @@ v62: `GET /control/providers`, `GET /control/provider-models` and
 `get-providers`, `get-provider-models` and `get-provider-versions` operations.
 The Console uses generated operation paths, and the direct collection reads
 are removed while provider mutation resources remain.
+v63: the MCP Runtime observation and applied-state reads move from
+`GET /control/mcp-runtime` and `GET /control/mcp-applied` to the canonical
+Incur `get-mcp-runtime` and `get-mcp-applied` operations. Their direct routes
+are removed, and the Console uses the generated operation paths while keeping
+live gateway evidence separate from declared and applied MCP configuration.
 */
 export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
 
 export const CONTROL_API_CONTRACT = {
     schema: "autodev-control-api-contract-v1",
-    version: 62
+    version: 64
 } as const;
 
 export const controlApiContractResponseSchema = z

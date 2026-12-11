@@ -33,6 +33,7 @@ import {
     MCP_SERVER_PLAYWRIGHT,
     MCP_SERVER_XACPX
 } from "../shared/tool-names.ts";
+import { type McpBackendStartupFailure, readMcpBackendStartupFailure } from "./backend-startup-diagnostics.ts";
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
@@ -184,22 +185,30 @@ function describeToolInventoryMismatch(
     return { diagnosticDetail: "mixed", missingTools, missingNamespaces };
 }
 
+interface BackendStartupDiagnostic {
+    namespace: SafeToolInventoryNamespace;
+    failure: McpBackendStartupFailure;
+}
+
 class ApprovedMcpInventoryError extends Error {
     readonly diagnosticCode: ApprovedMcpInventoryDiagnosticCode;
     readonly diagnosticDetail: ToolInventoryDiagnosticDetail | undefined;
     readonly diagnosticNamespaces: SafeToolInventoryNamespace[] | undefined;
+    readonly backendFailures: ReadonlyArray<BackendStartupDiagnostic>;
 
     constructor(
         diagnosticCode: ApprovedMcpInventoryDiagnosticCode,
         message: string,
         diagnosticDetail?: ToolInventoryDiagnosticDetail,
-        diagnosticNamespaces?: SafeToolInventoryNamespace[]
+        diagnosticNamespaces?: SafeToolInventoryNamespace[],
+        backendFailures: ReadonlyArray<BackendStartupDiagnostic> = []
     ) {
         super(message);
         this.name = "ApprovedMcpInventoryError";
         this.diagnosticCode = diagnosticCode;
         this.diagnosticDetail = diagnosticDetail;
         this.diagnosticNamespaces = diagnosticNamespaces;
+        this.backendFailures = backendFailures;
     }
 }
 
@@ -522,6 +531,62 @@ export async function probeSupergateway(
     return probed;
 }
 
+async function diagnoseMissingBackends(
+    error: ApprovedMcpInventoryError,
+    pool: ChatgptBackendPoolHandle,
+    config: ReturnType<typeof chatgptBackendPoolConfigSchema.parse>
+): Promise<BackendStartupDiagnostic[]> {
+    const missing = new Set(error.diagnosticNamespaces);
+    if (missing.size === 0 || !config.surface) return [];
+    const routes = Object.entries(config.surface.servers).flatMap(([server, roles]) => {
+        const namespace = safeToolInventoryNamespace(server.replaceAll("-", "_") + "__tool");
+        return namespace !== "other" && missing.has(namespace) ? Object.values(roles).map((key) => ({ namespace, key })) : [];
+    });
+    const failures = await Promise.all(
+        routes.map(async ({ namespace, key }) => {
+            const client = new Client({ name: "autodev-backend-diagnostic", version: "1.0.0" });
+            const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/${encodeURIComponent(key)}`), {
+                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+            });
+            try {
+                await client.connect(transport, { timeout: 5000 });
+                await client.listTools({}, { timeout: 5000 });
+                return null;
+            } catch (error_) {
+                const kind = error_ instanceof Error ? readMcpBackendStartupFailure(error_.message) : undefined;
+                return { namespace, failure: kind ?? ("unclassified" as const) };
+            } finally {
+                await closeToolDiscoverySession(client, transport);
+            }
+        })
+    );
+    return failures.filter((failure) => failure !== null);
+}
+
+async function verifyExternalSurfaceInventory(options: {
+    clients: readonly Client[];
+    expected: readonly string[];
+    approvedWorkspacePrefix: string | undefined;
+    pool: ChatgptBackendPoolHandle;
+    poolConfig: ReturnType<typeof chatgptBackendPoolConfigSchema.parse>;
+}): Promise<void> {
+    try {
+        await Promise.all(options.clients.map((client) => verifyApprovedMcpInventory(client, options.expected, options.approvedWorkspacePrefix)));
+    } catch (error) {
+        if (!(error instanceof ApprovedMcpInventoryError) || error.diagnosticCode !== "tool_inventory_mismatch") throw error;
+        // The aggregate may omit a failed member; probe its role routes directly.
+        let failures: BackendStartupDiagnostic[];
+        try {
+            failures = await diagnoseMissingBackends(error, options.pool, options.poolConfig);
+        } catch {
+            // A diagnostic failure must not mask the original inventory failure.
+            throw error;
+        }
+        if (failures.length === 0) throw error;
+        throw new ApprovedMcpInventoryError(error.diagnosticCode, error.message, error.diagnosticDetail, error.diagnosticNamespaces, failures);
+    }
+}
+
 async function probeConfiguredSupergateway(
     executable: string,
     configFile: string,
@@ -654,10 +719,7 @@ async function probeConfiguredSupergateway(
                 }
 
                 reportPhase(`external surface ${label}: tools/list and capability validation`);
-                await Promise.all([
-                    verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix),
-                    verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix)
-                ]);
+                await verifyExternalSurfaceInventory({ clients: [primary, secondary], expected, approvedWorkspacePrefix, pool, poolConfig });
             } finally {
                 await Promise.allSettled([primary.close(), secondary.close()]);
             }
@@ -863,13 +925,20 @@ function safePreflightDiagnosticDetails(error: Error): string[] {
     const diagnosticDetail = (error as Error & { diagnosticDetail?: unknown }).diagnosticDetail;
     const diagnosticNamespaces = (error as Error & { diagnosticNamespaces?: unknown }).diagnosticNamespaces;
     const safeDiagnosticNamespaces = safePreflightInventoryNamespaces(diagnosticCode, diagnosticNamespaces);
+    const startupFailure = readMcpBackendStartupFailure(error.message);
     return [
         typeof diagnosticCode === "string" && SAFE_PREFLIGHT_DIAGNOSTIC_CODES.has(diagnosticCode) ? diagnosticCode : "",
         typeof diagnosticDetail === "string" && SAFE_PREFLIGHT_DIAGNOSTIC_DETAILS.has(diagnosticDetail as ToolInventoryDiagnosticDetail)
             ? diagnosticDetail
             : "",
         safeDiagnosticNamespaces.length > 0 ? `missing-namespaces=${safeDiagnosticNamespaces.join(",")}` : "",
-        typeof code === "string" && SAFE_PREFLIGHT_ERROR_CODES.has(code) ? code : ""
+        typeof code === "string" && SAFE_PREFLIGHT_ERROR_CODES.has(code) ? code : "",
+        ...(error instanceof ApprovedMcpInventoryError
+            ? [...new Set(error.backendFailures.map(({ namespace, failure }) => `${namespace}:${failure}`))]
+                  .sort(compareStrings)
+                  .map((entry) => `backend-startup=${entry}`)
+            : []),
+        startupFailure ? `backend-startup=${startupFailure}` : ""
     ].filter(Boolean);
 }
 

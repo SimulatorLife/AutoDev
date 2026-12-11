@@ -8,7 +8,6 @@ import {
     buildReconciliationView,
     CHATGPT_GOALS_CONTROL_PATH,
     CHATGPT_TUNNEL_CONTROL_PATH,
-    CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
     CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
@@ -18,12 +17,8 @@ import {
     type ControlApiAgentDetailResponse,
     type ControlApiAgentRecord,
     controlApiConcurrencyPatchRequestSchema,
-    type ControlApiHookDeclaration,
-    type ControlApiHookEvent,
     type ControlApiMcpAppliedServer,
     type ControlApiMcpDeclaredServer,
-    type ControlApiMcpRuntimeHealth,
-    type ControlApiMcpRuntimeHealthCounts,
     type ControlApiMcpToolInventoryResponse,
     type McpToolInventoryRole,
     controlApiMcpToolInventoryResponseSchema,
@@ -37,8 +32,6 @@ import {
     type ControlApiProviderModelDiscovery,
     type ControlApiProvidersResetRequest,
     type ControlApiProvidersResetResponse,
-    type HookAction,
-    type HookEvent,
     isAntigravityProvider,
     isSelectableProviderModelDiscovery,
     LOCAL_CONTROL_API_ACTOR,
@@ -62,15 +55,9 @@ import {
 } from "@simulatorlife/autodev-data";
 import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 import { parseRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
-import {
-    chatgptTunnelStatus,
-    dependencyEnvironment,
-    readInstalledMcpGatewayConfig,
-    readMcpGatewayRuntimeEvidence
-} from "@simulatorlife/autodev-runtime/platform";
+import { chatgptTunnelStatus, dependencyEnvironment, readInstalledMcpGatewayConfig } from "@simulatorlife/autodev-runtime/platform";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
-import { HOOK_APPLIED_TARGET } from "./hooks-catalog.ts";
-import { isPlainRecord, mcpAppliedView, UNKNOWN_READ_ERROR } from "./mcp-applied.ts";
+import { isPlainRecord } from "./mcp-applied.ts";
 import { readMcpCatalog } from "./mcp-catalog.ts";
 import { MCP_SERVER_MUTATION_AUDIT_ACTION, MCP_SERVER_MUTATION_AUDIT_RESOURCE } from "./mcp-mutations.ts";
 import {
@@ -85,7 +72,6 @@ import { modelApiView } from "./provider-catalog.ts";
 import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { claudeModelAlias } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
@@ -154,9 +140,6 @@ export const CONTROL_API_PATHS = {
     agents: CONTROL_API_AGENTS_PATH,
     mcps: "/control/mcps",
     mcpToolInventory: "/control/mcp-tool-inventory",
-    mcpRuntime: "/control/mcp-runtime",
-    mcpApplied: "/control/mcp-applied",
-    hooksApplied: "/control/hooks-applied",
     workspaces: "/control/workspaces",
     playtesting: "/control/playtesting",
     playtestingReadiness: "/control/playtesting/readiness",
@@ -190,8 +173,6 @@ const AGENT_DETAIL_PATH = new RegExp(`^${CONTROL_API_AGENTS_PATH}/([a-zA-Z0-9._-
 const MCP_TOOL_INVENTORY_PATH = /^\/control\/mcp-tool-inventory\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u;
 
 const ACTOR_ID_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
-const CONTROL_API_COLLATOR = new Intl.Collator();
-
 const CONTROL_VARY_HEADER = "Authorization, X-AutoDev-Actor";
 /**
 The audit reason for a request whose method the route does not accept.
@@ -208,14 +189,6 @@ Named because it is one answer -- what a route allows -- and it is written
 in four places.
 */
 const ALLOWED_METHODS_READ_AND_PATCH = "GET, PATCH";
-/**
-Where the MCP runtime observations come from.
-
-Named so the reader can tell an observation apart from a declaration: the
-MCP catalog's source is `.rulesync/mcp.jsonc`, and this is the Runtime's own
-telemetry of the servers it has seen.
-*/
-const MCP_RUNTIME_EVIDENCE_SOURCE = "mcp-gateway";
 
 /**
 Trusted host options for isolated Control API integration tests.
@@ -393,278 +366,6 @@ function hasSelectableProviderModel(provider: string, model: string): boolean {
         isSelectableProviderModelDiscovery(discovery) &&
         discovery.models.some((candidate) => candidate.id === model && candidate.routeability.status === "supported")
     );
-}
-
-/**
-The canonical hook events, under the names Codex gives them.
-
-RuleSync projects the canonical event names into the target's own names, so
-the applied projection is read in Codex's names. This is the map between
-them, and it is what lets the applied read answer in the canonical
-vocabulary the declaration and the Console both use.
-*/
-const CODEX_HOOK_EVENT_NAMES: Readonly<Record<HookEvent, string>> = {
-    sessionStart: "SessionStart",
-    sessionEnd: "SessionEnd",
-    preToolUse: "PreToolUse",
-    postToolUse: "PostToolUse",
-    beforeSubmitPrompt: "UserPromptSubmit",
-    stop: "Stop",
-    stopCancelled: "Interrupt",
-    permissionRequest: "PermissionRequest",
-    subagentStart: "SubagentStart",
-    subagentStop: "SubagentStop",
-    preCompact: "PreCompact",
-    postCompact: "PostCompact"
-};
-
-const CODEX_HOOK_EVENT_BY_NAME: ReadonlyMap<string, HookEvent> = new Map(
-    Object.entries(CODEX_HOOK_EVENT_NAMES).map(([event, name]) => [name, event as HookEvent])
-);
-
-/**
-The action one projected hook runs.
-
-The projection groups the actions by matcher, so an action's matcher is the
-group's matcher rather than its own. A group without a matcher gives its
-actions none.
-*/
-function appliedHookAction(value: unknown, matcher: unknown): HookAction | null {
-    if (!isPlainRecord(value) || value.type !== "command" || typeof value.command !== "string" || value.command.trim().length === 0) return null;
-    const actionMatcher = typeof matcher === "string" ? matcher : typeof value.matcher === "string" ? value.matcher : undefined;
-    const statusMessage = typeof value.statusMessage === "string" ? value.statusMessage : undefined;
-    return {
-        type: "command",
-        command: value.command,
-        ...(actionMatcher !== undefined && { matcher: actionMatcher }),
-        ...(statusMessage !== undefined && { statusMessage })
-    };
-}
-
-/**
-The events one applied hook projection holds.
-
-`null` means the projection could not be read as a hook configuration, which
-is a different fact from a projection that holds no events.
-*/
-function appliedHookEvents(parsed: unknown): readonly ControlApiHookEvent[] | null {
-    if (!isPlainRecord(parsed)) return null;
-    const hooks = parsed.hooks;
-    if (!isPlainRecord(hooks)) return null;
-    const events: ControlApiHookEvent[] = [];
-    for (const [name, value] of Object.entries(hooks)) {
-        const event = CODEX_HOOK_EVENT_BY_NAME.get(name);
-        // An event Codex runs that this contract does not name is not projected
-        // into the canonical vocabulary, and an event the contract does name but
-        // Codex does not run cannot appear in the projection at all.
-        if (event === undefined) continue;
-        if (!Array.isArray(value)) return null;
-        const actions = appliedHookActions(value);
-        if (actions === null) return null;
-        events.push({ event, actions });
-    }
-    return events;
-}
-
-/**
-The actions one projected hook event runs.
-
-The projection groups the actions by matcher, so an event's actions are the
-groups' actions flattened. `null` means the groups could not be read as
-groups, which is a different fact from a group that holds no actions.
-*/
-function appliedHookActions(groups: readonly unknown[]): HookAction[] | null {
-    const actions: HookAction[] = [];
-    for (const group of groups) {
-        if (!isPlainRecord(group)) return null;
-        const groupHooks = group.hooks;
-        if (!Array.isArray(groupHooks)) return null;
-        for (const entry of groupHooks) {
-            const action = appliedHookAction(entry, group.matcher);
-            if (action === null) return null;
-            actions.push(action);
-        }
-    }
-    return actions;
-}
-
-/**
-The hook projection the Runtime published.
-
-The projection is a file in the Codex home, so it is read the way any file
-on disk is read: it may be absent, unreadable, or not a hook configuration,
-and those are three different facts from a projection that holds no hooks.
-*/
-function readAppliedHookProjection(codexHome: string): {
-    readonly available: boolean;
-    readonly events: readonly ControlApiHookEvent[];
-    readonly observedAt: string | null;
-    readonly error: string | null;
-} {
-    const projectionPath = path.join(codexHome, "hooks.json");
-    if (!existsSync(projectionPath))
-        return {
-            available: false,
-            events: [],
-            observedAt: null,
-            error: null
-        };
-    let content: string;
-    try {
-        content = readFileSync(projectionPath, "utf8");
-    } catch (error) {
-        return {
-            available: false,
-            events: [],
-            observedAt: null,
-            error: `The applied hook projection could not be read: ${error instanceof Error ? error.message : UNKNOWN_READ_ERROR}`
-        };
-    }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(content);
-    } catch (error) {
-        return {
-            available: false,
-            events: [],
-            observedAt: null,
-            error: `The applied hook projection is not valid JSON: ${error instanceof Error ? error.message : UNKNOWN_READ_ERROR}`
-        };
-    }
-    const events = appliedHookEvents(parsed);
-    if (events === null) {
-        return {
-            available: false,
-            events: [],
-            observedAt: null,
-            error: "The applied hook projection is not a usable hook configuration."
-        };
-    }
-    let observedAt: string | null;
-    try {
-        observedAt = statSync(projectionPath).mtime.toISOString();
-    } catch {
-        observedAt = null;
-    }
-    return { available: true, events, observedAt, error: null };
-}
-
-/**
-The generation one side of the hook comparison holds.
-
-The actions are compared as a set rather than as a list: the projection
-groups the actions by matcher, so two actions that share a matcher are
-emitted together and the order across matchers follows the grouping rather
-than the declaration. Comparing the lists in order would report drift
-where there is none.
-*/
-function hookGeneration(events: readonly ControlApiHookEvent[]): string {
-    const serialized = JSON.stringify(
-        events
-            .map((event) => ({
-                event: event.event,
-                actions: event.actions.map((action) => ({
-                    type: action.type,
-                    command: action.command,
-                    matcher: action.matcher ?? null,
-                    statusMessage: action.statusMessage ?? null
-                }))
-            }))
-            .sort((left, right) => CONTROL_API_COLLATOR.compare(left.event, right.event))
-            .map((event) => ({
-                event: event.event,
-                actions: event.actions.sort((left, right) =>
-                    CONTROL_API_COLLATOR.compare(
-                        `${left.matcher ?? ""}\0${left.command}\0${left.statusMessage ?? ""}`,
-                        `${right.matcher ?? ""}\0${right.command}\0${right.statusMessage ?? ""}`
-                    )
-                )
-            }))
-    );
-    return createHash("sha256").update(serialized, "utf8").digest("hex");
-}
-
-/**
-The hook configuration the Runtime applied, against the canonical
-declaration.
-
-The two sides are compared through the shared reconciliation contract: the
-desired generation is the declaration's effective events and the observed
-generation is the projection's. A Codex home with no applied projection has
-not observed anything, and says so rather than reporting a converged empty
-configuration.
-*/
-function hooksAppliedState(
-    repositoryRoot: string = DEFAULT_REPO_ROOT,
-    codexHome: string = defaultCodexHomeForReconciliation()
-): {
-    readonly available: boolean;
-    readonly declaredEvents: readonly ControlApiHookDeclaration[];
-    readonly events: readonly ControlApiHookEvent[];
-    readonly desiredGeneration: string | null;
-    readonly observedGeneration: string | null;
-    readonly reconciliation: ReconciliationView;
-} {
-    const declaration = new RuleSyncRepository(repositoryRoot).loadHooksState(HOOK_APPLIED_TARGET);
-    const applied = readAppliedHookProjection(codexHome);
-    const declaredEvents: ControlApiHookDeclaration[] = declaration.events.map((event) => ({
-        event: event.event,
-        origin: event.origin,
-        actions: event.actions
-    }));
-    // The applied projection runs each declared command with the Codex host
-    // argument appended, so the desired generation is taken over the commands
-    // as projected; comparing the bare declaration would report drift forever.
-    const desiredGeneration =
-        declaration.valid === true && declaredEvents.length > 0
-            ? hookGeneration(
-                  declaredEvents.map((event) => ({
-                      ...event,
-                      actions: event.actions.map((action) => ({ ...action, command: codexProjectedHookCommand(action.command) }))
-                  }))
-              )
-            : null;
-    const observedGeneration = applied.available && applied.events.length > 0 ? hookGeneration(applied.events) : null;
-    const evidence: ReconciliationEvidence = {
-        desiredGeneration,
-        observedGeneration,
-        // The installer applies the hook configuration by writing the
-        // projection, and rewrites it only when its content changes, so the
-        // projection's modification time is the last apply. The observation is
-        // this read of it.
-        lastApplyAt: applied.observedAt,
-        lastObservationAt: applied.available ? new Date().toISOString() : null,
-        lastError: applied.error
-    };
-    return {
-        available: applied.available,
-        declaredEvents,
-        events: applied.events,
-        desiredGeneration,
-        observedGeneration,
-        reconciliation: buildReconciliationView({
-            evidence,
-            history: [],
-            hasObservation: applied.available
-        })
-    };
-}
-
-function hooksAppliedView(
-    repositoryRoot: string = DEFAULT_REPO_ROOT,
-    codexHome: string = defaultCodexHomeForReconciliation()
-): Record<string, unknown> {
-    const state = hooksAppliedState(repositoryRoot, codexHome);
-    return {
-        schema: "autodev-control-hooks-applied-v1",
-        source: path.join(codexHome, "hooks.json"),
-        declarationSource: ".rulesync/hooks.jsonc",
-        target: HOOK_APPLIED_TARGET,
-        available: state.available,
-        declaredEvents: state.declaredEvents,
-        events: state.events,
-        reconciliation: state.reconciliation
-    };
 }
 
 /**
@@ -1530,118 +1231,6 @@ function authorizeRequest(request: IncomingMessage, response: ServerResponse, me
     auditRejectedRequest(request, method, pathname, authorization.code);
     sendControlError(response, authorization.status, authorization.code, authorization.message);
     return null;
-}
-
-/**
-One read-only collection.
-
-The renderer is handed the configured repository root, not just the actor,
-because the detail routes already read `options.repositoryRoot` while these
-fell back to the default. A caller that pointed the Control API at another
-repository therefore got a collection from one root and a detail from
-another -- and the test that reads a collection to check a write against that
-same root was quietly reading the wrong repository.
-*/
-type ReadOnlyCollectionRenderer = (
-    actor: ControlApiActor,
-    repositoryRoot: string | undefined,
-    codexHome: string | undefined
-) => object | Promise<object>;
-
-/**
-The Runtime's observation of the MCP servers its agents have reached.
-
-This is published on its own path rather than folded into the MCP catalog.
-The catalog answers "what is declared"; this answers "what has the Runtime
-actually reached". A page composes the two, and the contract keeps them
-apart so that a server's presence in the catalog never reads as evidence
-that the server was reached.
-
-Every agent's MCP calls pass through the shared gateway, so the evidence is
-the ledger the gateway publishes (`gateway-observations.ts`): what it served
-since it started. No published ledger means no gateway has reported, which
-is reported as unavailable rather than as an observation of nothing.
-*/
-function mcpRuntimeView(codexHome: string): Record<string, unknown> {
-    const evidence = readMcpGatewayRuntimeEvidence(codexHome);
-    const observed = evidence?.servers ?? null;
-    const servers = observed ?? [];
-    // Accumulated in a mutable local and frozen into the published shape: the
-    // contract's counts are readonly, so they are built rather than incremented
-    // in place.
-    const counts: Record<ControlApiMcpRuntimeHealth, number> = {
-        ready: 0,
-        error: 0,
-        stale: 0,
-        configured: 0,
-        observed: 0
-    };
-    for (const server of servers) {
-        counts[server.health] += 1;
-    }
-    const health: ControlApiMcpRuntimeHealthCounts | null =
-        observed === null
-            ? null
-            : {
-                  ready: counts.ready,
-                  error: counts.error,
-                  stale: counts.stale,
-                  configured: counts.configured,
-                  observed: counts.observed
-              };
-    return {
-        schema: CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
-        source: MCP_RUNTIME_EVIDENCE_SOURCE,
-        publishedAt: evidence?.publishedAt ?? null,
-        inFlight: evidence?.inFlight ?? null,
-        nativeTasks: evidence?.nativeTasks ?? null,
-        nativeTaskScopes: evidence?.nativeTaskScopes ?? null,
-        commandScheduler: evidence?.commandScheduler ?? null,
-        observedServers: observed === null ? null : servers.length,
-        health,
-        servers
-    };
-}
-
-const READ_ONLY_COLLECTIONS: ReadonlyMap<string, ReadOnlyCollectionRenderer> = new Map<string, ReadOnlyCollectionRenderer>([
-    [CONTROL_API_PATHS.mcpRuntime, (_actor, _root, codexHome) => mcpRuntimeView(codexHome ?? defaultCodexHomeForReconciliation())],
-    [
-        CONTROL_API_PATHS.mcpApplied,
-        (_actor, root, codexHome) => mcpAppliedView(root ?? DEFAULT_REPO_ROOT, codexHome ?? defaultCodexHomeForReconciliation())
-    ],
-    [CONTROL_API_PATHS.hooksApplied, (_actor, root, codexHome) => hooksAppliedView(root, codexHome)]
-]);
-
-async function isReadOnlyCollection(
-    pathname: string,
-    method: string,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    options: ControlApiRequestOptions
-): Promise<boolean> {
-    const renderCollection = READ_ONLY_COLLECTIONS.get(pathname);
-    if (!renderCollection) return false;
-    if (method !== "GET") {
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: method.toLowerCase(),
-            resource: pathname,
-            outcome: "denied",
-            changes: null,
-            reason: "read_only_resource"
-        });
-        response.setHeader("allow", "GET");
-        sendControlError(response, 405, "autodev_control_api_method_not_allowed", "Control API collections are read-only via GET.");
-        return true;
-    }
-    const body = await renderCollection(actor, options.repositoryRoot, options.codexHome);
-    sendJson(response, 200, body, {
-        "cache-control": "no-store",
-        vary: CONTROL_VARY_HEADER
-    });
-    return true;
 }
 
 async function isModelRoute(
@@ -2607,7 +2196,6 @@ export async function didHandleControlApiRequest(
     if (modelMatch) return isModelRoute(request, response, actor, method, pathname, modelMatch[1]!.toLowerCase(), modelMatch[2]!);
     const agentMatch = AGENT_DETAIL_PATH.exec(pathname);
     if (agentMatch) return isAgentDetailRoute(request, response, actor, method, pathname, agentMatch[1]!.toLowerCase(), options);
-    if (await isReadOnlyCollection(pathname, method, response, actor, options)) return true;
     auditRejectedRequest(request, method, pathname, "unknown_control_resource", actor);
     sendControlError(response, 404, "autodev_control_api_unknown_path", "Unknown Control API path.");
     return true;

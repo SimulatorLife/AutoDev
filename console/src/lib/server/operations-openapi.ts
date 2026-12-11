@@ -211,6 +211,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/get-mcp-runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read gateway observations of MCP calls, health, in-flight work and native task scopes.
+        */
+        get: operations["getGetMcpRuntime"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-mcp-applied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the MCP launch configuration the Runtime applied, with its reconciliation against the canonical declaration.
+        */
+        get: operations["getGetMcpApplied"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/update-mcp-server": {
         parameters: {
             query?: never;
@@ -5845,7 +5883,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 62;
+                            version: 63;
                         };
                         meta: {
                             command: string;
@@ -7214,6 +7252,330 @@ export interface operations {
                                     [key: string]: string[];
                                 };
                                 error: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetMcpRuntime: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-mcp-runtime-v4";
+                            source: string;
+                            publishedAt: string | null;
+                            inFlight: {
+                                readonly scopes: {
+                                    server: string;
+                                    tool: string;
+                                    role: string | null;
+                                    workspace: string | null;
+                                    sessionId: string | null;
+                                    count: number;
+                                }[];
+                                overflowCalls: number;
+                            } | null;
+                            nativeTasks: {
+                                working: number;
+                                input_required: number;
+                                completed: number;
+                                failed: number;
+                                cancelled: number;
+                                terminal_unknown: number;
+                                uncertainBackends: number;
+                            } | null;
+                            nativeTaskScopes: {
+                                readonly scopes: {
+                                    server: string;
+                                    tool: string;
+                                    role: string | null;
+                                    workspace: string | null;
+                                    sessionId: string | null;
+                                    count: number;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "working" | "input_required" | "completed" | "failed" | "cancelled" | "terminal_unknown";
+                                }[];
+                                overflowTasks: number;
+                            } | null;
+                            commandScheduler?: {
+                                activeExecutions: number;
+                                activeSubscribers: number;
+                                queuedRequests: number;
+                                quarantinedWorkspaces: number;
+                                executionStarts: number;
+                                joinedRequests: number;
+                                readonly activeCommands?: {
+                                    commandId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    phase: "observing_inputs" | "executing" | "cleaning_up";
+                                    elapsedMs: number;
+                                    subscribers: number;
+                                    possiblyStalled: boolean;
+                                }[];
+                            } | null;
+                            observedServers: number | null;
+                            health: {
+                                ready: number;
+                                error: number;
+                                stale: number;
+                                configured: number;
+                                observed: number;
+                            } | null;
+                            readonly servers: {
+                                /**
+                                @enum {string}
+                                */
+                                health: "configured" | "ready" | "error" | "observed" | "stale";
+                                lastSeenAt: string | null;
+                                lastStatus: string;
+                                initAttempts: number | null;
+                                toolDiscoveryAttempts: number | null;
+                                failures: number;
+                                toolCalls: number;
+                                averageDurationMs: number;
+                                readonly roles: {
+                                    role: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    health: "configured" | "ready" | "error" | "observed" | "stale";
+                                    lastSeenAt: string | null;
+                                    lastStatus: string;
+                                }[];
+                                readonly tools: {
+                                    name: string;
+                                    count: number;
+                                    errors: number;
+                                }[];
+                                name: string;
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetMcpApplied: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-mcp-applied-v3";
+                            source: string;
+                            /**
+                            @constant
+                            */
+                            declarationSource: ".rulesync/mcp.jsonc";
+                            target: string;
+                            available: boolean;
+                            readonly declaredServers: {
+                                name: string;
+                                command: string | null;
+                                readonly args: string[];
+                                cwd: string | null;
+                                url: string | null;
+                                bearerTokenEnvVar: string | null;
+                                readonly httpHeaderNames: string[];
+                            }[];
+                            readonly servers: {
+                                name: string;
+                                command: string | null;
+                                readonly args: string[];
+                                cwd: string | null;
+                                url: string | null;
+                                bearerTokenEnvVar: string | null;
+                                readonly httpHeaderNames: string[];
+                            }[];
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
                             };
                         };
                         meta: {

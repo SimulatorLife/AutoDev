@@ -164,6 +164,7 @@ jobs:
           tests/autodev-operations-cli.test.ts
           tests/playtesting-operation-definitions.test.ts
           tests/control-api-operations.test.ts
+          tests/control-api-mcp-evidence.test.ts
           tests/control-api-preflight.test.ts
           tests/operation-transport.integration.test.ts
           tests/operation-supergateway-stdio.integration.test.ts
@@ -241,6 +242,7 @@ jobs:
           tests/autodev-operations-cli.test.ts
           tests/playtesting-operation-definitions.test.ts
           tests/control-api-operations.test.ts
+          tests/control-api-mcp-evidence.test.ts
           tests/control-api-preflight.test.ts
           tests/operation-transport.integration.test.ts
           tests/operation-supergateway-stdio.integration.test.ts
@@ -284,6 +286,7 @@ jobs:
           tests/playtesting-operation-definitions.test.ts
           tests/control-api-diagnostics.test.ts
           tests/control-api-operations.test.ts
+          tests/control-api-mcp-evidence.test.ts
           tests/control-api-preflight.test.ts
           tests/operation-transport.integration.test.ts
           tests/operation-supergateway-stdio.integration.test.ts

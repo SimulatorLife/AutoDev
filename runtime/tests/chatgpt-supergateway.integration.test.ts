@@ -78,6 +78,7 @@ import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { chatgptTunnelMutationSchema } from "../src/shared/core-contract.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
+import { MCP_SERVER_AUTODEV } from "../src/shared/tool-names.ts";
 import { localAdmissionPaths } from "../src/shared/local-admission.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
@@ -1782,6 +1783,63 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         });
         assert.ok(discovered.includes("github"), discovered.join(", "));
         assert.notEqual(withToken.policyDigest, withoutToken.policyDigest);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("gateway AutoDev inventory discovery repairs stale reviews and retains the active generation on failure", { timeout: 30_000 }, async () => {
+    const root = createTemporaryRoot("mcp-gateway-autodev-inventory-");
+    try {
+        const { codexHome, workspace, paths, events, running, gatewayDeps } = serviceFixture(root);
+        const catalogueFile = path.join(codexHome, "provider-runtime", "mcp-servers.json");
+        const catalogue = JSON.parse(readFileSync(catalogueFile, "utf8")) as Record<string, Record<string, unknown>>;
+        catalogue[MCP_SERVER_AUTODEV] = { command: "/fixture/autodev", args: [] };
+        writeFileSync(catalogueFile, JSON.stringify(catalogue, null, 2) + "\n");
+
+        const requiredTools = roleContract("orchestrator").mcpTools?.[MCP_SERVER_AUTODEV] ?? [];
+        assert.deepEqual(requiredTools, ["list-model-providers", "update-provider-routing"]);
+        let discoveredAutoDev = 0;
+        let autoDevTools: readonly string[] = requiredTools;
+        const dependencies: McpGatewayDependencies = {
+            ...gatewayDeps,
+            discoverTools: async (server, ...rest) => {
+                if (server === MCP_SERVER_AUTODEV) {
+                    discoveredAutoDev += 1;
+                    return [...autoDevTools];
+                }
+                return gatewayDeps.discoverTools!(server, ...rest);
+            }
+        };
+        const environment = { HOME: paths.home, PATH: "/bin", AUTODEV_MCP_GATEWAY_WORKSPACE: workspace };
+        const first = await ensureMcpGateway(paths, environment, undefined, dependencies);
+        assert.deepEqual(first.reviewed[MCP_SERVER_AUTODEV], requiredTools);
+        assert.equal(discoveredAutoDev, 1, "the AutoDev operation server must be discovered on the first review");
+
+        const stateFile = path.join(codexHome, "mcp-gateway", "gateway.json");
+        const state = readMcpGatewayState(codexHome);
+        assert.ok(state);
+        const staleState = {
+            ...state,
+            reviewed: Object.fromEntries(Object.entries(state.reviewed).filter(([server]) => server !== MCP_SERVER_AUTODEV))
+        };
+        privateWrite(stateFile, JSON.stringify(staleState, null, 2) + "\n");
+        const staleStateText = privateRead(stateFile);
+        const plistFile = path.join(paths.home, "Library", "LaunchAgents", MCP_GATEWAY_LABEL + ".plist");
+        const activePlist = readFileSync(plistFile, "utf8");
+        const eventCount = events.length;
+        autoDevTools = [];
+
+        await assert.rejects(
+            ensureMcpGateway(paths, environment, undefined, dependencies),
+            /required AutoDev operation inventory is incomplete.*list-model-providers.*update-provider-routing/u
+        );
+        assert.equal(discoveredAutoDev, 2, "an incomplete cached AutoDev review must force rediscovery");
+        assert.equal(events.length, eventCount, "a failed AutoDev review must not restart the gateway");
+        assert.equal(readMcpGatewayState(codexHome)?.generation, first.generation);
+        assert.equal(privateRead(stateFile), staleStateText);
+        assert.equal(readFileSync(plistFile, "utf8"), activePlist);
+        assert.ok(running.has(MCP_GATEWAY_LABEL));
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

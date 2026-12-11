@@ -143,7 +143,7 @@ const pendingIdentitySchema = z.strictObject({
     )
 });
 type PendingIdentity = z.infer<typeof pendingIdentitySchema>;
-export type HeldGoalEnrollment = Pick<BrowserTabEnrollment, "id" | "activation">;
+export type HeldGoalEnrollment = Pick<BrowserTabEnrollment, "id" | "activation"> & { readonly identityWaitDetail?: string };
 export interface HeldGoalEnrollmentResult {
     readonly enrollment: HeldGoalEnrollment;
     readonly reused: boolean;
@@ -1028,7 +1028,7 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 const current = readStateLocked();
                 const pendingHistory = current.pendingIdentity.map((entry) =>
                     entry.activation.state === "awaiting_identity" && Date.parse(entry.activation.expiresAt) <= now
-                        ? failPendingIdentity(entry, "Authenticated browser identity could not be established before the enrollment deadline.", now)
+                        ? failPendingIdentity(entry, pendingIdentityExpiryReason(entry), now)
                         : entry
                 );
                 assertNotFailedRequest(
@@ -1125,7 +1125,7 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 const current = readStateLocked();
                 const pendingIdentity = current.pendingIdentity.map((entry): PendingIdentity => {
                     if (entry.activation.state !== "awaiting_identity" || Date.parse(entry.activation.expiresAt) > now) return entry;
-                    return failPendingIdentity(entry, "Authenticated browser identity could not be established before the enrollment deadline.", now);
+                    return failPendingIdentity(entry, pendingIdentityExpiryReason(entry), now);
                 });
                 if (pendingIdentity.some((entry, index) => entry !== current.pendingIdentity[index])) {
                     write(current.enrollments, pendingIdentity);
@@ -1148,7 +1148,15 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                         const entry = current.pendingIdentity.findLast(
                             (candidate) => candidate.activation.conversationKey === conversationKey && candidate.activation.role === role
                         );
-                        return entry ? { id: entry.id, activation: entry.activation } : null;
+                        return entry
+                            ? {
+                                  id: entry.id,
+                                  activation: entry.activation,
+                                  ...(entry.activation.state === "awaiting_identity" && {
+                                      identityWaitDetail: `${pendingIdentityWaitDetail(entry)} No goal work is authorized yet.`
+                                  })
+                              }
+                            : null;
                     })()
                 );
             });
@@ -1299,6 +1307,16 @@ The operator view of an enrollment: no raw conversation identity, challenge
 digest or settlement token ever leaves the gateway's private directory.
 */
 export type BrowserTabEnrollmentView = ChatgptGoalBrowserTabView;
+
+function pendingIdentityWaitDetail(entry: PendingIdentity): string {
+    return entry.proofTarget
+        ? "Browser Bridge profile is pinned; waiting for the authenticated proof from the requesting conversation. Check MCP widget rendering and proof delivery if this persists."
+        : "No qualified Browser Bridge profile is pinned. Check that the OpenCLI Browser Bridge is connected in exactly one Chrome profile.";
+}
+
+function pendingIdentityExpiryReason(entry: PendingIdentity): string {
+    return `Browser identity enrollment expired. ${pendingIdentityWaitDetail(entry)}`;
+}
 
 function failPendingIdentity(entry: PendingIdentity, reason: string, now: number): PendingIdentity {
     return {

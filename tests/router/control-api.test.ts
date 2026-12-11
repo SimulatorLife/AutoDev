@@ -16,6 +16,7 @@ import {
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_SCHEMA_ID,
     CONTROL_API_PROMPTS_OPERATION_NAME,
@@ -81,6 +82,7 @@ const ROUTING_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_RO
 const EVALUATIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 const TOOLS_CATALOG_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_TOOLS_OPERATION_NAME}`;
 const MCP_CATALOG_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`;
+const MCP_RUNTIME_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_MCP_RUNTIME_OPERATION_NAME}`;
 const PROMPTS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROMPTS_OPERATION_NAME}`;
 const PROMPT_DETAIL_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROMPT_DETAIL_OPERATION_NAME}`;
 const PROMPT_VERSIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME}`;
@@ -545,13 +547,17 @@ test("viewer reads control resources; MCP and Skills views contain configuration
             true
         );
 
-        // The Runtime's observations live on their own read path, so the catalog
+        // The Runtime's observations live on their own canonical operation, so the catalog
         // stays a configuration read and the two are composed by the page. With
         // no gateway ledger published there is no live evidence, and the read
         // says so rather than reporting an empty observation as a fact.
-        const mcpRuntime = await call("GET", CONTROL_API_PATHS.mcpRuntime, {
-            actor: "viewer-a"
-        });
+        const mcpRuntime = await callIncurReadOperation(
+            MCP_RUNTIME_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(mcpRuntime.response.statusCode, 200);
         assert.equal(mcpRuntime.body.schema, "autodev-control-mcp-runtime-v4");
         assert.equal(mcpRuntime.body.nativeTasks, null);

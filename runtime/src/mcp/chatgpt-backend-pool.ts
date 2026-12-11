@@ -104,6 +104,7 @@ import {
     xacpxTaskRecordSchema,
     xacpxTaskStatusSchema
 } from "../xacpx/orchestration-contracts.ts";
+import { classifyMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "./backend-startup-diagnostics.ts";
 import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
@@ -518,8 +519,6 @@ function isXacpxGenerationLostResponse(response: JsonRecord): boolean {
     }
     return result.content.some((entry) => isRecord(entry) && typeof entry.text === "string" && XACPX_GENERATION_LOST_PATTERN.test(entry.text));
 }
-
-const MAX_XACPX_STARTUP_STDERR = 8192;
 
 const TASK_RESULT_METHOD = "tasks/result";
 const TOOL_CALL_METHOD = "tools/call";
@@ -2017,27 +2016,25 @@ class PooledBackendController {
         lines.on("line", (line) => {
             this.handleBackendMessage(live, parseJson(line));
         });
-        // Capture a bounded startup prefix only for XACPX. Its native frontend
-        // exits with code 2 for config/registration failures before initialize.
-        // Classify known messages without ever logging or returning raw stderr.
-        let xacpxStartupStderr = "";
+        // Capture a bounded prefix while draining stderr for every managed backend.
+        // Only fixed classifications leave this process; raw stderr can contain secrets.
+        let startupStderr = "";
         const isXacpx = this.spec.server === MCP_SERVER_XACPX;
-        if (isXacpx) {
-            child.stderr?.on("data", (chunk: Buffer) => {
-                const remaining = MAX_XACPX_STARTUP_STDERR - xacpxStartupStderr.length;
-                if (remaining > 0) xacpxStartupStderr += chunk.subarray(0, remaining).toString("utf8");
-            });
-        } else {
-            child.stderr?.resume();
-        }
-        child.once("error", () => {
+        child.stderr?.on("data", (chunk: Buffer) => {
+            const remaining = MCP_STARTUP_STDERR_LIMIT - startupStderr.length;
+            if (remaining > 0) startupStderr += chunk.subarray(0, remaining).toString("utf8");
+        });
+        child.once("error", (error) => {
             if (isClosed) {
                 return;
             }
 
             isClosed = true;
             lines.close();
-            this.handleBackendExit(live, `External MCP backend "${this.name}" failed to start`);
+            this.handleBackendExit(
+                live,
+                `External MCP backend "${this.name}" failed to start; backend-startup=${classifyMcpBackendStartupFailure(error.message)}`
+            );
         });
         child.once("close", (code, signal) => {
             if (isClosed) {
@@ -2046,7 +2043,12 @@ class PooledBackendController {
 
             isClosed = true;
             lines.close();
-            const startupFailure = isXacpx && code === 2 ? `; ${classifyXacpxStartupFailure(xacpxStartupStderr)}` : "";
+            let startupFailure = "";
+            if (isXacpx && code === 2) {
+                startupFailure = `; ${classifyXacpxStartupFailure(startupStderr)}`;
+            } else if (code !== 0 && this.live !== live) {
+                startupFailure = `; backend-startup=${classifyMcpBackendStartupFailure(startupStderr)}`;
+            }
             this.handleBackendExit(live, `External MCP backend "${this.name}" exited (code=${code}, signal=${signal})${startupFailure}`);
         });
         return live;
@@ -4732,26 +4734,20 @@ class ConversationRoleRoute {
                 const result = isRecord(reply?.result) ? reply.result : null;
                 if (!result || !Array.isArray(result.tools)) {
                     return {
-                        reply:
-                            reply ?? {
-                                jsonrpc: "2.0",
-                                id: message.id ?? null,
-                                error: {
-                                    code: -32_000,
-                                    message: `The ${role} role's ${this.server} tools/list request was not answered.`
-                                }
-                            },
+                        reply: reply ?? {
+                            jsonrpc: "2.0",
+                            id: message.id ?? null,
+                            error: {
+                                code: -32_000,
+                                message: `The ${role} role's ${this.server} tools/list request was not answered.`
+                            }
+                        },
                         tools: null
                     };
                 }
-                const listedNames = result.tools.flatMap((entry) =>
-                    isRecord(entry) && typeof entry.name === "string" ? [entry.name] : []
-                );
+                const listedNames = result.tools.flatMap((entry) => (isRecord(entry) && typeof entry.name === "string" ? [entry.name] : []));
                 const listedTools = new Set(listedNames);
-                if (
-                    listedNames.length !== approvedTools.size ||
-                    [...approvedTools].some((name) => !listedTools.has(name))
-                ) {
+                if (listedNames.length !== approvedTools.size || [...approvedTools].some((name) => !listedTools.has(name))) {
                     return {
                         reply: {
                             jsonrpc: "2.0",
@@ -4800,7 +4796,10 @@ class ConversationRoleRoute {
         if (method === "tools/list") return this.listTools(message, sessionId, signal);
         const parameters = isRecord(message.params) ? message.params : {};
         const isCall = method === TOOL_CALL_METHOD;
-        if (method === CANCELLED_NOTIFICATION_METHOD && !Object.hasOwn(isRecord(parameters._meta) ? parameters._meta : {}, CHATGPT_CONVERSATION_META_KEY)) {
+        if (
+            method === CANCELLED_NOTIFICATION_METHOD &&
+            !Object.hasOwn(isRecord(parameters._meta) ? parameters._meta : {}, CHATGPT_CONVERSATION_META_KEY)
+        ) {
             // A cancellation without its conversation reaches every role's route;
             // each cancels only its own pending request.
             await Promise.all(this.routes.values().map(({ route }) => route.handleRequest(message, sessionId, signal)));

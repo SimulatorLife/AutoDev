@@ -32,6 +32,8 @@ so it rejected the Runtime's own payload, which failed the whole response,
 and every MCP server on the page read "Not observed" while the Runtime held
 an observation of six of them.
 */
+const incurSuccessResponse = (data: unknown): Response => Response.json({ ok: true, data });
+
 const RUNTIME_PUBLISHED: ControlApiMcpRuntimeResponse = {
     schema: "autodev-control-mcp-runtime-v4",
     source: "runtime.telemetry",
@@ -105,7 +107,7 @@ test("MCP observed tool names link to their server-qualified detail pages", () =
 test("the Console reads the MCP runtime observation the Runtime actually publishes", async () => {
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
     const result = await fetchMcpRuntime(config, {
-        fetchImpl: async () => Response.json(RUNTIME_PUBLISHED)
+        fetchImpl: async () => incurSuccessResponse(RUNTIME_PUBLISHED)
     });
     assert.equal(result.kind, "ok", "the Runtime's own payload must be readable, or every MCP server reads 'Not observed'");
 });
@@ -113,7 +115,7 @@ test("the Console reads the MCP runtime observation the Runtime actually publish
 test("the Console still refuses an MCP runtime observation it cannot read", async () => {
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
     const serve = (body: unknown) => ({
-        fetchImpl: async () => Response.json(body)
+        fetchImpl: async () => incurSuccessResponse(body)
     });
     const server = RUNTIME_PUBLISHED.servers[0]!;
     for (const broken of [
@@ -239,7 +241,10 @@ test("pending RPC display distinguishes first activity, zero, partial and unavai
             overflowCalls: 0
         }
     };
-    const result = await fetchMcpRuntime({ baseUrl: "http://127.0.0.1:4101", serviceToken: "t" }, { fetchImpl: async () => Response.json(runtime) });
+    const result = await fetchMcpRuntime(
+        { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" },
+        { fetchImpl: async () => incurSuccessResponse(runtime) }
+    );
     assert.equal(result.kind, "ok");
     assert.equal(mcpPendingCallsLabel(runtime, "lsp"), "2");
     assert.equal(mcpPendingCallsLabel(runtime, "filesystem"), "0");
@@ -305,7 +310,10 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
             overflowTasks: 1
         }
     };
-    const result = await fetchMcpRuntime({ baseUrl: "http://127.0.0.1:4101", serviceToken: "t" }, { fetchImpl: async () => Response.json(runtime) });
+    const result = await fetchMcpRuntime(
+        { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" },
+        { fetchImpl: async () => incurSuccessResponse(runtime) }
+    );
     assert.equal(result.kind, "ok");
     const render = (value: ControlApiMcpRuntimeResponse | null) =>
         renderToStaticMarkup(React.createElement(McpNativeTaskEvidence, { runtime: value }));
@@ -420,7 +428,7 @@ test("command scheduler evidence keeps execution and subscriber counts distinct"
     assert.equal(
         (
             await fetchMcpRuntime(config, {
-                fetchImpl: async () => Response.json(runtime)
+                fetchImpl: async () => incurSuccessResponse(runtime)
             })
         ).kind,
         "ok"
@@ -536,11 +544,11 @@ test("fetchRecoveryDiagnostics validates contract and RecoveryBlockersPanel rend
     };
 
     const ok = await fetchRecoveryDiagnostics(config, {
-        fetchImpl: async () => Response.json(blockedReport)
+        fetchImpl: async () => incurSuccessResponse(blockedReport)
     });
     assert.equal(ok.kind, "ok");
     const bad = await fetchRecoveryDiagnostics(config, {
-        fetchImpl: async () => Response.json({ invalid: true })
+        fetchImpl: async () => incurSuccessResponse({ invalid: true })
     });
     assert.equal(bad.kind, "invalid-response");
 

@@ -52,6 +52,7 @@ import {
     supergatewayConfigSchema,
     validateChatgptWorkspace
 } from "../config/render-chatgpt-supergateway.ts";
+import { classifyMcpBackendStartupFailure } from "../mcp/backend-startup-diagnostics.ts";
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
@@ -81,7 +82,7 @@ import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/pri
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
 import { readRuntimeSecret, resolveManagedSecret } from "../shared/runtime-secrets.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import { MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
 import { probeEmptyXacpxPeerList } from "../shared/xacpx-peer-listing.ts";
 import { acquireCodeGraphReadLease, createAdmittedCodeGraphEnsurer } from "./code-graph-ensure.ts";
@@ -93,6 +94,7 @@ import {
     availableGrantSelection,
     canReuseReviewedPolicy,
     computePolicyDigest,
+    missingRequiredTools,
     missingRequiredXacpxTools,
     previousGrantSelection,
     REQUIRED_XACPX_PEER_TOOLS,
@@ -123,6 +125,7 @@ export const MCP_GATEWAY_POLICY_FILE_ENV = "AUTODEV_MCP_GATEWAY_POLICY_FILE";
 The immutable Runtime source generation executing gateway reconciliation.
 */
 const GATEWAY_RUNTIME_SOURCE = realpathSync(path.resolve(import.meta.dirname, ".."));
+const REQUIRED_DISCOVERY_SERVERS = new Set<string>([MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_XACPX]);
 
 /**
 The shapes the service's readiness probe reads: a whitespace-separated
@@ -593,7 +596,10 @@ function discoverServerTools(
                                         PATH: "/usr/bin:/bin",
                                         LANG: "en_US.UTF-8"
                                     }
-                                  : discoveryEnvironment,
+                                  : {
+                                        ...discoveryEnvironment,
+                                        ...(server === MCP_SERVER_AUTODEV && { AUTODEV_INTERNAL_REPO_ROOT: paths.repositoryRoot })
+                                    },
                           stderr: "pipe"
                       });
                   })()
@@ -628,6 +634,14 @@ function discoverServerTools(
             }
             return uniqueTools;
         } catch (error) {
+            // AutoDev imports the entire operation registry at startup. Do not
+            // expose raw stderr from it (or an upstream MCP response) in install logs.
+            if (server === MCP_SERVER_AUTODEV) {
+                throw new Error(
+                    `MCP gateway (${role}): tool discovery for ${server} failed; backend-startup=${classifyMcpBackendStartupFailure(stderrTail + "\n" + errorMessage(error))}`,
+                    { cause: error }
+                );
+            }
             const detail = stderrTail.trim();
             throw new Error(
                 `MCP gateway (${role}): tool discovery for ${server} failed: ${errorMessage(error)}${detail ? `\n${server} stderr (last ${DISCOVERY_STDERR_TAIL_CHARS} characters):\n${detail}` : ""}`,
@@ -757,12 +771,22 @@ async function resolveReviewedFromRoleContract(
     );
     const contract = roleContract(role);
     const requiresDelegation = contract.mcp.includes(MCP_SERVER_XACPX);
+    const roleMcpTools = (contract.mcpTools ?? {}) as Record<string, string[]>;
+    const permissions = parseRulesyncExternalMcpPermissions(rawPolicy);
+    const requiredAutoDevelopmentTools =
+        contract.mcp.includes(MCP_SERVER_AUTODEV) && catalogue[MCP_SERVER_AUTODEV] !== undefined
+            ? (roleMcpTools[MCP_SERVER_AUTODEV]?.length
+                  ? roleMcpTools[MCP_SERVER_AUTODEV]
+                  : (permissions.allowedTools[MCP_SERVER_AUTODEV] ?? [])
+              ).filter((tool) => !permissions.deniedTools[MCP_SERVER_AUTODEV]?.has(tool))
+            : [];
     // A role that owns delegation must not indefinitely reuse an incomplete
     // XACPX lifecycle review from an earlier degraded installation. The
     // reviewed inventory is distinct from the operator's external grant selection.
     if (
         canReuseReviewedPolicy(prior, role, policyFile, policyDigest, requiresDelegation ? [MCP_SERVER_XACPX] : []) &&
-        (!requiresDelegation || missingRequiredXacpxTools(prior.reviewed[MCP_SERVER_XACPX]).length === 0)
+        (!requiresDelegation || missingRequiredXacpxTools(prior.reviewed[MCP_SERVER_XACPX]).length === 0) &&
+        missingRequiredTools(requiredAutoDevelopmentTools, prior.reviewed[MCP_SERVER_AUTODEV]).length === 0
     ) {
         return { policyFile, policyDigest, reviewed: prior.reviewed };
     }
@@ -772,8 +796,6 @@ async function resolveReviewedFromRoleContract(
         ...chatgptRoleEnvironment(role, workspace)
     };
     const roleAllowedServers = new Set(contract.mcp);
-    const roleMcpTools = (contract.mcpTools ?? {}) as Record<string, string[]>;
-    const permissions = parseRulesyncExternalMcpPermissions(rawPolicy);
     const discover =
         dependencies.discoverTools ??
         ((
@@ -847,10 +869,10 @@ async function resolveReviewedFromRoleContract(
                 discovered?.set(key, tools);
                 return tools;
             };
-            // Commands and required delegation must be discovered even when the
-            // role names explicit tools: a grant is an authorization ceiling, not
-            // proof that the installed backend actually exposes that capability.
-            const isRequiredDiscovery = server === MCP_SERVER_COMMANDS || server === MCP_SERVER_XACPX;
+            // Runtime-owned operations, Commands and required delegation must be
+            // discovered even when the role names explicit tools. Grants are an
+            // authorization ceiling, not proof that a backend exposes the tools.
+            const isRequiredDiscovery = REQUIRED_DISCOVERY_SERVERS.has(server);
             const requiredTools = isRequiredDiscovery ? await discoverOnce() : [];
             const tools = isRequiredDiscovery
                 ? requiredTools.filter((tool) => !explicit?.length || explicit.includes(tool))
@@ -872,6 +894,12 @@ async function resolveReviewedFromRoleContract(
                 `MCP gateway (${role}): required XACPX delegation inventory is incomplete (missing: ${missing.join(", ")}); verify the canonical backend declaration and isolated MCP discovery before reconciling. No gateway generation changes applied.`
             );
         }
+    }
+    const missingAutoDevelopment = missingRequiredTools(requiredAutoDevelopmentTools, reviewed[MCP_SERVER_AUTODEV]);
+    if (missingAutoDevelopment.length > 0) {
+        throw new Error(
+            `MCP gateway (${role}): required AutoDev operation inventory is incomplete (missing: ${missingAutoDevelopment.join(", ")}); no gateway generation changes applied.`
+        );
     }
     return { policyFile, policyDigest, reviewed };
 }
@@ -1583,10 +1611,9 @@ async function reconcileGateway(
             const logHint = isStopped
                 ? `Check ${path.join(mcpGatewayLogsDirectory(paths.codexHome), "stderr.log")}`
                 : "The candidate failed before service restart; this error is from the current attempt.";
-            throw new Error(
-                `MCP gateway setup failed (${stage}): ${failureDetail(error)}; previous service configuration retained. ${logHint}`,
-                { cause: error }
-            );
+            throw new Error(`MCP gateway setup failed (${stage}): ${failureDetail(error)}; previous service configuration retained. ${logHint}`, {
+                cause: error
+            });
         } finally {
             rmSync(stagedFile, { force: true });
             if (!isCommitted && !isRollbackFailed) rmSync(generation, { recursive: true, force: true });

@@ -30,6 +30,7 @@ import {
     CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
     CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
+    CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
     CONTROL_API_HOOKS_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
@@ -37,7 +38,10 @@ import {
     CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_MCP_APPLIED_OPERATION_NAME,
+    CONTROL_API_MCP_APPLIED_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
     CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
     CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
@@ -680,11 +684,7 @@ export const CONTROL_API_PATHS = {
     models: "/control/models",
     mcps: "/control/mcps",
     mcpToolInventory: "/control/mcp-tool-inventory",
-    mcpRuntime: "/control/mcp-runtime",
-    mcpApplied: "/control/mcp-applied",
     skills: "/control/skills",
-    hooks: "/control/hooks",
-    hooksApplied: "/control/hooks-applied",
     prompts: "/control/prompts",
     workspaces: "/control/workspaces",
     concurrency: "/control/runtime/concurrency",
@@ -1194,7 +1194,11 @@ export async function fetchMcpRuntime(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiMcpRuntimeResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.mcpRuntime, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_MCP_RUNTIME_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiMcpRuntimeResponseSchema.safeParse(result.data);
     return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("McpRuntime", CONTROL_API_MCP_RUNTIME_SCHEMA_ID);
@@ -1213,10 +1217,14 @@ export async function fetchMcpApplied(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiMcpAppliedResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.mcpApplied, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_MCP_APPLIED_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiMcpAppliedResponseSchema.safeParse(result.data);
-    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("McpApplied", "autodev-control-mcp-applied-v3");
+    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("McpApplied", CONTROL_API_MCP_APPLIED_SCHEMA_ID);
 }
 
 export async function fetchTools(config: ControlApiConfig, options: FetchControlApiOptions = {}): Promise<ControlApiResult<ControlApiToolsResponse>> {
@@ -1328,7 +1336,11 @@ export async function fetchHooksApplied(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiHooksAppliedResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.hooksApplied, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_HOOKS_APPLIED_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiHooksAppliedResponseSchema.safeParse(result.data);
     return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("Hooks", "autodev-control-hooks-applied-v1");

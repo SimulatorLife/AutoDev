@@ -5,6 +5,7 @@ import {
     availableGrantSelection,
     canReuseReviewedPolicy,
     computePolicyDigest,
+    missingRequiredTools,
     missingRequiredXacpxTools,
     previousGrantSelection,
     REQUIRED_XACPX_PEER_TOOLS,
@@ -47,6 +48,14 @@ test("a required server's missing review cannot become a permanent cache hit", (
     assert.equal(reusable({ ...complete, policyFile: "/other/policy" }), false);
     assert.equal(reusable({ ...complete, role: "worker" }), false);
     assert.equal(canReuseReviewedPolicy(degraded, role, policyFile, policyDigest, []), true);
+});
+
+test("approved operation discovery must not silently narrow the required inventory", () => {
+    const required = ["list-model-providers", "update-provider-routing"];
+    assert.deepEqual(missingRequiredTools(required, undefined), required);
+    assert.deepEqual(missingRequiredTools(required, [required[0]!]), [required[1]]);
+    assert.deepEqual(missingRequiredTools(required, [...required, "get-router-status"]), []);
+    assert.deepEqual(missingRequiredTools([], undefined), []);
 });
 
 test("delegation requires the complete native XACPX task and peer lifecycle", () => {

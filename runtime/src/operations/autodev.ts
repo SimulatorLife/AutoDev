@@ -13,6 +13,7 @@ import {
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
     CONTROL_API_HOOKS_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_ROUTING_OPERATION_NAME,
@@ -22,7 +23,9 @@ import {
     CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_MCP_APPLIED_OPERATION_NAME,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
     CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_PROVIDERS_OPERATION_NAME,
@@ -41,6 +44,7 @@ import {
     controlApiGithubResponseSchema,
     controlApiGithubWorkflowEnablementPatchResponseSchema,
     controlApiGithubWorkflowEnablementUpdateOptionsSchema,
+    controlApiHooksAppliedResponseSchema,
     controlApiHooksResponseSchema,
     controlApiPermissionsResponseSchema,
     controlApiRoutingResponseSchema,
@@ -50,6 +54,8 @@ import {
     controlApiPromptsResponseSchema,
     controlApiSkillContentResponseSchema,
     controlApiSkillsResponseSchema,
+    controlApiMcpAppliedResponseSchema,
+    controlApiMcpRuntimeResponseSchema,
     controlApiMcpServerPatchOperationOptionsSchema,
     controlApiMcpServerPatchResponseSchema,
     controlApiMcpsResponseSchema,
@@ -98,6 +104,8 @@ import {
 import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 import { Cli, z } from "incur";
 
+import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
+
 import { AgentEnablementMutationError, updateAgentEnablement } from "../control-api/agent-mutations.ts";
 import { readAgentsCatalog } from "../control-api/agents-catalog.ts";
 import {
@@ -118,7 +126,10 @@ import {
     updateGithubWorkflowEnablement
 } from "../control-api/github.ts";
 import { readHooksCatalog } from "../control-api/hooks-catalog.ts";
+import { hooksAppliedView } from "../control-api/hooks-applied.ts";
 import { readMcpCatalog } from "../control-api/mcp-catalog.ts";
+import { mcpAppliedView } from "../control-api/mcp-applied.ts";
+import { mcpRuntimeView } from "../control-api/mcp-runtime.ts";
 import { defaultMcpCodexHome, McpServerMutationError, updateMcpServer } from "../control-api/mcp-mutations.ts";
 import { auditMutation } from "../control-api/operation-audit.ts";
 import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../control-api/provider-routing-mutations.ts";
@@ -219,22 +230,6 @@ export const GITHUB_CONTROL_MUTATION_OPERATIONS: ReadonlySet<string> = new Set([
     GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement,
     GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement
 ]);
-
-export interface AutoDevelopmentOperationPolicyMetadata {
-    readonly requiredRole?: "operator";
-    readonly maxRequestBodyBytes?: number;
-    readonly readOnly?: true;
-}
-
-/** Gateway policy metadata stays attached to the canonical Incur input schema. */
-export const AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA = z.registry<AutoDevelopmentOperationPolicyMetadata>();
-
-export function registerAutoDevelopmentOperationPolicy<Schema extends z.ZodType>(
-    schema: Schema,
-    metadata: AutoDevelopmentOperationPolicyMetadata
-): Schema {
-    return schema.register(AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, metadata);
-}
 
 export interface AutoDevelopmentMcpScope {
     readonly workspace: string;
@@ -921,6 +916,24 @@ export function createAutoDevelopmentCli({
                     return readMcpCatalog(scope.workspace, environment);
                 })
         })
+        .command(CONTROL_API_MCP_RUNTIME_OPERATION_NAME, {
+            description: "Read gateway observations of MCP calls, health, in-flight work and native task scopes.",
+            options: z.object({}).strict(),
+            output: controlApiMcpRuntimeResponseSchema,
+            mcp: { title: "Get MCP runtime observations", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) => execute({ error }, () => mcpRuntimeView(resolveAutoDevelopmentCodexHome(environment)))
+        })
+        .command(CONTROL_API_MCP_APPLIED_OPERATION_NAME, {
+            description: "Read the MCP launch configuration the Runtime applied, with its reconciliation against the canonical declaration.",
+            options: z.object({}).strict(),
+            output: controlApiMcpAppliedResponseSchema,
+            mcp: { title: "Get applied MCP configuration", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return mcpAppliedView(scope.workspace, resolveAutoDevelopmentCodexHome(environment));
+                })
+        })
         .command(CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME, {
             description: [
                 "Update one MCP server's launch configuration in the canonical declaration using a compare-and-swap on its revision.",
@@ -1005,6 +1018,17 @@ export function createAutoDevelopmentCli({
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
                     return readHooksCatalog(scope.workspace);
+                })
+        })
+        .command(CONTROL_API_HOOKS_APPLIED_OPERATION_NAME, {
+            description: "Read the Codex hook projection the Runtime applied alongside its canonical declaration.",
+            options: z.object({}).strict(),
+            output: controlApiHooksAppliedResponseSchema,
+            mcp: { title: "Get applied AutoDev hooks", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return hooksAppliedView(scope.workspace, resolveAutoDevelopmentCodexHome(environment));
                 })
         })
         .command(CONTROL_API_PROMPTS_OPERATION_NAME, {

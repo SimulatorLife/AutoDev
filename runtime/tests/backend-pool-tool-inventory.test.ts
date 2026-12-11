@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
+import { preflightFailureKind } from "../src/mcp/chatgpt-supergateway-probe.ts";
 
 test("the pooled MCP surface lists each approved tool name once", async () => {
     const temporary = mkdtempSync(path.join(tmpdir(), "autodev-pool-tool-inventory-"));
@@ -64,7 +65,51 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         });
         await client.connect(transport);
         const listed = await client.listTools();
-        assert.deepEqual(listed.tools.map((tool) => tool.name), ["echo"]);
+        assert.deepEqual(
+            listed.tools.map((tool) => tool.name),
+            ["echo"]
+        );
+    } finally {
+        await Promise.allSettled([client.close(), transport?.close(), pool?.close()]);
+        rmSync(temporary, { recursive: true, force: true });
+    }
+});
+
+test("backend startup failure reports a fixed classification without exposing child stderr", async () => {
+    const temporary = mkdtempSync(path.join(tmpdir(), "autodev-pool-startup-diagnostics-"));
+    const script = path.join(temporary, "backend.mjs");
+    writeFileSync(script, String.raw`process.stderr.write("Error [ERR_MODULE_NOT_FOUND]: private-token-value\n"); process.exitCode = 1;`);
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const client = new Client({ name: "startup-diagnostics-fixture", version: "1.0.0" });
+    let transport: StreamableHTTPClientTransport | undefined;
+    try {
+        pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                servers: {
+                    fixture: {
+                        kind: "stdio",
+                        server: "fixture",
+                        command: process.execPath,
+                        args: [script],
+                        cwd: temporary,
+                        tools: ["echo"]
+                    }
+                }
+            },
+            { gatewayEnv: {} }
+        );
+        transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/fixture`), {
+            requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+        });
+        await assert.rejects(client.connect(transport), (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.match(error.message, /backend-startup=module-not-found/u);
+            assert.doesNotMatch(error.message, /private-token-value/u);
+            assert.match(preflightFailureKind(error), /backend-startup=module-not-found/u);
+            assert.doesNotMatch(preflightFailureKind(error), /private-token-value/u);
+            return true;
+        });
     } finally {
         await Promise.allSettled([client.close(), transport?.close(), pool?.close()]);
         rmSync(temporary, { recursive: true, force: true });

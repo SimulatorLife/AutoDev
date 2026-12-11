@@ -11,6 +11,11 @@ import {
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_HOOKS_OPERATION_NAME,
+    CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
+    CONTROL_API_HOOKS_SCHEMA_ID,
+    CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,
+    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
@@ -4475,58 +4480,6 @@ function didHandleEvaluationsRead(url: URL, response: ServerResponse): boolean {
 }
 
 /**
-The hook reads the Configure group publishes.
-
-The declaration and the projection the Runtime published are two different
-questions, so they are two different reads. The fixture publishes both from
-the contract's own types, so a published event cannot carry a field the
-Runtime would not send it.
-*/
-function didHandleHookCatalogRead(url: URL, response: ServerResponse): boolean {
-    if (url.pathname === "/control/hooks") {
-        const body: ControlApiHooksResponse = {
-            schema: "autodev-control-hooks-v2",
-            source: ".rulesync/hooks.jsonc",
-            readOnly: true,
-            valid: true,
-            issues: [],
-            revision: declarationState.hooks.revision,
-            sourceText: FIXTURE_HOOK_SOURCE,
-            target: "codexcli",
-            events: declarationState.hooks.events
-        };
-        sendJson(response, body);
-        return true;
-    }
-    if (url.pathname === "/control/hooks-applied") {
-        // The hook configuration the Runtime published, against the canonical
-        // declaration. The published side carries an older command, so the page
-        // can tell a declared hook from one the Runtime has caught up with -- and
-        // the verdict is the Runtime's own.
-        //
-        // The response is the contract's own type, so the published side cannot
-        // carry a declaration origin: the projection the Runtime published has no
-        // declaration site, and a fixture that gave it one would teach the
-        // Console to expect a field the Runtime never sends.
-        const body: ControlApiHooksAppliedResponse = {
-            schema: "autodev-control-hooks-applied-v1",
-            source: "/codex/hooks.json",
-            declarationSource: ".rulesync/hooks.jsonc",
-            target: "codexcli",
-            available: true,
-            declaredEvents: declarationState.hooks.events,
-            events: declarationState.hooks.appliedEvents,
-            reconciliation: hookReconciliation()
-        };
-        sendJson(response, body);
-        return true;
-    }
-    // The hook paths are the ones this read owns; anything else belongs to a
-    // different read, and saying so is how the caller knows to keep looking.
-    return false;
-}
-
-/**
 The catalog operation and resources the Console reads: the API contract,
 the MCP catalog and the Configure group's agents, skills, hooks, prompts
 and permissions.
@@ -4618,80 +4571,7 @@ function didHandleCatalogResourceRead(url: URL, response: ServerResponse): boole
         });
         return true;
     }
-    if (url.pathname === "/control/mcp-applied") {
-        // The MCP configuration the Runtime published, against the canonical
-        // declaration. The docs server is in the applied configuration and the
-        // other two are not, so the page can tell an applied server from one that
-        // was never applied -- and the verdict is the Runtime's own.
-        sendJson(response, {
-            schema: "autodev-control-mcp-applied-v3",
-            source: "/codex/provider-runtime/mcp-servers.json",
-            declarationSource: ".rulesync/mcp.jsonc",
-            target: "codexcli",
-            available: true,
-            declaredServers: declarationState.mcp.declaredServers,
-            servers: declarationState.mcp.appliedServers,
-            reconciliation: {
-                status: {
-                    convergence: declarationState.mcp.converged ? "converged" : "pending",
-                    desiredGeneration: declarationState.mcp.desiredGeneration,
-                    observedGeneration: declarationState.mcp.observedGeneration,
-                    lastApplyAt: null,
-                    lastObservationAt: MCP_OBSERVED_AT,
-                    lastError: null,
-                    explanation: declarationState.mcp.converged ? FIXTURE_CONVERGED_EXPLANATION : PENDING_NOT_APPLIED_EXPLANATION
-                },
-                history: []
-            }
-        });
-        return true;
-    }
-    if (url.pathname === "/control/mcp-runtime") {
-        // The Runtime's observation of the MCP servers it has seen. It is a
-        // separate read from the catalog, and it carries only the servers the
-        // Runtime actually reached -- the catalog's other two servers have never
-        // been seen, and the page has to say so rather than borrow this verdict.
-        const isStale = runtimeState.mcp === "stale";
-        sendJson(response, {
-            schema: "autodev-control-mcp-runtime-v4",
-            source: "mcp-gateway",
-            publishedAt: null,
-            inFlight: null,
-            nativeTasks: null,
-            nativeTaskScopes: null,
-            observedServers: 1,
-            health: {
-                ready: isStale ? 0 : 1,
-                error: 0,
-                stale: isStale ? 1 : 0,
-                configured: 0,
-                observed: 0
-            },
-            servers: [
-                {
-                    name: "openaiDeveloperDocs",
-                    health: runtimeState.mcp,
-                    lastSeenAt: "2026-10-22T12:00:00.000Z",
-                    lastStatus: isStale ? "ok" : "ready",
-                    initAttempts: 2,
-                    toolDiscoveryAttempts: 1,
-                    failures: 0,
-                    toolCalls: 6,
-                    averageDurationMs: 128,
-                    roles: [
-                        {
-                            role: "orchestrator",
-                            health: runtimeState.mcp,
-                            lastSeenAt: "2026-10-22T12:00:00.000Z",
-                            lastStatus: isStale ? "ok" : "ready"
-                        }
-                    ],
-                    tools: [{ name: "search_docs", count: 6, errors: 0 }]
-                }
-            ]
-        });
-        return true;
-    }
+
     return didHandleAgentAndSkillCatalogRead(url, response);
 }
 
@@ -4795,7 +4675,6 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
         });
         return true;
     }
-    if (didHandleHookCatalogRead(url, response)) return true;
     if (url.pathname === "/control/prompts") {
         sendJson(response, {
             schema: "autodev-control-prompts-v2",
@@ -5271,7 +5150,7 @@ async function didHandleSyntheticMutationRoutes(request: IncomingMessage, respon
         );
         return true;
     }
-    if (["/control/permissions", "/control/hooks", "/control/hooks-applied"].includes(url.pathname) && request.method !== "GET") {
+    if (url.pathname === "/control/permissions" && request.method !== "GET") {
         response.setHeader("allow", "GET");
         sendJson(
             response,
@@ -5310,6 +5189,101 @@ function didRespondDiagnosticsOperation(url: URL, response: ServerResponse): boo
         case "list-hook-denials":
             data = hookDenialsResponse();
             break;
+        case CONTROL_API_MCP_RUNTIME_OPERATION_NAME: {
+            const isStale = runtimeState.mcp === "stale";
+            data = {
+                schema: "autodev-control-mcp-runtime-v4",
+                source: "mcp-gateway",
+                publishedAt: null,
+                inFlight: null,
+                nativeTasks: null,
+                nativeTaskScopes: null,
+                commandScheduler: null,
+                observedServers: 1,
+                health: {
+                    ready: isStale ? 0 : 1,
+                    error: 0,
+                    stale: isStale ? 1 : 0,
+                    configured: 0,
+                    observed: 0
+                },
+                servers: [
+                    {
+                        name: "openaiDeveloperDocs",
+                        health: runtimeState.mcp,
+                        lastSeenAt: "2026-10-22T12:00:00.000Z",
+                        lastStatus: isStale ? "ok" : "ready",
+                        initAttempts: 2,
+                        toolDiscoveryAttempts: 1,
+                        failures: 0,
+                        toolCalls: 6,
+                        averageDurationMs: 128,
+                        roles: [
+                            {
+                                role: "orchestrator",
+                                health: runtimeState.mcp,
+                                lastSeenAt: "2026-10-22T12:00:00.000Z",
+                                lastStatus: isStale ? "ok" : "ready"
+                            }
+                        ],
+                        tools: [{ name: "search_docs", count: 6, errors: 0 }]
+                    }
+                ]
+            };
+            break;
+        }
+        case "get-mcp-applied":
+            data = {
+                schema: "autodev-control-mcp-applied-v3",
+                source: "/codex/provider-runtime/mcp-servers.json",
+                declarationSource: ".rulesync/mcp.jsonc",
+                target: "codexcli",
+                available: true,
+                declaredServers: declarationState.mcp.declaredServers,
+                servers: declarationState.mcp.appliedServers,
+                reconciliation: {
+                    status: {
+                        convergence: declarationState.mcp.converged ? "converged" : "pending",
+                        desiredGeneration: declarationState.mcp.desiredGeneration,
+                        observedGeneration: declarationState.mcp.observedGeneration,
+                        lastApplyAt: null,
+                        lastObservationAt: MCP_OBSERVED_AT,
+                        lastError: null,
+                        explanation: declarationState.mcp.converged ? FIXTURE_CONVERGED_EXPLANATION : PENDING_NOT_APPLIED_EXPLANATION
+                    },
+                    history: []
+                }
+            };
+            break;
+        case CONTROL_API_HOOKS_OPERATION_NAME: {
+            const body: ControlApiHooksResponse = {
+                schema: CONTROL_API_HOOKS_SCHEMA_ID,
+                source: ".rulesync/hooks.jsonc",
+                readOnly: true,
+                valid: true,
+                issues: [],
+                revision: declarationState.hooks.revision,
+                sourceText: FIXTURE_HOOK_SOURCE,
+                target: "codexcli",
+                events: declarationState.hooks.events
+            };
+            data = body;
+            break;
+        }
+        case CONTROL_API_HOOKS_APPLIED_OPERATION_NAME: {
+            const body: ControlApiHooksAppliedResponse = {
+                schema: CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,
+                source: "/codex/hooks.json",
+                declarationSource: ".rulesync/hooks.jsonc",
+                target: "codexcli",
+                available: true,
+                declaredEvents: declarationState.hooks.events,
+                events: declarationState.hooks.appliedEvents,
+                reconciliation: hookReconciliation()
+            };
+            data = body;
+            break;
+        }
         case "get-session-diagnostics": {
             const requested = url.searchParams.get("sessionId");
             if (!requested) {

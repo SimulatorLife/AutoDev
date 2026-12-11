@@ -1033,6 +1033,7 @@ export function createWorkspaceControlServer(options: {
                   expectedRevision: pending.input.expectedRevision,
                   message:
                       pending.outcome ??
+                      held.identityWaitDetail ??
                       "This conversation's /goal is waiting for authenticated browser identity or confirmation; no work is authorized yet."
               }
             : undefined;

@@ -339,10 +339,12 @@ test("private proof is durable, profile-pinned, replay-safe, and removed at expi
     const store = createBrowserEnrollmentStore(root.path);
     const { enrollment, proofToken } = store.holdForGoal(activationFor(A), T0);
     assert.ok(proofToken);
+    assert.match(store.pendingActivationFor(A, ROLE)?.identityWaitDetail ?? "", /No qualified Browser Bridge profile/u);
     const target = { contextId: "profile-a", extensionId: "a".repeat(32) };
     assert.equal(store.pinProofTarget(enrollment.id, "0".repeat(64), target, T0 + 1), null);
     assert.deepEqual(store.pinProofTarget(enrollment.id, proofToken, target, T0 + 2), target);
     const reopened = createBrowserEnrollmentStore(root.path);
+    assert.match(reopened.pendingActivationFor(A, ROLE)?.identityWaitDetail ?? "", /profile is pinned; waiting for the authenticated proof/u);
     const replay = reopened.holdForGoal(activationFor(A), T0 + 3);
     assert.equal(replay.proofToken, proofToken);
     assert.deepEqual(replay.proofTarget, target);
@@ -367,7 +369,10 @@ test("private proof is durable, profile-pinned, replay-safe, and removed at expi
     );
     reopened.expireIdentityActivations(T0 + GOAL_ENROLLMENT_ACTIVATION_TTL_MS);
     assert.equal(reopened.pinProofTarget(enrollment.id, proofToken, target, T0 + GOAL_ENROLLMENT_ACTIVATION_TTL_MS), null);
-    assert.equal(reopened.pendingActivationFor(A, ROLE)?.activation?.state, "failed");
+    const expired = reopened.pendingActivationFor(A, ROLE);
+    assert.equal(expired?.activation?.state, "failed");
+    assert.match(expired?.activation?.outcome ?? "", /expired.*profile is pinned/u);
+    assert.equal(expired?.identityWaitDetail, undefined);
     assert.equal(readFileSync(path.join(root.path, "browser-tabs.json"), "utf8").includes(proofToken), false);
 });
 
@@ -700,7 +705,11 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
         assert.equal(browser.binds, 0);
         assert.partialDeepStrictEqual(await h.structured(A, "get_goal", {}), {
             status: "unbound",
-            goalEnrollment: { state: "awaiting_identity" }
+            goalEnrollment: {
+                state: "awaiting_identity",
+                message:
+                    "Browser Bridge profile is pinned; waiting for the authenticated proof from the requesting conversation. Check MCP widget rendering and proof delivery if this persists. No goal work is authorized yet."
+            }
         });
 
         const coordinator = h.coordinator();

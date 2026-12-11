@@ -6,8 +6,11 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
+import { CONTROL_API_HOOKS_APPLIED_OPERATION_NAME, CONTROL_API_HOOKS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 
+import { hooksAppliedView } from "../src/control-api/hooks-applied.ts";
+import { readHooksCatalog } from "../src/control-api/hooks-catalog.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { errorCode, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
@@ -127,20 +130,15 @@ async function call(
     };
 }
 
-test("the hook declaration publishes the target's effective events and observed revision", async () => {
+test("the hook declaration publishes the target's effective events and observed revision", async (t) => {
     const options = fixture();
-    const result = await call("GET", "/control/hooks", options);
-    assert.equal(result.statusCode, 200);
-    assert.equal(result.body?.schema, "autodev-control-hooks-v2");
-    assert.equal(result.body?.target, "codexcli");
-    assert.equal(result.body?.readOnly, true);
-    assert.match(String(result.body?.revision), /^[a-f0-9]{64}$/u);
-
-    const events = result.body?.events as readonly {
-        event: string;
-        origin: string;
-        actions: readonly { command: string }[];
-    }[];
+    t.after(() => rmSync(options.root, { recursive: true, force: true }));
+    const result = readHooksCatalog(options.repositoryRoot);
+    assert.equal(result.schema, "autodev-control-hooks-v2");
+    assert.equal(result.target, "codexcli");
+    assert.equal(result.readOnly, true);
+    assert.match(String(result.revision), /^[a-f0-9]{64}$/u);
+    const events = result.events;
     assert.deepEqual(
         events.map((event) => event.event),
         ["sessionStart", "sessionEnd"]
@@ -150,25 +148,19 @@ test("the hook declaration publishes the target's effective events and observed 
     assert.equal(events[0]?.origin, "shared");
     assert.equal(events[1]?.origin, "target");
     assert.equal(events[0]?.actions[0]?.command, "node session-start.ts");
-});
-
-test("the hook declaration publishes the canonical source beside the events", async (t) => {
+});test("the hook declaration publishes the canonical source beside the events", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
-    const result = await call("GET", "/control/hooks", options);
-    assert.equal(result.statusCode, 200);
-
+    const result = readHooksCatalog(options.repositoryRoot);
     // The source is published as the repository holds it, comments included: a
     // raw view that lost them would be a serialization of the declaration
     // rather than its source.
-    assert.equal(result.body?.sourceText, DECLARATION);
+    assert.equal(result.sourceText, DECLARATION);
     // The revision names the bytes the source text and the events came from,
     // so the two views of the declaration cannot describe different
     // declarations.
-    assert.equal(result.body?.revision, sha256(DECLARATION));
-});
-
-test("hook collections are GET-only and former event mutation paths are absent", async (t) => {
+    assert.equal(result.revision, sha256(DECLARATION));
+});test("hook collections are GET-only and former event mutation paths are absent", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     const declarationPath = path.join(options.repositoryRoot, ".rulesync", "hooks.jsonc");
@@ -185,20 +177,16 @@ test("hook collections are GET-only and former event mutation paths are absent",
     });
     writeFileSync(appliedPath, applied);
     for (const actor of [OPERATOR_ACTOR, VIEWER_ACTOR]) {
-        const read = await call("GET", "/control/hooks", options, undefined, actor);
-        assert.equal(read.statusCode, 200);
-        assert.equal(read.body?.readOnly, true);
+        const read = readHooksCatalog(options.repositoryRoot);
         const body = {
-            expectedRevision: read.body?.revision,
+            expectedRevision: read.revision,
             actions: [{ type: "command", command: "node changed.ts" }]
         };
         for (const resource of ["/control/hooks", "/control/hooks-applied"]) {
-            assert.equal((await call("GET", resource, options, undefined, actor)).statusCode, 200);
-            for (const method of ["PATCH", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"]) {
-                const denied = await call(method, resource, options, body, actor);
-                assert.equal(denied.statusCode, 405, `${actor} ${method} ${resource}`);
-                assert.equal(denied.headers.allow, "GET");
-                assert.equal(errorCode(denied.body), "autodev_control_api_method_not_allowed");
+            for (const method of ["GET", "PATCH", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"]) {
+                const retired = await call(method, resource, options, body, actor);
+                assert.equal(retired.statusCode, 404, `${actor} ${method} ${resource}`);
+                assert.equal(errorCode(retired.body), "autodev_control_api_unknown_path");
             }
         }
         for (const resource of ["/control/hooks/sessionStart", "/control/hooks/sessionStartt"]) {
@@ -216,19 +204,15 @@ test("hook collections are GET-only and former event mutation paths are absent",
 test("external hook changes update the declared side without generating a projection", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
-    const before = await call("GET", "/control/hooks", options);
+    const before = readHooksCatalog(options.repositoryRoot);
     const changed = DECLARATION.replace("node session-start.ts", "node changed.ts");
     writeFileSync(path.join(options.repositoryRoot, ".rulesync", "hooks.jsonc"), changed);
-    const after = await call("GET", "/control/hooks", options);
-    assert.equal(after.statusCode, 200);
-    assert.notEqual(after.body?.revision, before.body?.revision);
-    const events = after.body?.events as readonly {
-        actions: readonly { command: string }[];
-    }[];
-    assert.equal(events[0]?.actions[0]?.command, "node changed.ts");
-    const applied = await call("GET", "/control/hooks-applied", options);
-    assert.equal(applied.body?.available, false);
-    assert.deepEqual(applied.body?.events, []);
+    const after = readHooksCatalog(options.repositoryRoot);
+    assert.notEqual(after.revision, before.revision);
+    assert.equal(after.events[0]?.actions[0]?.command, "node changed.ts");
+    const applied = hooksAppliedView(options.repositoryRoot, options.codexHome);
+    assert.equal(applied.available, false);
+    assert.deepEqual(applied.events, []);
 });
 
 test("an applied projection written by the installer reads as converged with its apply time", async (t) => {
@@ -247,9 +231,8 @@ test("an applied projection written by the installer reads as converged with its
             }
         })
     );
-    const applied = await call("GET", "/control/hooks-applied", options);
-    assert.equal(applied.statusCode, 200);
-    const status = (applied.body?.reconciliation as { status: Record<string, unknown> }).status;
+    const applied = hooksAppliedView(options.repositoryRoot, options.codexHome);
+    const status = applied.reconciliation.status as Record<string, unknown>;
     assert.equal(status.desiredGeneration, status.observedGeneration);
     assert.equal(status.convergence, "converged");
     // The projection's write is the last apply; the read is the observation.
@@ -262,8 +245,8 @@ test("hook reads and retired writes require authentication", async (t) => {
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     await withControlApiCredential(async () => {
         for (const [method, resource] of [
-            ["GET", "/control/hooks"],
-            ["GET", "/control/hooks-applied"],
+            ["GET", `/control/operations/${CONTROL_API_HOOKS_OPERATION_NAME}`],
+            ["GET", `/control/operations/${CONTROL_API_HOOKS_APPLIED_OPERATION_NAME}`],
             ["PATCH", "/control/hooks/sessionStart"]
         ] as const) {
             const response = responseRecorder();
@@ -273,17 +256,16 @@ test("hook reads and retired writes require authentication", async (t) => {
     });
 });
 
-test("the applied hook read publishes the projection beside the declared side", async () => {
+test("the applied hook reader publishes the projection beside the declared side", async () => {
     const options = fixture();
-    const result = await call("GET", "/control/hooks-applied", options);
-    assert.equal(result.statusCode, 200);
-    assert.equal(result.body?.schema, "autodev-control-hooks-applied-v1");
-    assert.equal(result.body?.target, "codexcli");
-    assert.equal(result.body?.available, false);
+    const result = hooksAppliedView(options.repositoryRoot, options.codexHome);
+    assert.equal(result.schema, "autodev-control-hooks-applied-v1");
+    assert.equal(result.target, "codexcli");
+    assert.equal(result.available, false);
     // Nothing has been applied yet, so the declared side is published and the
     // observed side is empty rather than a claim that they agree.
-    assert.deepEqual(result.body?.events, []);
-    const declared = result.body?.declaredEvents as readonly { event: string }[];
+    assert.deepEqual(result.events, []);
+    const declared = result.declaredEvents as readonly { event: string }[];
     assert.deepEqual(
         declared.map((event) => event.event),
         ["sessionStart", "sessionEnd"]

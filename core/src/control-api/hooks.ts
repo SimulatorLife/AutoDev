@@ -5,6 +5,7 @@ import { reconciliationViewSchema, ruleSyncValidationIssueListSchema } from "./s
 
 export const CONTROL_API_HOOKS_SCHEMA_ID = "autodev-control-hooks-v2" as const;
 export const CONTROL_API_HOOKS_OPERATION_NAME = "get-hooks" as const;
+export const CONTROL_API_HOOKS_APPLIED_OPERATION_NAME = "get-hooks-applied" as const;
 export const CONTROL_API_HOOKS_APPLIED_SCHEMA_ID = "autodev-control-hooks-applied-v1" as const;
 
 export const hookEventSchema = z.enum(HOOK_EVENTS as [HookEvent, ...HookEvent[]]);

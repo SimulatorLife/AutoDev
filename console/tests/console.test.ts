@@ -216,6 +216,10 @@ function incurOperationResponse(data: unknown): Response {
     return Response.json({ ok: true, data });
 }
 
+function controlApiMockResponse(input: RequestInfo | URL, data: unknown): Response {
+    return fetchInputUrl(input).includes(`${CONTROL_API_PATHS.operations}/`) ? incurOperationResponse(data) : Response.json(data);
+}
+
 /**
 Find one rendered anchor by destination without depending on prop order.
 */
@@ -11660,7 +11664,7 @@ test("Pagination reports the rows on the page and offers only the directions tha
 test("Agents responses fail closed rather than render an empty Configure surface", async () => {
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
     const serve = (body: unknown) => ({
-        fetchImpl: async () => Response.json(body)
+        fetchImpl: async (input: RequestInfo | URL) => controlApiMockResponse(input, body)
     });
     const agent = {
         id: "orchestrator",
@@ -11812,7 +11816,7 @@ test("an agent detail whose prompt could not be read says the prompt is unavaila
 test("Catalog collections fail closed on unreadable responses", async () => {
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
     const serve = (body: unknown) => ({
-        fetchImpl: async () => Response.json(body)
+        fetchImpl: async (input: RequestInfo | URL) => controlApiMockResponse(input, body)
     });
 
     // An unreadable catalog reaching a view is an empty collection, and an empty
@@ -11984,7 +11988,16 @@ test("Catalog collections fail closed on unreadable responses", async () => {
             history: []
         }
     };
-    assert.equal((await fetchMcpApplied(config, serve(mcpApplied))).kind, "ok");
+    let operationUrl: string | undefined;
+    const appliedResult = await fetchMcpApplied(config, {
+        fetchImpl: async (input) => {
+            operationUrl = fetchInputUrl(input);
+            return Response.json({ ok: true, data: mcpApplied });
+        }
+    });
+    assert.equal(appliedResult.kind, "ok");
+    assert.equal(operationUrl, `${config.baseUrl}/control/operations/get-mcp-applied`);
+    const serveAppliedOperation = (body: unknown) => ({ fetchImpl: async () => Response.json({ ok: true, data: body }) });
     for (const broken of [
         { ...mcpApplied, schema: "autodev-control-mcp-applied-v0" },
         { ...mcpApplied, available: "true" },
@@ -12017,7 +12030,7 @@ test("Catalog collections fail closed on unreadable responses", async () => {
             ]
         }
     ]) {
-        assert.equal((await fetchMcpApplied(config, serve(broken))).kind, "invalid-response", JSON.stringify(broken));
+        assert.equal((await fetchMcpApplied(config, serveAppliedOperation(broken))).kind, "invalid-response", JSON.stringify(broken));
     }
 
     const tools = {
@@ -12149,7 +12162,15 @@ test("Catalog collections fail closed on unreadable responses", async () => {
             history: []
         }
     };
-    assert.equal((await fetchHooksApplied(config, serve(hooksApplied))).kind, "ok");
+    let hooksOperationUrl: string | undefined;
+    const appliedHooksResult = await fetchHooksApplied(config, {
+        fetchImpl: async (input) => {
+            hooksOperationUrl = fetchInputUrl(input);
+            return Response.json({ ok: true, data: hooksApplied });
+        }
+    });
+    assert.equal(appliedHooksResult.kind, "ok");
+    assert.equal(hooksOperationUrl, `${config.baseUrl}/control/operations/get-hooks-applied`);
     // The declared side still says where the event is declared, so a declared
     // event without one fails closed rather than losing the fact that decides
     // who else an edit reaches.
@@ -12157,7 +12178,7 @@ test("Catalog collections fail closed on unreadable responses", async () => {
         (
             await fetchHooksApplied(
                 config,
-                serve({
+                serveAppliedOperation({
                     ...hooksApplied,
                     declaredEvents: [
                         {
@@ -12176,7 +12197,7 @@ test("Catalog collections fail closed on unreadable responses", async () => {
         (
             await fetchHooksApplied(
                 config,
-                serve({
+                serveAppliedOperation({
                     ...hooksApplied,
                     events: [{ event: "preToolUse", actions: "nope" }]
                 })
@@ -12187,7 +12208,7 @@ test("Catalog collections fail closed on unreadable responses", async () => {
     // A projection that could not be read at all is a fact the Runtime states,
     // not a shape the Console refuses: an unavailable projection is still a
     // readable answer, and it must not read as an unreadable contract.
-    assert.equal((await fetchHooksApplied(config, serve({ ...hooksApplied, available: false, events: [] }))).kind, "ok");
+    assert.equal((await fetchHooksApplied(config, serveAppliedOperation({ ...hooksApplied, available: false, events: [] }))).kind, "ok");
 
     const evaluations = {
         schema: "autodev-control-evaluations-v1",
@@ -13206,13 +13227,14 @@ test("provider-role Console route sends only a same-origin typed PATCH and retur
     await withControlRouteEnvironment(
         token,
         async (input, init) => {
+            const request = input instanceof Request ? input : new Request(input, init);
             requests.push({
-                url: String(input),
-                method: init?.method,
-                headers: new Headers(init?.headers),
-                body: String(init?.body ?? "")
+                url: request.url,
+                method: request.method,
+                headers: request.headers,
+                body: await request.text()
             });
-            return Response.json({
+            return incurOperationResponse({
                 schema: "autodev-control-provider-role-v3",
                 provider: "codex",
                 role: "orchestrator",
@@ -13252,11 +13274,13 @@ test("provider-role Console route sends only a same-origin typed PATCH and retur
             assert.equal(response.status, 303);
             assert.equal(response.headers.get("location"), "/providers/codex");
             assert.equal(requests.length, 1);
-            assert.equal(requests[0]?.url, "http://127.0.0.1:4101/control/providers/codex/roles/orchestrator");
+            assert.equal(requests[0]?.url, "http://127.0.0.1:4101/control/operations/update-provider-routing");
             assert.equal(requests[0]?.method, "PATCH");
             assert.equal(requests[0]?.headers.get("authorization"), "Bearer " + token);
             assert.equal(requests[0]?.headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
             assert.deepEqual(JSON.parse(requests[0]?.body ?? "{}"), {
+                provider: "codex",
+                scope: "orchestrator",
                 priority: "disabled",
                 model: null
             });
@@ -16912,14 +16936,14 @@ test("a permissions payload whose tool grants are unreadable fails closed", asyn
     const rolePermissions = payload.rolePermissions.default;
 
     const ok = await fetchPermissions(config, {
-        fetchImpl: async () => Response.json(payload)
+        fetchImpl: async (input) => controlApiMockResponse(input, payload)
     });
     assert.equal(ok.kind, "ok");
 
     for (const mcpTools of [undefined, null, "lsp", { lsp: "find" }, { lsp: [7] }]) {
         const malformed = await fetchPermissions(config, {
-            fetchImpl: async () =>
-                Response.json({
+            fetchImpl: async (input) =>
+                controlApiMockResponse(input, {
                     ...payload,
                     rolePermissions: { default: { ...rolePermissions, mcpTools } }
                 })
@@ -17157,12 +17181,13 @@ test("the MCP declaration route writes the server's launch configuration through
     // Console answer for a declaration it does not hold.
     const requests: { url: string; method: string; body: string }[] = [];
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
         requests.push({
-            url: String(input),
-            method: init?.method ?? "GET",
-            body: String(init?.body ?? "")
+            url: request.url,
+            method: request.method,
+            body: await request.text()
         });
-        return Response.json({
+        return incurOperationResponse({
             schema: "autodev-control-mcp-server-patch-v2",
             name: "openaiDeveloperDocs",
             target: "codexcli",
@@ -17217,8 +17242,9 @@ test("the MCP declaration route writes the server's launch configuration through
 
     assert.equal(requests.length, 1);
     assert.equal(requests[0]?.method, "PATCH");
-    assert.equal(requests[0]?.url, "http://127.0.0.1:4101/control/mcps/openaiDeveloperDocs");
+    assert.equal(requests[0]?.url, "http://127.0.0.1:4101/control/operations/update-mcp-server");
     const sent = JSON.parse(requests[0]?.body ?? "{}") as {
+        name: string;
         expectedRevision: string;
         launch: {
             command: string | null;
@@ -17226,6 +17252,7 @@ test("the MCP declaration route writes the server's launch configuration through
             url: string | null;
         };
     };
+    assert.equal(sent.name, "openaiDeveloperDocs");
     assert.equal(sent.expectedRevision, "a".repeat(64));
     assert.equal(sent.launch.url, "https://developers.openai.com/edited-mcp");
     // A field the operator cleared removes that key from the declaration.

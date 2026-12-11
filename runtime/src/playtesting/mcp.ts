@@ -60,6 +60,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { Cli, z } from "incur";
 
+import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
@@ -1151,9 +1152,12 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // 1. playtest.capabilities
     cli.command("capabilities", {
         description: "Inspect playtesting capabilities, budget limits, allowed scenarios and policies for an approved workspace.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional()
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional()
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.capabilities", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestCapabilitiesOutputSchema,
         run: ({ options: { workspaceId }, error, request }) =>
@@ -1186,7 +1190,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // operation is registered; these tools poll, wait for, or cancel that run.
     cli.command("activeRuns", {
         description: "List active run identifiers in the caller's authorized workspace.",
-        options: z.object({ workspaceId: z.string().min(1).max(256).optional() }),
+        options: registerAutoDevelopmentOperationPolicy(z.object({ workspaceId: z.string().min(1).max(256).optional() }), { readOnly: true }),
         mcp: { name: "playtest.activeRuns", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestActiveRunsOutputSchema,
         run: ({ options: { workspaceId }, error, request }) =>
@@ -1202,10 +1206,13 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     cli.command("lookupRequest", {
         description:
             "Recover a launch with its original requestId after an uncertain POST; lookup is scoped to the trusted actor and workspace and never starts a new run.",
-        options: z.strictObject({
-            workspaceId: z.string().min(1).max(256).optional(),
-            requestId: z.string().regex(LAUNCH_INTENT_REQUEST_ID_PATTERN)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.strictObject({
+                workspaceId: z.string().min(1).max(256).optional(),
+                requestId: z.string().regex(LAUNCH_INTENT_REQUEST_ID_PATTERN)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.lookupRequest", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestRunRequestLookupOutputSchema,
         run: ({ options: { workspaceId, requestId }, error, request }) =>
@@ -1218,11 +1225,14 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     cli.command("wait", {
         description: "Read run status immediately or wait a bounded duration for its result.",
-        options: z.strictObject({
-            workspaceId: z.string().min(1).max(256).optional(),
-            batchId: z.string().min(1).max(256),
-            waitMs: z.number().int().min(0).max(30_000).default(0)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.strictObject({
+                workspaceId: z.string().min(1).max(256).optional(),
+                batchId: z.string().min(1).max(256),
+                waitMs: z.number().int().min(0).max(30_000).default(0)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.wait", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestRunStatusOutputSchema,
         run: ({ options: { workspaceId, batchId, waitMs }, error, request }) =>
@@ -1407,13 +1417,16 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // 6. playtest.metrics
     cli.command("metrics", {
         description: "Calculate or retrieve deterministic playtest metrics for an episode or batch.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            episodeId: z.string().max(256).optional(),
-            batchId: z.string().max(256).optional(),
-            cursor: z.string().max(2048).optional(),
-            limit: z.number().int().min(1).max(500).default(50)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional(),
+                episodeId: z.string().max(256).optional(),
+                batchId: z.string().max(256).optional(),
+                cursor: z.string().max(2048).optional(),
+                limit: z.number().int().min(1).max(500).default(50)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.metrics", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestMetricOutputSchema,
         run: ({ options: { workspaceId, episodeId, batchId, cursor, limit }, error, request }) =>
@@ -1467,11 +1480,14 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     cli.command("compare", {
         description:
             "Return the latest code-owned PlaytestComparison stored for a benchmark/experiment pair. Never computes or fabricates a comparison inline.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            benchmarkId: z.string().min(1).max(256),
-            experimentId: z.string().min(1).max(256)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional(),
+                benchmarkId: z.string().min(1).max(256),
+                experimentId: z.string().min(1).max(256)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.compare", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestComparisonOutputSchema,
         run: ({ options: { workspaceId, benchmarkId, experimentId }, error, request }) =>
@@ -1543,10 +1559,13 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     cli.command("prepareReview", {
         description:
             "Return the frozen, prebuilt and bounded evidence packet for one preselected completed session. The packet's omitted-window reasons and artifact hashes are authoritative; do not substitute ad hoc trace reads.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            episodeId: z.string().min(1).max(256)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional(),
+                episodeId: z.string().min(1).max(256)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.prepareReview", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestEvidencePacketPreparationOutputSchema,
         run: ({ options: { workspaceId, episodeId }, error, request }) =>
@@ -1589,10 +1608,13 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     cli.command("prepareCrossSessionReview", {
         description:
             "Prepare bounded evidence packets for an explicit selection of persisted sessions. Runtime owns eligibility, the per-batch critique cap, and a named receipt for every selected session that contributed no packet. This tool does not invoke a model. Each packet belongs to exactly one session, so later cross-session synthesis must cite each contributing session's own packet and be reported as cross-session.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            episodeIds: crossSessionEpisodeIdsSchema
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional(),
+                episodeIds: crossSessionEpisodeIdsSchema
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.prepareCrossSessionReview", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestCrossSessionReviewPreparationOutputSchema,
         run: ({ options: { workspaceId, episodeIds }, error, request }) =>
@@ -2279,14 +2301,17 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // 9. playtest.findings
     cli.command("findings", {
         description: "List verified or hypothesized playtest findings with filter and pagination.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
-            status: z.enum([...PLAYTESTS_FINDING_STATUSES]).optional(),
-            verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
-            cursor: z.string().max(2048).optional(),
-            limit: z.number().int().min(1).max(500).default(50)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional(),
+                severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
+                status: z.enum([...PLAYTESTS_FINDING_STATUSES]).optional(),
+                verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
+                cursor: z.string().max(2048).optional(),
+                limit: z.number().int().min(1).max(500).default(50)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.findings", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestFindingPageOutputSchema,
         run: ({ options: arguments_, error, request }) =>
@@ -2397,10 +2422,13 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     cli.command("policyValidity", {
         description:
             "Derive PlayerPolicyValidity for the policies a batch actually ran, per measurement contract §6. Reports a validity record plus the sentence a caller must carry when a policy may not stand in for a human player. This tool takes no human-evidence input: the held-out decision states and acceptance bounds are the project's preregistration, so with none registered every record is unvalidated-synthetic.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            batchId: z.string().min(1).max(256)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional(),
+                batchId: z.string().min(1).max(256)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.policyValidity", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestPolicyValidityOutputSchema,
         run: ({ options: arguments_, error, request }) =>
@@ -2462,15 +2490,18 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     cli.command("triageFindings", {
         description:
             "Rank a workspace's findings by the measurement contract §9 triage order and say why each one landed where it did. Findings whose exposure was never measured are reported as unmeasured rather than as zero exposure. Operator overrides are supplied per call, are carried with their author and reason, and are never persisted here.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
-            status: z.enum([...PLAYTESTS_FINDING_STATUSES]).optional(),
-            verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
-            overrides: findingOverridesSchema,
-            cursor: z.string().max(2048).optional(),
-            limit: z.number().int().min(1).max(500).default(50)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional(),
+                severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
+                status: z.enum([...PLAYTESTS_FINDING_STATUSES]).optional(),
+                verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
+                overrides: findingOverridesSchema,
+                cursor: z.string().max(2048).optional(),
+                limit: z.number().int().min(1).max(500).default(50)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.triageFindings", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestFindingTriageOutputSchema,
         run: ({ options: arguments_, error, request }) =>
@@ -2521,12 +2552,15 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     cli.command("cohortMixShift", {
         description:
             "Standardize per-cohort observation counts across runs against the approved benchmark's frozen cohort weights (§10/§11 mix-shift gate). This is a comparison, so it takes a reference and a candidate batch: a cohort mix can only have shifted between two builds. Refuses rather than padding: if the benchmark weights a cohort any supplied build never observed, or a build observed a cohort the benchmark does not weight, it names those cohorts and returns no result, because a zero-filled cohort would claim the run looked and observed nothing.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            referenceBatchId: z.string().min(1).max(256),
-            candidateBatchId: z.string().min(1).max(256),
-            metricId: z.string().min(1).max(256)
-        }),
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                workspaceId: z.string().min(1).max(256).optional(),
+                referenceBatchId: z.string().min(1).max(256),
+                candidateBatchId: z.string().min(1).max(256),
+                metricId: z.string().min(1).max(256)
+            }),
+            { readOnly: true }
+        ),
         mcp: { name: "playtest.cohortMixShift", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestCohortMixShiftOutputSchema,
         run: ({ options: arguments_, error, request }) =>

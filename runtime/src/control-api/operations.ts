@@ -9,15 +9,10 @@ import {
     controlApiGithubManagedJobUpdateOptionsSchema,
     controlApiGithubWorkflowEnablementUpdateOptionsSchema
 } from "@simulatorlife/autodev-core";
-import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi } from "incur";
+import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, z as IncurZod } from "incur";
 
-import {
-    AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA,
-    type AutoDevelopmentOperationPolicyMetadata,
-    GITHUB_CONTROL_MUTATION_OPERATIONS,
-    GITHUB_CONTROL_OPERATION_NAMES,
-    PROVIDER_ROUTING_OPERATION_NAME
-} from "../operations/autodev.ts";
+import { GITHUB_CONTROL_MUTATION_OPERATIONS, GITHUB_CONTROL_OPERATION_NAMES, PROVIDER_ROUTING_OPERATION_NAME } from "../operations/autodev.ts";
+import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, type AutoDevelopmentOperationPolicyMetadata } from "../operations/policy-metadata.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 import { GITHUB_CONTROL_AUDIT_RESOURCE, GITHUB_CONTROL_ERROR_STATUS, githubManagedJobAuditResource, githubWorkflowAuditResource } from "./github.ts";
 import { MCP_SERVER_MUTATION_AUDIT_RESOURCE, mcpServerMutationAuditResource } from "./mcp-mutations.ts";
@@ -119,9 +114,7 @@ function canonicalOperationCatalog(cli: IncurCli.Cli): CanonicalOperationCatalog
         const route = commandRoute(segments);
         const schema = entry.options;
         const metadata =
-            schema && typeof schema === "object"
-                ? AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(schema as Parameters<typeof AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get>[0])
-                : undefined;
+            schema && typeof schema === "object" ? AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(schema as IncurZod.ZodType) : undefined;
         const definition = { route, metadata };
         definitionsByRoute.set(route, definition);
         definitionsByName.set(names.join("_"), definition);
@@ -354,6 +347,7 @@ const HTTP_STATUS_BY_OPERATION_ERROR = new Map<string, number>([
 ]);
 
 const EXTERNAL_WORKSPACE_MUTATION_OPERATIONS = new Set(["admit-external-workspace", "revoke-external-workspace"]);
+const WORKSPACE_CATALOG_MUTATION_OPERATION = "update-workspace-catalog-entry";
 
 interface OperationHttpOutcome {
     readonly status: number;

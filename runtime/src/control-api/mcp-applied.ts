@@ -5,6 +5,7 @@ import path from "node:path";
 import {
     buildReconciliationView,
     CONTROL_API_MCP_APPLIED_SCHEMA_ID,
+    type ControlApiMcpAppliedResponse,
     type ControlApiMcpAppliedServer,
     type ControlApiMcpDeclaredServer,
     type ReconciliationEvidence,
@@ -262,7 +263,7 @@ export function publicMcpLaunch(entry: McpLaunchEntry): ControlApiMcpDeclaredSer
     };
 }
 
-export function mcpAppliedView(repositoryRoot: string, codexHome: string): Record<string, unknown> {
+export function mcpAppliedView(repositoryRoot: string, codexHome: string): ControlApiMcpAppliedResponse {
     const state = mcpAppliedState(repositoryRoot, codexHome);
     return {
         schema: CONTROL_API_MCP_APPLIED_SCHEMA_ID,

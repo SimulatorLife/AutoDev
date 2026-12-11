@@ -19,9 +19,13 @@ export const REQUIRED_XACPX_PEER_TOOLS = [
 // observed, retrieved, peer-delegated, and cancelled.
 export const REQUIRED_XACPX_TOOLS = ["delegate_request", "task_get", "task_list", "task_watch", "task_cancel", ...REQUIRED_XACPX_PEER_TOOLS] as const;
 
-export function missingRequiredXacpxTools(tools: readonly string[] | undefined): string[] {
+export function missingRequiredTools(required: readonly string[], tools: readonly string[] | undefined): string[] {
     const discovered = new Set(tools);
-    return REQUIRED_XACPX_TOOLS.filter((tool) => !discovered.has(tool));
+    return required.filter((tool) => !discovered.has(tool));
+}
+
+export function missingRequiredXacpxTools(tools: readonly string[] | undefined): string[] {
+    return missingRequiredTools(REQUIRED_XACPX_TOOLS, tools);
 }
 
 /**
