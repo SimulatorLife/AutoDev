@@ -12,7 +12,7 @@ import {
     StatusBadge,
     type StatusBadgeStatus
 } from "../../components/status/StatusBadge.ts";
-import { chipList } from "../../components/tables/Chips.ts";
+import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, mcpDetailHref, mcpToolPath } from "../../lib/routes.ts";
 
@@ -56,7 +56,12 @@ function grantRows(gateway: ControlApiMcpGateway): readonly React.ReactElement[]
             },
             chipList({
                 items: gateway.grants[server] ?? [],
-                renderItem: (tool) => React.createElement(EntityLink, { href: tool === "*" ? null : mcpToolPath(server, tool) }, tool),
+                renderItem: (tool) =>
+                    React.createElement(
+                        Chip,
+                        { href: tool === "*" ? undefined : mcpToolPath(server, tool), label: `Open tool ${tool} on server ${server}` },
+                        tool
+                    ),
                 emptyLabel: "No effective grant",
                 testId: "mcp-gateway-effective-grants"
             }),
@@ -76,6 +81,21 @@ the fragment the panel would otherwise have inlined, so the rendered tree is
 the one it was before.
 */
 function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.ReactElement[]): React.JSX.Element {
+    // The role the gateway serves is named twice -- as the primary role and in
+    // the heading over the grants -- and both are the same agent. The elements
+    // are built here rather than inside the grid so that neither the link nor
+    // the heading is nested deeper than the call-nesting limit allows.
+    const primaryRoleValue = React.createElement(
+        DetailValue,
+        { label: "Primary role" },
+        gateway.role ? roleLink(gateway.role) : NOT_OBSERVED_VALUE
+    );
+    const grantsHeading = React.createElement(
+        "h3",
+        { className: SECTION_HEADING_CLASS },
+        "Effective grants for ",
+        gateway.role ? roleLink(gateway.role) : "the primary role"
+    );
     return React.createElement(
         React.Fragment,
         null,
@@ -86,11 +106,7 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
             React.createElement(DetailValue, { label: "Service" }, gateway.label),
             React.createElement(DetailValue, { label: "Readiness" }, gateway.readinessUrl ?? NOT_OBSERVED_VALUE),
             React.createElement(DetailValue, { label: "Generation" }, gateway.generation ?? NOT_OBSERVED_VALUE),
-            React.createElement(
-                DetailValue,
-                { label: "Primary role" },
-                gateway.role ? React.createElement(EntityLink, { href: agentDetailHref(gateway.role) }, gateway.role) : NOT_OBSERVED_VALUE
-            ),
+            primaryRoleValue,
             React.createElement(DetailValue, { label: "Catalogue workspace", rowClassName: "sm:col-span-2" }, gateway.workspace ?? NOT_OBSERVED_VALUE)
         ),
         React.createElement(
@@ -107,7 +123,7 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
                             className: "min-w-0 max-w-full break-all font-mono text-sm",
                             title: surface.url
                         },
-                        React.createElement(EntityLink, { href: agentDetailHref(surface.role) }, surface.role),
+                        roleLink(surface.role),
                         ` → ${surface.url}`
                     ),
                 emptyLabel: gateway.installed ? "No role surface published" : "No surface is published until the gateway is installed",
@@ -117,12 +133,7 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
         React.createElement(
             "div",
             { className: "flex flex-col gap-2" },
-            React.createElement(
-                "h3",
-                { className: SECTION_HEADING_CLASS },
-                "Effective grants for ",
-                gateway.role ? React.createElement(EntityLink, { href: agentDetailHref(gateway.role) }, gateway.role) : "the primary role"
-            ),
+            grantsHeading,
             React.createElement(
                 "p",
                 { className: MUTED_BODY_CLASS },
@@ -133,6 +144,18 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
                 : React.createElement(DetailGrid, { columns: 3 }, ...grants)
         )
     );
+}
+
+/**
+The primary role's own page.
+
+The gateway names the role it serves in two places -- as the primary role and
+in each published surface -- and both are the same agent. One helper builds
+the link so the two cannot disagree, and so the element is not nested three
+calls deep inside the grid that shows it.
+*/
+function roleLink(role: string | null | undefined): React.ReactNode {
+    return role === null || role === undefined ? null : React.createElement(EntityLink, { href: agentDetailHref(role) }, role);
 }
 
 export function McpGatewayPanel({ gateway }: McpGatewayPanelProperties): React.JSX.Element {

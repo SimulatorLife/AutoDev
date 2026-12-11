@@ -10,7 +10,7 @@ import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
-import { CHIP_TONE_CLASS, chipList } from "../../components/tables/Chips.ts";
+import { Chip, CHIP_TONE_CLASS, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { MONO_ID_CLASS, MONO_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, mcpDetailHref, mcpToolPath, skillDetailHref } from "../../lib/routes.ts";
@@ -123,10 +123,13 @@ export function PermissionsView({
             cell: ({ row: { original: r } }) =>
                 chipList({
                     items: r.allowedMcpServers,
-                    renderItem: (server) => React.createElement(EntityLink, { href: mcpDetailHref(server) }, server),
+                    // The chip keeps its shape and becomes the link: a name that
+                    // opens the server's page is still a chip, and the chip's own
+                    // tone is the resting colour.
+                    renderItem: (server) => React.createElement(Chip, { href: mcpDetailHref(server), label: `Open MCP server ${server}` }, server),
                     emptyLabel: "No MCP servers",
                     testId: "role-mcps",
-                    className: "font-mono text-accent"
+                    className: "font-mono"
                 }),
             meta: {
                 align: "tokens"
@@ -138,7 +141,7 @@ export function PermissionsView({
             cell: ({ row: { original: r } }) =>
                 chipList({
                     items: r.allowedSkills,
-                    renderItem: (skill) => React.createElement(EntityLink, { href: skillDetailHref(skill) }, skill),
+                    renderItem: (skill) => React.createElement(Chip, { href: skillDetailHref(skill), label: `Open skill ${skill}` }, skill),
                     emptyLabel: "No skills",
                     testId: "role-skills"
                 }),
@@ -306,13 +309,20 @@ function RoleToolExposure({
                                       React.createElement(EntityLink, { href: mcpDetailHref(server), className: MONO_META_CLASS }, server),
                                       chipList({
                                           items: names,
+                                          // `*` is the contract's way of saying "every tool on
+                                          // this server". It names no tool, so there is no
+                                          // page to open and it stays text.
                                           renderItem: (tool) =>
-                                              React.createElement(EntityLink, { href: tool === "*" ? null : mcpToolPath(server, tool) }, tool),
+                                              React.createElement(
+                                                  Chip,
+                                                  { href: tool === "*" ? undefined : mcpToolPath(server, tool), label: `Open tool ${tool}` },
+                                                  tool
+                                              ),
                                           // Empty is a real grant state: the contract named this
                                           // server for the role with no tools on it.
                                           emptyLabel: "No tools on this server",
                                           testId: "role-mcp-tools",
-                                          className: "font-mono text-accent"
+                                          className: "font-mono"
                                       })
                                   )
                               )
