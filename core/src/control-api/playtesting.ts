@@ -24,9 +24,10 @@ import { assertPlaytestCoverageManifest } from "../playtesting/coverage.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
 import { assertPlaytestExecutionProvenance } from "../playtesting/execution-provenance.ts";
 import type { PlaytestHumanPreferenceCounts, PlaytestPreferenceSensitivityDecision } from "../playtesting/human-preference.ts";
+import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
 import { assertPlaytestNumericResults } from "../playtesting/metric-evaluation.ts";
 import { playtestEvidenceLocatorSchema } from "../playtesting/protocol.ts";
-import type { PlaytestArtifactReference, PlaytestJsonValue } from "../playtesting/protocol-types.ts";
+import type { PlaytestArtifactReference } from "../playtesting/protocol-types.ts";
 import {
     type PlaytestComparison,
     type PlaytestFinding,
@@ -72,6 +73,7 @@ export const CONTROL_API_PLAYTESTING_HUMAN_WITHDRAWAL_SCHEMA_ID = "autodev-contr
 export const CONTROL_API_PLAYTESTING_HUMAN_QUARANTINES_SCHEMA_ID = "autodev-control-playtesting-human-quarantines-v1" as const;
 export const CONTROL_API_PLAYTESTING_HUMAN_STUDY_REGISTRATION_SCHEMA_ID = "autodev-control-playtesting-human-study-registration-v1" as const;
 export const CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID = "autodev-control-playtesting-page-v1" as const;
+export const CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES = ["reviewed", "unreviewed"] as const;
 export const CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID = "autodev-control-playtesting-detail-v4" as const;
 export const CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID = "autodev-control-playtesting-window-v1" as const;
 
@@ -93,20 +95,6 @@ const workspaceIdSchema = z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN);
 const shaHexSchema = z.string().regex(PLAYTEST_SHA_PATTERN);
 const isoTimestampSchema = nonEmptyStringSchema.refine((value) => Number.isFinite(Date.parse(value)));
 const nonEmptyStringListSchema = z.array(nonEmptyStringSchema).readonly();
-
-function isPlaytestJsonValue(value: unknown, depth = 0): value is PlaytestJsonValue {
-    if (depth > 64) return false;
-    if (value === null || typeof value === "boolean" || typeof value === "string") {
-        return true;
-    }
-    if (typeof value === "number") return Number.isFinite(value);
-    if (Array.isArray(value)) {
-        return value.every((entry) => isPlaytestJsonValue(entry, depth + 1));
-    }
-    return isRecord(value) && Object.values(value).every((entry) => isPlaytestJsonValue(entry, depth + 1));
-}
-
-const playtestJsonValueSchema = z.custom<PlaytestJsonValue>((value) => isPlaytestJsonValue(value));
 
 /**
 The canonical run-state set. Runtime validates against it and the Console

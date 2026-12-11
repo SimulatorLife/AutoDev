@@ -10,6 +10,7 @@ import {
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
@@ -62,6 +63,8 @@ import {
     PLAYTEST_WORKSPACE_ID_PATTERN,
     type PlaytestFinding,
     type PlaytestLaunchRequest,
+    PLAYTESTS_EPISODE_STATES,
+    PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
     PLAYTESTS_MAX_BATCH_ASSIGNMENTS
 } from "@simulatorlife/autodev-core";
@@ -75,10 +78,10 @@ import {
     type ControlApiResult,
     fetchControlApi,
     fetchControlApiBinary,
-    fetchPlaytestingEpisodes,
-    type PlaytestingEpisodesQuery,
     type FetchControlApiOptions,
+    fetchPlaytestingEpisodes,
     PLAYTESTING_CONTROL_API_TIMEOUT_MS,
+    type PlaytestingEpisodesQuery,
     postControlApi
 } from "../../src/lib/server/control-api.ts";
 
@@ -226,11 +229,56 @@ export async function fetchPlaytestingPage<R extends DirectPlaytestingPageResour
     );
 }
 
+function episodeFilterValue<const Values extends readonly string[]>(values: Values, value: string): Values[number] | undefined {
+    return values.find((candidate) => candidate === value);
+}
+
+type EpisodeEnumFilters = Pick<PlaytestingEpisodesQuery, "status" | "gameOutcome" | "reviewStatus">;
+type EpisodeEnumFilterResult =
+    | { readonly valid: true; readonly filters: EpisodeEnumFilters }
+    | { readonly valid: false; readonly filter: "status" | "gameOutcome" | "reviewStatus" };
+
+function parseEpisodeEnumFilters(filters: PlaytestingPageRequest["filters"]): EpisodeEnumFilterResult {
+    const statusValue = filters?.status;
+    const status = statusValue === undefined ? undefined : episodeFilterValue(PLAYTESTS_EPISODE_STATES, statusValue);
+    if (statusValue !== undefined && status === undefined) return { valid: false, filter: "status" };
+
+    const gameOutcomeValue = filters?.gameOutcome;
+    const gameOutcome = gameOutcomeValue === undefined ? undefined : episodeFilterValue(PLAYTESTS_GAME_OUTCOMES, gameOutcomeValue);
+    if (gameOutcomeValue !== undefined && gameOutcome === undefined) return { valid: false, filter: "gameOutcome" };
+
+    const reviewStatusValue = filters?.reviewStatus;
+    const reviewStatus =
+        reviewStatusValue === undefined ? undefined : episodeFilterValue(CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES, reviewStatusValue);
+    if (reviewStatusValue !== undefined && reviewStatus === undefined) return { valid: false, filter: "reviewStatus" };
+
+    return {
+        valid: true,
+        filters: {
+            ...(status && { status }),
+            ...(gameOutcome && { gameOutcome }),
+            ...(reviewStatus && { reviewStatus })
+        }
+    };
+}
+
+function invalidEpisodeFilterResult(filter: string): ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["episodes"]>> {
+    return {
+        kind: "http-error",
+        status: 400,
+        code: "autodev_control_api_validation_error",
+        message: `The episode ${filter} filter is invalid.`
+    };
+}
+
 export function fetchPlaytestingEpisodesPage(
     request: PlaytestingPageRequest,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["episodes"]>>> {
+    const parsedFilters = parseEpisodeEnumFilters(request.filters);
+    if (!parsedFilters.valid) return Promise.resolve(invalidEpisodeFilterResult(parsedFilters.filter));
+
     const query: PlaytestingEpisodesQuery = {
         workspaceId: request.workspaceId,
         limit: request.limit,
@@ -241,9 +289,7 @@ export function fetchPlaytestingEpisodesPage(
         ...(request.filters?.scenario && { scenario: request.filters.scenario }),
         ...(request.filters?.policy && { policy: request.filters.policy }),
         ...(request.filters?.cohort && { cohort: request.filters.cohort }),
-        ...(request.filters?.status && { status: request.filters.status }),
-        ...(request.filters?.gameOutcome && { gameOutcome: request.filters.gameOutcome }),
-        ...(request.filters?.reviewStatus && { reviewStatus: request.filters.reviewStatus }),
+        ...parsedFilters.filters,
         ...(request.filters?.startedAtFrom && { startedAtFrom: request.filters.startedAtFrom }),
         ...(request.filters?.startedAtTo && { startedAtTo: request.filters.startedAtTo })
     };

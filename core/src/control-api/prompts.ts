@@ -8,6 +8,11 @@ import {
     ruleSyncValidationIssueListSchema
 } from "./shared.ts";
 
+export const CONTROL_API_PROMPTS_OPERATION_NAME = "get-prompts" as const;
+export const CONTROL_API_PROMPT_DETAIL_OPERATION_NAME = "get-prompt-detail" as const;
+export const CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME = "list-prompt-versions" as const;
+export const CONTROL_API_PROMPT_VERSION_OPERATION_NAME = "get-prompt-version" as const;
+
 export const CONTROL_API_PROMPTS_SCHEMA_ID = "autodev-control-prompts-v2" as const;
 export const CONTROL_API_PROMPT_DETAIL_SCHEMA_ID = "autodev-control-prompt-detail-v4" as const;
 export const CONTROL_API_PROMPT_VERSIONS_SCHEMA_ID = "autodev-control-prompt-versions-v2" as const;

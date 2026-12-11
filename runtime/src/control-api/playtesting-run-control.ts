@@ -42,9 +42,8 @@ import {
     type PlaytestMcpSession,
     PlaytestMcpUnavailableError,
     PlaytestMcpValidationError,
-    PlaytestSessionContextError,
-    type PlaytestRunControl
-} from "../playtesting/run-control.ts";
+    type PlaytestRunControl,
+    PlaytestSessionContextError} from "../playtesting/run-control.ts";
 import { isSmartDirectVisualPolicyAvailable } from "../playtesting/smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "../playtesting/visual-browser-driver.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
@@ -217,11 +216,7 @@ export function resolvePlaytestingSessionContext(input: {
     }
     const parsed = processSessionSchema.safeParse(parsedJson);
     if (!parsed.success) {
-        throw new PlaytestSessionContextError(
-            400,
-            "autodev_control_playtesting_invalid_session",
-            "The trusted playtest session context is invalid."
-        );
+        throw new PlaytestSessionContextError(400, "autodev_control_playtesting_invalid_session", "The trusted playtest session context is invalid.");
     }
     const session = parsed.data;
     if (requiresSessionHeader && session.role !== trustedSessionRole) {
@@ -240,7 +235,10 @@ export function resolvePlaytestingSessionContext(input: {
     }
     const authorizedWorkspaceId = workspaceId ?? session.workspaceId;
     if (
-        (session.workspaceId !== authorizedWorkspaceId && session.role !== "root" && session.role !== "orchestrator" && session.role !== "operator") ||
+        (session.workspaceId !== authorizedWorkspaceId &&
+            session.role !== "root" &&
+            session.role !== "orchestrator" &&
+            session.role !== "operator") ||
         (actor.role === "viewer" && session.role !== "control-viewer")
     ) {
         throw new PlaytestSessionContextError(

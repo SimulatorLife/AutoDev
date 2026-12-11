@@ -3,49 +3,61 @@ import { realpathSync } from "node:fs";
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CHANGE_ATTRIBUTION_PAGE_LIMIT,
-    CONTROL_API_CONTRACT,
-    CONTROL_API_CONTRACT_OPERATION_NAME,
+    type ChatgptConversationLookup,
     chatgptGoalOperatorMutationSchema,
-    controlApiContractResponseSchema,
     chatgptGoalProbeEvidenceListSchema,
     chatgptGoalsStatusSchema,
-    type ChatgptConversationLookup,
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENTS_OPERATION_NAME,
+    CONTROL_API_CONTRACT,
+    CONTROL_API_CONTRACT_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    CONTROL_API_HOOKS_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_TOOLS_OPERATION_NAME,
+    controlApiAgentEnablementPatchResponseSchema,
+    controlApiAgentEnablementUpdateOptionsSchema,
+    controlApiAgentsResponseSchema,
+    controlApiContractResponseSchema,
+    controlApiEvaluationsResponseSchema,
     controlApiGithubManagedJobPatchResponseSchema,
     controlApiGithubManagedJobUpdateOptionsSchema,
     controlApiGithubResponseSchema,
     controlApiGithubWorkflowEnablementPatchResponseSchema,
     controlApiGithubWorkflowEnablementUpdateOptionsSchema,
-    CONTROL_API_AGENTS_OPERATION_NAME,
-    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
-    CONTROL_API_EVALUATIONS_OPERATION_NAME,
-    CONTROL_API_HOOKS_OPERATION_NAME,
-    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
-    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
-    CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    controlApiHooksResponseSchema,
+    controlApiPromptDetailResponseSchema,
+    controlApiPromptVersionResponseSchema,
+    controlApiPromptVersionsResponseSchema,
+    controlApiPromptsResponseSchema,
+    controlApiSkillContentResponseSchema,
+    controlApiSkillsResponseSchema,
     controlApiMcpServerPatchOperationOptionsSchema,
     controlApiMcpServerPatchResponseSchema,
-    CONTROL_API_TOOLS_OPERATION_NAME,
-    controlApiEvaluationsResponseSchema,
+    controlApiMcpsResponseSchema,
     controlApiModelsResponseSchema,
     controlApiProviderRoutingUpdateResponseSchema,
-    controlApiToolsRequestSchema,
-    controlApiToolsResponseSchema,
-    controlApiAgentsResponseSchema,
-    controlApiAgentEnablementPatchResponseSchema,
-    controlApiAgentEnablementUpdateOptionsSchema,
-    controlApiHooksResponseSchema,
-    controlApiMcpsResponseSchema,
     controlApiQualificationResponseSchema,
     controlApiRuntimeResponseSchema,
+    controlApiToolsRequestSchema,
+    controlApiToolsResponseSchema,
     controlApiWorkspacePatchResponseSchema,
     controlApiWorkspacesResponseSchema,
     delegatedTaskLookupSchema,
-    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
     exactGoalId,
+    exactTaskId,
+    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
     externalWorkspaceAdmissionInputSchema,
     externalWorkspaceAdmissionsStatusSchema,
     externalWorkspaceRevocationInputSchema,
-    exactTaskId,
     parseChatgptConversationReference,
     recoveryDiagnosticsReportSchema,
     safeAutoDevelopmentSessionId,
@@ -69,38 +81,22 @@ import {
     EvaluationSourceUnavailableError,
     WorkspaceCatalogConflictError,
     WorkspaceCatalogUnknownWorkspaceError,
-    WorkspaceCatalogValidationError
+    WorkspaceCatalogValidationError,
+    RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE,
+    RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE
 } from "@simulatorlife/autodev-data";
 import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 import { Cli, z } from "incur";
 
-import { createPlaytestingOperationOptions } from "../playtesting/mcp-main.ts";
-import { createPlaytestingOperationsCli, type PlaytestMcpOptions } from "../playtesting/mcp.ts";
-
-import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
-import {
-    applyGatewayOperatorGoalAction,
-    getGatewayOperatorGoalLastClear,
-    GoalWorkSettlementError,
-    readGatewayOperatorGoalStatus
-} from "../mcp/chatgpt-goal-operator.ts";
-import { createOpenCliChatgptTabDriver, type ChatgptBrowserTabDriver } from "../mcp/chatgpt-browser-turns.ts";
-import { chatgptGoalOperatorClearReceiptSchema, type ChatgptGoalOperatorAction } from "../mcp/chatgpt-goals.ts";
-import {
-    createChatgptConversationAliasStore,
-    diagnosticsVerificationPrompt,
-    resolveChatgptConversationAlias,
-    verifyChatgptConversation,
-    verifiedAliasSchema
-} from "../mcp/chatgpt-conversation-aliases.ts";
-import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
-import { auditMutation } from "../control-api/operation-audit.ts";
-import { readAgentsCatalog } from "../control-api/agents-catalog.ts";
 import { AgentEnablementMutationError, updateAgentEnablement } from "../control-api/agent-mutations.ts";
-import { readHooksCatalog } from "../control-api/hooks-catalog.ts";
-import { readMcpCatalog } from "../control-api/mcp-catalog.ts";
-import { defaultMcpCodexHome, McpServerMutationError, updateMcpServer } from "../control-api/mcp-mutations.ts";
-import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../control-api/provider-routing-mutations.ts";
+import { readAgentsCatalog } from "../control-api/agents-catalog.ts";
+import {
+    readPromptDetail,
+    readPromptVersion,
+    readPromptVersions,
+    readPromptsCatalog
+} from "../control-api/prompt-catalog.ts";
+import { readSkillContent, readSkillsCatalog } from "../control-api/skill-catalog.ts";
 import {
     githubManagedJobAuditResource,
     githubWorkflowAuditResource,
@@ -108,10 +104,32 @@ import {
     updateGithubManagedJobPolicy,
     updateGithubWorkflowEnablement
 } from "../control-api/github.ts";
-import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
+import { readHooksCatalog } from "../control-api/hooks-catalog.ts";
+import { readMcpCatalog } from "../control-api/mcp-catalog.ts";
+import { defaultMcpCodexHome, McpServerMutationError, updateMcpServer } from "../control-api/mcp-mutations.ts";
+import { auditMutation } from "../control-api/operation-audit.ts";
+import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../control-api/provider-routing-mutations.ts";
 import { QualificationRunUnavailableError, qualificationView } from "../control-api/qualification.ts";
-import { readToolsCatalog } from "./tools-catalog.ts";
+import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
+import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
+import { type ChatgptBrowserTabDriver, createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
+import {
+    createChatgptConversationAliasStore,
+    diagnosticsVerificationPrompt,
+    resolveChatgptConversationAlias,
+    verifiedAliasSchema,
+    verifyChatgptConversation
+} from "../mcp/chatgpt-conversation-aliases.ts";
+import {
+    applyGatewayOperatorGoalAction,
+    getGatewayOperatorGoalLastClear,
+    GoalWorkSettlementError,
+    readGatewayOperatorGoalStatus
+} from "../mcp/chatgpt-goal-operator.ts";
+import { type ChatgptGoalOperatorAction, chatgptGoalOperatorClearReceiptSchema } from "../mcp/chatgpt-goals.ts";
+import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
 import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
+import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
@@ -120,12 +138,6 @@ import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
-import {
-    applyWorkspaceCatalogUpdate,
-    readWorkspaceCatalog,
-    workspaceCatalogEntryAuditResource,
-    workspaceCatalogUpdateResponse
-} from "./workspace-catalog.ts";
 import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
 import {
     AutoDevelopmentDiagnosticsError,
@@ -133,11 +145,19 @@ import {
     readAutoDevelopmentDiagnostics,
     resolveAutoDevelopmentCodexHome
 } from "./autodev-diagnostics.ts";
+import { readToolsCatalog } from "./tools-catalog.ts";
+import {
+    applyWorkspaceCatalogUpdate,
+    readWorkspaceCatalog,
+    workspaceCatalogEntryAuditResource,
+    workspaceCatalogUpdateResponse
+} from "./workspace-catalog.ts";
 
 const ROLE_ENV = "AUTODEV_AGENT_ROLE";
 const WORKSPACE_ENV = "AUTODEV_MCP_WORKSPACE";
 const INTERNAL_REPOSITORY_ENV = "AUTODEV_INTERNAL_REPO_ROOT";
 const COORDINATOR_ENV = "AUTODEV_XACPX_COORDINATOR_SESSION";
+const CHATGPT_GOAL_RECORD_KEY_PATTERN = /^[0-9a-f]{64}$/u;
 
 export const CHATGPT_GOAL_OPERATOR_OPERATION_NAMES = {
     status: "get-chatgpt-goal-status",
@@ -440,9 +460,7 @@ export interface AutoDevelopmentOperationsOptions {
     readonly evaluationRepository?: Pick<EvaluationRepository, "listEvaluations">;
     readonly operatorActor?: string | null;
     readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;
-    readonly playtestingOptions?: Partial<
-        Pick<PlaytestMcpOptions, "sessionProvider" | "playtestRunControl" | "playtestRepository" | "approvalRepository" | "readWorkspaceCatalog">
-    >;
+    readonly playtestingOptions?: NonNullable<Parameters<typeof createAutoDevelopmentPlaytestingOperations>[0]["overrides"]>;
 }
 
 const nullableString = z.string().nullable();
@@ -566,7 +584,7 @@ function chatgptGoalOperatorTarget(options: z.output<typeof chatgptGoalRecordMut
     return {
         recordKey: options.recordKey,
         expectedRevision: options.expectedRevision,
-        ...(options.reason !== undefined ? { reason: options.reason } : {})
+        ...(options.reason !== undefined && { reason: options.reason })
     };
 }
 
@@ -602,13 +620,11 @@ async function execute<T>(context: OperationErrorContext, operation: () => Promi
     } catch (error) {
         return context.error({
             code:
-                error instanceof ProviderRoutingMutationError
+                error instanceof ProviderRoutingMutationError || error instanceof AutoDevelopmentDiagnosticsError
                     ? error.code
-                    : error instanceof AutoDevelopmentDiagnosticsError
-                      ? error.code
-                      : error instanceof ExternalWorkspaceAdmissionError
-                        ? `autodev_external_workspace_${error.code}`
-                        : "autodev_operation_failed",
+                    : error instanceof ExternalWorkspaceAdmissionError
+                      ? `autodev_external_workspace_${error.code}`
+                      : "autodev_operation_failed",
             message: errorMessage(error)
         });
     }
@@ -677,21 +693,7 @@ export function createAutoDevelopmentCli({
     playtestingOptions
 }: AutoDevelopmentOperationsOptions = {}) {
     const socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
-    const hasConfiguredPlaytestingControlApi = Boolean(
-        environment.AUTODEV_CONTROL_API_BASE_URL?.trim() || environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim()
-    );
-    const playtestRunControl =
-        playtestingOptions?.playtestRunControl === undefined
-            ? hasConfiguredPlaytestingControlApi
-                ? undefined
-                : null
-            : playtestingOptions.playtestRunControl;
-    const playtestingOperations = createPlaytestingOperationsCli(
-        createPlaytestingOperationOptions(environment, {
-            ...playtestingOptions,
-            playtestRunControl
-        })
-    );
+    const playtestingOperations = createAutoDevelopmentPlaytestingOperations({ environment, overrides: playtestingOptions });
     let registration: Promise<void> | undefined;
 
     const registerCoordinator = async (scope: AutoDevelopmentMcpScope): Promise<void> => {
@@ -828,7 +830,7 @@ export function createAutoDevelopmentCli({
                         return await updateMcpServer({
                             repositoryRoot: scope.workspace,
                             codexHome: defaultMcpCodexHome(environment),
-                            ...(environment.HOME === undefined ? {} : { home: environment.HOME.trim() }),
+                            ...(environment.HOME !== undefined && { home: environment.HOME.trim() }),
                             actor,
                             request: options
                         });
@@ -895,6 +897,102 @@ export function createAutoDevelopmentCli({
                     return readHooksCatalog(scope.workspace);
                 })
         })
+        .command(CONTROL_API_PROMPTS_OPERATION_NAME, {
+            description: "Read the canonical RuleSync prompt collection.",
+            options: z.object({}).strict(),
+            output: controlApiPromptsResponseSchema,
+            mcp: { title: "Get AutoDev prompts", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return readPromptsCatalog(scope.workspace);
+                })
+        })
+        .command(CONTROL_API_PROMPT_DETAIL_OPERATION_NAME, {
+            description: "Read one canonical command or role prompt with its current Runtime projection state.",
+            options: z.object({
+                name: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/u).describe("Canonical command or role prompt name.")
+            }).strict(),
+            output: controlApiPromptDetailResponseSchema,
+            mcp: { title: "Get an AutoDev prompt", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const result = readPromptDetail(options.name, scope.workspace, environment);
+                    if (result.status === "found") return result.detail;
+                    if (result.status === "unknown") {
+                        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_unknown_prompt", "Unknown prompt.");
+                    }
+                    throw new AutoDevelopmentDiagnosticsError(result.code, result.message);
+                })
+        })
+        .command(CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME, {
+            description: "List a bounded page of committed versions for one canonical RuleSync command.",
+            options: z.object({
+                name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u).describe("Canonical RuleSync command name."),
+                offset: z.coerce.number().int().min(0).default(0).describe("Zero-based history offset."),
+                limit: z.coerce.number().int().min(1).max(RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE)
+                    .default(RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE)
+                    .describe("Maximum number of versions to return.")
+            }).strict(),
+            output: controlApiPromptVersionsResponseSchema,
+            mcp: { title: "List prompt versions", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const result = readPromptVersions(options.name, {
+                        offset: options.offset,
+                        limit: options.limit
+                    }, scope.workspace);
+                    if (result.status === "found") return result.detail;
+                    throw new AutoDevelopmentDiagnosticsError("autodev_control_api_unknown_prompt", "Unknown prompt.");
+                })
+        })
+        .command(CONTROL_API_PROMPT_VERSION_OPERATION_NAME, {
+            description: "Read one immutable committed RuleSync prompt version and its diff.",
+            options: z.object({
+                name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u).describe("Canonical RuleSync command name."),
+                versionHash: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u).describe("Commit revision containing the version.")
+            }).strict(),
+            output: controlApiPromptVersionResponseSchema,
+            mcp: { title: "Get a prompt version", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const result = readPromptVersion(options.name, options.versionHash, scope.workspace);
+                    if (result.status === "found") return result.detail;
+                    if (result.status === "unknown") {
+                        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_unknown_prompt_version", "Unknown committed prompt version.");
+                    }
+                    throw new AutoDevelopmentDiagnosticsError(result.code, result.message);
+                })
+        })
+        .command(CONTROL_API_SKILLS_OPERATION_NAME, {
+            description: "Read canonical RuleSync skills, Runtime install scopes and observed usage.",
+            options: z.object({}).strict(),
+            output: controlApiSkillsResponseSchema,
+            mcp: { title: "Get AutoDev skills", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return readSkillsCatalog(scope.workspace, environment);
+                })
+        })
+        .command(CONTROL_API_SKILL_CONTENT_OPERATION_NAME, {
+            description: "Read one canonical RuleSync skill source with its current installed-source state.",
+            options: z.object({
+                name: z.string().regex(/^[a-z0-9-]{1,64}$/u).describe("Canonical RuleSync skill name.")
+            }).strict(),
+            output: controlApiSkillContentResponseSchema,
+            mcp: { title: "Get AutoDev skill content", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const result = readSkillContent(options.name, scope.workspace, environment);
+                    if (result.status === "found") return result.content;
+                    throw new AutoDevelopmentDiagnosticsError(result.code, result.message);
+                })
+        })
         .command(CONTROL_API_EVALUATIONS_OPERATION_NAME, {
             description: "Read a bounded window of retained evaluation results from the telemetry store.",
             options: z.object({}).strict(),
@@ -957,7 +1055,7 @@ export function createAutoDevelopmentCli({
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
                     await ensureCoordinator(scope);
-                    const request = {
+                    const routingUpdate = {
                         provider: options.provider.trim(),
                         ...(options.enabled !== undefined && { enabled: options.enabled }),
                         ...(options.scope && { scope: options.scope }),
@@ -968,11 +1066,11 @@ export function createAutoDevelopmentCli({
                             reasoningEffort: options.reasoningEffort === null ? null : options.reasoningEffort.trim()
                         })
                     };
-                    const result = await updateProviderRoutingControl(request, operatorActor, async () =>
+                    const result = await updateProviderRoutingControl(routingUpdate, operatorActor, async () =>
                         providerInventorySchema.parse(
                             await callRouter(scope, "provider.update", {
                                 coordinatorSession: scope.coordinatorSession,
-                                ...request
+                                ...routingUpdate
                             })
                         )
                     );
@@ -1455,7 +1553,7 @@ export function createAutoDevelopmentCli({
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.lastClear, {
             description: "Read the last operator clear receipt for one ChatGPT goal record.",
-            options: z.strictObject({ recordKey: z.string().regex(/^[0-9a-f]{64}$/u) }),
+            options: z.strictObject({ recordKey: z.string().regex(CHATGPT_GOAL_RECORD_KEY_PATTERN) }),
             output: chatgptGoalLastClearOutputSchema,
             mcp: { title: "Get ChatGPT goal clear receipt", annotations: READ_ONLY_MCP_ANNOTATIONS },
             run: ({ options, error }) =>

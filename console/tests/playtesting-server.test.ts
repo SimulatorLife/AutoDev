@@ -11,6 +11,7 @@ import {
 
 import {
     fetchPlaytestingEpisode,
+    fetchPlaytestingEpisodesPage,
     fetchPlaytestingFinding,
     fetchPlaytestingFrame,
     fetchPlaytestingHumanValidation,
@@ -242,12 +243,11 @@ test("resource read transient errors map to the shared readiness state", () => {
     );
 });
 
-test("Playtesting page fetch sends server-bound identity and validates keyset totals", async () => {
+test("Playtesting episode page fetch uses the generated operation path and validates keyset totals", async () => {
     let requested = "";
     let authorization = "";
     let actor = "";
-    const result = await fetchPlaytestingPage(
-        "episodes",
+    const result = await fetchPlaytestingEpisodesPage(
         {
             workspaceId,
             limit: 25,
@@ -257,16 +257,20 @@ test("Playtesting page fetch sends server-bound identity and validates keyset to
         config,
         {
             fetchImpl: (async (input, init) => {
-                requested = String(input);
-                const headers = new Headers(init?.headers);
+                requested = input instanceof Request ? input.url : String(input);
+                const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
                 authorization = headers.get("authorization") ?? "";
                 actor = headers.get("x-autodev-actor") ?? "";
                 return response({
-                    schema: "autodev-control-playtesting-page-v1",
-                    workspaceId,
-                    resource: "episodes",
-                    readOnly: true,
-                    page: { rows: [], total: 10_000, nextCursor: "next-keyset-2" }
+                    ok: true,
+                    data: {
+                        schema: "autodev-control-playtesting-page-v1",
+                        workspaceId,
+                        resource: "episodes",
+                        readOnly: true,
+                        page: { rows: [], total: 10_000, nextCursor: "next-keyset-2" }
+                    },
+                    meta: { command: "playtesting.listEpisodes", duration: "1ms" }
                 });
             }) as typeof fetch
         }
@@ -276,13 +280,29 @@ test("Playtesting page fetch sends server-bound identity and validates keyset to
     assert.equal(result.data.page.total, 10_000);
     assert.equal(result.data.page.nextCursor, "next-keyset-2");
     const url = new URL(requested);
-    assert.equal(url.pathname, "/control/playtesting/episodes");
+    assert.equal(url.pathname, "/control/operations/playtesting/listEpisodes");
     assert.equal(url.searchParams.get("workspaceId"), workspaceId);
     assert.equal(url.searchParams.get("buildSha"), "a".repeat(40));
     assert.equal(url.searchParams.get("cohort"), "novice");
     assert.equal(url.searchParams.get("cursor"), "next-keyset");
     assert.equal(authorization, `Bearer ${config.serviceToken}`);
     assert.equal(actor, "autodev-local");
+});
+
+test("Playtesting episode page rejects enum filters outside the generated operation contract", async () => {
+    let calls = 0;
+    const result = await fetchPlaytestingEpisodesPage({ workspaceId, limit: 50, filters: { status: "not-an-episode-state" } }, config, {
+        fetchImpl: (async () => {
+            calls += 1;
+            return response({});
+        }) as typeof fetch
+    });
+
+    assert.equal(result.kind, "http-error");
+    if (result.kind !== "http-error") return;
+    assert.equal(result.status, 400);
+    assert.equal(result.code, "autodev_control_api_validation_error");
+    assert.equal(calls, 0);
 });
 
 test("a finding is read by id, so a link that names it resolves to that finding", async () => {

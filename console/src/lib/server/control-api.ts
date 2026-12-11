@@ -19,33 +19,34 @@ import nodePath from "node:path";
 
 import {
     CHATGPT_TUNNEL_CONTROL_PATH,
-    CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
-    type ControlApiPlaytestingEntityMap,
-    type ControlApiPlaytestingPageResponse,
-    controlApiPlaytestingPageResponseSchema,
-    PLAYTEST_WORKSPACE_ID_PATTERN,
     type ChatgptConversationLookup,
     type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
-    CONTROL_API_AGENTS_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENTS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
-    CONTROL_API_HOOKS_OPERATION_NAME,
-    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
-    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
-    CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
-    CONTROL_API_MCPS_SCHEMA_ID,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
     CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
     CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
+    CONTROL_API_HOOKS_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
     CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
+    CONTROL_API_MCPS_SCHEMA_ID,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     CONTROL_API_QUALIFICATION_SCHEMA_ID,
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_TOOLS_SCHEMA_ID,
-    controlApiToolsResponseSchema,
     type ControlApiAgentDetailResponse,
     controlApiAgentDetailResponseSchema,
     type ControlApiAgentEnablementPatchResponse,
@@ -73,20 +74,23 @@ import {
     type ControlApiMcpAppliedResponse,
     controlApiMcpAppliedResponseSchema,
     type ControlApiMcpRuntimeResponse,
-    type ControlApiMcpToolInventoryResponse,
     controlApiMcpRuntimeResponseSchema,
-    controlApiMcpToolInventoryResponseSchema,
     type ControlApiMcpServerPatchRequest,
     type ControlApiMcpServerPatchResponse,
     controlApiMcpServerPatchResponseSchema,
     type ControlApiMcpsResponse,
     controlApiMcpsResponseSchema,
+    type ControlApiMcpToolInventoryResponse,
+    controlApiMcpToolInventoryResponseSchema,
     type ControlApiModelPatchResponse,
     controlApiModelPatchResponseSchema,
     type ControlApiModelsResponse,
     controlApiModelsResponseSchema,
     type ControlApiPermissionsResponse,
     controlApiPermissionsResponseSchema,
+    type ControlApiPlaytestingEntityMap,
+    type ControlApiPlaytestingPageResponse,
+    controlApiPlaytestingPageResponseSchema,
     type ControlApiPromptDetailResponse,
     controlApiPromptDetailResponseSchema,
     type ControlApiPromptsResponse,
@@ -124,6 +128,7 @@ import {
     type ControlApiSkillsResponse,
     controlApiSkillsResponseSchema,
     type ControlApiToolsResponse,
+    controlApiToolsResponseSchema,
     type ControlApiWorkspacePlaytestApprovalResponse,
     controlApiWorkspacePlaytestApprovalResponseSchema,
     type ControlApiWorkspaceVisualPlaytestTargetsResponse,
@@ -139,8 +144,7 @@ import {
     isSessionFleetScanResponse,
     isSessionHookDenialsResponse,
     LOCAL_CONTROL_API_ACTOR,
-    type ProviderRole,
-    type ProviderRolePriority,
+    PLAYTEST_WORKSPACE_ID_PATTERN,
     type RecoveryDiagnosticsReportContract,
     recoveryDiagnosticsReportSchema,
     type SessionChangeAttributionReport,
@@ -711,7 +715,6 @@ type PlaytestingListEpisodesOperation = AutoDevelopmentOperations["getPlaytestin
 export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperation["parameters"]["query"]> & {
     readonly workspaceId: string;
 };
-type PlaytestingEpisodesResponse = PlaytestingListEpisodesOperation["responses"][200]["content"]["application/json"]["data"];
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
 type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgentEnablement"];
 export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
@@ -783,6 +786,7 @@ export async function fetchPlaytestingEpisodes(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["episodes"]>>> {
+    type PlaytestingEpisodesResponse = PlaytestingListEpisodesOperation["responses"][200]["content"]["application/json"]["data"];
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
         return invalidResponse("Playtesting episodes", CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID);
     }
@@ -1254,17 +1258,20 @@ export async function fetchSkills(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiSkillsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.skills, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_SKILLS_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiSkillsResponseSchema.safeParse(result.data);
-    if (parsed.success) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return {
-        kind: INVALID_RESPONSE_KIND,
-        code: "autodev_control_api_invalid_skills_response",
-        message: "AutoDev Control API returned an incompatible Skills response; the Console requires the v2 canonical catalog contract."
-    };
+    return parsed.success
+        ? { kind: "ok", data: parsed.data }
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_skills_response",
+              message: "AutoDev Control API returned an incompatible Skills response; the Console requires the v2 canonical catalog contract."
+          };
 }
 
 /**
@@ -1275,7 +1282,15 @@ export async function fetchSkillContent(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiSkillContentResponse>> {
-    const result = await fetchControlApi<unknown>(`${CONTROL_API_PATHS.skills}/${encodeURIComponent(name)}/content`, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) =>
+            client.GET(`/${CONTROL_API_SKILL_CONTENT_OPERATION_NAME}`, {
+                params: { query: { name } },
+                signal
+            }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiSkillContentResponseSchema.safeParse(result.data);
     if (parsed.success && parsed.data.name === name && parsed.data.path === `.rulesync/skills/${name}/SKILL.md`) {
@@ -1344,17 +1359,20 @@ export async function fetchPrompts(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPromptsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.prompts, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_PROMPTS_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiPromptsResponseSchema.safeParse(result.data);
-    if (parsed.success) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return {
-        kind: INVALID_RESPONSE_KIND,
-        code: "autodev_control_api_invalid_prompts_response",
-        message: "AutoDev Control API returned an incompatible Prompts response; the Console requires the v2 source-validity contract."
-    };
+    return parsed.success
+        ? { kind: "ok", data: parsed.data }
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_prompts_response",
+              message: "AutoDev Control API returned an incompatible Prompts response; the Console requires the v2 source-validity contract."
+          };
 }
 
 export async function fetchPromptDetail(
@@ -1362,26 +1380,31 @@ export async function fetchPromptDetail(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPromptDetailResponse>> {
-    const path = `${CONTROL_API_PATHS.prompts}/${encodeURIComponent(name)}`;
-    const result = await fetchControlApi<unknown>(path, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) =>
+            client.GET(`/${CONTROL_API_PROMPT_DETAIL_OPERATION_NAME}`, {
+                params: { query: { name } },
+                signal
+            }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiPromptDetailResponseSchema.safeParse(result.data);
-    if (parsed.success) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return {
-        kind: INVALID_RESPONSE_KIND,
-        code: "autodev_control_api_invalid_prompt_detail_response",
-        message: "AutoDev Control API returned an incompatible Prompt detail response; the Console requires the v4 reconciliation contract."
-    };
+    return parsed.success && parsed.data.name === name
+        ? { kind: "ok", data: parsed.data }
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_prompt_detail_response",
+              message: "AutoDev Control API returned an incompatible Prompt detail response; the Console requires the v4 reconciliation contract."
+          };
 }
 
 /**
 Reads one page of a prompt's committed history.
 
-The page size is the Control API's to choose, so the Console asks for an
-offset and reads the size back from the answer. Asking for a size here
-would put two places in charge of how much history a page carries.
+The canonical operation chooses the default page size; the Console sends only
+the requested offset and reads the effective size back from the response.
 */
 export async function fetchPromptVersions(
     name: string,
@@ -1389,18 +1412,24 @@ export async function fetchPromptVersions(
     options: FetchControlApiOptions = {},
     offset = 0
 ): Promise<ControlApiResult<ControlApiPromptVersionsResponse>> {
-    const path = `${CONTROL_API_PATHS.prompts}/${encodeURIComponent(name)}/versions?offset=${offset}`;
-    const result = await fetchControlApi<unknown>(path, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) =>
+            client.GET(`/${CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME}`, {
+                params: { query: { name, offset } },
+                signal
+            }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiPromptVersionsResponseSchema.safeParse(result.data);
-    if (parsed.success && parsed.data.name === name) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return {
-        kind: INVALID_RESPONSE_KIND,
-        code: "autodev_control_api_invalid_prompt_versions_response",
-        message: "AutoDev Control API returned an incompatible Prompt version-history response."
-    };
+    return parsed.success && parsed.data.name === name
+        ? { kind: "ok", data: parsed.data }
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_prompt_versions_response",
+              message: "AutoDev Control API returned an incompatible Prompt version-history response."
+          };
 }
 
 export async function fetchPromptVersion(
@@ -1409,21 +1438,27 @@ export async function fetchPromptVersion(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPromptVersionResponse>> {
-    const path = `${CONTROL_API_PATHS.prompts}/${encodeURIComponent(name)}/versions/${encodeURIComponent(versionHash)}`;
-    const result = await fetchControlApi<unknown>(path, config, {
-        ...options,
-        timeoutMs: options.timeoutMs ?? PROMPT_VERSION_TIMEOUT_MS
-    });
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) =>
+            client.GET(`/${CONTROL_API_PROMPT_VERSION_OPERATION_NAME}`, {
+                params: { query: { name, versionHash } },
+                signal
+            }),
+        config,
+        {
+            ...options,
+            timeoutMs: options.timeoutMs ?? PROMPT_VERSION_TIMEOUT_MS
+        }
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiPromptVersionResponseSchema.safeParse(result.data);
-    if (parsed.success && parsed.data.name === name && parsed.data.versionHash === versionHash) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return {
-        kind: INVALID_RESPONSE_KIND,
-        code: "autodev_control_api_invalid_prompt_version_response",
-        message: "AutoDev Control API returned an incompatible Prompt version response."
-    };
+    return parsed.success && parsed.data.name === name && parsed.data.versionHash === versionHash
+        ? { kind: "ok", data: parsed.data }
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_prompt_version_response",
+              message: "AutoDev Control API returned an incompatible Prompt version response."
+          };
 }
 
 /**
@@ -1445,12 +1480,12 @@ export async function patchMcpServer(
         name,
         expectedRevision: payload.expectedRevision,
         launch: {
-            ...(launch.command === undefined ? {} : { command: launch.command }),
-            ...(launch.args === undefined ? {} : { args: launch.args === null ? null : [...launch.args] }),
-            ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }),
-            ...(launch.url === undefined ? {} : { url: launch.url }),
-            ...(launch.bearerTokenEnvVar === undefined ? {} : { bearerTokenEnvVar: launch.bearerTokenEnvVar }),
-            ...(launch.httpHeaders === undefined ? {} : { httpHeaders: launch.httpHeaders === null ? null : { ...launch.httpHeaders } })
+            ...(launch.command !== undefined && { command: launch.command }),
+            ...(launch.args !== undefined && { args: launch.args === null ? null : [...launch.args] }),
+            ...(launch.cwd !== undefined && { cwd: launch.cwd }),
+            ...(launch.url !== undefined && { url: launch.url }),
+            ...(launch.bearerTokenEnvVar !== undefined && { bearerTokenEnvVar: launch.bearerTokenEnvVar }),
+            ...(launch.httpHeaders !== undefined && { httpHeaders: launch.httpHeaders === null ? null : { ...launch.httpHeaders } })
         }
     };
     const result = await fetchIncurOperation<unknown>(
@@ -1487,31 +1522,31 @@ export async function updateProviderRouting(
     );
     if (result.kind !== "ok") return result;
     const expectedSchema =
-        request.scope !== undefined
-            ? controlApiProviderRolePatchResponseSchema
-            : request.agentRole !== undefined
-              ? controlApiProviderAgentModelPatchResponseSchema
-              : controlApiProviderEnabledPatchResponseSchema;
+        request.scope === undefined
+            ? request.agentRole === undefined
+                ? controlApiProviderEnabledPatchResponseSchema
+                : controlApiProviderAgentModelPatchResponseSchema
+            : controlApiProviderRolePatchResponseSchema;
     const parsed = expectedSchema.safeParse(result.data);
     if (parsed.success) return { kind: "ok", data: parsed.data };
     const invalid =
-        request.scope !== undefined
-            ? {
+        request.scope === undefined
+            ? request.agentRole === undefined
+                ? {
+                      what: "provider enablement mutation",
+                      contract: "autodev-control-provider-enabled-v1",
+                      code: "autodev_control_api_invalid_provider_enabled_response"
+                  }
+                : {
+                      what: "provider agent-model mutation",
+                      contract: "autodev-control-provider-agent-model-v1",
+                      code: "autodev_control_api_invalid_provider_agent_model_response"
+                  }
+            : {
                   what: "provider role mutation",
                   contract: "autodev-control-provider-role-v3",
                   code: "autodev_control_api_invalid_provider_role_response"
-              }
-            : request.agentRole !== undefined
-              ? {
-                    what: "provider agent-model mutation",
-                    contract: "autodev-control-provider-agent-model-v1",
-                    code: "autodev_control_api_invalid_provider_agent_model_response"
-                }
-              : {
-                    what: "provider enablement mutation",
-                    contract: "autodev-control-provider-enabled-v1",
-                    code: "autodev_control_api_invalid_provider_enabled_response"
-                };
+              };
     return invalidResponse(invalid.what, invalid.contract, invalid.code);
 }
 
@@ -2081,16 +2116,24 @@ export function updateChatgptGoal(
     return fetchIncurOperation<ChatgptGoalsOperationStatus>(
         (client, signal) => {
             switch (mutation.action) {
-                case "pause":
+                case "pause": {
                     return client.POST("/pause-chatgpt-goal", { body: mutation.body, signal });
-                case "resume":
+                }
+                case "resume": {
                     return client.POST("/resume-chatgpt-goal", { body: mutation.body, signal });
-                case "cancel":
+                }
+                case "cancel": {
                     return client.POST("/cancel-chatgpt-goal", { body: mutation.body, signal });
-                case "clear":
+                }
+                case "clear": {
                     return client.POST("/archive-chatgpt-goal", { body: mutation.body, signal });
-                case "reconcile_ambiguous":
+                }
+                case "reconcile_ambiguous": {
                     return client.POST("/reconcile-chatgpt-goal", { body: mutation.body, signal });
+                }
+                default: {
+                    throw new Error("Unsupported ChatGPT goal operation.");
+                }
             }
         },
         config,

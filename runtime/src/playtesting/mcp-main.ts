@@ -207,13 +207,19 @@ export function playtestMcpSessionProvider(config: PlaytestStdioConfig): Playtes
     };
 }
 
+type PlaytestingOperationOverrides = Partial<
+    Pick<PlaytestMcpOptions, "sessionProvider" | "playtestRunControl" | "playtestRepository" | "approvalRepository" | "readWorkspaceCatalog">
+>;
 
-export function createPlaytestingOperationOptions(
-    environment: NodeJS.ProcessEnv = process.env,
-    overrides: Partial<
-        Pick<PlaytestMcpOptions, "sessionProvider" | "playtestRunControl" | "playtestRepository" | "approvalRepository" | "readWorkspaceCatalog">
-    > = {}
-): PlaytestMcpOptions {
+type PlaytestingOperationOptionsInput = {
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly overrides?: PlaytestingOperationOverrides;
+};
+
+export function createPlaytestingOperationOptions({
+    environment = process.env,
+    overrides = {}
+}: PlaytestingOperationOptionsInput = {}): PlaytestMcpOptions {
     const configRepository = new ConfigRepository(playtestWorkspaceCatalogRoot(environment));
     const artifactStores = new Map<string, PlaytestArtifactStore>();
     const artifactStoreForWorkspace = (workspaceId: string): PlaytestArtifactStore => {
@@ -239,6 +245,25 @@ export function createPlaytestingOperationOptions(
         readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog())
     };
 }
+
+export function createAutoDevelopmentPlaytestingOperations({
+    environment = process.env,
+    overrides
+}: PlaytestingOperationOptionsInput): ReturnType<typeof createPlaytestingOperationsCli> {
+    const hasConfiguredControlApi = Boolean(environment.AUTODEV_CONTROL_API_BASE_URL?.trim() || environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim());
+    const playtestRunControl =
+        overrides?.playtestRunControl === undefined ? (hasConfiguredControlApi ? undefined : null) : overrides.playtestRunControl;
+    return createPlaytestingOperationsCli(
+        createPlaytestingOperationOptions({
+            environment,
+            overrides: {
+                ...overrides,
+                ...(playtestRunControl !== undefined && { playtestRunControl })
+            }
+        })
+    );
+}
+
 export async function main(environment: NodeJS.ProcessEnv = process.env): Promise<void> {
     const config = playtestStdioConfig(environment);
     const sessionProvider = playtestMcpSessionProvider(config);
@@ -249,10 +274,13 @@ export async function main(environment: NodeJS.ProcessEnv = process.env): Promis
     assertPlaytestStdioSessionBinding(config, catalog, new Set(configRepository.loadAgentRoles()));
 
     const playtestRepository = new PlaytestRepository();
-    const operationOptions = createPlaytestingOperationOptions(environment, {
-        sessionProvider,
-        playtestRepository,
-        readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog()
+    const operationOptions = createPlaytestingOperationOptions({
+        environment,
+        overrides: {
+            sessionProvider,
+            playtestRepository,
+            readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog()
+        }
     });
     // Read once to fail closed on corrupt/unreadable approval storage, but an
     // absent or revoked approval is a capabilities state, not a server error.

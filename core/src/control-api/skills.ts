@@ -2,6 +2,9 @@ import { z } from "zod";
 
 import { controlApiRevisionSchema, reconciliationViewSchema, ruleSyncValidationIssueListSchema } from "./shared.ts";
 
+export const CONTROL_API_SKILLS_OPERATION_NAME = "get-skills" as const;
+export const CONTROL_API_SKILL_CONTENT_OPERATION_NAME = "get-skill-content" as const;
+
 export const CONTROL_API_SKILLS_SCHEMA_ID = "autodev-control-skills-v2" as const;
 export const CONTROL_API_SKILL_CONTENT_SCHEMA_ID = "autodev-control-skill-content-v2" as const;
 

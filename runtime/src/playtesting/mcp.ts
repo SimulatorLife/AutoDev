@@ -3,7 +3,6 @@ Runtime-hosted Playtesting MCP server implementation.
 */
 import { createHash, randomUUID } from "node:crypto";
 
-import { Cli, z } from "incur";
 import {
     assertPlaytestAdapterEpisode,
     assertPlaytestCrossSessionMetricAggregation,
@@ -19,6 +18,10 @@ import {
     buildPlaytestFindingIdentity,
     buildPlaytestIssueDrafts,
     canonicalPlaytestJson,
+    CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
+    CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+    PLAYTEST_SHA_PATTERN,
+    PLAYTEST_WORKSPACE_ID_PATTERN,
     type PlaytestAdapterBatch,
     type PlaytestBenchmark,
     type PlaytestCrossSessionClaim,
@@ -45,9 +48,6 @@ import {
     PLAYTESTS_FINDING_STATUSES,
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
-    PLAYTEST_SHA_PATTERN,
-    PLAYTEST_WORKSPACE_ID_PATTERN,
-    CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS,
     PLAYTESTS_MEASUREMENT_VERSION,
     PLAYTESTS_SESSION_REVIEW_SCHEMA,
@@ -58,6 +58,7 @@ import {
     SHA256_PATTERN,
     triagePlaytestFindings
 } from "@simulatorlife/autodev-core";
+import { Cli, z } from "incur";
 
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
@@ -65,7 +66,6 @@ import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult } fro
 import { standardizePlaytestCohorts } from "./cohort-standardization-run.ts";
 import { preparePlaytestSandbox } from "./docker-sandbox.ts";
 import { playtestBranchLaunchRequestSchema, playtestLaunchRequestSchema } from "./launch-request-schema.ts";
-import { derivePlaytestPolicyValidity } from "./policy-validity-run.ts";
 import {
     playtestActiveRunsOutputSchema,
     playtestCapabilitiesOutputSchema,
@@ -89,6 +89,7 @@ import {
     playtestSessionReviewOutputSchema,
     playtestWindowReadOutputSchema
 } from "./operation-output-schemas.ts";
+import { derivePlaytestPolicyValidity } from "./policy-validity-run.ts";
 import {
     ANALYSIS_READER_ROLES,
     assertPlaytestToolRole,
@@ -125,14 +126,20 @@ const PLAYTEST_READ_ONLY_ANNOTATIONS = { readOnlyHint: true, destructiveHint: fa
 const PLAYTEST_MUTATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false } as const;
 const PLAYTEST_CANCELLATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint: true } as const;
 const EPISODE_FILTER_MAX_LENGTH = 256;
-const EPISODE_FILTER_CONTROL_CHARACTERS_PATTERN = /[\u0000-\u001f\u007f]/u;
 const EPISODE_FILTER_DATE_PATTERN = /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/u;
+function isSafeEpisodeFilterText(value: string): boolean {
+    return [...value].every((character) => {
+        const codePoint = character.codePointAt(0) ?? 0;
+        return codePoint >= 0x20 && codePoint !== 0x7f;
+    });
+}
+
 const episodeFilterTextSchema = z
     .string()
     .trim()
     .min(1)
     .max(EPISODE_FILTER_MAX_LENGTH)
-    .refine((value) => !EPISODE_FILTER_CONTROL_CHARACTERS_PATTERN.test(value), "Filter contains control characters.");
+    .refine(isSafeEpisodeFilterText, "Filter contains control characters.");
 const episodeFilterDateSchema = episodeFilterTextSchema.refine(
     (value) => EPISODE_FILTER_DATE_PATTERN.test(value) && Number.isFinite(Date.parse(value)),
     "Filter must be an ISO date-time with a timezone."
@@ -148,7 +155,7 @@ const playtestEpisodeListInputSchema = z
         cohort: episodeFilterTextSchema.optional(),
         status: z.enum([...PLAYTESTS_EPISODE_STATES]).optional(),
         gameOutcome: z.enum([...PLAYTESTS_GAME_OUTCOMES]).optional(),
-        reviewStatus: z.enum(["reviewed", "unreviewed"]).optional(),
+        reviewStatus: z.enum([...CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES]).optional(),
         startedAtFrom: episodeFilterDateSchema.optional(),
         startedAtTo: episodeFilterDateSchema.optional(),
         cursor: z.string().min(1).max(2048).optional(),
@@ -167,10 +174,10 @@ export interface PlaytestMcpSessionProvider {
 export interface PlaytestMcpOptions extends PlaytestRunControlOptions {
     readonly sessionProvider: PlaytestMcpSessionProvider;
     /**
-     * Process-shared Runtime owner; the MCP facade never creates another
-     * scheduler. Null only for the analyst, whose allowlisted packet/review tools
-     * use the workspace-bound repository and do not call run control.
-     */
+    Process-shared Runtime owner; the MCP facade never creates another
+    scheduler. Null only for the analyst, whose allowlisted packet/review tools
+    use the workspace-bound repository and do not call run control.
+    */
     readonly playtestRunControl: PlaytestRunControl | null;
 }
 
@@ -1707,10 +1714,10 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 try {
                     assertPlaytestDiscoveryReviewDraft(draftCore);
                     assertPlaytestDiscoveryReviewGroundedInPacket(draftCore, prepared.packet);
-                } catch (error) {
+                } catch (validationError) {
                     throw new PlaytestMcpValidationError(
-                        error instanceof Error
-                            ? "The discovery review is not grounded in its exact packet: " + error.message
+                        validationError instanceof Error
+                            ? "The discovery review is not grounded in its exact packet: " + validationError.message
                             : "The discovery review is not grounded in its exact packet."
                     );
                 }
@@ -2060,9 +2067,9 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                             },
                             packet.packet
                         );
-                    } catch (error) {
+                    } catch (validationError) {
                         throw new PlaytestReviewGroundingValidationError(
-                            error instanceof Error ? error.message : "include a packet-specific fact with its citation."
+                            validationError instanceof Error ? validationError.message : "include a packet-specific fact with its citation."
                         );
                     }
 

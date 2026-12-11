@@ -2,7 +2,8 @@ import type { PlaytestAdapterQuotas } from "./protocol.ts";
 import type { PlaytestMissingReason } from "./types.ts";
 
 /**
-JSON-compatible game state; Runtime validates it against the negotiated schema.
+JSON-compatible game state. Core validates finite values and the 64-level limit
+with `playtestJsonValueSchema` before these values cross protocol and API boundaries.
 */
 export type PlaytestJsonValue = null | boolean | number | string | readonly PlaytestJsonValue[] | { readonly [key: string]: PlaytestJsonValue };
 

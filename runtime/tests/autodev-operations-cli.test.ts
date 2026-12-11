@@ -54,22 +54,24 @@ function operationNamesFromHelp(output: string): string[] {
     const commands = output.slice(markerIndex + marker.length).split(/\r?\n\r?\n/u, 1)[0] ?? "";
     const names = commands
         .split(/\r?\n/u)
-        .map((line) => /^ {2}([a-z][a-z0-9-]*)\s{2,}/u.exec(line)?.[1])
+        .map((line) => /^ {2}(\S+)\s{2,}/u.exec(line)?.[1])
         .filter((name): name is string => name !== undefined)
         .sort();
     assert.ok(names.length > 0, "Incur CLI help exposes operation names");
     return names;
 }
 
-test("Incur CLI help exactly matches the operator API operation inventory", async () => {
+test("Incur CLI root help matches top-level commands in the operator API inventory", async () => {
     const operatorActor = "test-operator";
     const definitions = createAutoDevelopmentCli({ operatorActor });
     const response = await definitions.fetch(new Request("http://autodev.test/openapi.json"));
     assert.equal(response.status, 200);
     const specification = (await response.json()) as { readonly paths?: Record<string, unknown> };
-    const operationNames = Object.keys(specification.paths ?? {})
-        .map((route) => route.slice(route.lastIndexOf("/") + 1))
-        .sort();
+    const operationPaths = Object.keys(specification.paths ?? {});
+    const operationNames = operationPaths.map((route) => route.slice(route.lastIndexOf("/") + 1)).sort();
+    const rootCommandsFromApi = [
+        ...new Set(operationPaths.map((route) => route.split("/").filter(Boolean)[0]).filter((name): name is string => name !== undefined))
+    ].sort();
     assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-router-status"));
     assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-runtime-status"));
     assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-qualification-status"));
@@ -158,8 +160,8 @@ test("Incur CLI help exactly matches the operator API operation inventory", asyn
     const help = await captureCli([], process.env, operatorActor);
     assert.deepEqual(
         operationNamesFromHelp(help.output),
-        operationNames,
-        "CLI help and generated OpenAPI expose the same operation inventory in both directions"
+        rootCommandsFromApi,
+        "root CLI help exposes each top-level operation and nested command group in the generated OpenAPI inventory"
     );
 
     const recentHelp = await captureCli(["list-recent-sessions", "--help"]);

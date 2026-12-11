@@ -1,5 +1,6 @@
 // Generated from Incur's OpenAPI document. Do not edit directly.
 
+export type JsonValue = import("@simulatorlife/autodev-core").PlaytestJsonValue;
 export interface paths {
     "/get-router-status": {
         parameters: {
@@ -202,6 +203,120 @@ export interface paths {
         Read the canonical hook declaration for the Runtime-managed Codex target.
         */
         get: operations["getGetHooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the canonical RuleSync prompt collection.
+        */
+        get: operations["getGetPrompts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-prompt-detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read one canonical command or role prompt with its current Runtime projection state.
+        */
+        get: operations["getGetPromptDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/list-prompt-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List a bounded page of committed versions for one canonical RuleSync command.
+        */
+        get: operations["getListPromptVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-prompt-version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read one immutable committed RuleSync prompt version and its diff.
+        */
+        get: operations["getGetPromptVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read canonical RuleSync skills, Runtime install scopes and observed usage.
+        */
+        get: operations["getGetSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-skill-content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read one canonical RuleSync skill source with its current installed-source state.
+        */
+        get: operations["getGetSkillContent"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1221,6 +1336,52 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        IncurOutput_postPlaytestingActiveRuns_Definition_0: JsonValue;
+        IncurOutput_postPlaytestingActiveRuns: {
+            readonly runs: {
+                batchId: string;
+                assignmentCount: number;
+                createdAt: string;
+                readonly sessions: {
+                    assignmentId: string;
+                    episodeId: string;
+                }[];
+                readonly status: {
+                    batchId: string;
+                    /**
+                    @enum {string}
+                    */
+                    status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
+                    cancellationReason: unknown | null;
+                    result: components["schemas"]["IncurOutput_postPlaytestingActiveRuns_Definition_0"] | null;
+                    error: {
+                        code: string;
+                        category: string;
+                        retryable: boolean;
+                        message: string;
+                    } | null;
+                };
+            }[];
+        } & {
+            [key: string]: unknown;
+        };
+        IncurOutput_postPlaytestingWait_Definition_0: JsonValue;
+        IncurOutput_postPlaytestingWait: {
+            batchId: string;
+            /**
+            @enum {string}
+            */
+            status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
+            cancellationReason: unknown | null;
+            result: components["schemas"]["IncurOutput_postPlaytestingWait_Definition_0"] | null;
+            error: {
+                code: string;
+                category: string;
+                retryable: boolean;
+                message: string;
+            } | null;
+        };
+        IncurOutput_postPlaytestingPrepareReview_Definition_0: JsonValue;
         IncurOutput_postPlaytestingPrepareReview: {
             /**
             @enum {string}
@@ -1401,13 +1562,11 @@ export interface components {
                         @enum {string}
                         */
                                     observationVisibility: "structured" | "visual-only";
-                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
                                     readonly legalActionIds: string[];
                                     selectedActionId: string | null;
-                                    preActionPrediction:
-                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
-                                    authoritativeOutcome:
-                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    preActionPrediction: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"] | null;
+                                    authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"] | null;
                                     readonly events: {
                                         eventId: string;
                                         type: string;
@@ -1668,13 +1827,11 @@ export interface components {
                         @enum {string}
                         */
                                     observationVisibility: "structured" | "visual-only";
-                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
                                     readonly legalActionIds: string[];
                                     selectedActionId: string | null;
-                                    preActionPrediction:
-                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
-                                    authoritativeOutcome:
-                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    preActionPrediction: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"] | null;
+                                    authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"] | null;
                                     readonly events: {
                                         eventId: string;
                                         type: string;
@@ -2015,13 +2172,11 @@ export interface components {
                         @enum {string}
                         */
                                     observationVisibility: "structured" | "visual-only";
-                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
                                     readonly legalActionIds: string[];
                                     selectedActionId: string | null;
-                                    preActionPrediction:
-                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
-                                    authoritativeOutcome:
-                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    preActionPrediction: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"] | null;
+                                    authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"] | null;
                                     readonly events: {
                                         eventId: string;
                                         type: string;
@@ -2374,13 +2529,11 @@ export interface components {
                         @enum {string}
                         */
                                     observationVisibility: "structured" | "visual-only";
-                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
                                     readonly legalActionIds: string[];
                                     selectedActionId: string | null;
-                                    preActionPrediction:
-                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
-                                    authoritativeOutcome:
-                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    preActionPrediction: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"] | null;
+                                    authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"] | null;
                                     readonly events: {
                                         eventId: string;
                                         type: string;
@@ -2770,7 +2923,7 @@ export interface components {
                         */
                               privacyState: "clear" | "redacted";
                               phase: string | null;
-                              progress: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                              progress: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
                               readonly warnings: string[];
                               readonly controls: {
                                   controlId: string;
@@ -2788,7 +2941,7 @@ export interface components {
                               intention: string;
                               predictedVisibleEffect: string;
                           } | null;
-                          authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                          authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
                           actionReceipt: {
                               receiptId: string;
                               step: number;
@@ -2811,7 +2964,7 @@ export interface components {
                               } | null;
                               intention: string;
                               predictedVisibleEffect: string;
-                              visibleConsequence: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                              visibleConsequence: components["schemas"]["IncurOutput_postPlaytestingPrepareReview_Definition_0"];
                               receivedAt: string;
                           } | null;
                           readonly observationNotes: {
@@ -3074,18 +3227,8 @@ export interface components {
                 mediaType: string;
                 revision?: number;
             };
-            $defs: {
-                __schema0:
-                    | null
-                    | boolean
-                    | number
-                    | string
-                    | components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"][]
-                    | {
-                          [key: string]: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
-                      };
-            };
         };
+        IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0: JsonValue;
         IncurOutput_postPlaytestingPrepareCrossSessionReview: {
             /**
             @constant
@@ -3270,15 +3413,13 @@ export interface components {
                             @enum {string}
                             */
                                         observationVisibility: "structured" | "visual-only";
-                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"];
                                         readonly legalActionIds: string[];
                                         selectedActionId: string | null;
                                         preActionPrediction:
-                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
-                                            | null;
+                                            components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"] | null;
                                         authoritativeOutcome:
-                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
-                                            | null;
+                                            components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"] | null;
                                         readonly events: {
                                             eventId: string;
                                             type: string;
@@ -3539,15 +3680,13 @@ export interface components {
                             @enum {string}
                             */
                                         observationVisibility: "structured" | "visual-only";
-                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"];
                                         readonly legalActionIds: string[];
                                         selectedActionId: string | null;
                                         preActionPrediction:
-                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
-                                            | null;
+                                            components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"] | null;
                                         authoritativeOutcome:
-                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
-                                            | null;
+                                            components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"] | null;
                                         readonly events: {
                                             eventId: string;
                                             type: string;
@@ -3888,15 +4027,13 @@ export interface components {
                             @enum {string}
                             */
                                         observationVisibility: "structured" | "visual-only";
-                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"];
                                         readonly legalActionIds: string[];
                                         selectedActionId: string | null;
                                         preActionPrediction:
-                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
-                                            | null;
+                                            components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"] | null;
                                         authoritativeOutcome:
-                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
-                                            | null;
+                                            components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"] | null;
                                         readonly events: {
                                             eventId: string;
                                             type: string;
@@ -4249,15 +4386,13 @@ export interface components {
                             @enum {string}
                             */
                                         observationVisibility: "structured" | "visual-only";
-                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"];
                                         readonly legalActionIds: string[];
                                         selectedActionId: string | null;
                                         preActionPrediction:
-                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
-                                            | null;
+                                            components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"] | null;
                                         authoritativeOutcome:
-                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
-                                            | null;
+                                            components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"] | null;
                                         readonly events: {
                                             eventId: string;
                                             type: string;
@@ -4648,7 +4783,7 @@ export interface components {
                             */
                                   privacyState: "clear" | "redacted";
                                   phase: string | null;
-                                  progress: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                  progress: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"];
                                   readonly warnings: string[];
                                   readonly controls: {
                                       controlId: string;
@@ -4666,7 +4801,7 @@ export interface components {
                                   intention: string;
                                   predictedVisibleEffect: string;
                               } | null;
-                              authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                              authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"];
                               actionReceipt: {
                                   receiptId: string;
                                   step: number;
@@ -4689,7 +4824,7 @@ export interface components {
                                   } | null;
                                   intention: string;
                                   predictedVisibleEffect: string;
-                                  visibleConsequence: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                  visibleConsequence: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview_Definition_0"];
                                   receivedAt: string;
                               } | null;
                               readonly observationNotes: {
@@ -4980,18 +5115,8 @@ export interface components {
                 requested: number;
                 remaining: number;
             }[];
-            $defs: {
-                __schema0:
-                    | null
-                    | boolean
-                    | number
-                    | string
-                    | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"][]
-                    | {
-                          [key: string]: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
-                      };
-            };
         };
+        IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0: JsonValue;
         IncurOutput_postPlaytestingSubmitDiscoveryReview: {
             /**
             @constant
@@ -5024,10 +5149,10 @@ export interface components {
             authorId: string;
             measurementVersion: string;
             chronologicalSummary: string;
-            readonly observations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][];
-            readonly interpretations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][];
-            readonly alternativeExplanations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][];
-            readonly experiments: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][];
+            readonly observations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
+            readonly interpretations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
+            readonly alternativeExplanations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
+            readonly experiments: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview_Definition_0"][];
             readonly evidenceRefs: {
                 /**
                 @enum {string}
@@ -5044,17 +5169,6 @@ export interface components {
             @enum {string}
             */
             status: "hypothesis" | "not observed";
-            $defs: {
-                __schema0:
-                    | null
-                    | boolean
-                    | number
-                    | string
-                    | components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][]
-                    | {
-                          [key: string]: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"];
-                      };
-            };
         };
     };
     responses: never;
@@ -6600,6 +6714,698 @@ export interface operations {
                                     statusMessage?: string;
                                 }[];
                             }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetPrompts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-prompts-v2";
+                            source: string;
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            valid: boolean | null;
+                            readonly issues: {
+                                location: string;
+                                message: string;
+                            }[];
+                            totalCommands: number | null;
+                            readonly commands: {
+                                name: string;
+                                path: string;
+                                description?: string;
+                            }[];
+                            rolePrompts:
+                                | {
+                                      role: string;
+                                      path: string;
+                                  }[]
+                                | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetPromptDetail: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-prompt-detail-v4";
+                            name: string;
+                            /**
+                            @enum {string}
+                            */
+                            type: "command" | "role";
+                            source: string;
+                            content: string;
+                            preview: string;
+                            revision: string;
+                            readonly diff: {
+                                summary: string;
+                                identifier: string;
+                            };
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListPromptVersions: {
+        parameters: {
+            query: {
+                name: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-prompt-versions-v2";
+                            name: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "available" | "unavailable";
+                            readonly versions: {
+                                versionHash: string;
+                                updatedAt: string;
+                            }[];
+                            hasMore: boolean;
+                            offset: number;
+                            limit: number;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetPromptVersion: {
+        parameters: {
+            query: {
+                name: string;
+                versionHash: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-prompt-version-v1";
+                            name: string;
+                            versionHash: string;
+                            updatedAt: string;
+                            content: string;
+                            diff: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-skills-v2";
+                            source: string;
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            valid: boolean | null;
+                            readonly issues: {
+                                location: string;
+                                message: string;
+                            }[];
+                            executionContractObserved: boolean;
+                            executionContractRevision: string | null;
+                            readonly assignmentRoles: string[];
+                            telemetryObserved: boolean;
+                            readonly skills: {
+                                name: string;
+                                description: string;
+                                path: string;
+                                readonly roles: string[];
+                                scope: ("repo" | "user" | "admin" | "system") | null;
+                                scopeLocation: string | null;
+                                workspace: string | null;
+                                observedUse: number | null;
+                                observedError: number | null;
+                            }[];
+                            unresolvedAssignments:
+                                | {
+                                      name: string;
+                                      readonly roles: string[];
+                                  }[]
+                                | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetSkillContent: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-skill-content-v2";
+                            name: string;
+                            path: string;
+                            content: string;
+                            revision: string;
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
                         };
                         meta: {
                             command: string;
@@ -15087,34 +15893,7 @@ export interface operations {
                         @constant
                         */
                         ok: true;
-                        data: {
-                            readonly runs: {
-                                batchId: string;
-                                assignmentCount: number;
-                                createdAt: string;
-                                readonly sessions: {
-                                    assignmentId: string;
-                                    episodeId: string;
-                                }[];
-                                readonly status: {
-                                    batchId: string;
-                                    /**
-                                    @enum {string}
-                                    */
-                                    status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
-                                    cancellationReason: unknown | null;
-                                    result: unknown | null;
-                                    error: {
-                                        code: string;
-                                        category: string;
-                                        retryable: boolean;
-                                        message: string;
-                                    } | null;
-                                };
-                            }[];
-                        } & {
-                            [key: string]: unknown;
-                        };
+                        data: components["schemas"]["IncurOutput_postPlaytestingActiveRuns"];
                         meta: {
                             command: string;
                             duration: string;
@@ -15317,21 +16096,7 @@ export interface operations {
                         @constant
                         */
                         ok: true;
-                        readonly data: {
-                            batchId: string;
-                            /**
-                            @enum {string}
-                            */
-                            status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
-                            cancellationReason: unknown | null;
-                            result: unknown | null;
-                            error: {
-                                code: string;
-                                category: string;
-                                retryable: boolean;
-                                message: string;
-                            } | null;
-                        };
+                        data: components["schemas"]["IncurOutput_postPlaytestingWait"];
                         meta: {
                             command: string;
                             duration: string;

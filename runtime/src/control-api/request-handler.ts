@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -34,10 +34,6 @@ import {
     type ControlApiModelPatchResponse,
     type ControlApiPermissionPolicy,
     type ControlApiPermissionsResponse,
-    type ControlApiPromptDetailResponse,
-    type ControlApiPromptsResponse,
-    type ControlApiPromptVersionResponse,
-    type ControlApiPromptVersionsResponse,
     type ControlApiProviderCheckResponse,
     controlApiProviderHostPatchRequestSchema,
     type ControlApiProviderHostPatchResponse,
@@ -52,8 +48,6 @@ import {
     type ControlApiProvidersResponse,
     type ControlApiProviderVersionsResponse,
     type ControlApiRoutingResponse,
-    type ControlApiSkillContentResponse,
-    type ControlApiSkillsResponse,
     type HookAction,
     type HookEvent,
     isAntigravityProvider,
@@ -67,31 +61,19 @@ import {
     type ReconciliationDiff,
     type ReconciliationEvidence,
     type ReconciliationStatus,
-    type ReconciliationView,
-    type SkillScopeFacts
+    type ReconciliationView
 } from "@simulatorlife/autodev-core";
 import {
     auditEnvelopesToHistory,
     boundReconciliationError,
     ConfigRepository,
-    contractSkillRoles,
     type EvaluationRepository,
-    executionContractRevision,
     getDefaultRestrictedHumanResponseRepository,
     PlaytestRepository,
     readAppliedPermissionPolicyFile,
     readPermissionPolicySource,
-    reconcileDiffSummary,
-    reconcileDiffWithIdentifier,
-    resolveSkillScopes,
     type RestrictedHumanResponseRepository,
-    RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE,
-    RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE,
-    type RuleSyncCommandHistoryPage,
     RuleSyncRepository,
-    RuleSyncSkillConflictError,
-    RuleSyncSkillSourceUnavailableError,
-    RuleSyncSkillValidationError,
     WorkspacePlaytestApprovalRepository,
     type WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data";
@@ -100,10 +82,8 @@ import { parseRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-
 import {
     chatgptTunnelStatus,
     dependencyEnvironment,
-    installedSkillMatch,
     readInstalledMcpGatewayConfig,
-    readMcpGatewayRuntimeEvidence,
-    RUNTIME_SOURCE_LINK
+    readMcpGatewayRuntimeEvidence
 } from "@simulatorlife/autodev-runtime/platform";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
@@ -111,21 +91,18 @@ import { HOOK_APPLIED_TARGET } from "./hooks-catalog.ts";
 import { isPlainRecord, mcpAppliedView, UNKNOWN_READ_ERROR } from "./mcp-applied.ts";
 import { readMcpCatalog } from "./mcp-catalog.ts";
 import { MCP_SERVER_MUTATION_AUDIT_ACTION, MCP_SERVER_MUTATION_AUDIT_RESOURCE } from "./mcp-mutations.ts";
-import { configuredRoleExposure } from "./role-exposure.ts";
 import {
     AGENT_ENABLEMENT_AUDIT_ACTION,
     AGENT_ENABLEMENT_AUDIT_RESOURCE,
     agentConvergence,
     agentEnablementView,
-    agentStatus,
-    EXECUTION_CONTRACT_SOURCE
+    agentStatus
 } from "./agents-catalog.ts";
 import { controlApiProviderHealth } from "./provider-health.ts";
 import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
 import { NO_EXCLUDED_CANDIDATES, providerModelKey } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
@@ -144,7 +121,6 @@ import { errorBody, sendJson } from "../router/proxy.ts";
 import { chatgptTunnelMutationSchema } from "../shared/core-contract.ts";
 import {
     declaredDelegatedRoleNames,
-    executionContractFile,
     getDefaultExecutionContract,
     hasRoleContract,
     isExecutionContractObserved
@@ -178,6 +154,7 @@ import {
     GITHUB_CONTROL_OPERATION_NAMES
 } from "../operations/autodev.ts";
 import { providerMutationReconciliation } from "./provider-reconciliation.ts";
+import { defaultCodexHomeForReconciliation, promptReconciliationView, rolePromptProjection } from "./prompt-catalog.ts";
 import { didHandleWorkspacePlaytestingApprovalRequest } from "./workspace-playtesting.ts";
 import { didHandleWorkspaceVisualPlaytestTargetRequest } from "./workspace-visual-playtesting.ts";
 import {
@@ -203,10 +180,8 @@ export const CONTROL_API_PATHS = {
     mcpToolInventory: "/control/mcp-tool-inventory",
     mcpRuntime: "/control/mcp-runtime",
     mcpApplied: "/control/mcp-applied",
-    skills: "/control/skills",
     hooksApplied: "/control/hooks-applied",
     permissions: "/control/permissions",
-    prompts: "/control/prompts",
     workspaces: "/control/workspaces",
     routing: "/control/routing",
     playtesting: "/control/playtesting",
@@ -237,29 +212,15 @@ function isAgentLimitBody(value: unknown): boolean {
 }
 const MODEL_PATH = /^\/control\/models\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u;
 const AGENT_DETAIL_PATH = new RegExp(`^${CONTROL_API_AGENTS_PATH}/([a-zA-Z0-9._-]+)$`, "u");
-const PROMPT_DETAIL_PATH = /^\/control\/prompts\/([a-zA-Z0-9._-]+)$/u;
+
 const MCP_TOOL_INVENTORY_PATH = /^\/control\/mcp-tool-inventory\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u;
-const SKILL_CONTENT_PATH = /^\/control\/skills\/([a-z0-9-]{1,64})\/content$/u;
 
-/**
-The contract's digest, read without throwing.
 
-A contract that cannot be read is reported as `null` rather than as a
-revision: the assignment view must still render, and it has to be able to say
-that the revision is unavailable instead of refusing to draw.
-*/
-function readContract(file: string): string {
-    try {
-        return readFileSync(file, "utf8");
-    } catch {
-        return "";
-    }
-}
-const PROMPT_COMMAND_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
-const GIT_REVISION_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+
+
 const ACTOR_ID_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
 const CONTROL_API_COLLATOR = new Intl.Collator();
-const MD_EXTENSION_PATTERN = /\.md$/u;
+
 const CONTROL_VARY_HEADER = "Authorization, X-AutoDev-Actor";
 /**
 The audit reason for a request whose method the route does not accept.
@@ -721,19 +682,6 @@ function providersView(now: number): Record<string, unknown> {
 }
 
 /**
-Roles the execution contract defines, and therefore the only roles an
-assignment can name.
-
-Enumerated from the contract rather than from `/control/agents`: the write
-edits the contract, so a role absent from it would be refused. Offering one
-anyway turns a correct answer into a failed submission.
-*/
-function assignableRoles(): string[] {
-    const roles = getDefaultExecutionContract().roles ?? {};
-    return Object.keys(roles).sort((left, right) => CONTROL_API_COLLATOR.compare(left, right));
-}
-
-/**
 The Runtime's observation of the MCP servers its agents have reached.
 
 This is published on its own path rather than folded into the MCP catalog.
@@ -786,162 +734,6 @@ function mcpRuntimeView(codexHome: string): Record<string, unknown> {
         health,
         servers
     };
-}
-
-/**
-The workspace ids this installation serves.
-
-A repository's remote names a project, but a remote is not a workspace: the
-catalogue is what says which projects are workspaces here. When the
-catalogue cannot be read, no ids are declared and the repository's own
-remote decides alone -- a skill in a repository nobody configured still
-belongs to the project that repository is.
-*/
-function configuredWorkspaceIds(repositoryRoot: string): readonly string[] | undefined {
-    const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
-    return catalog.status === "valid" ? catalog.workspaces.map((workspace) => workspace.id) : undefined;
-}
-
-/**
-Where a skill is installed, read live from the machine.
-
-The catalogue says a skill exists; the scope says whether any agent can
-reach it and which workspace it belongs to. Both are read at the moment the
-Console asks, so a skill that has just been installed or removed shows what
-is true now rather than what was true when the page was written.
-*/
-function liveSkillScopes(names: readonly string[], repositoryRoot: string): ReadonlyMap<string, SkillScopeFacts> {
-    const home = process.env.HOME ?? homedir();
-    return resolveSkillScopes(names, {
-        roots: {
-            home,
-            codexHome: process.env.CODEX_HOME ?? path.join(home, ".codex"),
-            repositoryRoot
-        },
-        workspaces: configuredWorkspaceIds(repositoryRoot)
-    });
-}
-
-/**
-The roles a skill is assigned to, in the place that skill belongs to.
-
-A repo-scoped skill belongs to one workspace, so its roles are that
-workspace's roles; every other skill's roles are the global ones. A
-repo-scoped skill whose repository is not a configured workspace has no
-roles at all, because there is nowhere to assign it.
-*/
-function assignedSkillRoles(skill: string, workspace: string | null): string[] {
-    const contract = getDefaultExecutionContract() as unknown as Record<string, unknown>;
-    const roles = contractSkillRoles(contract, workspace === null ? undefined : workspace);
-    return Object.entries(roles)
-        .filter(([, skills]) => skills.includes(skill))
-        .map(([role]) => role)
-        .sort((left, right) => CONTROL_API_COLLATOR.compare(left, right));
-}
-
-/**
-The skill uses and read errors the Runtime has observed.
-
-The Runtime's usage telemetry counts both per workspace, because that is the
-dimension it attributes by, and the Console asks for a total across the
-workspaces it is showing. Exposure is not reported: providers discover the
-skills they are granted natively, so no AutoDev boundary observes a skill
-being put in front of an agent.
-
-A skill the Runtime has never seen is absent from the map, which is not the
-same as a skill it saw and never read: `null` means "not observed", and a
-number means "observed, and this is how often".
-*/
-function observedSkillUsage(): {
-    readonly observed: boolean;
-    readonly bySkill: ReadonlyMap<string, { use: number; error: number }>;
-} {
-    const bySkill = new Map<string, { use: number; error: number }>();
-    const telemetry = getDefaultUsageTracker().usageTelemetry;
-    for (const bucket of Object.values(telemetry.byWorkspace)) {
-        // Observed skill reads (`recordSkillRead`, from native hooks and the
-        // shared MCP gateway) are the Runtime's producer: a delivered read is a
-        // use, a failed one an error.
-        for (const skill of bucket.skills.values()) {
-            const entry = bySkill.get(skill.skill) ?? { use: 0, error: 0 };
-            entry.use += skill.uses;
-            entry.error += skill.errors;
-            bySkill.set(skill.skill, entry);
-        }
-    }
-    return { observed: bySkill.size > 0, bySkill };
-}
-
-function skillsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, unknown> {
-    const repository = new RuleSyncRepository(repositoryRoot);
-    const catalog = repository.loadSkills();
-    // Curated external skills are declared in the tracked `rulesync.jsonc` and
-    // materialized only by an install, so they are not canonical rows; a role
-    // assignment naming one still resolves, on any checkout. A declaration that
-    // cannot be read leaves the catalogue's names incomplete, which makes the
-    // response as invalid as a broken canonical source would.
-    const curated = repository.loadCuratedSkills();
-    const valid = catalog.valid === true ? curated.valid : catalog.valid;
-    const assignments = configuredRoleExposure("skills");
-    const rolesBySkill = new Map(assignments.map(({ name, roles }) => [name, roles]));
-    const catalogNames = new Set([...catalog.skills.map((skill) => skill.name), ...curated.names]);
-    // The Console renders an assignment form per row, and that form has to post
-    // the revision it was drawn from or it cannot detect a concurrent write. The
-    // contract is one file shared by every row, so it is read once here rather
-    // than once per skill.
-    const contractFile = executionContractFile();
-    const scopes = liveSkillScopes(
-        catalog.skills.map((skill) => skill.name),
-        repositoryRoot
-    );
-    const usage = observedSkillUsage();
-    return {
-        schema: "autodev-control-skills-v2",
-        source: `${catalog.source}+${EXECUTION_CONTRACT_SOURCE}`,
-        // The skill catalogue is repository-owned. Its role assignments live in
-        // the execution contract and its canonical source lives in the RuleSync
-        // catalogue; both are changed in the repository and reconciled by the
-        // standard workflow, so this collection is read-only.
-        readOnly: true,
-        valid,
-        issues: [...catalog.issues, ...curated.issues],
-        // The role assignments come from the execution contract, and the accessor
-        // that reads it falls back to an empty contract when the read fails: an
-        // empty contract and a contract nobody read look the same to a caller
-        // that only sees the roles. The eligibility a card counts, and the
-        // assignment form's roles, both depend on which one it was.
-        executionContractObserved: isExecutionContractObserved(),
-        executionContractRevision: contractFile === null ? null : executionContractRevision(readContract(contractFile)),
-        assignmentRoles: assignableRoles(),
-        // Whether the Runtime has seen any skill telemetry at all. Without it a
-        // page cannot tell "not observed" from "observed nothing", which are
-        // different facts about a different subject.
-        telemetryObserved: usage.observed,
-        skills: catalog.skills.map((skill) => {
-            const facts = scopes.get(skill.name);
-            // Only a repo-scoped skill belongs to a workspace; every other scope
-            // belongs to the machine and is assigned globally.
-            const workspace = facts?.scope === "repo" ? facts.workspace : null;
-            // While skill-read telemetry is observed, a skill it holds no
-            // entry for was read zero times in that window: a measured zero.
-            // Only an unobserved tracker leaves the counts unknown.
-            const observed = usage.observed ? (usage.bySkill.get(skill.name) ?? { use: 0, error: 0 }) : undefined;
-            return {
-                ...skill,
-                scope: facts?.scope ?? null,
-                scopeLocation: facts?.location ?? null,
-                workspace,
-                roles: workspace === null ? (rolesBySkill.get(skill.name) ?? []) : assignedSkillRoles(skill.name, workspace),
-                observedUse: observed?.use ?? null,
-                observedError: observed?.error ?? null
-            };
-        }),
-        // The unresolved assignments are a join between the contract's assignments
-        // and the catalogue's names. A catalogue that was not read leaves the join
-        // unperformed, and an empty list there would say every assignment
-        // resolves -- a claim the catalogue did not make.
-        unresolvedAssignments: valid === true ? assignments.filter(({ name }) => !catalogNames.has(name)) : null
-    } satisfies ControlApiSkillsResponse;
 }
 
 /**
@@ -1533,339 +1325,6 @@ function permissionsView(
         executionContractObserved: contractObserved,
         rolePermissions
     } satisfies ControlApiPermissionsResponse;
-}
-
-/**
-Read the canonical role prompts, or report that they were not observed.
-
-The directory's absence is an observation: no role prompt is configured
-there, and that is a measured zero. A read that failed for any other reason
-is not an observation, and the list of role prompts is then not known -- an
-empty list there would claim the repository holds none, which is a claim
-about the read rather than about the repository.
-*/
-function readRolePrompts(rolePromptsDirectory: string): Array<{ role: string; path: string }> | null {
-    try {
-        return readdirSync(rolePromptsDirectory)
-            .filter((file) => file.endsWith(".md"))
-            .sort(CONTROL_API_COLLATOR.compare)
-            .map((file) => ({
-                role: file.replace(MD_EXTENSION_PATTERN, ""),
-                path: `${SUBAGENTS_SOURCE}/${file}`
-            }));
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
-    }
-}
-
-function promptsView(repositoryRoot: string = DEFAULT_REPO_ROOT): Record<string, unknown> {
-    const commandState = new RuleSyncRepository(repositoryRoot).loadCommands();
-    const commands =
-        commandState.valid === true
-            ? commandState.commands.map((command) => ({
-                  name: command.name,
-                  path: command.path,
-                  ...(command.description !== undefined && {
-                      description: command.description
-                  })
-              }))
-            : [];
-    const rolePromptsDirectory = path.join(repositoryRoot, SUBAGENTS_SOURCE);
-    const rolePrompts = readRolePrompts(rolePromptsDirectory);
-    return {
-        schema: "autodev-control-prompts-v2",
-        source: commandState.source,
-        // The commands are repository-owned: a canonical command is changed in its
-        // repository source and reconciled by the standard workflow, so this
-        // collection is read-only.
-        readOnly: true,
-        valid: commandState.valid,
-        issues: commandState.issues,
-        totalCommands: commandState.valid === true ? commands.length : null,
-        commands,
-        rolePrompts
-    } satisfies ControlApiPromptsResponse;
-}
-
-/**
-What the runtime was given for a prompt: the body of the file the installer
-wrote for it, and when that file was written. RuleSync rewrites the
-frontmatter of every projection, so the body is the part that has to agree
-with the canonical source. Returns `null` when no projection is there.
-*/
-function observeProjectedBody(projectedPath: string): { readonly body: string | null; readonly writtenAt: string } | null {
-    try {
-        const content = readFileSync(projectedPath, "utf8");
-        const writtenAt = statSync(projectedPath).mtime.toISOString();
-        const frontmatter = parseRuleSyncFrontmatter(content);
-        return { body: frontmatter.kind === "valid" ? frontmatter.body.trim() : null, writtenAt };
-    } catch {
-        return null;
-    }
-}
-
-/**
-Where the runtime reads each kind of prompt from: a RuleSync command is
-projected into Codex's prompt directory, and a role prompt is read from the
-role subagent in the runtime's installed source generation.
-*/
-function commandPromptProjection(name: string, codexHome: string): string {
-    return path.join(codexHome, "prompts", `${name}.md`);
-}
-
-function rolePromptProjection(role: string, codexHome: string): string {
-    return path.join(codexHome, RUNTIME_SOURCE_LINK, SUBAGENTS_SOURCE, `${role}.md`);
-}
-
-function hashString(value: string | null | undefined): string | null {
-    if (typeof value !== "string" || value.length === 0) return null;
-    return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-/**
-The most recent non-denied apply recorded in a list of audit envelopes.
-
-A `denied` envelope is skipped. A refusal is not an apply: nothing was
-attempted and nothing changed, so treating it as the latest evidence would
-stamp the resource with a last-apply time and a `lastError` describing a
-request that was correctly rejected — reporting a failed apply for a resource
-that is still perfectly converged. Validation and persistence failures are
-`error`, not `denied`, and remain evidence.
-*/
-/**
-Generation identity for one canonical prompt.
-
-Both sides of the comparison must be expressed in the same domain or they
-can never be equal. The canonical revision is the only stable identity the
-Runtime holds, so the desired generation is the current canonical revision
-and the observed generation is the canonical revision that the projection
-on disk was generated from (recorded by the apply that wrote it). Hashing
-the projected file bytes here instead would compare a revision against a
-rendering of it, which can never converge.
-*/
-function promptGeneration(revision: string | null | undefined): string | null {
-    return typeof revision === "string" && revision.length > 0 ? revision : null;
-}
-
-function promptReconciliationView(arguments_: {
-    readonly name: string;
-    readonly projectedPath: string;
-    readonly expectedRevision: string | null;
-    readonly canonicalBody: string | null;
-}): {
-    readonly status: ReconciliationStatus;
-    readonly history: readonly OperationHistoryEntry[];
-} {
-    const resource = `${CONTROL_API_PATHS.prompts}/${arguments_.name}`;
-    const desiredGeneration = promptGeneration(arguments_.expectedRevision);
-    const latest = findLatestAuditFor(resource);
-    // The projection is read now, so the observation is live: the runtime holds
-    // the current canonical prompt when its projection carries the canonical
-    // body, whichever apply wrote it (the installer or the Console). A stale
-    // projection stays pending instead of being reported as converged.
-    const projection = observeProjectedBody(arguments_.projectedPath);
-    const observedGeneration =
-        projection !== null && projection.body !== null && arguments_.canonicalBody !== null && projection.body === arguments_.canonicalBody.trim()
-            ? desiredGeneration
-            : null;
-    const evidence: ReconciliationEvidence = {
-        desiredGeneration,
-        observedGeneration,
-        // The projection's write is the apply that reached the runtime.
-        lastApplyAt: projection?.writtenAt ?? latest?.timestamp ?? null,
-        lastObservationAt: projection === null ? null : new Date().toISOString(),
-        lastError: boundReconciliationError(latest?.reason ?? null)
-    };
-    return buildReconciliationView({
-        evidence,
-        history: historyForResource(resource),
-        hasObservation: projection !== null,
-        restartRequired: false
-    });
-}
-
-/**
-The reconciliation view for one canonical RuleSync skill.
-
-A skill reaches the runtime differently from a command: the installer links
-the canonical source into the user's skills directory, so the runtime reads
-the canonical source itself rather than a copy of it. The observation is
-therefore a live fact -- the runtime's installed skill is this source, or it
-is not -- and not an apply that has to be refreshed.
-
-So the observed generation is the canonical revision whenever the installed
-link holds this source, and `null` when it does not. A skill that was never
-written through the Console is still observed, because the runtime reads the
-same file the operator is editing; a skill whose link is missing or points
-somewhere else is not observed at all, and the Console says so rather than
-claiming the two agree.
-*/
-function skillReconciliationView(arguments_: {
-    readonly name: string;
-    readonly repositoryRoot: string;
-    readonly home: string;
-    readonly desiredRevision: string;
-}): {
-    readonly status: ReconciliationStatus;
-    readonly history: readonly OperationHistoryEntry[];
-} {
-    const resource = `${CONTROL_API_PATHS.skills}/${arguments_.name}/content`;
-    const desiredGeneration = promptGeneration(arguments_.desiredRevision);
-    const latest = findLatestAuditFor(resource);
-    const installed = installedSkillMatch({
-        repositoryRoot: arguments_.repositoryRoot,
-        home: arguments_.home,
-        name: arguments_.name
-    });
-    const observedGeneration = installed === null ? null : desiredGeneration;
-    const evidence: ReconciliationEvidence = {
-        desiredGeneration,
-        observedGeneration,
-        // The install's write is the apply that reached the runtime.
-        lastApplyAt: installed?.writtenAt ?? latest?.timestamp ?? null,
-        // The observation is the install, read now, so the time of the
-        // observation is the time of this read.
-        lastObservationAt: observedGeneration === null ? null : new Date().toISOString(),
-        lastError: boundReconciliationError(latest?.reason ?? null)
-    };
-    return buildReconciliationView({
-        evidence,
-        history: historyForResource(resource),
-        hasObservation: installed !== null,
-        restartRequired: false
-    });
-}
-
-function defaultHomeForReconciliation(): string {
-    return process.env.HOME?.trim() || homedir();
-}
-
-function defaultCodexHomeForReconciliation(): string {
-    const home = defaultHomeForReconciliation();
-    return process.env.CODEX_HOME?.trim() || path.join(home, ".codex");
-}
-
-/**
-The prompt's own read.
-
-A prompt has two canonical sources -- the RuleSync command catalogue and the
-role-prompt directory -- and the detail is served from whichever holds it.
-Each read says which of the three things happened: the prompt was read, the
-prompt is not there, or the source could not be read. The third is not the
-second: "this prompt does not exist" and "the file that holds this prompt
-could not be parsed" are different claims, and only the first is a 404.
-*/
-function promptDetailView(name: string, repositoryRoot: string = DEFAULT_REPO_ROOT): ReadOnlyDetailResult {
-    const repository = new RuleSyncRepository(repositoryRoot);
-    const command = repository.loadCommand(name);
-    if (command.status === "unreadable") {
-        return {
-            status: "unreadable",
-            code: "autodev_control_api_prompt_command_source_not_read",
-            message: `The canonical command "${name}" could not be read: ${command.reason}`
-        };
-    }
-    if (command.status === "found") {
-        const reconciliation = promptReconciliationView({
-            name,
-            projectedPath: commandPromptProjection(name, defaultCodexHomeForReconciliation()),
-            expectedRevision: command.command.revision,
-            canonicalBody: command.command.prompt
-        });
-        return {
-            status: "found",
-            detail: {
-                schema: "autodev-control-prompt-detail-v4",
-                name,
-                type: "command",
-                source: command.command.path,
-                content: command.command.content,
-                preview: command.command.prompt,
-                revision: command.command.revision,
-                diff: reconcileDiffWithIdentifier({
-                    summary: "Canonical RuleSync command; Rulesync projection observed via Codex home.",
-                    identifier: hashString(command.command.revision) ?? ""
-                }),
-                reconciliation
-            } satisfies ControlApiPromptDetailResponse
-        };
-    }
-    const rolePath = path.join(repositoryRoot, SUBAGENTS_SOURCE, `${name}.md`);
-    if (existsSync(rolePath)) {
-        try {
-            const content = readFileSync(rolePath, "utf8");
-            const { prompt } = parseRuleSyncSubagent(name, content);
-            const revision = createHash("sha256").update(content, "utf8").digest("hex");
-            return {
-                status: "found",
-                detail: {
-                    schema: "autodev-control-prompt-detail-v4",
-                    name,
-                    type: "role",
-                    source: `${SUBAGENTS_SOURCE}/${name}.md`,
-                    content,
-                    preview: prompt,
-                    revision,
-                    diff: reconcileDiffSummary({
-                        summary: `Role prompt is read-only; its canonical source is the role subagent under ${SUBAGENTS_SOURCE}/.`
-                    }),
-                    reconciliation: promptReconciliationView({
-                        name,
-                        projectedPath: rolePromptProjection(name, defaultCodexHomeForReconciliation()),
-                        expectedRevision: revision,
-                        canonicalBody: prompt
-                    })
-                } satisfies ControlApiPromptDetailResponse
-            };
-        } catch (error) {
-            return {
-                status: "unreadable",
-                code: "autodev_control_api_prompt_role_source_not_read",
-                message: `The role prompt "${name}" could not be read: ${error instanceof Error ? error.message : "unknown error"}`
-            };
-        }
-    }
-    return { status: "unknown" };
-}
-
-function promptVersionsView(name: string, page: RuleSyncCommandHistoryPage, repositoryRoot: string = DEFAULT_REPO_ROOT): ReadOnlyDetailResult {
-    const history = new RuleSyncRepository(repositoryRoot).loadCommandHistory(name, page);
-    if (!history) return { status: "unknown" };
-    return {
-        status: "found",
-        detail: {
-            schema: "autodev-control-prompt-versions-v2",
-            name,
-            status: history.status,
-            versions: history.versions,
-            hasMore: history.hasMore,
-            offset: page.offset,
-            limit: page.limit
-        } satisfies ControlApiPromptVersionsResponse
-    };
-}
-
-function promptVersionView(name: string, versionHash: string, repositoryRoot: string = DEFAULT_REPO_ROOT): ReadOnlyDetailResult {
-    const version = new RuleSyncRepository(repositoryRoot).loadCommandVersion(name, versionHash);
-    if (version.status === "unreadable") {
-        return {
-            status: "unreadable",
-            code: "autodev_control_api_prompt_version_source_not_read",
-            message: version.reason
-        };
-    }
-    if (version.status === "not-found") return { status: "unknown" };
-    return {
-        status: "found",
-        detail: {
-            schema: "autodev-control-prompt-version-v1",
-            name: version.version.name,
-            versionHash: version.version.versionHash,
-            updatedAt: version.version.updatedAt,
-            content: version.version.content,
-            diff: version.version.diff
-        } satisfies ControlApiPromptVersionResponse
-    };
 }
 
 /**
@@ -2805,9 +2264,7 @@ const READ_ONLY_COLLECTIONS: ReadonlyMap<string, ReadOnlyCollectionRenderer> = n
         CONTROL_API_PATHS.mcpApplied,
         (_actor, root, codexHome) => mcpAppliedView(root ?? DEFAULT_REPO_ROOT, codexHome ?? defaultCodexHomeForReconciliation())
     ],
-    [CONTROL_API_PATHS.skills, (_actor, root) => skillsView(root)],
     [CONTROL_API_PATHS.hooksApplied, (_actor, root, codexHome) => hooksAppliedView(root, codexHome)],
-    [CONTROL_API_PATHS.prompts, (_actor, root) => promptsView(root)],
     [CONTROL_API_PATHS.permissions, (_actor, root, codexHome) => permissionsView(root, codexHome)],
     [CONTROL_API_PATHS.routing, () => routingView(Date.now())]
 ]);
@@ -2934,259 +2391,6 @@ const AGENT_DETAIL_ROUTE: ReadOnlyDetailRoute = {
     unknownMessage: "Unknown agent role.",
     read: agentDetailView
 };
-
-const PROMPT_DETAIL_ROUTE: ReadOnlyDetailRoute = {
-    action: "Prompt",
-    unknownReason: "unknown_prompt",
-    unknownCode: "autodev_control_api_unknown_prompt",
-    unknownMessage: "Unknown prompt.",
-    read: promptDetailView
-};
-
-function promptVersionsPath(pathname: string): { readonly name: string; readonly versionHash?: string } | null {
-    const segments = pathname.split("/");
-    if (
-        (segments.length !== 5 && segments.length !== 6) ||
-        segments[1] !== "control" ||
-        segments[2] !== "prompts" ||
-        !PROMPT_COMMAND_NAME_PATTERN.test(segments[3] ?? "") ||
-        segments[4] !== "versions"
-    ) {
-        return null;
-    }
-    if (segments.length === 5) return { name: segments[3]! };
-    const versionHash = segments[5] ?? "";
-    return GIT_REVISION_PATTERN.test(versionHash) ? { name: segments[3]!, versionHash } : null;
-}
-
-/**
-A whole number, with no sign and no fraction.
-*/
-const WHOLE_NUMBER_PATTERN = /^\d+$/u;
-
-/**
-The page of a command's committed history a request asks for.
-
-The page is a transport-level window onto one ordered history, so a request
-that names a page the repository cannot answer is refused rather than
-clamped: a clamped page would answer a different question than the one that
-was asked, and the caller would not know it.
-*/
-function promptHistoryPageFromQuery(request: IncomingMessage, pathname: string): RuleSyncCommandHistoryPage | null {
-    const url = new URL(request.url ?? pathname, "http://127.0.0.1");
-    for (const key of url.searchParams.keys()) {
-        if (key !== "offset" && key !== "limit") return null;
-    }
-    const offset = promptHistoryPageNumber(url.searchParams.get("offset"), 0);
-    const limit = promptHistoryPageNumber(url.searchParams.get("limit"), RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE);
-    if (offset === null || limit === null || limit < 1 || limit > RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE) {
-        return null;
-    }
-    return { offset, limit };
-}
-
-/**
-A whole number from a query parameter, or the default when it is absent.
-*/
-function promptHistoryPageNumber(raw: string | null, fallback: number): number | null {
-    if (raw === null) return fallback;
-    if (!WHOLE_NUMBER_PATTERN.test(raw)) return null;
-    return Number(raw);
-}
-
-function isPromptVersionsRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    method: string,
-    pathname: string,
-    name: string,
-    versionHash: string | undefined,
-    options: ControlApiRequestOptions
-): boolean {
-    let page: RuleSyncCommandHistoryPage = {
-        offset: 0,
-        limit: RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE
-    };
-    // The page belongs to the list route: a single revision is addressed by its
-    // hash, so there is nothing for a page to say there.
-    if (versionHash === undefined && method === "GET") {
-        const requested = promptHistoryPageFromQuery(request, pathname);
-        if (requested === null) {
-            auditRejectedRequest(request, method, pathname, "invalid_history_page", actor);
-            sendControlError(
-                response,
-                400,
-                "autodev_control_api_prompt_history_page_invalid",
-                `Prompt history page must be a whole offset of zero or more and a limit between 1 and ${RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE}.`
-            );
-            return true;
-        }
-        page = requested;
-    }
-    const route: ReadOnlyDetailRoute = {
-        action: versionHash ? "Prompt version" : "Prompt versions",
-        unknownReason: versionHash ? "unknown_prompt_version" : "unknown_prompt",
-        unknownCode: versionHash ? "autodev_control_api_unknown_prompt_version" : "autodev_control_api_unknown_prompt",
-        unknownMessage: versionHash ? "Unknown committed prompt version." : "Unknown prompt.",
-        read: () =>
-            versionHash
-                ? promptVersionView(name, versionHash, options.repositoryRoot ?? DEFAULT_REPO_ROOT)
-                : promptVersionsView(name, page, options.repositoryRoot ?? DEFAULT_REPO_ROOT)
-    };
-    return isReadOnlyDetailRoute(request, response, actor, method, pathname, name, route);
-}
-
-/**
-The one answer to a canonical skill source that could not be read.
-
-A skill the catalogue does not hold is a wrong answer, not an empty one:
-the caller would render a panel for a skill that does not exist. A catalogue
-that was read and found broken is a different claim, and it answers with the
-catalogue's own reason.
-*/
-interface SkillContentError {
-    readonly status: number;
-    readonly code: string;
-    readonly message: string;
-    readonly reason: string;
-}
-
-function skillContentReadError(error: unknown): SkillContentError | null {
-    if (error instanceof RuleSyncSkillConflictError) {
-        return {
-            status: 404,
-            code: "autodev_control_skill_not_found",
-            message: error.message,
-            reason: "unknown_skill"
-        };
-    }
-    if (error instanceof RuleSyncSkillValidationError) {
-        return {
-            status: 409,
-            code: "autodev_control_skill_source_invalid",
-            message: error.message,
-            reason: "invalid_source"
-        };
-    }
-    if (error instanceof RuleSyncSkillSourceUnavailableError) {
-        return {
-            status: 503,
-            code: "autodev_control_skill_source_unavailable",
-            message: error.message,
-            reason: "source_unavailable"
-        };
-    }
-    return null;
-}
-
-function readSkillContent(response: ServerResponse, name: string, repository: RuleSyncRepository, repositoryRoot: string, home: string): void {
-    try {
-        const source = repository.readSkillSource(name);
-        sendJson(
-            response,
-            200,
-            {
-                schema: "autodev-control-skill-content-v2",
-                name: source.name,
-                path: source.path,
-                content: source.content,
-                revision: source.revision,
-                reconciliation: skillReconciliationView({
-                    name,
-                    repositoryRoot,
-                    home,
-                    desiredRevision: source.revision
-                })
-            } satisfies ControlApiSkillContentResponse,
-            { "cache-control": "no-store", vary: CONTROL_VARY_HEADER }
-        );
-    } catch (error) {
-        const failure = skillContentReadError(error);
-        if (failure === null) throw error;
-        sendControlError(response, failure.status, failure.code, failure.message);
-    }
-}
-
-function rejectSkillContentMethod(request: IncomingMessage, response: ServerResponse, actor: ControlApiActor, pathname: string): void {
-    auditRejectedRequest(request, request.method ?? "GET", pathname, AUDIT_REASON_METHOD_NOT_ALLOWED, actor);
-    response.setHeader("allow", "GET");
-    sendControlError(
-        response,
-        405,
-        "autodev_control_api_method_not_allowed",
-        "Canonical skill content is read-only; a skill is changed in its repository source and reconciled by the standard workflow."
-    );
-}
-
-/** Read one canonical RuleSync `SKILL.md`.
-
-The canonical source is repository-owned, so this route reads it and nothing
-else: a skill is changed in its repository source and reconciled by the
-standard workflow.
-*/
-function isSkillContentRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    method: string,
-    pathname: string,
-    name: string,
-    options: ControlApiRequestOptions
-): boolean {
-    const repositoryRoot = options.repositoryRoot ?? DEFAULT_REPO_ROOT;
-    const repository = new RuleSyncRepository(repositoryRoot);
-    const home = options.home ?? defaultHomeForReconciliation();
-    if (method === "GET") {
-        readSkillContent(response, name, repository, repositoryRoot, home);
-        return true;
-    }
-    rejectSkillContentMethod(request, response, actor, pathname);
-    return true;
-}
-
-function isSkillControlApiRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    method: string,
-    pathname: string,
-    options: ControlApiRequestOptions
-): boolean {
-    const contentMatch = SKILL_CONTENT_PATH.exec(pathname);
-    if (contentMatch) {
-        isSkillContentRoute(request, response, actor, method, pathname, contentMatch[1]!, options);
-        return true;
-    }
-    return false;
-}
-
-function isPromptDetailRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    method: string,
-    pathname: string,
-    name: string,
-    options: ControlApiRequestOptions
-): boolean {
-    if (method === "GET") {
-        const route: ReadOnlyDetailRoute = {
-            ...PROMPT_DETAIL_ROUTE,
-            read: (identifier) => promptDetailView(identifier, options.repositoryRoot ?? DEFAULT_REPO_ROOT)
-        };
-        return isReadOnlyDetailRoute(request, response, actor, method, pathname, name, route);
-    }
-    auditRejectedRequest(request, method, pathname, AUDIT_REASON_METHOD_NOT_ALLOWED, actor);
-    response.setHeader("allow", "GET");
-    sendControlError(
-        response,
-        405,
-        "autodev_control_api_method_not_allowed",
-        "Prompt details are read-only; a canonical command is changed in its repository source and reconciled by the standard workflow."
-    );
-    return true;
-}
 
 async function isMcpToolInventoryRoute(
     request: IncomingMessage,
@@ -3922,14 +3126,6 @@ export async function didHandleControlApiRequest(
     if (modelMatch) return isModelRoute(request, response, actor, method, pathname, modelMatch[1]!.toLowerCase(), modelMatch[2]!);
     const agentMatch = AGENT_DETAIL_PATH.exec(pathname);
     if (agentMatch) return isAgentDetailRoute(request, response, actor, method, pathname, agentMatch[1]!.toLowerCase(), options);
-    const promptVersionsMatch = promptVersionsPath(pathname);
-    if (promptVersionsMatch)
-        return isPromptVersionsRoute(request, response, actor, method, pathname, promptVersionsMatch.name, promptVersionsMatch.versionHash, options);
-    if (isSkillControlApiRoute(request, response, actor, method, pathname, options)) {
-        return true;
-    }
-    const promptMatch = PROMPT_DETAIL_PATH.exec(pathname);
-    if (promptMatch) return isPromptDetailRoute(request, response, actor, method, pathname, promptMatch[1]!, options);
     if (await isReadOnlyCollection(pathname, method, response, actor, options)) return true;
     auditRejectedRequest(request, method, pathname, "unknown_control_resource", actor);
     sendControlError(response, 404, "autodev_control_api_unknown_path", "Unknown Control API path.");

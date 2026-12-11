@@ -133,6 +133,7 @@ function getDefaultPlaytestingRepository(): Promise<PlaytestRepository> {
 
 type PlaytestingReadResource = Exclude<ControlApiPlaytestingResource, "episodes"> | "reviews";
 type PlaytestingPageResource = Exclude<ControlApiPlaytestingResource, "episodes">;
+type PlaytestingRouteResource = ControlApiPlaytestingResource | "reviews";
 type FilterName = (typeof RESOURCE_FILTERS)[PlaytestingReadResource][number];
 
 /**
@@ -184,7 +185,7 @@ export interface PlaytestingControlActor {
 }
 
 interface ParsedRoute {
-    readonly resource: PlaytestingReadResource;
+    readonly resource: PlaytestingRouteResource;
     readonly id: string | null;
     readonly windowId: string | null;
     readonly mediaId: string | null;

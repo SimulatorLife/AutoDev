@@ -1,4 +1,4 @@
-import { z } from "incur";
+import { Buffer } from "node:buffer";
 
 import {
     assertPlaytestComparisonOwnerDecision,
@@ -14,52 +14,49 @@ import {
     controlApiPlaytestingRunRequestLookupResponseSchema,
     controlApiPlaytestingRunStartedResponseSchema,
     controlApiPlaytestingRunStatusResponseSchema,
-    PLAYTESTS_COMPARISON_SCHEMA,
-    PLAYTESTS_COMPATIBILITY_MODES,
-    PLAYTESTS_CROSS_SESSION_SYNTHESIS_SCHEMA,
-    PLAYTESTS_COVERAGE_MODALITIES,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V2,
-    PLAYTESTS_DISCOVERY_OMISSION_REASONS,
-    PLAYTESTS_EVIDENCE_PACKET_SCHEMA,
-    PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V1,
-    PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V2,
-    PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V3,
-    PLAYTESTS_GAME_MODES,
-    PLAYTESTS_DELTA_CLASSIFICATIONS,
-    PLAYTESTS_LOCATOR_KINDS,
-    PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3,
-    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_EPISODE_STATES,
-    PLAYTESTS_EPISODE_TERMINATION_REASONS,
-    PLAYTESTS_FINDING_IDENTITY_SCHEMA,
-    PLAYTESTS_FINDING_STATUSES,
-    PLAYTESTS_GAME_OUTCOMES,
-    PLAYTEST_HIGHLIGHT_MEDIA_TYPE,
-    PLAYTEST_HIGHLIGHT_REASONS,
-    PLAYTESTS_MISSING_REASONS,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA,
     PLAYTEST_EPISODE_EXECUTION_MODES,
     PLAYTEST_EXECUTION_ACTION_SOURCES,
     PLAYTEST_EXECUTION_CHECKOUT_STATES,
     PLAYTEST_EXECUTION_OBSERVATION_SOURCES,
     PLAYTEST_EXECUTION_REVISION_CONFIDENCE,
     PLAYTEST_EXECUTION_SOURCE_KINDS,
+    PLAYTEST_HIGHLIGHT_MEDIA_TYPE,
+    PLAYTEST_HIGHLIGHT_REASONS,
     PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
-    PLAYTESTS_SEVERITIES,
-    PLAYTESTS_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_VISUAL_POLICY_IDS,
-    PLAYTESTS_VERIFICATION_STAGES,
     type PlaytestComparison,
-    type PlaytestCrossSessionSynthesis,
-    type PlaytestDiscoverySessionReview,
-    type PlaytestEpisode,
     type PlaytestEvidencePacket,
     type PlaytestFinding,
+    playtestJsonValueSchema as jsonValueSchema,
     type PlaytestNumericResult,
     type PlaytestProvenance,
+    PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA,
+    PLAYTESTS_COMPARISON_SCHEMA,
+    PLAYTESTS_COMPATIBILITY_MODES,
+    PLAYTESTS_COVERAGE_MODALITIES,
+    PLAYTESTS_CROSS_SESSION_SYNTHESIS_SCHEMA,
+    PLAYTESTS_DELTA_CLASSIFICATIONS,
+    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_SCHEMA_V3,
+    PLAYTESTS_DISCOVERY_OMISSION_REASONS,
+    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
+    PLAYTESTS_EPISODE_STATES,
+    PLAYTESTS_EPISODE_TERMINATION_REASONS,
+    PLAYTESTS_EVIDENCE_PACKET_SCHEMA,
+    PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V1,
+    PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V2,
+    PLAYTESTS_EVIDENCE_PACKET_SCHEMA_V3,
+    PLAYTESTS_FINDING_IDENTITY_SCHEMA,
+    PLAYTESTS_FINDING_STATUSES,
+    PLAYTESTS_GAME_MODES,
+    PLAYTESTS_GAME_OUTCOMES,
+    PLAYTESTS_LOCATOR_KINDS,
+    PLAYTESTS_MISSING_REASONS,
+    PLAYTESTS_SESSION_REVIEW_SCHEMA,
+    PLAYTESTS_SEVERITIES,
+    PLAYTESTS_VERIFICATION_STAGES,
+    PLAYTESTS_VISUAL_POLICY_IDS,
     type PlaytestSessionReview
 } from "@simulatorlife/autodev-core";
+import { z } from "incur";
 
 import {
     type PlaytestActiveRunSummary,
@@ -71,15 +68,14 @@ import {
     type PlaytestRunStatus
 } from "./run-control.ts";
 
+const PLAYTEST_PLAYER_DEBRIEF_SCHEMA = "autodev-playtest-player-debrief-v1" as const;
+const PLAYTEST_ANALYST_ROLE = "playtest-analyst" as const;
+const PLAYTEST_EVIDENCE_STATUSES = ["verified", "corroborated", "hypothesis", "not observed"] as const;
+
 const nonEmptyStringSchema = z.string().min(1);
 const nonNegativeIntegerSchema = z.number().int().nonnegative();
 const finiteNumberSchema = z.number().finite();
 const readonlyArray = <Schema extends z.ZodType>(schema: Schema) => z.array(schema).readonly();
-
-type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
-const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
-    z.union([z.null(), z.boolean(), finiteNumberSchema, z.string(), readonlyArray(jsonValueSchema), z.record(z.string(), jsonValueSchema)])
-);
 
 const evidenceLocatorOutputSchema = z.object({
     kind: z.enum(PLAYTESTS_LOCATOR_KINDS),
@@ -214,34 +210,34 @@ const playerFocusInterpretationOutputSchema = z.object({
 
 const playtestPlayerDebriefOutputSchema = z.discriminatedUnion("status", [
     z.object({
-        schema: z.literal("autodev-playtest-player-debrief-v1"),
+        schema: z.literal(PLAYTEST_PLAYER_DEBRIEF_SCHEMA),
         status: z.literal("absent"),
         reason: z.literal("legacy-no-report")
     }),
     z.object({
-        schema: z.literal("autodev-playtest-player-debrief-v1"),
+        schema: z.literal(PLAYTEST_PLAYER_DEBRIEF_SCHEMA),
         status: z.literal("pending"),
         reason: z.literal("episode-in-progress")
     }),
     z.object({
-        schema: z.literal("autodev-playtest-player-debrief-v1"),
+        schema: z.literal(PLAYTEST_PLAYER_DEBRIEF_SCHEMA),
         status: z.literal("not-applicable"),
         reason: z.literal("non-reflective-policy")
     }),
     z.object({
-        schema: z.literal("autodev-playtest-player-debrief-v1"),
+        schema: z.literal(PLAYTEST_PLAYER_DEBRIEF_SCHEMA),
         status: z.literal("unavailable"),
         reason: z.enum(["player-report-not-authored", "model-response-invalid", "interrupted-before-checkpoint"])
     }),
     z.object({
-        schema: z.literal("autodev-playtest-player-debrief-v1"),
+        schema: z.literal(PLAYTEST_PLAYER_DEBRIEF_SCHEMA),
         status: z.literal("partial"),
         reason: z.enum(["checkpoint-only", "episode-interrupted", "budget-truncated", "action-refused"]),
         source: playerDebriefSourceOutputSchema,
         checkpoint: playerCheckpointOutputSchema
     }),
     z.object({
-        schema: z.literal("autodev-playtest-player-debrief-v1"),
+        schema: z.literal(PLAYTEST_PLAYER_DEBRIEF_SCHEMA),
         status: z.literal("complete"),
         source: playerDebriefSourceOutputSchema,
         focusInterpretation: playerFocusInterpretationOutputSchema,
@@ -278,11 +274,6 @@ const playtestBranchLineageOutputSchema = z.object({
     continuationPolicyVersion: nonEmptyStringSchema
 });
 
-const sessionReferenceOutputSchema = z.object({
-    assignmentId: nonEmptyStringSchema,
-    episodeId: nonEmptyStringSchema
-});
-
 const findingFailureSignatureOutputSchema = z.object({
     events: readonlyArray(z.string()),
     action: z.string().nullable(),
@@ -313,7 +304,7 @@ const findingOutputSchema: z.ZodType<PlaytestFinding> = z.object({
     severity: z.enum(PLAYTESTS_SEVERITIES),
     status: z.enum(PLAYTESTS_FINDING_STATUSES),
     verificationStage: z.enum(PLAYTESTS_VERIFICATION_STAGES),
-    evidenceStatus: z.enum(["verified", "corroborated", "hypothesis", "not observed"]),
+    evidenceStatus: z.enum(PLAYTEST_EVIDENCE_STATUSES),
     affectedEpisodes: nonNegativeIntegerSchema.nullable(),
     totalEligibleEpisodes: nonNegativeIntegerSchema.nullable(),
     affectedOpportunities: nonNegativeIntegerSchema.nullable(),
@@ -397,7 +388,7 @@ const sessionReviewOutputSchema: z.ZodType<PlaytestSessionReview> = z
                 artifact: artifactReferenceOutputSchema
             })
             .nullable(),
-        authorRole: z.literal("playtest-analyst"),
+        authorRole: z.literal(PLAYTEST_ANALYST_ROLE),
         authorId: nonEmptyStringSchema,
         rubricHash: nonEmptyStringSchema,
         measurementVersion: nonEmptyStringSchema,
@@ -812,7 +803,7 @@ const confirmatoryPacketFieldsOutputSchema = z.object({
     omittedArtifacts: readonlyArray(omittedEvidenceArtifactOutputSchema),
     suppliedArtifacts: readonlyArray(suppliedEvidenceArtifactOutputSchema),
     visibleEvidenceOnly: z.literal(true),
-    criticRole: z.literal("playtest-analyst"),
+    criticRole: z.literal(PLAYTEST_ANALYST_ROLE),
     modelId: z.string().nullable(),
     modelRevision: z.string().nullable(),
     promptHash: z.string().nullable(),
@@ -915,7 +906,7 @@ const playtestEpisodeOutputSchema = z.object({
     missingReasons: readonlyArray(z.enum(PLAYTESTS_MISSING_REASONS))
 });
 
-function corePageHasValidRows(resource: "episodes" | "findings", page: { readonly rows: readonly unknown[] }): boolean {
+function hasValidCorePageRows(resource: "episodes" | "findings", page: { readonly rows: readonly unknown[] }): boolean {
     if (page.rows.length === 0) return true;
     const first = page.rows[0];
     if (typeof first !== "object" || first === null || Array.isArray(first)) return false;
@@ -1021,10 +1012,14 @@ export const playtestEpisodeReadOutputSchema = z
         review: sessionReviewOutputSchema.nullable()
     })
     .superRefine(({ episode }, context) => {
-        if (!corePageHasValidRows("episodes", { rows: [episode] })) {
+        if (!hasValidCorePageRows("episodes", { rows: [episode] })) {
             context.addIssue({ code: "custom", message: "The episode must satisfy the Core Playtesting contract." });
         }
     });
+
+function isCanonicalBase64(value: string): boolean {
+    return Buffer.from(value, "base64").toString("base64") === value;
+}
 
 export const playtestWindowReadOutputSchema = z.object({
     artifactId: nonEmptyStringSchema,
@@ -1034,7 +1029,7 @@ export const playtestWindowReadOutputSchema = z.object({
     fromStep: nonNegativeIntegerSchema,
     toStep: nonNegativeIntegerSchema,
     lineCount: nonNegativeIntegerSchema,
-    bytesBase64: z.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u)
+    bytesBase64: z.string().refine(isCanonicalBase64)
 });
 
 const playtestPerEpisodeMetricRowOutputSchema = z.object({
@@ -1169,7 +1164,7 @@ export const playtestDiscoverySessionReviewOutputSchema = z
         episodeId: nonEmptyStringSchema,
         supersedes: z.string().nullable(),
         evidencePacket: z.object({ packetId: nonEmptyStringSchema, artifact: artifactReferenceOutputSchema }),
-        authorRole: z.literal("playtest-analyst"),
+        authorRole: z.literal(PLAYTEST_ANALYST_ROLE),
         authorId: nonEmptyStringSchema,
         measurementVersion: nonEmptyStringSchema,
         chronologicalSummary: z.string(),
@@ -1289,7 +1284,7 @@ export const playtestCrossSessionSynthesisOutputSchema = z
         version: z.literal(1),
         analysisId: nonEmptyStringSchema,
         workspaceId: nonEmptyStringSchema,
-        authorRole: z.literal("playtest-analyst"),
+        authorRole: z.literal(PLAYTEST_ANALYST_ROLE),
         authorId: nonEmptyStringSchema,
         modelId: z.string().nullable(),
         modelRevision: z.string().nullable(),
@@ -1318,7 +1313,7 @@ export const playtestFindingPageOutputSchema = z
         nextCursor: z.string().nullable()
     })
     .superRefine((page, context) => {
-        if (!corePageHasValidRows("findings", page)) {
+        if (!hasValidCorePageRows("findings", page)) {
             context.addIssue({ code: "custom", message: "Finding page rows must satisfy the Core Playtesting contract." });
         }
     });
@@ -1331,7 +1326,7 @@ const issueDraftOutputSchema = z.object({
     title: nonEmptyStringSchema,
     body: z.string(),
     severity: z.enum(PLAYTESTS_SEVERITIES),
-    evidenceStatus: z.enum(["verified", "corroborated", "hypothesis", "not observed"]),
+    evidenceStatus: z.enum(PLAYTEST_EVIDENCE_STATUSES),
     verificationStage: z.enum(PLAYTESTS_VERIFICATION_STAGES),
     disposition: z.enum(["ready-for-operator-review", "hypothesis-not-a-confirmed-defect", "no-issue-proposed"]),
     evidenceRefs: readonlyArray(evidenceLocatorOutputSchema),

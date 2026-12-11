@@ -95,7 +95,7 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
  ) {
    // Globals are read from the same query or body as options and win over a same-named option.
    const options = globals
-@@ -210,2 +210,2 @@
+@@ -210,2 +214,2 @@
 -  const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined
 -  const optionsSchema = options ? Schema.toJsonSchema(options) : undefined
 +  const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined
@@ -116,7 +116,7 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
      }
  
      const item = (paths[variant.path] ?? {}) as PathItemObject
-@@ -359,6 +365,49 @@
+@@ -359,6 +365,88 @@
    return (schema?.required ?? []) as string[]
  }
  
@@ -129,7 +129,27 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
 +
 +  const componentName = `IncurOutput_${operationId}`
 +  const componentSchema = structuredClone(schema)
-+  rewriteRootSchemaReferences(componentSchema, componentName)
++  const definitionComponents = new Map<string, string>()
++  const definitions: { componentName: string; schema: unknown }[] = []
++
++  for (const group of ['$defs', 'definitions'] as const) {
++    const entries = componentSchema[group]
++    if (entries === null || typeof entries !== 'object' || Array.isArray(entries)) continue
++    for (const [name, definition] of Object.entries(entries)) {
++      const definitionComponentName = `${componentName}_Definition_${definitions.length}`
++      definitionComponents.set(`${group}/${encodePointerSegment(name)}`, definitionComponentName)
++      definitions.push({ componentName: definitionComponentName, schema: definition })
++    }
++    delete componentSchema[group]
++  }
++
++  for (const definition of definitions) {
++    const definitionSchema = structuredClone(definition.schema)
++    rewriteRootSchemaReferences(definitionSchema, componentName, definitionComponents)
++    schemas[definition.componentName] = definitionSchema as Record<string, unknown>
++  }
++
++  rewriteRootSchemaReferences(componentSchema, componentName, definitionComponents)
 +  schemas[componentName] = componentSchema
 +  return { $ref: `#/components/schemas/${componentName}` }
 +}
@@ -146,9 +166,13 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
 +  )
 +}
 +
-+function rewriteRootSchemaReferences(value: unknown, componentName: string): void {
++function rewriteRootSchemaReferences(
++  value: unknown,
++  componentName: string,
++  definitionComponents: Map<string, string>,
++): void {
 +  if (Array.isArray(value)) {
-+    for (const item of value) rewriteRootSchemaReferences(item, componentName)
++    for (const item of value) rewriteRootSchemaReferences(item, componentName, definitionComponents)
 +    return
 +  }
 +  if (value === null || typeof value !== 'object') return
@@ -156,13 +180,28 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
 +  const reference = record.$ref
 +  if (typeof reference === 'string') {
 +    if (reference === '#') record.$ref = `#/components/schemas/${componentName}`
-+    else if (reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/')) {
-+      record.$ref = `#/components/schemas/${componentName}/${reference.slice(2)}`
++    else {
++      const definitionPrefix = reference.startsWith('#/$defs/')
++        ? '$defs/'
++        : reference.startsWith('#/definitions/')
++          ? 'definitions/'
++          : undefined
++      if (definitionPrefix) {
++        const [name, ...rest] = reference.slice(definitionPrefix.length + 2).split('/')
++        const target = definitionComponents.get(`${definitionPrefix}${name}`)
++        if (target) {
++          record.$ref = `#/components/schemas/${target}${rest.length ? `/${rest.join('/')}` : ''}`
++        }
++      }
 +    }
 +  }
-+  for (const child of Object.values(record)) rewriteRootSchemaReferences(child, componentName)
++  for (const child of Object.values(record))
++    rewriteRootSchemaReferences(child, componentName, definitionComponents)
 +}
 +
++function encodePointerSegment(value: string): string {
++  return value.replace(/~/g, '~0').replace(/\//g, '~1')
++}
  function operationId(segments: string[], method: HttpMethod, args: string[]) {
    const raw = [...segments, ...(args.length ? [args.join(' ')] : [])].join(' ')
    const pascal = raw.replace(/(?:^|[\s_-]+)(\w)/g, (_, char: string) => char.toUpperCase())
@@ -328,7 +367,7 @@ index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d
      // Globals are read from the same query or body as options and win over a same-named option.
      const options = globals
          ? z.object({ ...command.options?.shape, ...globals.shape })
-@@ -53,2 +53,2 @@
+@@ -53,2 +55,2 @@
 -    const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined;
 -    const optionsSchema = options ? Schema.toJsonSchema(options) : undefined;
 +    const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined;
@@ -349,7 +388,7 @@ index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d
          };
          const item = (paths[variant.path] ?? {});
          item[method] = operation;
-@@ -188,6 +191,43 @@
+@@ -188,6 +191,76 @@
  function requiredProperties(schema) {
      return (schema?.required ?? []);
  }
@@ -358,7 +397,25 @@ index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d
 +        return schema;
 +    const componentName = `IncurOutput_${operationId}`;
 +    const componentSchema = structuredClone(schema);
-+    rewriteRootSchemaReferences(componentSchema, componentName);
++    const definitionComponents = new Map();
++    const definitions = [];
++    for (const group of ['$defs', 'definitions']) {
++        const entries = componentSchema[group];
++        if (entries === null || typeof entries !== 'object' || Array.isArray(entries))
++            continue;
++        for (const [name, definition] of Object.entries(entries)) {
++            const definitionComponentName = `${componentName}_Definition_${definitions.length}`;
++            definitionComponents.set(`${group}/${encodePointerSegment(name)}`, definitionComponentName);
++            definitions.push({ componentName: definitionComponentName, schema: definition });
++        }
++        delete componentSchema[group];
++    }
++    for (const definition of definitions) {
++        const definitionSchema = structuredClone(definition.schema);
++        rewriteRootSchemaReferences(definitionSchema, componentName, definitionComponents);
++        schemas[definition.componentName] = definitionSchema;
++    }
++    rewriteRootSchemaReferences(componentSchema, componentName, definitionComponents);
 +    schemas[componentName] = componentSchema;
 +    return { $ref: `#/components/schemas/${componentName}` };
 +}
@@ -371,10 +428,10 @@ index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d
 +    const reference = record.$ref;
 +    return ((typeof reference === 'string' && (reference === '#' || reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/'))) || Object.values(record).some(hasRootSchemaReference));
 +}
-+function rewriteRootSchemaReferences(value, componentName) {
++function rewriteRootSchemaReferences(value, componentName, definitionComponents) {
 +    if (Array.isArray(value)) {
 +        for (const item of value)
-+            rewriteRootSchemaReferences(item, componentName);
++            rewriteRootSchemaReferences(item, componentName, definitionComponents);
 +        return;
 +    }
 +    if (value === null || typeof value !== 'object')
@@ -384,11 +441,26 @@ index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d
 +    if (typeof reference === 'string') {
 +        if (reference === '#')
 +            record.$ref = `#/components/schemas/${componentName}`;
-+        else if (reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/'))
-+            record.$ref = `#/components/schemas/${componentName}/${reference.slice(2)}`;
++        else {
++            const definitionPrefix = reference.startsWith('#/$defs/')
++                ? '$defs/'
++                : reference.startsWith('#/definitions/')
++                    ? 'definitions/'
++                    : undefined;
++            if (definitionPrefix) {
++                const [name, ...rest] = reference.slice(definitionPrefix.length + 2).split('/');
++                const target = definitionComponents.get(`${definitionPrefix}${name}`);
++                if (target) {
++                    record.$ref = `#/components/schemas/${target}${rest.length ? `/${rest.join('/')}` : ''}`;
++                }
++            }
++        }
 +    }
 +    for (const child of Object.values(record))
-+        rewriteRootSchemaReferences(child, componentName);
++        rewriteRootSchemaReferences(child, componentName, definitionComponents);
++}
++function encodePointerSegment(value) {
++    return value.replace(/~/g, '~0').replace(/\//g, '~1');
 +}
  function operationId(segments, method, args) {
      const raw = [...segments, ...(args.length ? [args.join(' ')] : [])].join(' ');

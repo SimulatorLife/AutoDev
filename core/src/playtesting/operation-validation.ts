@@ -1,5 +1,6 @@
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { playtestJsonValueSchema } from "./json-value.ts";
 import { assertPlaytestCapabilityAdvertisement } from "./protocol.ts";
 import type { GameCaptureEvent, PlaytestArtifactReference, PlaytestJsonValue } from "./protocol-types.ts";
 import type { PlaytestAdapterMethod } from "./types.ts";
@@ -528,11 +529,6 @@ function assertEpisodeRevision(result: Readonly<Record<string, unknown>>, parame
     }
 }
 
-function isJsonValue(value: unknown, depth = 0): value is PlaytestJsonValue {
-    if (depth > 64) return false;
-    if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-    if (typeof value === "number") return Number.isFinite(value);
-    if (Array.isArray(value)) return value.every((entry) => isJsonValue(entry, depth + 1));
-    if (!isRecord(value)) return false;
-    return Object.values(value).every((entry) => isJsonValue(entry, depth + 1));
+function isJsonValue(value: unknown): value is PlaytestJsonValue {
+    return playtestJsonValueSchema.safeParse(value).success;
 }

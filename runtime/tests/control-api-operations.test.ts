@@ -129,6 +129,31 @@ test("the Control API forwards an authenticated read through Incur and preserves
     assert.deepEqual(audit, [], "read operations do not create mutation audit records");
 });
 
+test("Incur HTTP operations preserve repeated query values for array options", async () => {
+    const operation = Cli.create("operations").command("list-values", {
+        description: "List values selected by repeated query parameters.",
+        options: z.object({ value: z.array(z.string()).min(1) }).strict(),
+        output: z.array(z.string()),
+        mcp: { annotations: { readOnlyHint: true } },
+        run: ({ options }) => options.value
+    });
+    const route = `${CONTROL_API_OPERATIONS_PATH}/list-values`;
+    const incoming = makeRequest("GET", `${route}?value=first&value=second`);
+    const response = responseRecorder();
+
+    const handled = await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "viewer", role: "viewer" },
+        { cli: operation, fetch: (request) => operation.fetch(request) }
+    );
+
+    assert.equal(handled, true);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(responseBody(response)?.data, ["first", "second"]);
+});
+
 test("viewers can read router status through the canonical Incur operation", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/get-router-status";
     const incoming = makeRequest("GET", route);

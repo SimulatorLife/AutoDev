@@ -4,11 +4,12 @@ import test from "node:test";
 import { Cli, Mcp } from "incur";
 
 import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
-import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
-import { type PlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
+import { type PlaytestingRepositoryOps, type PlaytestRunControl } from "../src/playtesting/run-control.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 const WORKSPACE_ID = "owner/game";
+const OPERATION_NAME_COLLATOR = new Intl.Collator();
 
 test("Playtesting Incur definitions mount as one CLI/API group and generate the matching MCP inventory", async () => {
     const calls: Array<{ readonly workspaceId: string; readonly actor: string; readonly role: string }> = [];
@@ -115,8 +116,10 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     >;
     const commands = Cli.toCommands.get(playtestingCli);
     assert.ok(commands, "the canonical CLI definitions are available to Incur MCP projection");
-    const canonicalMcpNames = Mcp.collectTools(commands, []).map((tool) => tool.name).sort();
-    assert.deepEqual(Object.keys(registeredTools).sort(), canonicalMcpNames);
+    const canonicalMcpNames = Mcp.collectTools(commands, [])
+        .map((tool) => tool.name)
+        .sort(OPERATION_NAME_COLLATOR.compare);
+    assert.deepEqual(Object.keys(registeredTools).sort(OPERATION_NAME_COLLATOR.compare), canonicalMcpNames);
 
     const mcpResult = await registeredTools["playtest.activeRuns"]!.handler({ workspaceId: WORKSPACE_ID });
     assert.deepEqual(JSON.parse(mcpResult.content[0]!.text), httpResult.data);

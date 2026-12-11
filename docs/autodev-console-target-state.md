@@ -1581,27 +1581,13 @@ AutoDev uses [Incur](https://github.com/wevm/incur) as Runtime's canonical frame
 
 The CLI, MCP and HTTP API must be derived from those definitions. Incur generates CLI help, MCP tool schemas and OpenAPI specifications from the canonical definitions. The Console's generated `operations-openapi.ts` is produced from Incur's OpenAPI document and supplies the typed operation methods and input contracts used by Console calls. Protocol-specific functionality and authorization boundaries may differ where inherently necessary; operation contracts and handlers remain single-sourced.
 
-**Current implementation:** The Incur catalog contains these 11 operations:
+**Current implementation and gaps:** The live operation inventory, migrated route families, CI coverage, and unresolved transport/lifecycle checks are tracked in the [unified CLI, MCP and API migration plan](unified-cli-mcp-api-plan.md). Keep counts and route inventories there so this target-state document does not duplicate the fast-changing catalog.
 
-```text
-GET   /control/operations/list-model-providers
-PATCH /control/operations/update-provider-routing
-GET   /control/operations/get-session-diagnostics
-GET   /control/operations/list-recent-sessions
-GET   /control/operations/get-recent-session-scan
-GET   /control/operations/list-hook-denials
-GET   /control/operations/get-session-investigation-comparison
-GET   /control/operations/get-recovery-diagnostics
-GET   /control/operations/get-delegated-task-lookup
-GET   /control/operations/get-chatgpt-conversation-lookup
-GET   /control/operations/get-change-attribution
-```
+The authenticated Control API remains the HTTP gateway. It derives accepted methods from Incur's OpenAPI and viewer/operator mutation policy from the canonical tool annotations, after authenticating the actor. It streams Incur responses and forwards the inbound request signal. The gateway continues to own authentication, authorization, workspace isolation, sandboxing, leases, telemetry, audit and the execution lifecycle.
 
-The authenticated Control API mounts their generated HTTP operations under `/control/operations/*`; it derives accepted verbs from Incur's OpenAPI and viewer/operator mutation policy from the corresponding MCP tool annotations. The gateway authenticates the actor before dispatch, rejects unsupported methods, and streams Incur's response body to the client. Request abort or client disconnect propagates through an AbortSignal to the Incur request. The gateway still owns AutoDev authentication, actor authorization, workspace isolation, sandboxing, leases, telemetry, audit and the surrounding execution lifecycle; Incur does not replace those boundaries.
+The repository patches pinned Incur 0.11.0 where its generated surfaces need to preserve AutoDev's canonical contracts: strict MCP input validation, Zod input defaults, repeated GET array parameters, and numeric-literal CLI coercion. Its OpenAPI output also promotes recursive output definitions to components so the generated Console client can express recursive JSON schemas. Focused tests and the generated-type freshness check cover these integration points.
 
-**Known integration limits and remaining work:** The canonical catalog is only the initial slice; most first-party CLI commands, Control API route families and MCP registrations have not yet migrated. Incur's generic operation-error response does not preserve AutoDev's established unavailable status, so the gateway maps the two retained lookup-store-unavailable codes to HTTP 503 while leaving the canonical error body intact. Focused inventory/parity checks and a Windows lane for portable diagnostics/gateway tests exist, but full transport, lifecycle and platform qualification across supported hosts and real integrations remains open.
-
-Keep canonical third-party MCP implementations such as XACPX native. Remove superseded first-party parsers, dispatchers, tool registrations, route handlers and duplicate schemas without compatibility shims. Enforce inventory, schema, validation and execution parity through automated tests and CI. Adding or modifying an operation should require one canonical definition change; prefer Incur's native capabilities and add adapters only at the AutoDev gateway boundary.
+Keep canonical third-party MCP implementations such as XACPX native. Remove superseded first-party parsers, dispatchers, tool registrations, route handlers and duplicate schemas without compatibility shims. Enforce inventory, schema, validation and execution parity through automated tests and CI. Adding or modifying an operation should require one canonical definition change; prefer Incur's native capabilities and keep AutoDev adapters at the gateway boundary.
 
 Target resource families include:
 
@@ -1624,7 +1610,7 @@ Target resource families include:
 /control/tools
 /control/evaluations
 /control/playtesting   # indexed reads plus typed run/status/cancel operations
-/control/operations/* # 32 generated first-party operations; broader migration remains in progress
+/control/operations/* # generated Incur routes; see the migration plan for the current inventory
 ```
 
 The operator-only `PATCH /control/mcps/{name}` writes one MCP server's launch configuration for the target the Runtime applies. It changes canonical RuleSync input -- that target's own declaration -- and then executes generation/apply, so the Runtime publishes the projection and reports what it observed. The write is a compare-and-swap on the canonical document's revision, which the MCP catalog publishes, and a stale revision is returned as a conflict rather than applied. It owns the launch keys only: the declaration's governance keys and its comments are preserved, and the shared declaration is left alone.

@@ -167,7 +167,6 @@ function readRepository(overrides: Partial<PlaytestingControlRepository> = {}): 
 }
 
 async function call(
-    method: string,
     url: string,
     options: Parameters<typeof didHandlePlaytestingControlApiRequest>[4] = {}
 ): Promise<{
@@ -177,7 +176,7 @@ async function call(
 }> {
     const response = responseRecorder();
     await didHandlePlaytestingControlApiRequest(
-        request(method, url),
+        request("GET", url),
         response as unknown as ServerResponse,
         new URL(url, "http://127.0.0.1").pathname,
         { actor: "console-viewer", role: "viewer" },
@@ -1355,24 +1354,24 @@ test("Control API reports missing Data and sandbox services as unavailable witho
 });
 
 test("the superseded Playtesting episode collection route returns not found", async () => {
-    const response = await call("GET", `/control/playtesting/episodes?workspaceId=${encodeURIComponent(WORKSPACE)}`);
+    const response = await call(`/control/playtesting/episodes?workspaceId=${encodeURIComponent(WORKSPACE)}`);
     assert.equal(response.status, 404);
     assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_unknown_path");
 });
 
 test("Playtesting reads distinguish unknown workspaces, unavailable catalogs, and unavailable source", async () => {
-    const unknown = await call("GET", "/control/playtesting/findings?workspaceId=other/game", { repository: readRepository() });
+    const unknown = await call("/control/playtesting/findings?workspaceId=other/game", { repository: readRepository() });
     assert.equal(unknown.status, 404);
     assert.equal(unknown.body.error && (unknown.body.error as { code?: string }).code, "autodev_control_playtesting_workspace_not_found");
 
-    const unavailableCatalog = await call("GET", `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
+    const unavailableCatalog = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
         readWorkspaceCatalog: () => ({ status: "unavailable", workspaces: [] }),
         repository: readRepository()
     });
     assert.equal(unavailableCatalog.status, 503);
     assert.equal((unavailableCatalog.body.error as { code: string }).code, "autodev_control_playtesting_workspace_catalog_unavailable");
 
-    const unavailableSource = await call("GET", `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
+    const unavailableSource = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
         repository: readRepository({
             listFindings: async () => {
                 throw new PlaytestSourceUnavailableError("fixture offline");
@@ -1400,8 +1399,8 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
         return new Response(query.toLowerCase().includes("count(") ? '{"total":"0"}\n' : "", { status: 200 });
     });
 
-    const callDefaultRepository = async (resource: "findings") => {
-        const url = `/control/playtesting/${resource}?workspaceId=${encodeURIComponent(WORKSPACE)}`;
+    const callDefaultRepository = async () => {
+        const url = `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`;
         const response = responseRecorder();
         await didHandlePlaytestingControlApiRequest(
             request("GET", url),
@@ -1435,7 +1434,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
         };
     };
 
-    const initializing = await callDefaultRepository("findings");
+    const initializing = await callDefaultRepository();
     assert.equal(initializing.status, 503);
     assert.equal((initializing.body.error as { code: string }).code, "autodev_control_playtesting_source_initializing");
     await assert.rejects(warmupDefaultPlaytestingRepository());
@@ -1444,7 +1443,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
     assert.equal(unavailable.status, 503);
     assert.equal((unavailable.body.error as { code: string }).code, "autodev_control_playtesting_source_unavailable");
     const failedSchemaCallCount = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length;
-    const unavailableRead = await callDefaultRepository("findings");
+    const unavailableRead = await callDefaultRepository();
     assert.equal(unavailableRead.status, 503);
     assert.equal((unavailableRead.body.error as { code: string }).code, "autodev_control_playtesting_source_unavailable");
     assert.equal(
@@ -1459,7 +1458,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
     assert.equal((retry.body as { status: string }).status, "initializing");
     await warmupDefaultPlaytestingRepository();
 
-    const findings = await callDefaultRepository("findings");
+    const findings = await callDefaultRepository();
 
     assert.equal(findings.status, 200);
     const schemaCalls = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim()));
@@ -1474,7 +1473,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
     assert.ok(workspaceReads.every((statement) => statement.workspaceId === WORKSPACE));
 
     const schemaCallCount = schemaCalls.length;
-    const repeated = await callDefaultRepository("findings");
+    const repeated = await callDefaultRepository();
     assert.equal(repeated.status, 200);
     assert.equal(
         clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length,
@@ -1492,13 +1491,8 @@ test("Playtesting filters reject duplicate, unknown, and invalid values before D
         }
     });
     const base = `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`;
-    for (const query of [
-        "&severity=low&severity=high",
-        "&rawSql=1",
-        "&status=not-a-state",
-        "&limit=0"
-    ]) {
-        const response = await call("GET", base + query, { repository });
+    for (const query of ["&severity=low&severity=high", "&rawSql=1", "&status=not-a-state", "&limit=0"]) {
+        const response = await call(base + query, { repository });
         assert.equal(response.status, 400, query);
     }
     assert.equal(reads, 0);
@@ -1513,7 +1507,7 @@ test("Playtesting reads one finding by id, and refuses an id that names no findi
             return { rows: [], total: 0, nextCursor: null };
         }
     });
-    const response = await call("GET", `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&findingId=${findingId}`, {
+    const response = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&findingId=${findingId}`, {
         repository
     });
     assert.equal(response.status, 200);
@@ -1530,7 +1524,7 @@ test("Playtesting reads one finding by id, and refuses an id that names no findi
             return { rows: [], total: 0, nextCursor: null };
         }
     });
-    const refused = await call("GET", `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&findingId=not-a-finding`, {
+    const refused = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&findingId=not-a-finding`, {
         repository: counted
     });
     assert.equal(refused.status, 400);
@@ -1538,7 +1532,7 @@ test("Playtesting reads one finding by id, and refuses an id that names no findi
 });
 
 test("Playtesting invalid keyset cursors return 400, never an empty page", async () => {
-    const response = await call("GET", `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&cursor=malformed`, {
+    const response = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&cursor=malformed`, {
         repository: readRepository({
             listFindings: async () => {
                 throw new PlaytestInvalidCursorError();
@@ -1617,7 +1611,7 @@ test("selected episode returns its latest review and remains workspace-scoped", 
         getLatestReviewForEpisode: async () => review as never,
         getLatestDiscoveryReviewForEpisode: async () => discoveryReview as never
     });
-    const response = await call("GET", `/control/playtesting/episodes/episode-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, { repository });
+    const response = await call(`/control/playtesting/episodes/episode-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, { repository });
     assert.equal(response.status, 200);
     assert.deepEqual(lookup, { workspaceId: WORKSPACE, episodeId: "episode-1" });
     assert.equal(response.body.schema, "autodev-control-playtesting-detail-v4");
@@ -1712,7 +1706,7 @@ test("adapter-accelerated episode detail returns a null visualAssignment", async
             return null;
         }
     });
-    const response = await call("GET", `/control/playtesting/episodes/episode-adapter-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
+    const response = await call(`/control/playtesting/episodes/episode-adapter-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
         repository
     });
     assert.equal(response.status, 200);
@@ -1732,7 +1726,7 @@ test("autonomous-visual episode detail copies its exact frozen assignment manife
             return batch as never;
         }
     });
-    const response = await call("GET", `/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
+    const response = await call(`/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
         repository
     });
     assert.equal(response.status, 200);
@@ -1756,7 +1750,7 @@ test("autonomous-visual episode detail rejects a noncanonical episode-to-assignm
         getEpisode: async () => episode as never,
         getBatch: async () => visualBatchFixture() as never
     });
-    const response = await call("GET", `/control/playtesting/episodes/episode-visual-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, { repository });
+    const response = await call(`/control/playtesting/episodes/episode-visual-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, { repository });
     assert.equal(response.status, 500);
     assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_visual_assignment_mismatch");
 });
@@ -1767,7 +1761,7 @@ test("autonomous-visual episode detail fails closed when its batch cannot be rea
         getEpisode: async () => episode as never,
         getBatch: async () => null
     });
-    const response = await call("GET", `/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
+    const response = await call(`/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
         repository
     });
     assert.equal(response.status, 503);
@@ -1799,7 +1793,7 @@ test("autonomous-visual episode detail fails closed on a mismatched assignment m
         getEpisode: async () => episode as never,
         getBatch: async () => mismatchedBatch as never
     });
-    const response = await call("GET", `/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
+    const response = await call(`/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
         repository
     });
     assert.equal(response.status, 500);
@@ -1807,11 +1801,11 @@ test("autonomous-visual episode detail fails closed on a mismatched assignment m
 });
 
 test("the superseded episode collection path is gone while episode detail remains available", async () => {
-    const collection = await call("GET", `/control/playtesting/episodes?workspaceId=${encodeURIComponent(WORKSPACE)}`);
+    const collection = await call(`/control/playtesting/episodes?workspaceId=${encodeURIComponent(WORKSPACE)}`);
     assert.equal(collection.status, 404);
     assert.equal((collection.body.error as { code: string }).code, "autodev_control_playtesting_unknown_path");
 
-    const missing = await call("GET", `/control/playtesting/episodes/missing?workspaceId=${encodeURIComponent(WORKSPACE)}`);
+    const missing = await call(`/control/playtesting/episodes/missing?workspaceId=${encodeURIComponent(WORKSPACE)}`);
     assert.equal(missing.status, 404);
     assert.equal((missing.body.error as { code: string }).code, "autodev_control_playtesting_episode_not_found");
 });
@@ -2005,7 +1999,6 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
     } as unknown as PlaytestRunControl;
 
     const invoke = async (
-        method: string,
         url: string,
         actor?: string,
         body?: unknown
@@ -2019,7 +2012,7 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
             ...(body !== undefined && { "content-type": "application/json" })
         };
         const incoming = Object.assign(Readable.from(body === undefined ? [] : [JSON.stringify(body)]), {
-            method,
+            method: "POST",
             url,
             headers
         }) as IncomingMessage;
@@ -2037,10 +2030,10 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
 
     try {
         const activeRunsPath = "/control/operations/playtesting/activeRuns";
-        const unauthenticated = await invoke("POST", activeRunsPath, undefined, { workspaceId: WORKSPACE });
+        const unauthenticated = await invoke(activeRunsPath, undefined, { workspaceId: WORKSPACE });
         assert.equal(unauthenticated.status, 401);
 
-        const read = await invoke("POST", activeRunsPath, "canonical-viewer", { workspaceId: WORKSPACE });
+        const read = await invoke(activeRunsPath, "canonical-viewer", { workspaceId: WORKSPACE });
         assert.equal(read.status, 200);
         assert.equal(read.headers["cache-control"], "no-store");
         assert.deepEqual(read.body.data, { runs: [{ batchId: "batch-operation-1" }] });
@@ -2049,17 +2042,15 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
         assert.equal(calls[0]!.role, "control-viewer");
         assert.equal(calls[0]!.workspaceId, WORKSPACE);
 
-        const crossWorkspace = await invoke("POST", activeRunsPath, "canonical-viewer", { workspaceId: "other/game" });
+        const crossWorkspace = await invoke(activeRunsPath, "canonical-viewer", { workspaceId: "other/game" });
         assert.ok(crossWorkspace.status >= 400);
         assert.match(JSON.stringify(crossWorkspace.body), /workspace_not_found/u);
         assert.equal(calls.length, 1, "unconfigured workspaces are rejected before run-control access");
 
-        const mutation = await invoke(
-            "POST",
-            "/control/operations/playtesting/cancel",
-            "canonical-viewer",
-            { workspaceId: WORKSPACE, batchId: "batch-operation-1" }
-        );
+        const mutation = await invoke("/control/operations/playtesting/cancel", "canonical-viewer", {
+            workspaceId: WORKSPACE,
+            batchId: "batch-operation-1"
+        });
         assert.equal(mutation.status, 403);
         assert.equal(cancelCalls, 0, "canonical read-only gateway policy blocks viewer mutation before the handler");
     } finally {
@@ -2790,7 +2781,6 @@ test("episode windows are workspace-bound, integrity-checked, and step-filtered"
             getEpisode: async () => episode as never
         });
         const response = await call(
-            "GET",
             `/control/playtesting/episodes/episode-window/windows/${written.reference.artifactId}?workspaceId=${encodeURIComponent(WORKSPACE)}&startStep=1&endStep=4`,
             { repository, artifactStoreForWorkspace: () => store }
         );
@@ -2800,7 +2790,6 @@ test("episode windows are workspace-bound, integrity-checked, and step-filtered"
         assert.equal(response.body.omittedLineCount, 2);
 
         const unlinked = await call(
-            "GET",
             `/control/playtesting/episodes/episode-window/windows/other-window?workspaceId=${encodeURIComponent(WORKSPACE)}&startStep=1&endStep=4`,
             { repository, artifactStoreForWorkspace: () => store }
         );
@@ -2813,7 +2802,6 @@ test("episode windows are workspace-bound, integrity-checked, and step-filtered"
 test("episode window API rejects invalid or oversized ranges before reading artifacts", async () => {
     let reads = 0;
     const response = await call(
-        "GET",
         `/control/playtesting/episodes/episode-window/windows/window-1?workspaceId=${encodeURIComponent(WORKSPACE)}&startStep=0&endStep=4096`,
         {
             repository: readRepository({
@@ -2981,5 +2969,3 @@ test("cross-session analysis delegates to the owner and bounds the selection", a
     );
     assert.equal(wrongMethod.status, 405);
 });
-
-

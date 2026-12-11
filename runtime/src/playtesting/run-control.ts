@@ -113,7 +113,12 @@ import {
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
 import { ConfigRepository, type WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
-import { PlaytestInvalidCursorError, type PlaytestLaunchIntent, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
+import {
+    PlaytestInvalidCursorError,
+    type PlaytestLaunchIntent,
+    type PlaytestRepository,
+    PlaytestSourceUnavailableError
+} from "@simulatorlife/autodev-data/playtesting";
 import { type WorkspacePlaytestApprovalRepository, WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import type { PlaytestingReadRepository } from "../control-api/playtesting.ts";
@@ -463,7 +468,7 @@ export interface PlaytestRunOwner extends PlaytestRunControl, PlaytestAnalystRev
     shutdown(): Promise<void>;
 }
 
-export interface PlaytestingRepositoryOps extends PlaytestingReadRepository {
+export interface PlaytestingRepositoryOps extends PlaytestingReadRepository, Pick<PlaytestRepository, "listEpisodes"> {
     getBatch(workspaceId: string, batchId: string): Promise<PlaytestBatch | null>;
     insertBatch(batch: PlaytestBatch): Promise<void>;
     insertEpisode(episode: PlaytestEpisode): Promise<void>;
