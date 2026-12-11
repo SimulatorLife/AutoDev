@@ -24,9 +24,7 @@ import {
     GATEWAY_COMMANDS,
     type GatewayCommandBackend,
     GOAL_TABS_SUBCOMMAND_USAGE,
-    GOAL_TABS_SUBCOMMANDS,
-    GOALS_SUBCOMMAND_USAGE,
-    GOALS_SUBCOMMANDS
+    GOAL_TABS_SUBCOMMANDS
 } from "./gateway.ts";
 import { dispatchHookCommand, HOOK_NAMES, type HookCommandBackend } from "./hook.ts";
 import { dispatchInstallCommand, type InstallCommandBackend } from "./install.ts";
@@ -189,7 +187,6 @@ function usage(): void {
             "",
             'Gateway arguments (after "gateway"):',
             "    check-tasks, check-tools, check-xacpx",
-            ...GOALS_SUBCOMMANDS.map((subcommand) => `    ${GOALS_SUBCOMMAND_USAGE[subcommand]}`),
             ...GOAL_TABS_SUBCOMMANDS.map((subcommand) => `    ${GOAL_TABS_SUBCOMMAND_USAGE[subcommand]}`),
             "",
             'XACPX recovery (after "xacpx"):',
@@ -207,12 +204,11 @@ function usage(): void {
             "    import --file <bundle.json>",
             "",
             'Workspace registry arguments (after "workspaces"):',
-            "    list [--json]",
             "    discover [--root <dir>]... [--register] [--json]",
             "    add <owner/repo|local/slug> [--base-branch <branch>] [--disabled] [--kind github|local] [--local-path <abs-path>] [--command-profile <profile>] [--validation-profile <profile>]",
             "    remove <owner/repo|local/slug>",
-            "    enable <owner/repo|local/slug>",
-            "    disable <owner/repo|local/slug>",
+            "    Read the canonical catalog with `operations list-workspace-catalog`.",
+            "    Update an entry with `operations update-workspace-catalog-entry` using its catalog revision.",
             "",
             'Qualification arguments (after "qualify"):',
             "    [--area <area>]... [--json] [--no-resume]",

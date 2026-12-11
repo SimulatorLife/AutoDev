@@ -673,6 +673,72 @@ test("a failed listing is retried soon rather than at the next refresh interval"
     didRestoreProviderModelDiscoveryPersistence(null);
 });
 
+test("provider discovery retries exponentially up to the refresh interval and resets after confirmation", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    didRestoreProviderModelDiscoveryPersistence(null);
+    let attempts = 0;
+    let shouldFail = true;
+    const service = new ProviderModelDiscoveryService({
+        providerIds: () => ["antigravity-gemini"],
+        adapters: {
+            "antigravity-gemini": {
+                source: "fixture provider list",
+                discover: async () => {
+                    attempts += 1;
+                    if (shouldFail) throw new Error("fixture listing failed");
+                    return parseAntigravityModelList(AGY_MODELS);
+                }
+            }
+        },
+        refreshIntervalMs: 25,
+        retryBaseMs: 10
+    });
+    try {
+        await service.refresh();
+        assert.equal(attempts, 1);
+
+        context.mock.timers.tick(9);
+        assert.equal(attempts, 1);
+        context.mock.timers.tick(1);
+        await service.refresh();
+        assert.equal(attempts, 2);
+
+        context.mock.timers.tick(19);
+        assert.equal(attempts, 2);
+        context.mock.timers.tick(1);
+        await service.refresh();
+        assert.equal(attempts, 3);
+
+        context.mock.timers.tick(24);
+        assert.equal(attempts, 3);
+        context.mock.timers.tick(1);
+        await service.refresh();
+        assert.equal(attempts, 4);
+
+        context.mock.timers.tick(24);
+        assert.equal(attempts, 4);
+        context.mock.timers.tick(1);
+        await service.refresh();
+        assert.equal(attempts, 5);
+
+        shouldFail = false;
+        await service.refresh();
+        assert.equal(attempts, 6);
+        shouldFail = true;
+        await service.refresh();
+        assert.equal(attempts, 7);
+
+        context.mock.timers.tick(9);
+        assert.equal(attempts, 7);
+        context.mock.timers.tick(1);
+        await service.refresh();
+        assert.equal(attempts, 8);
+    } finally {
+        service.stop();
+        didRestoreProviderModelDiscoveryPersistence(null);
+    }
+});
+
 test("last-known provider models survive restart as stale until a fresh listing succeeds", async () => {
     const provider = "antigravity-gemini";
     const directory = mkdtempSync(join(tmpdir(), "autodev-provider-model-state-"));

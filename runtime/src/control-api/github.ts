@@ -61,6 +61,69 @@ export function setGithubActionsAdapterForTests(adapter: GithubActionsAdapter | 
     clearGithubSnapshotCacheForTests();
 }
 
+/**
+The audit resource prefix of the GitHub mutations. It keeps the identity the
+retired Control API routes recorded, so an operator's audit history still
+groups by the workflow or managed job that was changed.
+*/
+export const GITHUB_CONTROL_AUDIT_RESOURCE = "/control/github";
+
+export function githubWorkflowAuditResource(workflowId: string): string {
+    return `${GITHUB_CONTROL_AUDIT_RESOURCE}/workflows/${workflowId}`;
+}
+
+export function githubManagedJobAuditResource(jobId: string): string {
+    return `${GITHUB_CONTROL_AUDIT_RESOURCE}/jobs/${jobId}`;
+}
+
+/**
+The canonical Control API status of every GitHub failure.
+
+One code carries one status, so the gateway can map a failure back to the
+status the domain chose. The GitHub operations record their own audit
+outcome, so the gateway uses this map to tell a failure the operation already
+recorded from one it never saw.
+*/
+export const GITHUB_CONTROL_ERROR_STATUS: ReadonlyMap<string, number> = new Map([
+    ["autodev_control_github_catalog_unavailable", 503],
+    ["autodev_control_github_unknown_workflow", 404],
+    ["autodev_control_github_runtime_invalid", 422],
+    ["autodev_control_github_runtime_unavailable", 503],
+    ["autodev_control_github_token_required", 403],
+    ["autodev_control_github_workflow_not_observed", 404],
+    ["autodev_control_github_ambiguous_workflow", 409],
+    ["autodev_control_github_state_not_mutable", 409],
+    ["autodev_control_github_state_conflict", 409],
+    ["autodev_control_github_unconfirmed", 502],
+    ["autodev_control_github_unauthorized", 401],
+    ["autodev_control_github_forbidden", 403],
+    ["autodev_control_github_not_found", 404],
+    ["autodev_control_github_rate_limited", 429],
+    ["autodev_control_github_api_error", 502],
+    ["autodev_control_github_job_revision_conflict", 409],
+    ["autodev_control_github_unknown_job", 404],
+    ["autodev_control_github_policy_invalid", 422],
+    ["autodev_control_github_policy_error", 500]
+]);
+
+/**
+The canonical Control API code for one GitHub Actions API failure status.
+
+The upstream adapter reports a distinct code per failure shape, but the
+Control API contract binds one code to one HTTP status, so the code space
+here is finite. The adapter's own code stays in the message.
+*/
+const GITHUB_ACTIONS_API_ERROR_CODE_BY_STATUS: Readonly<Record<number, string>> = {
+    401: "autodev_control_github_unauthorized",
+    403: "autodev_control_github_forbidden",
+    404: "autodev_control_github_not_found",
+    429: "autodev_control_github_rate_limited"
+};
+
+function githubActionsApiErrorCode(status: number): string {
+    return GITHUB_ACTIONS_API_ERROR_CODE_BY_STATUS[status] ?? "autodev_control_github_api_error";
+}
+
 export interface GithubWorkflowsViewOptions {
     readonly actionsAdapter?: GithubActionsAdapter;
     readonly token?: string;
@@ -584,10 +647,15 @@ export async function updateGithubWorkflowEnablement(
 
     const binding = resolveGithubRuntimeBinding(root, catalog.workflows, options);
     if (!binding.available) {
+        // An invalid binding is a configuration the operator must fix; an
+        // unavailable binding is a missing runtime. The two carry different
+        // HTTP statuses, so they carry different codes: one code has one
+        // status.
+        const isInvalid = binding.runtimeStatus === "invalid";
         return {
             ok: false,
-            status: binding.runtimeStatus === "invalid" ? 422 : 503,
-            code: "autodev_control_github_runtime_unavailable",
+            status: isInvalid ? 422 : 503,
+            code: isInvalid ? "autodev_control_github_runtime_invalid" : "autodev_control_github_runtime_unavailable",
             message: binding.runtimeMessage
         };
     }
@@ -660,8 +728,8 @@ export async function updateGithubWorkflowEnablement(
             return {
                 ok: false,
                 status,
-                code: `autodev_control_github_${error.code}`,
-                message: error.message
+                code: githubActionsApiErrorCode(error.status),
+                message: `${error.message} (GitHub Actions API error code: ${error.code})`
             };
         }
         return {
@@ -673,7 +741,7 @@ export async function updateGithubWorkflowEnablement(
     } finally {
         // Always invalidate cached snapshots on any mutation attempt — including
         // ambiguous, conflicted, unconfirmed, or failed writes — so the next
-        // GET /control/github performs a fresh uncached read.
+        // GitHub workflow read performs a fresh uncached read.
         invalidateSnapshotCacheForRepository(binding.owner, binding.repo);
     }
 }

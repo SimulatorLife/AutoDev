@@ -111,6 +111,10 @@ for patch in "${PATCH_FILES[@]}"; do
 		exit 3
 	fi
 done
+if ! node "$REPO_ROOT/scripts/openlit/check-patched-typescript.ts" "$PWD"; then
+	echo "apply-patches.sh: patched TypeScript syntax check failed" >&2
+	exit 4
+fi
 echo "==> Patch set applied to fresh pinned worktree $WORK_DIR"
 git status --short | sed -n '1,30p'
 popd >/dev/null

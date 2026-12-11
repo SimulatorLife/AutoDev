@@ -148,11 +148,7 @@ export default async function ToolDetailPage({
                 usageLink: result.data.usageLink,
                 startDate,
                 endDate
-            }),
-            // The list the operator came from. The detail route is a path, so the
-            // narrowing travels beside it as a query and the breadcrumb returns
-            // them to the list they were reading.
-            listFilters: readToolsFilters(sp)
+            })
         })
     );
 }

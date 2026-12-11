@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
+import { CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID, type ControlApiMcpToolInventoryResponse } from "@simulatorlife/autodev-core";
 
 import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
 
@@ -307,6 +308,54 @@ test("the MCP tabs that need a live session or runtime evidence say that they ha
     await expect(page.getByText("The Tools capability projection was not observed; the configured tool allowlist cannot be read.")).toBeVisible();
     await expect(page.locator("[data-enumerated-tool-count]")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "lsp_goto_definition" })).toHaveCount(0);
+});
+
+test("the Tools tab renders live tools/list metadata with schemas behind disclosure", async ({ page }) => {
+    const inventory: ControlApiMcpToolInventoryResponse = {
+        schema: CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
+        server: LSP_SERVER,
+        observedAt: "2026-12-11T12:00:00.000Z",
+        coverage: "complete",
+        roles: [
+            {
+                role: "worker",
+                status: "observed",
+                reason: null,
+                tools: [
+                    {
+                        name: "lsp_hover",
+                        description: "Inspect a symbol at a source location.",
+                        descriptionTruncated: false,
+                        inputSchema: { type: "object", properties: { line: { type: "integer" } } },
+                        outputSchema: { type: "object", properties: { contents: { type: "string" } } },
+                        annotations: { readOnlyHint: true },
+                        annotationsTruncated: false,
+                        schemaTruncated: false
+                    }
+                ]
+            }
+        ]
+    };
+    await page.route(`**/api/mcps/${LSP_SERVER}/tools`, async (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(inventory) })
+    );
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/mcps/${LSP_SERVER}?tab=tools`);
+
+    await expect(page.locator('[data-mcp-tool-inventory="observed"]')).toBeVisible();
+    await expect(page.locator('[data-mcp-live-tool="lsp_hover"]')).toBeVisible();
+    await expect(page.getByText("Inspect a symbol at a source location.")).toBeVisible();
+    await expect(page.locator('[data-mcp-tool-inventory-role="worker"]')).toBeVisible();
+    await expect(page.getByText("Read-only hint: true")).toBeVisible();
+    await expect(page.locator('time[datetime="2026-12-11T12:00:00.000Z"]')).toBeVisible();
+
+    await page.locator("summary").filter({ hasText: "Input schema" }).click();
+    await expect(page.locator("pre").getByText('"line"')).toBeVisible();
+    await expect(page.locator("summary").filter({ hasText: "Output schema" })).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await doesDocumentFitViewport(page)).toBe(true);
 });
 
 test("the MCP detail shows the roles the catalog assigned and no others", async ({ page }) => {

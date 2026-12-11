@@ -9,37 +9,17 @@ the reader validates against it, and the response type is read out of it.
 */
 import { z } from "zod";
 
-import type { ToolCatalogCoverage, ToolCatalogItem, ToolCatalogValidity } from "../tools/types.ts";
+import { toolCatalogCoverageSchema, toolCatalogItemSchema, toolCatalogValiditySchema } from "../tools/types.ts";
 
 /**
 The contract revision the Runtime and the Console must agree on.
 */
 export const CONTROL_API_TOOLS_SCHEMA_ID = "autodev-control-tools-v2" as const;
+export const CONTROL_API_TOOLS_OPERATION_NAME = "get-tools-catalog" as const;
 
-const TOOL_CATALOG_COVERAGES = ["complete", "partial", "unavailable", "unknown"] as const satisfies readonly ToolCatalogCoverage[];
-
-const TOOL_CATALOG_VALIDITIES = ["valid", "invalid", "not-observed"] as const satisfies readonly ToolCatalogValidity[];
-
-/**
-One catalogue row, checked for the members every view reads off it.
-
-Role exposure drives both the role filter (`exposedRoles.includes`) and the
-role chips (`exposedRoles.length`), and the availability verdict is what
-separates "configured" from "Not observed", so a row missing any of them
-would reach the view and throw instead of failing closed.
-
-The row is a loose object on purpose. Its type is `ToolCatalogItem`, which
-the data and Runtime producers own in `tools/types.ts`; the schema checks
-the members a reader depends on and passes the rest through, rather than
-restating that type here as a second spelling of it.
-*/
-export const toolCatalogRowSchema = z.looseObject({
-    name: z.string(),
-    source: z.string(),
-    sourceAuthority: z.string(),
-    exposedRoles: z.array(z.string()).readonly(),
-    availability: z.string()
-});
+/** The catalog read takes no caller-selected workspace or projection options. */
+export const controlApiToolsRequestSchema = z.object({}).strict();
+export type ControlApiToolsRequest = z.infer<typeof controlApiToolsRequestSchema>;
 
 /**
 The whole response.
@@ -49,8 +29,8 @@ export const controlApiToolsResponseSchema = z
         schema: z.literal(CONTROL_API_TOOLS_SCHEMA_ID),
         source: z.string(),
         readOnly: z.literal(true),
-        coverage: z.enum(TOOL_CATALOG_COVERAGES),
-        validity: z.enum(TOOL_CATALOG_VALIDITIES),
+        coverage: toolCatalogCoverageSchema,
+        validity: toolCatalogValiditySchema,
         /**
     Whether the execution contract was read.
 
@@ -81,29 +61,11 @@ export const controlApiToolsResponseSchema = z
     and "nobody looked" are different claims.
     */
         totalTools: z.number().nullable(),
-        tools: z.array(toolCatalogRowSchema).readonly(),
+        tools: z.array(toolCatalogItemSchema).readonly(),
         usageLink: z.string()
     })
+    .strict()
     .readonly();
 
-/**
-The Tools catalogue response.
-
-The envelope is read out of the schema. The rows stay `ToolCatalogItem`,
-the producers' type: the row schema checks only what a reader depends on, so
-its inferred type is looser than the rows the Runtime actually produces.
-*/
-export type ControlApiToolsResponse = Omit<z.infer<typeof controlApiToolsResponseSchema>, "tools"> & {
-    readonly tools: readonly ToolCatalogItem[];
-};
-
-/**
-Whether a value is a Tools catalogue response.
-
-The one place the schema's verdict is read as the response type: the schema
-checks every envelope member and the members of each row a reader depends
-on, and the rows are the producers' `ToolCatalogItem`.
-*/
-export function isControlApiToolsResponse(value: unknown): value is ControlApiToolsResponse {
-    return controlApiToolsResponseSchema.safeParse(value).success;
-}
+/** The response type is inferred from the complete Zod contract. */
+export type ControlApiToolsResponse = z.infer<typeof controlApiToolsResponseSchema>;

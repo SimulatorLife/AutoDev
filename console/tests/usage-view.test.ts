@@ -33,6 +33,8 @@ const unobservedGitChanges: UsageMetricsData["gitChanges"] = {
     unsupportedFilters: [],
     partial: null,
     breakdownsPartial: false,
+    commitsOverTime: null,
+    commitsOverTimePartial: false,
     commits: null,
     filesChanged: null,
     filesAdded: null,
@@ -52,7 +54,7 @@ const unobservedAgentLaunchSummary: UsageMetricsData["agentLaunches"]["root"] = 
     started: null,
     failedBeforeStart: null,
     resolved: null,
-    pending: null,
+    unresolvedInRange: null,
     launchSuccessRatePercent: null,
     succeeded: null,
     failed: null,
@@ -117,6 +119,11 @@ const observedMetrics: UsageMetricsData = {
         unsupportedFilters: [],
         partial: true,
         breakdownsPartial: true,
+        commitsOverTime: Array.from({ length: 12 }, (_, index) => ({
+            bucket: new Date(Date.UTC(2026, 9, 1) + Math.floor((7 * 24 * 60 * 60 * 1000 * index) / 12)).toISOString(),
+            count: index === 1 || index === 10 ? 1 : 0
+        })),
+        commitsOverTimePartial: false,
         commits: 2,
         filesChanged: 4,
         filesAdded: 2,
@@ -152,7 +159,7 @@ const observedMetrics: UsageMetricsData = {
             started: 4,
             failedBeforeStart: 1,
             resolved: 6,
-            pending: 0,
+            unresolvedInRange: 0,
             launchSuccessRatePercent: (4 / 6) * 100,
             succeeded: 3,
             failed: 1,
@@ -166,7 +173,7 @@ const observedMetrics: UsageMetricsData = {
             started: 2,
             failedBeforeStart: 0,
             resolved: 4,
-            pending: 0,
+            unresolvedInRange: 0,
             launchSuccessRatePercent: 50,
             succeeded: 1,
             failed: 0,
@@ -184,9 +191,12 @@ const observedMetrics: UsageMetricsData = {
         { model: "gpt-5.4", count: 36 },
         { model: "claude-sonnet-4-5", count: 12 }
     ],
-    callsByTool: [{ tool: "mcp__playwright__test", count: 5 }],
     mcpCallsByServer: null,
-    mcpCallsByServerPartial: false
+    mcpCallsByServerPartial: false,
+    mcpToolCallsByServerAndTool: [{ server: "playwright", tool: "browser_snapshot", calls: 5, p95DurationMs: 30 }],
+    mcpToolCallsByServerAndToolPartial: false,
+    mcpToolErrorsByServerAndTool: [],
+    mcpToolErrorsByServerAndToolPartial: false
 };
 
 test("Usage cost formatting keeps catalog estimates explicit and unobserved distinct", () => {
@@ -200,6 +210,7 @@ test("Usage renders Git output without double-counting file subsets or hiding pa
 
     assert.match(markup, /data-git-change-output="observed"/u);
     assert.match(markup, /Agent Commits/u);
+    assert.match(markup, /Agent Commits Over Time/u);
     assert.match(markup, /Files Changed/u);
     assert.match(markup, /Subset of files changed/u);
     assert.match(markup, /Partial diff measurements were observed for 1 commit/u);
@@ -317,12 +328,40 @@ test("Usage shows provider hops with both providers, the reason and where they h
     assert.match(markup, /Provider Hops Over Time/u);
     assert.match(markup, /<time dateTime="2026-11-09T09:00:00Z">2026-11-09 09:00:00 UTC<\/time>/u);
     assert.match(markup, /Provider Hops by Route/u);
-    assert.match(markup, /anthropic → openai/u);
+    const byRoute = markup.slice(markup.indexOf("Provider Hops by Route"), markup.indexOf("Provider Hops by Reason"));
+    const routeText = byRoute.replaceAll(/<[^>]*>/gu, " ").replaceAll(/\s+/gu, " ");
+    assert.match(routeText, /anthropic → openai/u);
+    assert.ok(byRoute.includes('href="/providers/anthropic"'));
+    assert.ok(byRoute.includes('href="/providers/openai"'));
     assert.match(markup, /Provider Hops by Reason/u);
     assert.match(markup, /fallback/u);
     assert.match(markup, /Provider Hops by Provider/u);
     assert.match(markup, /Provider Hops by Workspace/u);
     assert.match(markup, /Provider Hops by Agent Role/u);
+});
+
+test("Usage links entity labels to canonical details and leaves short workspace names unlinked", () => {
+    const metrics: UsageMetricsData = {
+        ...observedMetrics,
+        contextCompactionsByWorkspace: [{ name: "SimulatorLife/FixtureGame", count: 3 }],
+        providerHopsByWorkspace: [{ name: "SimulatorLife/FixtureGame", count: 3 }],
+        providerHopsByRole: [{ name: "orchestrator", count: 3 }],
+        requestsByRole: [{ role: "orchestrator", count: 42 }],
+        gitChanges: {
+            ...observedMetrics.gitChanges,
+            commitsByWorkspace: [{ name: "SimulatorLife/FixtureGame", count: 2 }],
+            commitsByProvider: [{ name: "openai", count: 2 }],
+            commitsByAgent: [{ name: "orchestrator", count: 2 }]
+        }
+    };
+    const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
+
+    assert.ok(markup.includes('href="/providers/openai"'));
+    const workspaceCommits = markup.slice(markup.indexOf("Commits by workspace"), markup.indexOf("Commits by provider"));
+    assert.match(workspaceCommits, /<a\b[^>]*href="\/workspaces\/SimulatorLife\/FixtureGame"[^>]*>SimulatorLife\/FixtureGame<\/a>/u);
+    assert.ok(markup.includes('href="/agents/orchestrator"'));
+    assert.ok(!markup.includes('href="/workspaces/repo-a'));
+    assert.ok(!markup.includes('href="/workspaces/autodev'));
 });
 
 test("Usage labels hops without source workspace attribution explicitly", () => {
@@ -487,7 +526,8 @@ test("unobserved Git status alone does not make the Usage page look observed", (
         requestsByWorkspace: null,
         attemptsByProvider: null,
         attemptsByModel: null,
-        callsByTool: null,
+        mcpToolCallsByServerAndTool: null,
+        mcpToolErrorsByServerAndTool: null,
         agentLaunches: unobservedAgentLaunches,
         gitChanges: unobservedGitChanges
     };
@@ -580,6 +620,9 @@ test("Usage active-session stats and detail use the shared section spacing", () 
         assert.match(markup, new RegExp(value, "u"));
     }
     assert.match(markup, /Not observed/u);
+    assert.ok(markup.includes('href="/providers/claude"'));
+    assert.ok(markup.includes('href="/providers/claude/models/opus"'));
+    assert.ok(markup.includes('href="/agents/orchestrator"'));
 });
 
 test("UsageView keeps scope filters but omits metrics until a snapshot is validated", () => {
@@ -594,7 +637,7 @@ test("UsageView keeps scope filters but omits metrics until a snapshot is valida
     assert.doesNotMatch(markup, /Requests &amp; model usage/);
     assert.doesNotMatch(markup, /Logical Routed Requests/);
     assert.doesNotMatch(markup, /Requests by Agent Role/);
-    assert.doesNotMatch(markup, /MCP Calls by Tool Name/);
+    assert.doesNotMatch(markup, /Calls by server and backend tool/);
 });
 
 test("UsageView groups validated request, reliability, skill, and MCP metrics with shared components", () => {
@@ -612,7 +655,7 @@ test("UsageView groups validated request, reliability, skill, and MCP metrics wi
     assert.match(markup, />42</);
     assert.match(markup, /Requests by Agent Role/);
     assert.match(markup, /MCP tool activity/);
-    assert.match(markup, /MCP Calls by Tool Name/);
+    assert.match(markup, /Calls by server and backend tool/);
     assert.match(markup, /Failed Provider Attempts/);
     assert.match(markup, /Context Compactions/);
     assert.match(markup, /Compactions per Request/);
@@ -817,6 +860,29 @@ test("UsageView renders Requests by Model and Physical Attempts by Model beside 
     assert.match(observed, /Physical Attempts by Model/u);
     assert.match(observed, /gpt-5\.4/u);
     assert.match(observed, /claude-sonnet-4-5/u);
+    assert.equal(observed.includes('href="/providers/openai/models/autodev%2Forchestrator"'), false);
+
+    const providerScoped = renderToStaticMarkup(
+        React.createElement(UsageView, {
+            metrics: {
+                ...observedMetrics,
+                requestsByModel: [{ model: "gpt-5.4", count: 2 }],
+                attemptsByModel: [{ model: "gpt-5.4", count: 1 }],
+                contextCompactionsByModel: [{ name: "gpt-5.4", count: 3 }]
+            },
+            selection: { range: "7D", values: { provider: ["openai"] } }
+        })
+    );
+    const requestedModelStart = providerScoped.indexOf("Requests by Model");
+    const physicalModelStart = providerScoped.indexOf("Physical Attempts by Model");
+    const compactionModelStart = providerScoped.indexOf("Context Compactions by Requested Model");
+    const compactionRoleStart = providerScoped.indexOf("Context Compactions by Agent Role");
+    const requestedModelChart = providerScoped.slice(requestedModelStart, physicalModelStart);
+    const compactionModelChart = providerScoped.slice(compactionModelStart, compactionRoleStart);
+    const servedModelHref = 'href="/providers/openai/models/gpt-5.4"';
+    assert.doesNotMatch(requestedModelChart, /href="\/providers\/openai\/models\/gpt-5\.4"/u);
+    assert.doesNotMatch(compactionModelChart, /href="\/providers\/openai\/models\/gpt-5\.4"/u);
+    assert.ok(providerScoped.includes(servedModelHref));
 
     const unobserved = renderToStaticMarkup(
         React.createElement(UsageView, {
@@ -950,8 +1016,9 @@ test("UsageView renders MCP servers with the durable per-server evidence beside 
         })
     );
 
-    assert.match(markup, /MCP Calls by Tool Name/u);
-    assert.match(markup, /mcp__playwright__test/u);
+    assert.match(markup, /Calls by server and backend tool/u);
+    assert.match(markup, /data-mcp-tool-breakdown="observed"/u);
+    assert.match(markup, /browser_snapshot/u);
     assert.match(markup, /data-mcp-inventory-status="observed"/u);
     assert.match(markup, /Calls in the selected range come from the durable MCP telemetry/u);
     assert.match(markup, /3 configured · 2 exposed · 3 used · 0 no calls observed/u);
@@ -969,15 +1036,21 @@ test("UsageView renders MCP servers with the durable per-server evidence beside 
     assert.match(markup, /data-mcp-usage-state="observed-unconfigured"/u);
     // Exposure and use per role are separate facts: playwright is exposed to
     // orchestrator and worker, but only worker's calls reached it.
+    const exposedRoles = markup
+        .matchAll(/data-chips="usage-mcp-roles"[^>]*>(.*?)<\/ul>/gu)
+        .map((match) => match[1] ?? "")
+        .toArray();
+    assert.ok(exposedRoles.some((roles) => roles.includes('href="/agents/orchestrator"')));
+    assert.ok(exposedRoles.some((roles) => roles.includes('href="/agents/worker"')));
     const usedByRoles = markup
         .matchAll(/data-chips="usage-mcp-used-by-roles"[^>]*>(.*?)<\/ul>/gu)
         .map((match) => match[1] ?? "")
         .toArray();
     assert.equal(usedByRoles.length, 2);
-    assert.match(usedByRoles[0] ?? "", />worker</u);
+    assert.match(usedByRoles[0] ?? "", /href="\/agents\/worker"[^>]*>worker<\/a>/u);
     assert.doesNotMatch(usedByRoles[0] ?? "", /orchestrator/u);
     // lsp's durable calls were admitted under the worker role.
-    assert.match(usedByRoles[1] ?? "", />worker</u);
+    assert.match(usedByRoles[1] ?? "", /href="\/agents\/worker"[^>]*>worker<\/a>/u);
     assert.doesNotMatch(usedByRoles[1] ?? "", /orchestrator/u);
     // No role was observed for legacy-disabled or for the unconfigured
     // server, so both read as not observed rather than as a role nobody
@@ -1115,7 +1188,7 @@ test("UsageView separates root launches from child delegations and marks pre-sel
                 attempted: null,
                 rejected: null,
                 resolved: null,
-                pending: null,
+                unresolvedInRange: null,
                 launchSuccessRatePercent: null,
                 rejectionReasons: null
             },
@@ -1124,7 +1197,7 @@ test("UsageView separates root launches from child delegations and marks pre-sel
                 attempted: null,
                 rejected: null,
                 resolved: null,
-                pending: null,
+                unresolvedInRange: null,
                 launchSuccessRatePercent: null,
                 rejectionReasons: null
             },
@@ -1220,11 +1293,16 @@ test("UsageView Active Sessions consumes nativeTaskScopes per session with maske
     assert.match(observedMarkup, /Native Tasks/u);
     assert.match(observedMarkup, /data-session-native-tasks="sess-alp…7890">2 active<\/span>/u);
     assert.match(observedMarkup, /data-session-native-tasks="sess-bet…3210">0<\/span>/u);
-    // Session IDs stay masked in the rendered scope list, never printed raw.
+    // Scope labels remain readable across their linked entities, while the live session ID stays masked.
+    const readableScopeMarkup = observedMarkup.replaceAll(/<[^>]*>/gu, "").replaceAll(/\s+/gu, " ");
     assert.match(
-        observedMarkup,
+        readableScopeMarkup,
         /commands \/ test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-alp…7890/u
     );
+    assert.ok(observedMarkup.includes('href="/mcps/commands"'));
+    assert.ok(observedMarkup.includes('href="/tools/mcp__commands__test"'));
+    assert.ok(observedMarkup.includes('href="/agents/validator"'));
+    assert.ok(observedMarkup.includes('href="/workspaces/owner/repository"'));
     assert.doesNotMatch(observedMarkup, /session: sess-alpha-1234567890/u);
 
     const partialRuntime: ControlApiMcpRuntimeResponse = {

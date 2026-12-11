@@ -191,24 +191,6 @@ Tunnel facts only: the gateway's role surfaces, workspace and grants are
 published once, on the MCP catalog's `gateway`.
 */
 export const CHATGPT_TUNNEL_CONTROL_PATH = "/control/chatgpt-tunnel";
-export interface ChatgptTunnelStatus {
-    readonly schema: "autodev-chatgpt-tunnel-v2";
-    /**
-  The compare-and-swap handle every tunnel mutation carries.
-  */
-    readonly revision: string;
-    readonly configured: boolean;
-    readonly enabled: boolean;
-    readonly ready: boolean;
-    /**
-  The gateway roles the tunnel publishes as channels, primary role first.
-  */
-    readonly roles: readonly string[];
-    readonly tunnelId: string | null;
-}
-export type ChatgptTunnelMutation =
-    { action: "disable" | "enable" | "forget"; expectedRevision: string } | { action: "rotate"; expectedRevision: string; runtimeKey: string };
-
 /**
 Operator-controlled external conversation workspace admissions for the shared
 MCP gateway. Never carries signed session grants or raw platform session IDs.

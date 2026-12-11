@@ -12,8 +12,8 @@ a refusal/failure query parameter.
 
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { AGENTS_PATH, isAgentsReturnPath } from "../../../../src/features/agents/paths.ts";
 import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
+import { AGENTS_PATH, isAgentsReturnPath } from "../../../../src/lib/routes.ts";
 import { patchConcurrencyLimit, readControlApiConfig } from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
 import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../src/lib/server/mutation-rejection.ts";

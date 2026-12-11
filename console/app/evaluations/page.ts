@@ -55,7 +55,7 @@ function evaluationTraceState(result: Awaited<ReturnType<typeof loadOpenLITTrace
 /**
 Evaluations resource view.
 
-One bounded read of the AutoDev Control API `/control/evaluations` endpoint,
+One bounded read of the AutoDev Control API `get-evaluations` operation,
 then narrowing on the page. Filters, the open section, the open run, and the
 open trace are all query parameters, so the whole surface is addressable
 without JavaScript and every link can state what it preserves.

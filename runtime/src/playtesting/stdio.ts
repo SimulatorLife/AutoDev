@@ -1,10 +1,6 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-
 /**
-Run the official MCP SDK over stdio for an authorized Playtesting session.
+Serve the canonical Incur Playtesting command definitions over stdio.
 */
-export async function servePlaytestMcpStdio(server: McpServer): Promise<McpServer> {
-    await server.connect(new StdioServerTransport());
-    return server;
+export async function servePlaytestMcpStdio(cli: { serve(argv?: string[]): Promise<void> }): Promise<void> {
+    await cli.serve(["--mcp"]);
 }

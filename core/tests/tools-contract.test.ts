@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONTROL_API_TOOLS_SCHEMA_ID, controlApiToolsResponseSchema, isControlApiToolsResponse } from "../src/control-api/tools.ts";
+import { CONTROL_API_TOOLS_SCHEMA_ID, controlApiToolsResponseSchema } from "../src/control-api/tools.ts";
 
 /**
 The Tools catalogue contract.
@@ -41,9 +41,7 @@ function withoutKey(value: Record<string, unknown>, key: string): Record<string,
 }
 
 function isAccepted(value: unknown): boolean {
-    const accepted = controlApiToolsResponseSchema.safeParse(value).success;
-    assert.equal(isControlApiToolsResponse(value), accepted);
-    return accepted;
+    return controlApiToolsResponseSchema.safeParse(value).success;
 }
 
 test("a complete catalogue is accepted", () => {
@@ -65,22 +63,25 @@ test("an unobserved catalogue with no tools and no count is accepted", () => {
     );
 });
 
-test("a row keeps the members the schema does not check", () => {
+test("a row validates its complete shared contract and preserves optional evidence", () => {
     const row = {
         ...ROW,
         description: "Search the code graph.",
         canonicalEditSurface: { section: "mcps", identifier: "codegraph" },
-        usage: { calls: null, errors: null, observed: false }
+        usage: { calls: null, errors: null, p95DurationMs: null, callsPartial: false, errorsPartial: false, observed: false }
     };
     const parsed = controlApiToolsResponseSchema.parse(response({ tools: [row] }));
     assert.deepEqual(parsed.tools[0], row);
+    assert.equal(isAccepted(response({ tools: [{ ...row, internal: true }] })), false);
+    assert.equal(isAccepted(response({ tools: [{ ...row, sourceAuthority: "guessed" }] })), false);
 });
 
 test("a response under another schema id is refused", () => {
     assert.equal(isAccepted(response({ schema: "autodev-control-tools-v1" })), false);
 });
 
-test("an envelope with an unknown coverage or validity is refused", () => {
+test("an envelope with an unknown field, coverage, or validity is refused", () => {
+    assert.equal(isAccepted(response({ internal: true })), false);
     assert.equal(isAccepted(response({ coverage: "full" })), false);
     assert.equal(isAccepted(response({ validity: "observed" })), false);
 });

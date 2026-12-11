@@ -5,7 +5,7 @@ import React from "react";
 import { ResourceUnavailable } from "../../../../../src/components/status/ResourceUnavailable.ts";
 import { ModelDetailView } from "../../../../../src/features/providers/ModelDetailView.ts";
 import { isControlFailure } from "../../../../../src/lib/control-failure.ts";
-import { providerPath } from "../../../../../src/lib/provider-paths.ts";
+import { providerPath } from "../../../../../src/lib/routes.ts";
 import { controlApiFailureCode } from "../../../../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../../_console.ts";
 import { readProvidersSurface } from "../../../providers-reads.ts";

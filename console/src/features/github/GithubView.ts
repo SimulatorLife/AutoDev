@@ -17,6 +17,7 @@ import { FILTER_SUMMARY_CLASS } from "../../components/filters/FilterBar.ts";
 import { CALLOUT_ACCENT_CLASS, CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
@@ -34,6 +35,7 @@ import {
     MUTED_META_CLASS,
     MUTED_TEXT_CLASS
 } from "../../components/ui/text-classes.ts";
+import { isWorkspaceId, workspacePath } from "../../lib/routes.ts";
 import { githubRunOutcome } from "./github-labels.ts";
 import {
     countRunOutcomes,
@@ -243,8 +245,18 @@ function activeWorkflowsSubtitle(counts: Record<WorkflowStateFilter, number>): s
 The notice that reports what the Actions API confirmed, and the repository
 the confirmation came from.
 */
-function runtimeFactsNotice(repository: string | null | undefined): React.ReactElement {
-    const repositoryLabel = React.createElement("span", { className: "font-mono font-semibold text-success" }, repository ?? "configured workspace");
+function runtimeFactsNotice(repository: string | null | undefined, scheduling: ControlApiGithubSchedulingPolicy | undefined): React.ReactElement {
+    const repositoryLabel = React.createElement(
+        EntityLink,
+        {
+            href:
+                repository && isWorkspaceId(repository) && scheduling?.repositories.some((entry) => entry.workspaceId === repository)
+                    ? workspacePath(repository)
+                    : null,
+            className: "font-mono font-semibold"
+        },
+        repository ?? "configured workspace"
+    );
     return React.createElement(
         "div",
         {
@@ -502,7 +514,12 @@ function perRepositorySchedulingSection(scheduling: ControlApiGithubSchedulingPo
         {
             id: "workspaceId",
             header: "Repository",
-            cell: ({ row: { original: entry } }) => React.createElement("span", { className: MONO_ID_CLASS }, entry.workspaceId),
+            cell: ({ row: { original: entry } }) =>
+                React.createElement(
+                    EntityLink,
+                    { href: isWorkspaceId(entry.workspaceId) ? workspacePath(entry.workspaceId) : null, className: MONO_ID_CLASS },
+                    entry.workspaceId
+                ),
             meta: { align: "tokens", weight: 160 }
         },
         {
@@ -1009,7 +1026,7 @@ export function GithubView({
               )
             : null;
     const runtimeNotice = runtimeFactsAvailable
-        ? runtimeFactsNotice(repository)
+        ? runtimeFactsNotice(repository, scheduling)
         : React.createElement(
               "div",
               {

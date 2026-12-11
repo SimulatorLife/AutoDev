@@ -1,7 +1,6 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
-import type { ChatgptGoalProbeEvidence } from "@simulatorlife/autodev-core";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import {
     checkGatewayTaskListing,
@@ -16,17 +15,10 @@ import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { enrollChatgptConversation } from "../mcp/chatgpt-browser-continuation.ts";
 import { type BrowserTabEnrollmentView, createBrowserEnrollmentStore, toBrowserTabEnrollmentView } from "../mcp/chatgpt-browser-enrollments.ts";
 import { createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
-import {
-    applyGatewayOperatorGoalAction,
-    type GatewayOperatorGoal,
-    listGatewayOperatorGoalProbes,
-    listGatewayOperatorGoals
-} from "../mcp/chatgpt-goal-operator.ts";
-import { type ChatgptGoalOperatorAction, type ChatgptGoalOperatorClearReceipt, createChatgptGoalStore } from "../mcp/chatgpt-goals.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { isChoice, unsupportedChoice } from "./command-choice.ts";
 
-export const GATEWAY_COMMANDS = ["check-tasks", "check-tools", "check-xacpx", "goals", "goal-tabs"] as const;
+export const GATEWAY_COMMANDS = ["check-tasks", "check-tools", "check-xacpx", "goal-tabs"] as const;
 
 export const GOAL_TABS_SUBCOMMANDS = ["list", "enroll", "revoke"] as const;
 
@@ -36,34 +28,13 @@ export const GOAL_TABS_SUBCOMMAND_USAGE: Readonly<Record<(typeof GOAL_TABS_SUBCO
     revoke: "goal-tabs revoke --enrollment <uuid> [--reason <text>]"
 };
 
-export const GOALS_SUBCOMMANDS = ["list", "probes", "pause", "resume", "cancel", "clear", "last-clear", "reconcile"] as const;
-
-export const GOALS_SUBCOMMAND_USAGE: Readonly<Record<(typeof GOALS_SUBCOMMANDS)[number], string>> = {
-    list: "goals list",
-    probes: "goals probes",
-    pause: "goals pause --record <64-hex> --revision <n> [--reason <text>]",
-    resume: "goals resume --record <64-hex> --revision <n>",
-    cancel: "goals cancel --record <64-hex> --revision <n> [--reason <text>]",
-    clear: "goals clear --record <64-hex> --revision <n> --reason <settlement-note>",
-    "last-clear": "goals last-clear --record <64-hex>",
-    reconcile: "goals reconcile --record <64-hex> --revision <n> --dispatch <uuid> --outcome <acknowledged|cancelled> [--reason <text>]"
-};
-
 export interface GatewayCommandBackend {
     checkTasks(): Promise<readonly GatewayTaskListingReport[]>;
     checkTools(): Promise<readonly GatewayToolListingReport[]>;
     checkXacpx(): Promise<readonly GatewayXacpxReport[]>;
-    goalsList?(): readonly GatewayOperatorGoal[];
-    goalProbes?(): readonly ChatgptGoalProbeEvidence[];
-    goalLastClear?(recordKey: string): ChatgptGoalOperatorClearReceipt | null;
     goalTabsList?(): readonly BrowserTabEnrollmentView[];
     goalTabsEnroll?(conversationId: string): Promise<{ readonly enrollment: BrowserTabEnrollmentView; readonly submitted: boolean }>;
     goalTabsRevoke?(enrollmentId: string, reason: string): BrowserTabEnrollmentView | null;
-    goalsAction?(action: ChatgptGoalOperatorAction): {
-        readonly recordKey: string;
-        readonly revision: number;
-        readonly status: string;
-    };
 }
 
 function runtimeHome(): string {
@@ -76,19 +47,10 @@ function openBrowserTabs() {
     return createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
 }
 
-function openGoalStore() {
-    const codexHome = runtimeHome();
-    return createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
-}
-
 const defaultGatewayBackend: GatewayCommandBackend = {
     checkTasks: () => checkGatewayTaskListing(runtimeHome()),
     checkTools: () => checkGatewayTools(runtimeHome()),
     checkXacpx: () => checkGatewayXacpx(runtimeHome(), process.env.HOME?.trim() || homedir()),
-    goalsList: () => listGatewayOperatorGoals(runtimeHome()),
-    goalProbes: () => listGatewayOperatorGoalProbes(runtimeHome()),
-    goalLastClear: (recordKey) => openGoalStore().getLastOperatorClear(recordKey),
-    goalsAction: (action) => applyGatewayOperatorGoalAction(runtimeHome(), action),
     goalTabsList: () => openBrowserTabs().listViews(),
     goalTabsEnroll: async (conversationId) => {
         const enrollments = openBrowserTabs();
@@ -156,131 +118,12 @@ async function dispatchGoalTabsCommand(arguments_: readonly string[], backend: G
     return revoked ? 0 : 1;
 }
 
-function parseGoalFlags(arguments_: readonly string[]): {
-    record?: string;
-    revision?: number;
-    dispatch?: string;
-    outcome?: string;
-    reason?: string;
-} {
-    const parsed: {
-        record?: string;
-        revision?: number;
-        dispatch?: string;
-        outcome?: string;
-        reason?: string;
-    } = {};
-    for (let index = 0; index < arguments_.length; index += 1) {
-        const token = arguments_[index];
-        const next = arguments_[index + 1];
-        if (token === "--record" && next !== undefined) {
-            parsed.record = next;
-            index += 1;
-            continue;
-        }
-        if (token === "--revision" && next !== undefined) {
-            const value = Number(next);
-            if (!Number.isSafeInteger(value) || value < 0) {
-                throw new ConfigError(`Invalid --revision value: ${next}`);
-            }
-            parsed.revision = value;
-            index += 1;
-            continue;
-        }
-        if (token === "--dispatch" && next !== undefined) {
-            parsed.dispatch = next;
-            index += 1;
-            continue;
-        }
-        if (token === "--outcome" && next !== undefined) {
-            parsed.outcome = next;
-            index += 1;
-            continue;
-        }
-        if (token === "--reason" && next !== undefined) {
-            parsed.reason = next;
-            index += 1;
-            continue;
-        }
-        throw new ConfigError(`Unsupported or incomplete flag for gateway goals: ${token ?? ""}`);
-    }
-    return parsed;
-}
-
-function dispatchGoalsCommand(arguments_: readonly string[], backend: GatewayCommandBackend): number {
-    const [subcommand, ...rest] = arguments_;
-    if (!subcommand || !isChoice(subcommand, GOALS_SUBCOMMANDS)) {
-        throw unsupportedChoice("gateway goals subcommand", subcommand ?? "", GOALS_SUBCOMMANDS);
-    }
-    if (subcommand === "list") {
-        if (rest.length > 0) {
-            throw new ConfigError("gateway goals list does not accept arguments");
-        }
-        const goals = (backend.goalsList ?? defaultGatewayBackend.goalsList!)();
-        writeLine(JSON.stringify({ ok: true, goals }, null, 2));
-        return 0;
-    }
-    if (subcommand === "probes") {
-        if (rest.length > 0) {
-            throw new ConfigError("gateway goals probes does not accept arguments");
-        }
-        const probes = (backend.goalProbes ?? defaultGatewayBackend.goalProbes!)();
-        writeLine(JSON.stringify({ ok: true, probes }, null, 2));
-        return 0;
-    }
-    const flags = parseGoalFlags(rest);
-    if (subcommand === "last-clear") {
-        if (!flags.record || rest.length !== 2) {
-            throw new ConfigError("gateway goals last-clear requires only --record <64-hex>");
-        }
-        const receipt = (backend.goalLastClear ?? defaultGatewayBackend.goalLastClear!)(flags.record);
-        writeLine(JSON.stringify({ ok: true, receipt }, null, 2));
-        return 0;
-    }
-    if (!flags.record || flags.revision === undefined) {
-        throw new ConfigError(`gateway goals ${subcommand} requires --record <64-hex> and --revision <n>`);
-    }
-    const apply = backend.goalsAction ?? defaultGatewayBackend.goalsAction!;
-    if (subcommand === "reconcile") {
-        if (!flags.dispatch || (flags.outcome !== "acknowledged" && flags.outcome !== "cancelled")) {
-            throw new ConfigError("gateway goals reconcile requires --dispatch <uuid> and --outcome <acknowledged|cancelled>");
-        }
-        const result = apply({
-            action: "reconcile_ambiguous",
-            recordKey: flags.record,
-            expectedRevision: flags.revision,
-            dispatchId: flags.dispatch,
-            outcome: flags.outcome,
-            ...(flags.reason && { reason: flags.reason })
-        });
-        writeLine(JSON.stringify({ ok: true, ...result }, null, 2));
-        return 0;
-    }
-    if (flags.dispatch || flags.outcome) {
-        throw new ConfigError(`gateway goals ${subcommand} does not accept --dispatch or --outcome`);
-    }
-    if (subcommand === "clear" && !flags.reason?.trim()) {
-        throw new ConfigError("gateway goals clear requires a settlement note via --reason");
-    }
-    const result = apply({
-        action: subcommand,
-        recordKey: flags.record,
-        expectedRevision: flags.revision,
-        ...(flags.reason && { reason: flags.reason })
-    });
-    writeLine(JSON.stringify({ ok: true, ...result }, null, 2));
-    return 0;
-}
-
 export function dispatchGatewayCommand(
     command: string,
     arguments_: readonly string[],
     backend: GatewayCommandBackend = defaultGatewayBackend
 ): Promise<number> {
     if (!isChoice(command, GATEWAY_COMMANDS)) throw unsupportedChoice("gateway command", command, GATEWAY_COMMANDS);
-    if (command === "goals") {
-        return Promise.resolve(dispatchGoalsCommand(arguments_, backend));
-    }
     if (command === "goal-tabs") {
         return dispatchGoalTabsCommand(arguments_, backend);
     }

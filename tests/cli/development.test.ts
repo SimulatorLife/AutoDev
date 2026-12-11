@@ -7,8 +7,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { compareStrings, CONTROL_API_CONTRACT, CONTROL_API_PLAYTESTING_READINESS_SCHEMA, LOCAL_CONTROL_API_ACTOR } from "@simulatorlife/autodev-core";
+import {
+    compareStrings,
+    CONTROL_API_CONTRACT,
+    CONTROL_API_CONTRACT_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
+    LOCAL_CONTROL_API_ACTOR
+} from "@simulatorlife/autodev-core";
 import { readControlApiConfig, verifyControlApiCompatibility } from "@simulatorlife/autodev-runtime/cli/control-api-preflight";
+import { CONTROL_API_OPERATIONS_PATH } from "../../runtime/src/control-api/operations-path.ts";
 import {
     type DevelopmentBackendDependencies,
     type DevelopmentCommandOptions,
@@ -149,8 +157,11 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
     const requests: Array<{ url: string; headers: Headers }> = [];
     const responses = [
         Response.json({
-            schema: CONTROL_API_CONTRACT.schema,
-            version: CONTROL_API_CONTRACT.version
+            ok: true,
+            data: {
+                schema: CONTROL_API_CONTRACT.schema,
+                version: CONTROL_API_CONTRACT.version
+            }
         }),
         Response.json(providersResponseBody("copilot")),
         Response.json({
@@ -205,12 +216,15 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
             status: "ready"
         }),
         Response.json({
-            schema: "autodev-control-evaluations-v1",
-            source: "openlit_evaluation",
-            readOnly: true,
-            totalEvaluations: 0,
-            truncated: false,
-            evaluations: []
+            ok: true,
+            data: {
+                schema: "autodev-control-evaluations-v1",
+                source: "openlit_evaluation",
+                readOnly: true,
+                totalEvaluations: 0,
+                truncated: false,
+                evaluations: []
+            }
         })
     ];
     const fetchImpl: typeof fetch = async (input, init) => {
@@ -223,11 +237,11 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
     await verifyControlApiCompatibility({ baseUrl: "http://127.0.0.1:4101", serviceToken: "never-log-this" }, fetchImpl);
 
     assert.equal(requests.length, 6);
-    assert.equal(requests[0]?.url, `http://127.0.0.1:4101${CONTROL_API_CONTRACT.path}`);
+    assert.equal(requests[0]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`);
     assert.equal(requests[1]?.url, "http://127.0.0.1:4101/control/providers");
     assert.match(requests[2]?.url ?? "", /\/control\/provider-models$/u);
     assert.match(requests[3]?.url ?? "", /\/control\/playtesting\/capabilities\?/u);
-    assert.equal(requests[5]?.url, "http://127.0.0.1:4101/control/evaluations");
+    assert.equal(requests[5]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`);
     assert.equal(requests[0]?.headers.get("authorization"), "Bearer never-log-this");
     assert.equal(requests[0]?.headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
 });

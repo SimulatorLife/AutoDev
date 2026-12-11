@@ -19,7 +19,7 @@ import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE } from "../../components/status
 import { DataTable, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { PROVIDERS_PATH, providersPath } from "../../lib/provider-paths.ts";
+import { PROVIDERS_PATH, providersPath } from "../../lib/routes.ts";
 import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState } from "./provider-cli-version.ts";
 import {

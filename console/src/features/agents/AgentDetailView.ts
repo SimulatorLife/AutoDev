@@ -16,13 +16,13 @@ import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { ControlFailureNotice, type ControlFailureNoticeProperties } from "../../components/status/ControlFailureNotice.ts";
 import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_VALUE, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
-import { chipList } from "../../components/tables/Chips.ts";
+import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, mcpDetailHref, skillDetailHref } from "../../lib/routes.ts";
 import { liveAgentCountValue } from "../live-agent-count.ts";
 import { AgentEnablementControl } from "./AgentEnablementControl.ts";
 import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
-import { agentPath } from "./paths.ts";
 
 export interface AgentDetailViewProperties {
     readonly agent: AgentDefinition;
@@ -102,7 +102,7 @@ export function AgentDetailView({
         role: agent.role,
         enablement: agent.enablement,
         convergence: agent.convergence,
-        returnTo: agentPath(agent.role)
+        returnTo: agentDetailHref(agent.role)
     });
 
     const activeInstances = React.createElement(
@@ -133,12 +133,17 @@ export function AgentDetailView({
 
     const assignedSkills = React.createElement(NameList, {
         heading: "Assigned skills",
-        names: agent.tools.filter((tool) => tool.type === "skill").map((tool) => tool.name)
+        names: agent.tools.filter((tool) => tool.type === "skill").map((tool) => ({ name: tool.name, href: skillDetailHref(tool.name) }))
     });
 
     const assignedMcpServers = React.createElement(NameList, {
         heading: "Assigned MCP servers",
-        names: agent.tools.filter((tool) => tool.type === "mcp").map((tool) => tool.server ?? tool.name)
+        names: agent.tools
+            .filter((tool) => tool.type === "mcp")
+            .map((tool) => ({
+                name: tool.server ?? tool.name,
+                href: tool.server ? mcpDetailHref(tool.server) : undefined
+            }))
     });
 
     const concurrencyLimitValue = React.createElement(
@@ -149,7 +154,7 @@ export function AgentDetailView({
         },
         React.createElement(ConcurrencyLimitControl, {
             concurrency,
-            returnTo: `/agents/${encodeURIComponent(agent.id)}`
+            returnTo: agentDetailHref(agent.id)
         })
     );
 
@@ -297,7 +302,13 @@ export function AgentDetailView({
     );
 }
 
-function NameList({ heading, names }: { readonly heading: string; readonly names: readonly string[] }): React.JSX.Element {
+function NameList({
+    heading,
+    names
+}: {
+    readonly heading: string;
+    readonly names: readonly { readonly name: string; readonly href?: string | undefined }[];
+}): React.JSX.Element {
     return React.createElement(
         "div",
         { className: "flex flex-col gap-3" },
@@ -315,9 +326,9 @@ function NameList({ heading, names }: { readonly heading: string; readonly names
         // keeping the shared chip presentation -- radius, padding, truncation.
         chipList({
             items: names,
-            className: "font-mono",
             emptyLabel: "None configured",
-            testId: "agent-names"
+            testId: "agent-names",
+            renderItem: ({ name, href }) => React.createElement(Chip, { href, className: "font-mono" }, name)
         })
     );
 }

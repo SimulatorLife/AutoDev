@@ -13,10 +13,10 @@ import { SourceValidationIssues } from "../../components/status/SourceValidation
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_VALUE, statusBadgeLabel } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { ENTITY_LINK_CLASS, MONO_ID_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { hookEventPath } from "../../lib/routes.ts";
 import { hookAppliedEventPanel, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
 import { hookOriginLabel } from "./declaration.ts";
 import { HookActionsView } from "./HookActionsView.ts";
-import { hookEventPath } from "./paths.ts";
 
 export interface HooksViewProperties {
     readonly hooks: readonly HookDefinition[];

@@ -8,6 +8,9 @@ import {
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
+import { agentDetailHref } from "../../lib/routes.ts";
+
 import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectField.ts";
 import { HierarchicalSelect, type HierarchicalSelectProperties as HierarchicalSelectProperties } from "../../components/forms/HierarchicalSelect.ts";
 import { Icon, type IconName } from "../../components/icons/Icon.ts";
@@ -572,7 +575,7 @@ function AgentModelRow({
                 title: `The ${entry.role} agent's model. Auto runs its tier's model; priority and reasoning effort follow the Subagent role.`,
                 "data-agent-model-label": entry.role
             },
-            React.createElement("span", { className: "wrap-anywhere" }, entry.role)
+            React.createElement(EntityLink, { href: agentDetailHref(entry.role), className: "wrap-anywhere" }, entry.role)
         ),
         React.createElement(AutoSubmitSelectField, {
             id: `select-agent-model-${provider}-${entry.role}`,

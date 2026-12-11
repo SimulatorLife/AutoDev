@@ -285,7 +285,9 @@ test("overview prioritizes unified live sessions and renders linked rows, verdic
     assert.match(html, /Some activity has no session ID/u);
     assert.match(html, /Quota exhausted<\/dt><dd[^>]*>1</u);
     assert.match(html, /Ready<\/dt><dd[^>]*>2</u);
-    assert.match(html, /sess-1/u);
+    assert.match(html, /href="\/usage\?range=24H&amp;sessionId=sess-1"/u);
+    assert.match(html, /aria-label="Open Usage for session ses…1"/u);
+    assert.match(html, />ses…1<\/a>/u);
     assert.match(html, /<time[^>]*dateTime="2026-11-19T10:30:00.000Z"/u);
     assert.match(html, />2026-11-19 10:30:00 UTC<\/time>/u);
     assert.match(html, /Failed attempts<\/dt><dd[^>]*><span[^>]*data-not-observed="true"/u);
@@ -297,12 +299,15 @@ test("live session navigation and columns have a shared owner outside both featu
     const overview = readFileSync(new URL("../src/features/overview/OverviewSignals.ts", import.meta.url), "utf8");
     const usage = readFileSync(new URL("../src/features/usage/UsageView.ts", import.meta.url), "utf8");
     const columns = readFileSync(new URL("../src/components/tables/live-session-columns.ts", import.meta.url), "utf8");
+    const sessionLink = readFileSync(new URL("../src/components/navigation/SessionIdentityLink.ts", import.meta.url), "utf8");
     for (const source of [overview, usage]) {
         assert.match(source, /components\/tables\/live-session-columns\.ts/u);
     }
     assert.doesNotMatch(overview, /\.\.\/usage\//u);
     assert.doesNotMatch(columns, /features\//u);
-    assert.match(columns, /usageSessionEntryHref\(session\.sessionId\)/u);
+    assert.match(columns, /SessionIdentityLink/u);
+    assert.match(sessionLink, /usageSessionEntryHref\(sessionId\)/u);
+    assert.match(columns, /redactedSessionLabel\(session\.sessionId\)/u);
     assert.equal(usageSessionEntryHref("native:chatgpt:a/b?c"), "/usage?range=24H&sessionId=native%3Achatgpt%3Aa%2Fb%3Fc");
 });
 

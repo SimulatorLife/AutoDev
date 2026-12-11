@@ -1,5 +1,7 @@
 import type { ToolCatalogItem } from "@simulatorlife/autodev-core";
 
+import { qualifiedMcpToolName } from "../../lib/routes.ts";
+
 /**
 The MCP wire name for a catalog entry.
 
@@ -15,7 +17,7 @@ wrote exactly one. The composition and the id that carries it are assembled
 here now, and the page asks for the entry rather than deriving it.
 */
 export function qualifiedToolName(tool: ToolCatalogItem): string {
-    return tool.server ? `mcp__${tool.server}__${tool.name}` : tool.name;
+    return tool.server ? qualifiedMcpToolName(tool.server, tool.name) : tool.name;
 }
 
 /**

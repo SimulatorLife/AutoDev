@@ -6,7 +6,7 @@ Runtime mechanics. `isRecord` is the one answer to "is this unknown value a
 keyed object", and every layer reads JSON out of requests, tool results and
 stored records, so the answer belongs to the workspace-wide owner. The
 `ChatgptTunnelStatus` contract is the secret-free shape the ChatGPT tunnel
-reports about itself, and it is read outside the Runtime that produces it.
+reports, while `ChatgptTunnelMutation` defines the operator request it handles.
 
 The platform layer reads both. The CodeGraph worker narrows the state file
 it parses, the MiniMax Code profile narrows the canonical hooks and
@@ -27,4 +27,4 @@ contracts, not a general re-export of Core's root surface. Core's root
 export is wide, and naming the handful of contracts the Runtime shares
 keeps a new Core export from silently widening the Runtime's reach of Core.
 */
-export { type ChatgptTunnelStatus, isRecord } from "@simulatorlife/autodev-core";
+export { type ChatgptTunnelMutation, chatgptTunnelMutationSchema, type ChatgptTunnelStatus, isRecord } from "@simulatorlife/autodev-core";

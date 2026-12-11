@@ -1,10 +1,11 @@
 import type { AgentDefinition, ControlApiProvidersResponse, ProviderRole } from "@simulatorlife/autodev-core";
 import React from "react";
 
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NOT_OBSERVED_LABEL, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { StatusChip } from "../../components/tables/Chips.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { providerPath } from "../../lib/provider-paths.ts";
+import { modelPath, providerPath } from "../../lib/routes.ts";
 
 /**
 Read-only summary of the providers an agent role may route to, with each
@@ -46,17 +47,18 @@ export function AgentProviderSummary({
             const agentModel = record?.agentModels.find((entry) => entry.role === agent.id)?.model ?? null;
             return React.createElement(
                 "li",
-                { key: provider, className: "flex min-w-0 items-center" },
+                { key: provider, className: "flex min-w-0 flex-wrap items-center gap-1" },
                 React.createElement(StatusChip, {
                     status,
                     stateLabel: state,
-                    label: agentModel === null ? provider : `${provider} · ${agentModel}`,
+                    label: provider,
                     href: providerPath(provider),
                     // The name has to say which agent the chip belongs to. Ten agents
                     // each link to the same five providers, so "codex: p1" named ten
                     // different links and a links list showed the same entry ten times.
-                    title: `${provider}: ${state.toLowerCase()} for the ${agent.id} role${agentModel === null ? "" : `, on ${agentModel}`}`
-                })
+                    title: `${provider}: ${state.toLowerCase()} for the ${agent.id} role`
+                }),
+                agentModel && React.createElement(EntityLink, { href: modelPath(provider, agentModel), className: "font-mono" }, agentModel)
             );
         })
     );

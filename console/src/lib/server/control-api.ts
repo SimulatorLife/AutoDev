@@ -18,25 +18,31 @@ state instead of fabricating values.
 import nodePath from "node:path";
 
 import {
-    CHATGPT_GOALS_CONTROL_PATH,
-    CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_CONTROL_PATH,
     type ChatgptConversationLookup,
-    type ChatgptGoalsStatus,
-    chatgptGoalsStatusSchema,
     type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
+    CONTROL_API_AGENTS_OPERATION_NAME,
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_HOOKS_OPERATION_NAME,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
+    CONTROL_API_MCPS_SCHEMA_ID,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
     CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
     CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
+    CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
     CONTROL_API_QUALIFICATION_SCHEMA_ID,
+    CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_TOOLS_SCHEMA_ID,
+    controlApiToolsResponseSchema,
     type ControlApiAgentDetailResponse,
     controlApiAgentDetailResponseSchema,
-    type ControlApiAgentEnablementPatchRequest,
     type ControlApiAgentEnablementPatchResponse,
     controlApiAgentEnablementPatchResponseSchema,
     type ControlApiAgentsResponse,
@@ -62,7 +68,9 @@ import {
     type ControlApiMcpAppliedResponse,
     controlApiMcpAppliedResponseSchema,
     type ControlApiMcpRuntimeResponse,
+    type ControlApiMcpToolInventoryResponse,
     controlApiMcpRuntimeResponseSchema,
+    controlApiMcpToolInventoryResponseSchema,
     type ControlApiMcpServerPatchRequest,
     type ControlApiMcpServerPatchResponse,
     controlApiMcpServerPatchResponseSchema,
@@ -83,11 +91,9 @@ import {
     type ControlApiPromptVersionsResponse,
     controlApiPromptVersionsResponseSchema,
     type ControlApiProviderAgentLimits,
-    type ControlApiProviderAgentModelPatchResponse,
     controlApiProviderAgentModelPatchResponseSchema,
     type ControlApiProviderCheckResponse,
     controlApiProviderCheckResponseSchema,
-    type ControlApiProviderEnabledPatchResponse,
     controlApiProviderEnabledPatchResponseSchema,
     type ControlApiProviderHostPatchResponse,
     controlApiProviderHostPatchResponseSchema,
@@ -95,8 +101,8 @@ import {
     controlApiProviderLimitsPatchResponseSchema,
     type ControlApiProviderModelsResponse,
     controlApiProviderModelsResponseSchema,
-    type ControlApiProviderRolePatchResponse,
     controlApiProviderRolePatchResponseSchema,
+    type ControlApiProviderRoutingUpdateResponse,
     type ControlApiProvidersResetRequest,
     type ControlApiProvidersResetResponse,
     controlApiProvidersResetResponseSchema,
@@ -123,7 +129,6 @@ import {
     type ExternalWorkspaceAdmissionsStatus,
     externalWorkspaceAdmissionsStatusSchema,
     isChatgptConversationLookup,
-    isControlApiToolsResponse,
     isSessionChangeAttributionReport,
     isSessionDiagnosticsReport,
     isSessionFleetScanResponse,
@@ -131,7 +136,6 @@ import {
     LOCAL_CONTROL_API_ACTOR,
     type ProviderRole,
     type ProviderRolePriority,
-    QUALIFICATION_CONTROL_PATH,
     type RecoveryDiagnosticsReportContract,
     recoveryDiagnosticsReportSchema,
     type SessionChangeAttributionReport,
@@ -667,9 +671,9 @@ export const CONTROL_API_PATHS = {
     providerVersions: "/control/provider-versions",
     models: "/control/models",
     mcps: "/control/mcps",
+    mcpToolInventory: "/control/mcp-tool-inventory",
     mcpRuntime: "/control/mcp-runtime",
     mcpApplied: "/control/mcp-applied",
-    tools: "/control/tools",
     skills: "/control/skills",
     hooks: "/control/hooks",
     hooksApplied: "/control/hooks-applied",
@@ -677,10 +681,7 @@ export const CONTROL_API_PATHS = {
     prompts: "/control/prompts",
     workspaces: "/control/workspaces",
     routing: "/control/routing",
-    runtime: "/control/runtime",
     concurrency: "/control/runtime/concurrency",
-    evaluations: "/control/evaluations",
-    github: "/control/github",
     playtesting: "/control/playtesting",
     playtestingReadiness: "/control/playtesting/readiness",
     playtestingInitialization: "/control/playtesting/initialize",
@@ -702,6 +703,28 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
 
 type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
+type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgentEnablement"];
+export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
+export type AgentEnablementUpdateResponse = AgentEnablementUpdateOperation["responses"][200]["content"]["application/json"]["data"];
+type ProviderRoutingUpdateOperation = AutoDevelopmentOperations["patchUpdateProviderRouting"];
+export type ProviderRoutingUpdateInput = ProviderRoutingUpdateOperation["requestBody"]["content"]["application/json"];
+export type ProviderRoutingUpdateResponse = ProviderRoutingUpdateOperation["responses"][200]["content"]["application/json"]["data"];
+
+type AutoDevelopmentOperationRequestBody<Operation extends keyof AutoDevelopmentOperations> = AutoDevelopmentOperations[Operation] extends {
+    readonly requestBody: { readonly content: { readonly "application/json": infer Body } };
+}
+    ? Body
+    : never;
+
+type ChatgptGoalRecordMutationBody<Operation extends keyof AutoDevelopmentOperations> = AutoDevelopmentOperationRequestBody<Operation>;
+export type ChatgptGoalsOperationStatus =
+    AutoDevelopmentOperations["getGetChatgptGoalStatus"]["responses"][200]["content"]["application/json"]["data"];
+export type ChatgptGoalOperationMutation =
+    | { readonly action: "pause"; readonly body: ChatgptGoalRecordMutationBody<"postPauseChatgptGoal"> }
+    | { readonly action: "resume"; readonly body: ChatgptGoalRecordMutationBody<"postResumeChatgptGoal"> }
+    | { readonly action: "cancel"; readonly body: ChatgptGoalRecordMutationBody<"postCancelChatgptGoal"> }
+    | { readonly action: "clear"; readonly body: ChatgptGoalRecordMutationBody<"postArchiveChatgptGoal"> }
+    | { readonly action: "reconcile_ambiguous"; readonly body: ChatgptGoalRecordMutationBody<"postReconcileChatgptGoal"> };
 export type BeginChatgptConversationVerificationResult =
     BeginChatgptConversationVerificationOperation["responses"][200]["content"]["application/json"]["data"];
 export type ManualChatgptConversationVerificationResult = Extract<BeginChatgptConversationVerificationResult, { mode: "manual" }>;
@@ -759,7 +782,11 @@ export async function fetchAgents(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiAgentsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.agents, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_AGENTS_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     // An unreadable agents payload would render an empty Configure surface, which
     // reads as "no agents are configured" rather than "we could not read the list".
@@ -796,19 +823,17 @@ export async function fetchAgentDetail(
 /**
 Server-only typed mutation for Runtime-owned Agent role enablement.
 */
-export async function patchAgentEnablement(
-    role: string,
-    request: ControlApiAgentEnablementPatchRequest,
+export async function updateAgentEnablement(
+    request: AgentEnablementUpdateInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiAgentEnablementPatchResponse>> {
-    const canonicalRole = role.trim().toLowerCase();
-    const result = await mutateControlApi<unknown>(
-        "PATCH",
-        `${CONTROL_API_PATHS.agents}/${encodeURIComponent(canonicalRole)}`,
-        { enabled: request.enabled, expectedRevision: request.expectedRevision },
+    const canonicalRole = request.role.trim().toLowerCase();
+    const body: AgentEnablementUpdateInput = { ...request, role: canonicalRole };
+    const result = await fetchIncurOperation<AgentEnablementUpdateResponse>(
+        (client, signal) => client.PATCH(`/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`, { body, signal }),
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
     if (result.kind !== "ok") return result;
     const parsed = controlApiAgentEnablementPatchResponseSchema.safeParse(result.data);
@@ -843,73 +868,6 @@ export async function fetchProviders(
 Builds the canonical provider-role PATCH path with an encoded provider
 segment. This remains private to the typed server mutation below.
 */
-function providerRoleControlPath(provider: string, role: ProviderRole): string {
-    return `${CONTROL_API_PATHS.providers}/${encodeURIComponent(provider)}/roles/${encodeURIComponent(role)}`;
-}
-
-/**
-Server-only typed PATCH against the canonical provider-role route. The
-Console never sends provider-role mutations directly from the browser; the
-provider-role route handler invokes this helper with the server-side
-Control API credential and the canonical local actor header.
-*/
-export function patchProviderRole(
-    provider: string,
-    role: ProviderRole,
-    assignment: {
-        priority: ProviderRolePriority;
-        model: string | null;
-        reasoningEffort?: string | null;
-    },
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiProviderRolePatchResponse>> {
-    return mutateValidatedControlApi(
-        "PATCH",
-        providerRoleControlPath(provider, role),
-        {
-            priority: assignment.priority,
-            model: assignment.model,
-            ...(assignment.reasoningEffort !== undefined && {
-                reasoningEffort: assignment.reasoningEffort
-            })
-        },
-        controlApiProviderRolePatchResponseSchema,
-        {
-            what: "provider role mutation",
-            contract: "autodev-control-provider-role-v3",
-            code: "autodev_control_api_invalid_provider_role_response"
-        },
-        config,
-        options
-    );
-}
-
-/**
-Server-only typed PATCH of one agent role's model preference on a provider;
-`null` returns the role to its tier's model.
-*/
-export function patchAgentModel(
-    provider: string,
-    role: string,
-    model: string | null,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiProviderAgentModelPatchResponse>> {
-    return mutateValidatedControlApi(
-        "PATCH",
-        `${CONTROL_API_PATHS.providers}/${encodeURIComponent(provider)}/agents/${encodeURIComponent(role)}`,
-        { model },
-        controlApiProviderAgentModelPatchResponseSchema,
-        {
-            what: "provider agent-model mutation",
-            contract: "autodev-control-provider-agent-model-v1",
-            code: "autodev_control_api_invalid_provider_agent_model_response"
-        },
-        config,
-        options
-    );
-}
 
 /**
 Server-only typed reset of Runtime-owned provider overrides. The Console
@@ -995,26 +953,6 @@ Server-only typed PATCH enabling or disabling a provider globally. Runtime
 preserves the provider's roles and limits across the change, so the Console
 sends only the flag.
 */
-export function patchProviderEnabled(
-    provider: string,
-    isDisabled: boolean,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiProviderEnabledPatchResponse>> {
-    return mutateValidatedControlApi(
-        "PATCH",
-        providerControlPath(provider),
-        { disabled: isDisabled },
-        controlApiProviderEnabledPatchResponseSchema,
-        {
-            what: "provider enablement mutation",
-            contract: "autodev-control-provider-enabled-v1",
-            code: "autodev_control_api_invalid_provider_enabled_response"
-        },
-        config,
-        options
-    );
-}
 
 /**
 Deadline for an operator-requested provider re-check, which runs both the
@@ -1071,7 +1009,7 @@ export async function fetchModels(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiModelsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.models, config, options);
+    const result = await fetchIncurOperation<unknown>((client, signal) => client.GET("/get-model-catalog", { signal }), config, options);
     if (result.kind !== "ok") return result;
     const parsed = controlApiModelsResponseSchema.safeParse(result.data);
     if (parsed.success) {
@@ -1183,10 +1121,32 @@ with `isStringList` rejects every well-formed catalog, which is how this
 route spent a while failing closed against correct data.
 */
 export async function fetchMcps(config: ControlApiConfig, options: FetchControlApiOptions = {}): Promise<ControlApiResult<ControlApiMcpsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.mcps, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiMcpsResponseSchema.safeParse(result.data);
-    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("Mcps", "autodev-control-mcps-v3");
+    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("Mcps", CONTROL_API_MCPS_SCHEMA_ID);
+}
+
+/**
+Reads tools/list metadata through Runtime's installed role-scoped MCP gateway.
+The inventory is discovered on demand and remains separate from tool grants
+and call telemetry.
+*/
+export async function fetchMcpToolInventory(
+    server: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiMcpToolInventoryResponse>> {
+    const result = await fetchControlApi<unknown>(`${CONTROL_API_PATHS.mcpToolInventory}/${encodeURIComponent(server)}`, config, options);
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiMcpToolInventoryResponseSchema.safeParse(result.data);
+    return parsed.success && parsed.data.server === server
+        ? { kind: "ok", data: parsed.data }
+        : invalidResponse("McpToolInventory", CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID);
 }
 
 /**
@@ -1226,9 +1186,14 @@ export async function fetchMcpApplied(
 }
 
 export async function fetchTools(config: ControlApiConfig, options: FetchControlApiOptions = {}): Promise<ControlApiResult<ControlApiToolsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.tools, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_TOOLS_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
-    return isControlApiToolsResponse(result.data) ? { kind: "ok", data: result.data } : invalidResponse("Tools", CONTROL_API_TOOLS_SCHEMA_ID);
+    const parsed = controlApiToolsResponseSchema.safeParse(result.data);
+    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("Tools", CONTROL_API_TOOLS_SCHEMA_ID);
 }
 
 /**
@@ -1297,7 +1262,11 @@ role evidence as `null`. A response is converged only when the Runtime's
 observed set and generations confirm the requested assignment.
 */
 export async function fetchHooks(config: ControlApiConfig, options: FetchControlApiOptions = {}): Promise<ControlApiResult<ControlApiHooksResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.hooks, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_HOOKS_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiHooksResponseSchema.safeParse(result.data);
     return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("Hooks", "autodev-control-hooks-v2");
@@ -1432,25 +1401,35 @@ The write is a compare-and-swap on the declaration's revision, so the
 Console sends the revision it read and the Runtime refuses a write decided
 on an older declaration.
 */
-export function patchMcpServer(
+export async function patchMcpServer(
     name: string,
     payload: ControlApiMcpServerPatchRequest,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiMcpServerPatchResponse>> {
-    return mutateValidatedControlApi(
-        "PATCH",
-        `${CONTROL_API_PATHS.mcps}/${encodeURIComponent(name)}`,
-        payload,
-        controlApiMcpServerPatchResponseSchema,
-        {
-            what: "MCP server mutation",
-            contract: "autodev-control-mcp-server-patch-v2",
-            code: "autodev_control_api_invalid_mcp_patch_response"
-        },
+    const launch = payload.launch;
+    const body = {
+        name,
+        expectedRevision: payload.expectedRevision,
+        launch: {
+            ...(launch.command === undefined ? {} : { command: launch.command }),
+            ...(launch.args === undefined ? {} : { args: launch.args === null ? null : [...launch.args] }),
+            ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }),
+            ...(launch.url === undefined ? {} : { url: launch.url }),
+            ...(launch.bearerTokenEnvVar === undefined ? {} : { bearerTokenEnvVar: launch.bearerTokenEnvVar }),
+            ...(launch.httpHeaders === undefined ? {} : { httpHeaders: launch.httpHeaders === null ? null : { ...launch.httpHeaders } })
+        }
+    };
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.PATCH(`/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, { body, signal }),
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiMcpServerPatchResponseSchema.safeParse(result.data);
+    return parsed.success && parsed.data.name === name
+        ? { kind: "ok", data: parsed.data }
+        : invalidResponse("MCP server mutation", CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID);
 }
 
 type ListWorkspaceCatalogOperation = AutoDevelopmentOperations["getListWorkspaceCatalog"];
@@ -1459,6 +1438,49 @@ export type WorkspaceCatalogResponse = ListWorkspaceCatalogOperation["responses"
 type UpdateWorkspaceCatalogEntryOperation = AutoDevelopmentOperations["patchUpdateWorkspaceCatalogEntry"];
 export type UpdateWorkspaceCatalogEntryInput = UpdateWorkspaceCatalogEntryOperation["requestBody"]["content"]["application/json"];
 export type UpdateWorkspaceCatalogEntryResponse = UpdateWorkspaceCatalogEntryOperation["responses"][200]["content"]["application/json"]["data"];
+
+/**
+Update provider routing through the canonical Incur operation.
+*/
+export async function updateProviderRouting(
+    request: ProviderRoutingUpdateInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiProviderRoutingUpdateResponse>> {
+    const result = await fetchIncurOperation<ProviderRoutingUpdateResponse>(
+        (client, signal) => client.PATCH("/update-provider-routing", { body: request, signal }),
+        config,
+        { ...options, maxRetries: 0 }
+    );
+    if (result.kind !== "ok") return result;
+    const expectedSchema =
+        request.scope !== undefined
+            ? controlApiProviderRolePatchResponseSchema
+            : request.agentRole !== undefined
+              ? controlApiProviderAgentModelPatchResponseSchema
+              : controlApiProviderEnabledPatchResponseSchema;
+    const parsed = expectedSchema.safeParse(result.data);
+    if (parsed.success) return { kind: "ok", data: parsed.data };
+    const invalid =
+        request.scope !== undefined
+            ? {
+                  what: "provider role mutation",
+                  contract: "autodev-control-provider-role-v3",
+                  code: "autodev_control_api_invalid_provider_role_response"
+              }
+            : request.agentRole !== undefined
+              ? {
+                    what: "provider agent-model mutation",
+                    contract: "autodev-control-provider-agent-model-v1",
+                    code: "autodev_control_api_invalid_provider_agent_model_response"
+                }
+              : {
+                    what: "provider enablement mutation",
+                    contract: "autodev-control-provider-enabled-v1",
+                    code: "autodev_control_api_invalid_provider_enabled_response"
+                };
+    return invalidResponse(invalid.what, invalid.contract, invalid.code);
+}
 
 /**
 Read the Runtime's canonical workspace catalog.
@@ -1625,6 +1647,13 @@ export function postWorkspaceVisualPlaytestTargetRevocation(
     );
 }
 
+type GetGithubWorkflowsOperation = AutoDevelopmentOperations["getGetGithubWorkflows"];
+type UpdateGithubWorkflowEnablementOperation = AutoDevelopmentOperations["patchUpdateGithubWorkflowEnablement"];
+type UpdateGithubManagedJobEnablementOperation = AutoDevelopmentOperations["patchUpdateGithubManagedJobEnablement"];
+export type GithubWorkflowsResponse = GetGithubWorkflowsOperation["responses"][200]["content"]["application/json"]["data"];
+export type UpdateGithubWorkflowEnablementInput = UpdateGithubWorkflowEnablementOperation["requestBody"]["content"]["application/json"];
+export type UpdateGithubManagedJobEnablementInput = UpdateGithubManagedJobEnablementOperation["requestBody"]["content"]["application/json"];
+
 export async function fetchGithubWorkflows(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
@@ -1634,7 +1663,7 @@ export async function fetchGithubWorkflows(
     // deadline expired first on a cold snapshot, so the Console mislabeled an
     // in-progress read as a Control API timeout. Allow the server-side GitHub
     // budget to finish, while retaining a strict 20-second outer bound.
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.github, config, {
+    const result = await fetchIncurOperation<ControlApiGithubResponse>((client, signal) => client.GET("/get-github-workflows", { signal }), config, {
         ...options,
         timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS
     });
@@ -1655,14 +1684,19 @@ export async function patchGithubWorkflowEnablement(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiGithubWorkflowEnablementPatchResponse>> {
-    const result = await mutateControlApi<unknown>(
-        "PATCH",
-        `${CONTROL_API_PATHS.github}/workflows/${encodeURIComponent(workflowId)}`,
-        { enabled: request.enabled, expectedState: request.expectedState },
+    const body: UpdateGithubWorkflowEnablementInput = {
+        workflowId,
+        enabled: request.enabled,
+        expectedState: request.expectedState
+    };
+    const result = await fetchIncurOperation<ControlApiGithubWorkflowEnablementPatchResponse>(
+        (client, signal) => client.PATCH("/update-github-workflow-enablement", { body, signal }),
         config,
         {
             ...options,
-            timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS
+            timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS,
+            // A write is never retried: it runs under the Console's deadline alone.
+            maxRetries: 0
         }
     );
     if (result.kind !== "ok") return result;
@@ -1682,14 +1716,18 @@ export async function patchGithubManagedJobEnablement(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiGithubManagedJobPatchResponse>> {
-    const result = await mutateControlApi<unknown>(
-        "PATCH",
-        `${CONTROL_API_PATHS.github}/jobs/${encodeURIComponent(jobId)}`,
-        { enabled: request.enabled, expectedRevision: request.expectedRevision },
+    const body: UpdateGithubManagedJobEnablementInput = {
+        jobId,
+        enabled: request.enabled,
+        expectedRevision: request.expectedRevision
+    };
+    const result = await fetchIncurOperation<ControlApiGithubManagedJobPatchResponse>(
+        (client, signal) => client.PATCH("/update-github-managed-job-enablement", { body, signal }),
         config,
         {
             ...options,
-            timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS
+            timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS,
+            maxRetries: 0
         }
     );
     if (result.kind !== "ok") return result;
@@ -1704,7 +1742,7 @@ export async function fetchRuntime(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiRuntimeResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.runtime, config, options);
+    const result = await fetchIncurOperation((client, signal) => client.GET("/get-runtime-status", { signal }), config, options);
     if (result.kind !== "ok") return result;
     const parsed = controlApiRuntimeResponseSchema.safeParse(result.data);
     if (parsed.success) {
@@ -1713,7 +1751,7 @@ export async function fetchRuntime(
     return {
         kind: INVALID_RESPONSE_KIND,
         code: "autodev_control_api_invalid_runtime_response",
-        message: "AutoDev Control API returned an incompatible Runtime response; the Console requires the v2 runtime contract."
+        message: "AutoDev Control API returned an incompatible Runtime response; the Console requires the v3 runtime contract."
     };
 }
 
@@ -1721,7 +1759,11 @@ export async function fetchEvaluations(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiEvaluationsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.evaluations, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiEvaluationsResponseSchema.safeParse(result.data);
     return parsed.success
@@ -1988,21 +2030,46 @@ export function changeExternalWorkspaceAdmission(
     );
 }
 
-export async function fetchChatgptGoals(config: ControlApiConfig, options?: FetchControlApiOptions): Promise<ControlApiResult<ChatgptGoalsStatus>> {
-    const result = await fetchControlApi<unknown>(CHATGPT_GOALS_CONTROL_PATH, config, options);
-    if (result.kind !== "ok") return result;
-    const parsed = chatgptGoalsStatusSchema.safeParse(result.data);
-    if (!parsed.success) {
-        return invalidResponse("ChatgptGoals", CHATGPT_GOALS_SCHEMA_ID);
-    }
-    return { kind: "ok", data: parsed.data };
+export function fetchChatgptGoals(
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ChatgptGoalsOperationStatus>> {
+    return fetchIncurOperation((client, signal) => client.GET("/get-chatgpt-goal-status", { signal }), config, {
+        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
+        ...options
+    });
+}
+
+export function updateChatgptGoal(
+    mutation: ChatgptGoalOperationMutation,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ChatgptGoalsOperationStatus>> {
+    return fetchIncurOperation<ChatgptGoalsOperationStatus>(
+        (client, signal) => {
+            switch (mutation.action) {
+                case "pause":
+                    return client.POST("/pause-chatgpt-goal", { body: mutation.body, signal });
+                case "resume":
+                    return client.POST("/resume-chatgpt-goal", { body: mutation.body, signal });
+                case "cancel":
+                    return client.POST("/cancel-chatgpt-goal", { body: mutation.body, signal });
+                case "clear":
+                    return client.POST("/archive-chatgpt-goal", { body: mutation.body, signal });
+                case "reconcile_ambiguous":
+                    return client.POST("/reconcile-chatgpt-goal", { body: mutation.body, signal });
+            }
+        },
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options, maxRetries: 0 }
+    );
 }
 
 export async function fetchQualification(
     config: ControlApiConfig,
-    options?: FetchControlApiOptions
+    options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiQualificationResponse>> {
-    const result = await fetchControlApi<unknown>(QUALIFICATION_CONTROL_PATH, config, options);
+    const result = await fetchIncurOperation((client, signal) => client.GET("/get-qualification-status", { signal }), config, options);
     if (result.kind !== "ok") return result;
     const parsed = controlApiQualificationResponseSchema.safeParse(result.data);
     if (!parsed.success) return invalidResponse("Qualification", CONTROL_API_QUALIFICATION_SCHEMA_ID);

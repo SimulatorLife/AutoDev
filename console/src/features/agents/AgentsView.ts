@@ -14,11 +14,11 @@ import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadg
 import { Chip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, AGENTS_PATH, mcpDetailHref, skillDetailHref } from "../../lib/routes.ts";
 import { liveAgentCountValue } from "../live-agent-count.ts";
 import { AgentEnablementControl } from "./AgentEnablementControl.ts";
 import { AgentProviderSummary } from "./AgentProviderSummary.ts";
 import { ConcurrencyLimitControl } from "./ConcurrencyLimitControl.ts";
-import { AGENTS_PATH } from "./paths.ts";
 
 export interface AgentsViewProperties {
     readonly agents: readonly AgentDefinition[];
@@ -68,7 +68,7 @@ export function AgentsView({
                     React.createElement(
                         NavigationLink,
                         {
-                            href: `/agents/${encodeURIComponent(agent.id)}`,
+                            href: agentDetailHref(agent.id),
                             className: `block min-h-6 font-semibold text-fg ${ENTITY_LINK_CLASS}`,
                             "aria-label": `Open agent ${agent.role} (${agent.kind})`,
                             title: `${agent.role} (${agent.kind})`
@@ -213,7 +213,7 @@ export function AgentsView({
                             React.createElement(
                                 Chip,
                                 {
-                                    href: "/skills/" + encodeURIComponent(skill.name),
+                                    href: skillDetailHref(skill.name),
                                     // The name has to say which agent the chip belongs to: the
                                     // same skill is offered to many agents.
                                     label: `${skill.name} for the ${agent.id} role`,
@@ -251,7 +251,7 @@ export function AgentsView({
                             React.createElement(
                                 Chip,
                                 {
-                                    href: "/mcps/" + encodeURIComponent(mcp),
+                                    href: mcpDetailHref(mcp),
                                     // The name has to say which agent the chip belongs to. The
                                     // same MCP server is served to many agents, so a links list
                                     // showed the same entry once per agent.

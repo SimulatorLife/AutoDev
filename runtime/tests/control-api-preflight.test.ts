@@ -1,21 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONTROL_API_CONTRACT } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_CONTRACT,
+    CONTROL_API_CONTRACT_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    LOCAL_CONTROL_API_ACTOR
+} from "@simulatorlife/autodev-core";
 
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations-path.ts";
 import { verifyControlApiCompatibility } from "../src/cli/control-api-preflight.ts";
 
 const config = {
     baseUrl: "http://control-api.test",
     serviceToken: "control-api-preflight-test-token"
 };
+const contractOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
+const evaluationsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 
 function controlApiFixture(overrides: Readonly<Record<string, Response>> = {}): { readonly fetch: typeof fetch; readonly paths: string[] } {
     const paths: string[] = [];
     const responses: Readonly<Record<string, Response>> = {
-        "/control/contracts": Response.json({
-            schema: CONTROL_API_CONTRACT.schema,
-            version: CONTROL_API_CONTRACT.version
+        [contractOperationPath]: Response.json({
+            data: {
+                schema: CONTROL_API_CONTRACT.schema,
+                version: CONTROL_API_CONTRACT.version
+            }
         }),
         "/control/providers": Response.json({
             schema: "autodev-control-providers-v5",
@@ -47,20 +57,24 @@ function controlApiFixture(overrides: Readonly<Record<string, Response>> = {}): 
             },
             { status: 404 }
         ),
-        "/control/evaluations": Response.json({
-            schema: "autodev-control-evaluations-v1",
-            source: "openlit_evaluation",
-            readOnly: true,
-            totalEvaluations: 0,
-            truncated: false,
-            evaluations: []
+        [evaluationsOperationPath]: Response.json({
+            data: {
+                schema: "autodev-control-evaluations-v1",
+                source: "openlit_evaluation",
+                readOnly: true,
+                totalEvaluations: 0,
+                truncated: false,
+                evaluations: []
+            }
         }),
         ...overrides
     };
     const fetch: typeof globalThis.fetch = async (input, init) => {
         const url = new URL(String(input));
         paths.push(url.pathname);
-        assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${config.serviceToken}`);
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get("authorization"), `Bearer ${config.serviceToken}`);
+        assert.equal(headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
         return responses[url.pathname] ?? Response.json({}, { status: 404 });
     };
     return { fetch, paths };
@@ -70,13 +84,23 @@ test("Console compatibility requires and probes the typed Playtesting readiness 
     const fixture = controlApiFixture();
     await verifyControlApiCompatibility(config, fixture.fetch);
     assert.deepEqual(fixture.paths, [
-        "/control/contracts",
+        contractOperationPath,
         "/control/providers",
         "/control/provider-models",
         "/control/playtesting/capabilities",
         "/control/playtesting/readiness",
-        "/control/evaluations"
+        evaluationsOperationPath
     ]);
+});
+
+test("compatibility preflight requires the Incur operation data envelope", async () => {
+    const fixture = controlApiFixture({
+        [contractOperationPath]: Response.json({
+            schema: CONTROL_API_CONTRACT.schema,
+            version: CONTROL_API_CONTRACT.version
+        })
+    });
+    await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /contract revision is missing or stale/u);
 });
 
 test("an unknown Playtesting readiness path refuses Console startup", async () => {
@@ -117,18 +141,18 @@ test("startup wait retries transient Control API connection refusal until the ro
     );
     assert.equal(delays.length, 2);
     assert.deepEqual(fixture.paths, [
-        "/control/contracts",
+        contractOperationPath,
         "/control/providers",
         "/control/provider-models",
         "/control/playtesting/capabilities",
         "/control/playtesting/readiness",
-        "/control/evaluations"
+        evaluationsOperationPath
     ]);
 });
 
-test("an invalid or missing evaluations route refuses Console startup", async () => {
+test("an unavailable evaluations operation refuses Console startup", async () => {
     const fixture = controlApiFixture({
-        "/control/evaluations": Response.json(
+        [evaluationsOperationPath]: Response.json(
             {
                 error: {
                     code: "autodev_control_evaluations_unavailable",
@@ -138,7 +162,7 @@ test("an invalid or missing evaluations route refuses Console startup", async ()
             { status: 503 }
         )
     });
-    await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /Evaluations endpoint returned HTTP 503/u);
+    await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /Evaluations operation returned HTTP 503/u);
 });
 
 test("startup wait does not retry authorization or contract mismatch errors", async () => {

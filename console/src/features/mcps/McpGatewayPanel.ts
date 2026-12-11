@@ -3,6 +3,7 @@ import React from "react";
 
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import {
     NOT_OBSERVED_LABEL,
@@ -13,6 +14,7 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, mcpDetailHref, mcpToolPath } from "../../lib/routes.ts";
 
 /**
 The shared MCP gateway, as the Runtime installed and observes it.
@@ -48,12 +50,13 @@ function grantRows(gateway: ControlApiMcpGateway): readonly React.ReactElement[]
             DetailValue,
             {
                 key: server,
-                label: server,
+                label: React.createElement(EntityLink, { href: mcpDetailHref(server) }, server),
                 valueClassName: null,
                 dataAttributes: { "data-mcp-gateway-grant": server }
             },
             chipList({
                 items: gateway.grants[server] ?? [],
+                renderItem: (tool) => React.createElement(EntityLink, { href: tool === "*" ? null : mcpToolPath(server, tool) }, tool),
                 emptyLabel: "No effective grant",
                 testId: "mcp-gateway-effective-grants"
             }),
@@ -83,7 +86,11 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
             React.createElement(DetailValue, { label: "Service" }, gateway.label),
             React.createElement(DetailValue, { label: "Readiness" }, gateway.readinessUrl ?? NOT_OBSERVED_VALUE),
             React.createElement(DetailValue, { label: "Generation" }, gateway.generation ?? NOT_OBSERVED_VALUE),
-            React.createElement(DetailValue, { label: "Primary role" }, gateway.role || NOT_OBSERVED_VALUE),
+            React.createElement(
+                DetailValue,
+                { label: "Primary role" },
+                gateway.role ? React.createElement(EntityLink, { href: agentDetailHref(gateway.role) }, gateway.role) : NOT_OBSERVED_VALUE
+            ),
             React.createElement(DetailValue, { label: "Catalogue workspace", rowClassName: "sm:col-span-2" }, gateway.workspace ?? NOT_OBSERVED_VALUE)
         ),
         React.createElement(
@@ -100,7 +107,8 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
                             className: "min-w-0 max-w-full break-all font-mono text-sm",
                             title: surface.url
                         },
-                        `${surface.role} → ${surface.url}`
+                        React.createElement(EntityLink, { href: agentDetailHref(surface.role) }, surface.role),
+                        ` → ${surface.url}`
                     ),
                 emptyLabel: gateway.installed ? "No role surface published" : "No surface is published until the gateway is installed",
                 testId: "mcp-gateway-surfaces"
@@ -109,7 +117,12 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
         React.createElement(
             "div",
             { className: "flex flex-col gap-2" },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, `Effective grants for ${gateway.role || "the primary role"}`),
+            React.createElement(
+                "h3",
+                { className: SECTION_HEADING_CLASS },
+                "Effective grants for ",
+                gateway.role ? React.createElement(EntityLink, { href: agentDetailHref(gateway.role) }, gateway.role) : "the primary role"
+            ),
             React.createElement(
                 "p",
                 { className: MUTED_BODY_CLASS },

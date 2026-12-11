@@ -13,7 +13,7 @@ import { writeErrorLine } from "../shared/output.ts";
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { PlaytestArtifactStore } from "./artifact-store.ts";
 import { playtestControlApiRunClientFromEnvironment } from "./control-api-run-control-client.ts";
-import { createPlaytestMcpServer, type PlaytestMcpSessionProvider } from "./mcp.ts";
+import { createPlaytestingOperationsCli, type PlaytestMcpOptions, type PlaytestMcpSessionProvider } from "./mcp.ts";
 import { reconcilePendingPlaytestPackets } from "./packet-artifact-reconciliation.ts";
 import { type PlaytestMcpSession } from "./run-control.ts";
 import { servePlaytestMcpStdio } from "./stdio.ts";
@@ -207,21 +207,14 @@ export function playtestMcpSessionProvider(config: PlaytestStdioConfig): Playtes
     };
 }
 
-export async function main(environment: NodeJS.ProcessEnv = process.env): Promise<void> {
-    const config = playtestStdioConfig(environment);
-    const sessionProvider = playtestMcpSessionProvider(config);
-    // `repositoryRoot` is the game checkout, not AutoDev's canonical workspace
-    // catalog. The trusted Runtime source root owns workspace/role identity.
+
+export function createPlaytestingOperationOptions(
+    environment: NodeJS.ProcessEnv = process.env,
+    overrides: Partial<
+        Pick<PlaytestMcpOptions, "sessionProvider" | "playtestRunControl" | "playtestRepository" | "approvalRepository" | "readWorkspaceCatalog">
+    > = {}
+): PlaytestMcpOptions {
     const configRepository = new ConfigRepository(playtestWorkspaceCatalogRoot(environment));
-    const catalog = configRepository.readWorkspaceCatalog();
-    assertPlaytestStdioSessionBinding(config, catalog, new Set(configRepository.loadAgentRoles()));
-
-    const approvalRepository = new WorkspacePlaytestApprovalRepository();
-    // Read once to fail closed on corrupt/unreadable approval storage, but an
-    // absent or revoked approval is a capabilities state, not a server error.
-    approvalRepository.read(config.workspaceId);
-    const playtestRepository = new PlaytestRepository();
-
     const artifactStores = new Map<string, PlaytestArtifactStore>();
     const artifactStoreForWorkspace = (workspaceId: string): PlaytestArtifactStore => {
         let store = artifactStores.get(workspaceId);
@@ -231,23 +224,48 @@ export async function main(environment: NodeJS.ProcessEnv = process.env): Promis
         }
         return store;
     };
-    const artifactStore = artifactStoreForWorkspace(config.workspaceId);
+    const defaultSessionProvider: PlaytestMcpSessionProvider = {
+        current: () => playtestMcpSessionProvider(playtestStdioConfig(environment)).current()
+    };
+    const playtestRunControl =
+        overrides.playtestRunControl === undefined ? playtestControlApiRunClientFromEnvironment(environment) : overrides.playtestRunControl;
+
+    return {
+        sessionProvider: overrides.sessionProvider ?? defaultSessionProvider,
+        artifactStoreForWorkspace,
+        playtestRunControl,
+        playtestRepository: overrides.playtestRepository ?? new PlaytestRepository(),
+        approvalRepository: overrides.approvalRepository ?? new WorkspacePlaytestApprovalRepository(),
+        readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog())
+    };
+}
+export async function main(environment: NodeJS.ProcessEnv = process.env): Promise<void> {
+    const config = playtestStdioConfig(environment);
+    const sessionProvider = playtestMcpSessionProvider(config);
+    // `repositoryRoot` is the game checkout, not AutoDev's canonical workspace
+    // catalog. The trusted Runtime source root owns workspace/role identity.
+    const configRepository = new ConfigRepository(playtestWorkspaceCatalogRoot(environment));
+    const catalog = configRepository.readWorkspaceCatalog();
+    assertPlaytestStdioSessionBinding(config, catalog, new Set(configRepository.loadAgentRoles()));
+
+    const operationOptions = createPlaytestingOperationOptions(environment, {
+        sessionProvider,
+        readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog()
+    });
+    // Read once to fail closed on corrupt/unreadable approval storage, but an
+    // absent or revoked approval is a capabilities state, not a server error.
+    operationOptions.approvalRepository?.read(config.workspaceId);
+    const playtestRepository = operationOptions.playtestRepository!;
+    const artifactStore = operationOptions.artifactStoreForWorkspace(config.workspaceId);
     await reconcilePendingPlaytestPackets({
         workspaceId: config.workspaceId,
         artifacts: artifactStore,
         repository: playtestRepository
     });
 
-    const server = createPlaytestMcpServer({
-        sessionProvider,
-        artifactStoreForWorkspace,
-        playtestRunControl: playtestControlApiRunClientFromEnvironment(environment),
-        approvalRepository,
-        playtestRepository,
-        readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog()
-    });
+    const cli = createPlaytestingOperationsCli(operationOptions);
 
-    await servePlaytestMcpStdio(server);
+    await servePlaytestMcpStdio(cli);
 }
 
 async function runEntryPoint(): Promise<void> {

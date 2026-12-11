@@ -4,7 +4,13 @@ checkpoint and durable command recovery observation for a goal.
 */
 import path from "node:path";
 
-import type { ChatgptGoalOperatorView } from "@simulatorlife/autodev-core";
+import {
+    CHATGPT_GOALS_SCHEMA_ID,
+    chatgptGoalsStatusSchema,
+    type ChatgptGoalsStatus,
+    type ChatgptGoalOperatorView
+} from "@simulatorlife/autodev-core";
+import { readInstalledMcpGatewayConfig, readMcpGatewayState } from "../platform/mcp-gateway-service.ts";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { taskGoalAttribution } from "../shared/execution-context.ts";
@@ -18,8 +24,11 @@ import {
     type ChatgptGoalScope,
     type ChatgptGoalStore,
     createChatgptGoalStore,
-    goalBindingDigests
+    goalBindingDigests,
+    summarizeGoalProgressEvidence
 } from "./chatgpt-goals.ts";
+import { hasGoalContinuationWidget } from "./chatgpt-goal-ui.ts";
+import { WORKSPACE_CONTROL_SERVER } from "./workspace-control.ts";
 import { inspectCommandWorkspaceActivity } from "./commands-main.ts";
 import { readExternalWorkspaceState } from "./external-workspace-state.ts";
 import { readGatewayGoalCoordinatorCheckpoint } from "./gateway-admission.ts";
@@ -157,6 +166,103 @@ export function listGatewayBrowserTabs(codexHome: string): BrowserTabEnrollmentV
 export function listGatewayOperatorGoalProbes(codexHome: string) {
     const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
     return store.probeReceipts.listRecent();
+}
+
+function installedGoalWidgetRoles(codexHome: string): string[] | null {
+    try {
+        const state = readMcpGatewayState(codexHome);
+        if (!state) return [];
+        const config = readInstalledMcpGatewayConfig(codexHome, state);
+        return state.roles.filter((role) => {
+            const surface = config.mcpServers[role];
+            const tools = surface && "mcpServers" in surface ? surface.mcpServers[WORKSPACE_CONTROL_SERVER]?.tools : undefined;
+            return tools !== undefined && hasGoalContinuationWidget(new Set(tools));
+        });
+    } catch {
+        return null;
+    }
+}
+
+function observedDiagnosticProbes(codexHome: string): ChatgptGoalsStatus["diagnosticProbes"] {
+    try {
+        return listGatewayOperatorGoalProbes(codexHome);
+    } catch {
+        return null;
+    }
+}
+
+function observedBrowserTabs(codexHome: string): ChatgptGoalsStatus["browserTabs"] {
+    try {
+        return listGatewayBrowserTabs(codexHome);
+    } catch {
+        return null;
+    }
+}
+
+export function readGatewayOperatorGoalStatus(codexHome: string): ChatgptGoalsStatus {
+    const records = listGatewayOperatorGoals(codexHome);
+    const widgetRoles = installedGoalWidgetRoles(codexHome);
+    const browserTabs = observedBrowserTabs(codexHome);
+    return chatgptGoalsStatusSchema.parse({
+        schema: CHATGPT_GOALS_SCHEMA_ID,
+        observedAt: new Date().toISOString(),
+        // Qualified only per verified enrolled tab; never a global capability.
+        automaticContinuationTransport: browserTabs?.some((tab) => tab.status === "verified") ? "qualified" : "unqualified",
+        browserTabs,
+        userConfirmedContinuationTransport: widgetRoles === null ? "unknown" : widgetRoles.length > 0 ? "configured" : "unavailable",
+        userConfirmedContinuationRoles: widgetRoles ?? [],
+        diagnosticProbes: observedDiagnosticProbes(codexHome),
+        goals: records.map((entry) => ({
+            recordKey: entry.recordKey,
+            recordVersion: entry.recordVersion,
+            orphaned: entry.orphaned,
+            conversationKey: entry.conversationKey,
+            role: entry.role,
+            workspace: entry.workspace,
+            workspaceLabel: entry.workspaceLabel,
+            revision: entry.revision,
+            id: entry.goal.id,
+            title: entry.goal.title,
+            objective: entry.goal.objective ?? null,
+            description: entry.goal.description,
+            status: entry.goal.status,
+            acceptanceCriteria: entry.goal.acceptanceCriteria,
+            userRequirements: entry.goal.userRequirements,
+            remainingWork: entry.goal.remainingWork,
+            progressPercent: entry.goal.progressPercent,
+            progressSummary: entry.goal.progressSummary,
+            reportedEvidence: entry.goal.evidence,
+            observedChecks: entry.goal.observedChecks,
+            evidence: entry.evidence,
+            completion: entry.goal.completion,
+            checkpoints: entry.goal.checkpoints,
+            delegatedWork: entry.delegatedWork,
+            commandsRecovery: entry.commandsRecovery,
+            clearBlockedReason: entry.clearBlockedReason,
+            budget: entry.goal.budget,
+            observedUsage: {
+                continuationsDispatched: entry.goal.observedUsage.continuationsDispatched,
+                consecutiveNoProgress: entry.goal.observedUsage.consecutiveNoProgress,
+                activeElapsedMs: entry.goal.observedUsage.activeElapsedMs,
+                lastResumedAt: entry.goal.observedUsage.lastResumedAt,
+                lastDispatchAt: entry.goal.observedUsage.lastDispatchAt
+            },
+            remainingBudget: entry.remainingBudget,
+            stopReason: entry.goal.stopReason,
+            liveness: entry.goal.liveness ?? null,
+            providerWait: entry.goal.providerWait ?? null,
+            progressEvidence: summarizeGoalProgressEvidence(entry.goal),
+            inFlightDispatch: entry.goal.inFlightDispatch,
+            recentDispatches: entry.goal.recentDispatches,
+            createdAt: entry.goal.createdAt,
+            updatedAt: entry.goal.updatedAt
+        }))
+    });
+}
+
+export function getGatewayOperatorGoalLastClear(codexHome: string, recordKey: string) {
+    const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
+    return store.getLastOperatorClear(recordKey);
 }
 
 export function listGatewayOperatorGoals(codexHome: string): GatewayOperatorGoal[] {

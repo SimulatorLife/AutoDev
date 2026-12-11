@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { ENTITY_LINK_CLASS, MONO_ID_LINK_CLASS } from "../src/components/ui/text-classes.ts";
+import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MONO_ID_LINK_CLASS } from "../src/components/ui/text-classes.ts";
 
 const FEATURES = resolve(dirname(fileURLToPath(import.meta.url)), "../src/features");
 
@@ -54,10 +54,28 @@ const ENTITY_LINK_VIEWS = [
     "hooks/HooksView.ts"
 ];
 
-test("the entity link signals both, not one or the other", () => {
-    assert.match(ENTITY_LINK_CLASS, /hover:text-accent/u, "the accent shift is one half");
-    assert.match(ENTITY_LINK_CLASS, /hover:underline/u, "the underline is the other");
+test("the entity link is visibly accented and underlines on hover", () => {
+    // The accent is the hover half, not the resting one: the entity link rests
+    // in the colour the surrounding text was written in and lights up in the
+    // accent, while the action link rests in the accent. An accent at rest
+    // would also put two utilities for one property in every class string that
+    // composes the entity treatment beside a colour of its own -- `MONO_ID_CLASS`
+    // says `text-fg`, `Chip`'s tone says `text-fg-secondary` -- and the
+    // stylesheet, not the author, would decide which one wins.
+    assert.match(ENTITY_LINK_CLASS, /hover:text-accent/u, "entity links shift to the accent color on hover");
+    assert.match(ENTITY_LINK_CLASS, /hover:underline/u);
     assert.match(ENTITY_LINK_CLASS, /underline-offset-4/u);
+});
+
+test("the entity link and the action link keep different rest states", () => {
+    // The difference between "this name opens that thing" and "this control
+    // leaves here" is visible before the pointer arrives. A link that rested in
+    // the accent on both roles would be one role written twice.
+    assert.ok(
+        !/(?:^|\s)text-accent(?:\s|$)/u.test(ENTITY_LINK_CLASS),
+        `the entity link must not rest in the accent, got ${ENTITY_LINK_CLASS}`
+    );
+    assert.match(ACTION_LINK_CLASS, /(?:^|\s)text-accent(?:\s|$)/u, "the action link rests in the accent");
 });
 
 test("the shared name-link class composes the entity treatment", () => {

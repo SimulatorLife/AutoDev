@@ -5,13 +5,15 @@ import test from "node:test";
 import * as publicPlaytesting from "../src/playtesting/index.ts";
 import * as mcp from "../src/playtesting/mcp.ts";
 import * as runControl from "../src/playtesting/run-control.ts";
+import * as playtestingMcpTestSupport from "./support/playtesting-mcp.ts";
 
 const playtestingSource = (file: string): string => readFileSync(new URL(`../src/playtesting/${file}`, import.meta.url), "utf8");
 
 test("run-control.ts owns the Playtest run owner; mcp.ts is only the gateway", () => {
     assert.equal(typeof runControl.createPlaytestRunControl, "function");
     assert.equal("createPlaytestRunControl" in mcp, false);
-    assert.equal(typeof mcp.createPlaytestMcpServer, "function");
+    assert.equal("createPlaytestMcpServer" in mcp, false);
+    assert.equal(typeof playtestingMcpTestSupport.createPlaytestMcpServer, "function");
     assert.equal("createPlaytestMcpServer" in runControl, false);
     assert.equal(typeof publicPlaytesting.createPlaytestRunControl, "function");
     assert.equal("authorizeWorkspace" in publicPlaytesting, false);

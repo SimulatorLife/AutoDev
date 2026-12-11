@@ -7,6 +7,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { POST as postAgentModel } from "../app/api/providers/[provider]/agents/[role]/route.ts";
+import { POST as postProviderEnabled } from "../app/api/providers/[provider]/route.ts";
 import { POST } from "../app/api/providers/[provider]/roles/[role]/route.ts";
 import { NOT_OBSERVED_LABEL } from "../src/components/status/StatusBadge.ts";
 import type { ProviderModelDiscoveryState } from "../src/features/providers/provider-model-discovery.ts";
@@ -751,6 +752,7 @@ function agentModelRequest(fields: Record<string, string>): NextRequest {
         headers: {
             host: "127.0.0.1:3000",
             origin: "http://127.0.0.1:3000",
+            "sec-fetch-site": "same-origin",
             "content-type": "application/x-www-form-urlencoded"
         },
         body: new URLSearchParams(fields).toString()
@@ -811,15 +813,21 @@ test("ProviderRoleControls renders Auto for unset priority and Auto effort place
     assert.match(form, /data-role-effort-placeholder="claude-subagent"[^>]*>Auto<\/span>/u);
 });
 
-test("POST /api/providers/[provider]/roles/[role] accepts auto priority and clears reasoningEffort when model is switched to Auto", async () => {
+test("POST /api/providers/[provider]/roles/[role] calls update-provider-routing with the canonical role body", async () => {
     const previousFetch = fetch;
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
-    let capturedBody: Record<string, unknown> | null = null;
-    Reflect.set(globalThis, "fetch", (async (_url: unknown, init?: RequestInit) => {
-        capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-        return Response.json(
-            {
+    const capturedRequests: { readonly url: string; readonly method: string; readonly body: Record<string, unknown> }[] = [];
+    Reflect.set(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        capturedRequests.push({
+            url: request.url,
+            method: request.method,
+            body: (await request.clone().json()) as Record<string, unknown>
+        });
+        return Response.json({
+            ok: true,
+            data: {
                 schema: "autodev-control-provider-role-v3",
                 provider: "claude",
                 role: "subagent",
@@ -832,9 +840,8 @@ test("POST /api/providers/[provider]/roles/[role] accepts auto priority and clea
                 previous: null,
                 actor: "operator",
                 reconciliation: providerReconciliation
-            },
-            { status: 200 }
-        );
+            }
+        });
     }) as typeof fetch);
     try {
         const request = new NextRequest("http://127.0.0.1:3000/api/providers/claude/roles/subagent", {
@@ -859,7 +866,111 @@ test("POST /api/providers/[provider]/roles/[role] accepts auto priority and clea
         });
         assert.equal(response.status, 303);
         assert.equal(response.headers.get("location"), "/providers");
-        assert.deepEqual(capturedBody, { priority: "auto", model: null, reasoningEffort: null });
+        const [capturedRequest] = capturedRequests;
+        assert.ok(capturedRequest);
+        assert.equal(new URL(capturedRequest.url).pathname.endsWith("/control/operations/update-provider-routing"), true);
+        assert.equal(capturedRequest.method, "PATCH");
+        assert.deepEqual(capturedRequest.body, {
+            provider: "claude",
+            scope: "subagent",
+            priority: "auto",
+            model: null,
+            reasoningEffort: null
+        });
+    } finally {
+        Reflect.set(globalThis, "fetch", previousFetch);
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+    }
+});
+
+test("POST /api/providers/[provider]/agents/[role] calls update-provider-routing with a named-agent model body", async () => {
+    const previousFetch = fetch;
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
+    const capturedRequests: { readonly url: string; readonly method: string; readonly body: Record<string, unknown> }[] = [];
+    Reflect.set(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        capturedRequests.push({
+            url: request.url,
+            method: request.method,
+            body: (await request.clone().json()) as Record<string, unknown>
+        });
+        return Response.json({
+            ok: true,
+            data: {
+                schema: "autodev-control-provider-agent-model-v1",
+                provider: "claude",
+                role: "explorer",
+                model: "sonnet",
+                previous: null,
+                actor: "operator",
+                reconciliation: providerReconciliation
+            }
+        });
+    }) as typeof fetch);
+    try {
+        const response = await postAgentModel(
+            agentModelRequest({ provider: "claude", role: "explorer", model: "sonnet", returnTo: "/providers/claude" }),
+            { params: Promise.resolve({ provider: "claude", role: "explorer" }) }
+        );
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), "/providers/claude");
+        const [capturedRequest] = capturedRequests;
+        assert.ok(capturedRequest);
+        assert.equal(new URL(capturedRequest.url).pathname.endsWith("/control/operations/update-provider-routing"), true);
+        assert.equal(capturedRequest.method, "PATCH");
+        assert.deepEqual(capturedRequest.body, { provider: "claude", agentRole: "explorer", model: "sonnet" });
+    } finally {
+        Reflect.set(globalThis, "fetch", previousFetch);
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+    }
+});
+
+test("POST /api/providers/[provider] calls update-provider-routing with provider enablement", async () => {
+    const previousFetch = fetch;
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
+    const capturedRequests: { readonly url: string; readonly method: string; readonly body: Record<string, unknown> }[] = [];
+    Reflect.set(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        capturedRequests.push({
+            url: request.url,
+            method: request.method,
+            body: (await request.clone().json()) as Record<string, unknown>
+        });
+        return Response.json({
+            ok: true,
+            data: {
+                schema: "autodev-control-provider-enabled-v1",
+                provider: "claude",
+                disabled: true,
+                previous: false,
+                actor: "operator",
+                reconciliation: providerReconciliation
+            }
+        });
+    }) as typeof fetch);
+    try {
+        const request = new NextRequest("http://127.0.0.1:3000/api/providers/claude", {
+            method: "POST",
+            headers: {
+                host: "127.0.0.1:3000",
+                origin: "http://127.0.0.1:3000",
+                "sec-fetch-site": "same-origin",
+                "content-type": "application/x-www-form-urlencoded"
+            },
+            body: new URLSearchParams({ provider: "claude", disabled: "true", returnTo: "/providers" }).toString()
+        });
+        const response = await postProviderEnabled(request, { params: Promise.resolve({ provider: "claude" }) });
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get("location"), "/providers");
+        const [capturedRequest] = capturedRequests;
+        assert.ok(capturedRequest);
+        assert.equal(new URL(capturedRequest.url).pathname.endsWith("/control/operations/update-provider-routing"), true);
+        assert.equal(capturedRequest.method, "PATCH");
+        assert.deepEqual(capturedRequest.body, { provider: "claude", enabled: false });
     } finally {
         Reflect.set(globalThis, "fetch", previousFetch);
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;

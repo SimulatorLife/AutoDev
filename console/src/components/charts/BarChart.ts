@@ -104,7 +104,7 @@ export function BarChart({ data, label, notObservedMessage, emptyMessage, barCla
     // the absolute totals are. Every observed value is non-negative, so the
     // guard only fires on a source that reported nothing usable.
     const max = data.reduce((highest, item) => Math.max(highest, item.value), 0);
-    const scale = (value: number): number => (max <= 0 ? 0 : Math.max(MIN_BAR_WIDTH_PERCENT, (value / max) * 100));
+    const scale = (value: number): number => (max <= 0 || value === 0 ? 0 : Math.max(MIN_BAR_WIDTH_PERCENT, (value / max) * 100));
 
     const bars = data.map((item) => {
         const width = `${scale(item.value)}%`;

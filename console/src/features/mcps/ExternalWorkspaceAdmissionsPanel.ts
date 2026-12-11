@@ -4,9 +4,11 @@ import React from "react";
 import { Button } from "../../components/forms/Button.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref } from "../../lib/routes.ts";
 
 /**
 Operator controls for concurrent external (ChatGPT) workspace admission.
@@ -59,7 +61,11 @@ function bindingCard(binding: ExternalWorkspaceBindingView, revision: string): R
             DetailGrid,
             { columns: 3 },
             React.createElement(DetailValue, { label: "Conversation" }, conversationValue),
-            React.createElement(DetailValue, { label: "Role" }, binding.role),
+            React.createElement(
+                DetailValue,
+                { label: "Role" },
+                React.createElement(EntityLink, { href: agentDetailHref(binding.role) }, binding.role)
+            ),
             React.createElement(DetailValue, { label: "Admitted by" }, binding.admittedBy),
             React.createElement(DetailValue, { label: "Workspace", rowClassName: "sm:col-span-2" }, workspaceValue),
             React.createElement(DetailValue, { label: "Expires" }, binding.expiresAt)
@@ -149,7 +155,11 @@ function pendingCard(request: PendingExternalWorkspaceRequest, revision: string)
             DetailGrid,
             { columns: 3 },
             React.createElement(DetailValue, { label: "Pending conversation" }, conversationValue),
-            React.createElement(DetailValue, { label: "Role" }, request.role),
+            React.createElement(
+                DetailValue,
+                { label: "Role" },
+                React.createElement(EntityLink, { href: agentDetailHref(request.role) }, request.role)
+            ),
             React.createElement(DetailValue, { label: "Last seen" }, request.lastSeenAt)
         ),
         pendingApprovalForm(request, revision)

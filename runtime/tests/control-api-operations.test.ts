@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
+import {
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    controlApiAgentEnablementPatchResponseSchema
+} from "@simulatorlife/autodev-core";
+import { EvaluationSourceUnavailableError } from "@simulatorlife/autodev-data";
 import { Cli, Openapi, z } from "incur";
 
 import {
@@ -9,10 +17,17 @@ import {
     didHandleAutoDevelopmentOperationsRequest
 } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { agentEnablementView } from "../src/control-api/agents-catalog.ts";
+import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { setDefaultPersistenceManager, type RouterPersistence } from "../src/router/persistence/index.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
+const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
+const AGENT_ENABLEMENT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
 const operationsCli = createAutoDevelopmentCli({ environment: process.env });
 const readOnlyPostCli = Cli.create("operations").command("compare-session-investigations", {
     options: z.object({ beforeSessionId: z.string() }).strict(),
@@ -143,6 +158,253 @@ test("viewers can read router status through the canonical Incur operation", asy
     assert.deepEqual(audit, [], "read-only router status does not create a mutation audit record");
 });
 
+test("evaluations return the same canonical data through CLI, MCP, and the authenticated HTTP gateway", async () => {
+    const evaluation = {
+        id: "evaluation-parity-1",
+        agentRole: "orchestrator",
+        promptName: "parity",
+        model: "gpt-5.6-terra",
+        metrics: [{ name: "quality", value: 0.95, pass: true }],
+        passed: true,
+        timestamp: "2026-11-01T00:00:00.000Z"
+    };
+    const page = { results: [evaluation], total: 2 };
+    const evaluationRepository = { listEvaluations: async () => page };
+    const environment: NodeJS.ProcessEnv = {
+        ...process.env,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+        AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+        AUTODEV_XACPX_COORDINATOR_SESSION: "evaluations-parity"
+    };
+    const cli = createAutoDevelopmentCli({ environment, evaluationRepository });
+    const expected = {
+        schema: CONTROL_API_EVALUATIONS_SCHEMA_ID,
+        source: "openlit_evaluation",
+        readOnly: true,
+        totalEvaluations: 2,
+        truncated: true,
+        evaluations: [evaluation]
+    };
+
+    const operationResponse = await cli.fetch(new Request(`http://autodev.test/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`));
+    assert.equal(operationResponse.status, 200);
+    const operationResult = (await operationResponse.json()) as { readonly data: unknown };
+    assert.deepEqual(operationResult.data, expected);
+
+    const cliChunks: string[] = [];
+    let cliExitCode = 0;
+    await cli.serve([CONTROL_API_EVALUATIONS_OPERATION_NAME, "--json"], {
+        exit: (code) => {
+            cliExitCode = code;
+        },
+        stdout: (chunk) => {
+            cliChunks.push(chunk);
+        }
+    });
+    assert.equal(cliExitCode, 0);
+    const cliEnvelope = JSON.parse(cliChunks.join("")) as { readonly ok?: boolean; readonly data?: unknown };
+    assert.deepEqual(cliEnvelope.ok === true ? cliEnvelope.data : cliEnvelope, expected);
+
+    const mcpResponse = await cli.fetch(
+        new Request("http://autodev.test/mcp", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name: CONTROL_API_EVALUATIONS_OPERATION_NAME, arguments: {} }
+            })
+        })
+    );
+    assert.equal(mcpResponse.status, 200);
+    const mcpResult = (await mcpResponse.json()) as {
+        readonly result?: { readonly content?: readonly { readonly type?: string; readonly text?: string }[] };
+    };
+    const textContent = mcpResult.result?.content?.find((content) => content.type === "text")?.text;
+    assert.ok(textContent);
+    assert.deepEqual(JSON.parse(textContent), expected);
+
+    const incoming = makeRequest("GET", EVALUATIONS_OPERATION_PATH);
+    Object.assign(incoming.headers, {
+        authorization: "Bearer " + SERVICE_TOKEN,
+        "x-autodev-actor": "viewer"
+    });
+    const gatewayResponse = responseRecorder();
+    await withControlApiConfig(() =>
+        didHandleControlApiRequest(incoming, gatewayResponse, EVALUATIONS_OPERATION_PATH, {
+            repositoryRoot: REPOSITORY_ROOT,
+            evaluationRepository
+        })
+    );
+    assert.equal(gatewayResponse.statusCode, 200);
+    assert.deepEqual(responseBody(gatewayResponse)?.data, expected);
+});
+
+test("agent enablement returns the same canonical mutation through CLI, MCP, and the authenticated HTTP gateway", async () => {
+    const previousPolicyState = ROUTING_POLICY.runtimeState();
+    const previousPersistence = setDefaultPersistenceManager({
+        async persistNow() {
+            return true;
+        }
+    } as unknown as RouterPersistence);
+    const role = "worker";
+
+    try {
+        const initial = agentEnablementView(role);
+        assert.equal(initial.kind, "observed", "the fixture exposes a routable worker Agent");
+        if (initial.kind !== "observed") return;
+        const requestBody = {
+            role,
+            enabled: !initial.enabled,
+            expectedRevision: initial.revision
+        };
+        const environment: NodeJS.ProcessEnv = {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "agent-enablement-parity"
+        };
+        const operatorCli = createAutoDevelopmentCli({ environment, operatorActor: "operator" });
+        const runAtBaseline = async <T>(run: () => Promise<T>): Promise<T> => {
+            ROUTING_POLICY.restoreRuntimeState(previousPolicyState);
+            resetOperationHistoryForTests();
+            return run();
+        };
+
+        const cliData = await runAtBaseline(async () => {
+            const chunks: string[] = [];
+            let exitCode = 0;
+            await operatorCli.serve(
+                [
+                    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+                    "--role",
+                    role,
+                    "--enabled",
+                    String(requestBody.enabled),
+                    "--expected-revision",
+                    requestBody.expectedRevision,
+                    "--json"
+                ],
+                {
+                    exit: (code) => {
+                        exitCode = code;
+                    },
+                    stdout: (chunk) => {
+                        chunks.push(chunk);
+                    }
+                }
+            );
+            assert.equal(exitCode, 0, chunks.join(""));
+            const result = JSON.parse(chunks.join("")) as { readonly ok?: boolean; readonly data?: unknown };
+            return controlApiAgentEnablementPatchResponseSchema.parse(result.ok === true ? result.data : result);
+        });
+
+        const mcpData = await runAtBaseline(async () => {
+            const response = await operatorCli.fetch(
+                new Request("http://autodev.test/mcp", {
+                    method: "POST",
+                    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+                    body: JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 1,
+                        method: "tools/call",
+                        params: { name: CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME, arguments: requestBody }
+                    })
+                })
+            );
+            assert.equal(response.status, 200);
+            const envelope = (await response.json()) as {
+                readonly result?: { readonly isError?: boolean; readonly content?: readonly { readonly type?: string; readonly text?: string }[] };
+            };
+            assert.notEqual(envelope.result?.isError, true);
+            const textContent = envelope.result?.content?.find((content) => content.type === "text")?.text;
+            assert.ok(textContent);
+            return controlApiAgentEnablementPatchResponseSchema.parse(JSON.parse(textContent));
+        });
+
+        const gatewayData = await runAtBaseline(async () => {
+            const incoming = makeRequest("PATCH", AGENT_ENABLEMENT_OPERATION_PATH, requestBody);
+            Object.assign(incoming.headers, {
+                authorization: "Bearer " + SERVICE_TOKEN,
+                "x-autodev-actor": "operator"
+            });
+            const response = responseRecorder();
+            await withControlApiConfig(() =>
+                didHandleControlApiRequest(incoming, response, AGENT_ENABLEMENT_OPERATION_PATH, { repositoryRoot: REPOSITORY_ROOT })
+            );
+            assert.equal(response.statusCode, 200);
+            return controlApiAgentEnablementPatchResponseSchema.parse(responseBody(response)?.data);
+        });
+
+        const canonical = (value: typeof cliData) => ({
+            ...value,
+            reconciliation: {
+                ...value.reconciliation,
+                status: {
+                    ...value.reconciliation.status,
+                    lastApplyAt: "<applied>",
+                    lastObservationAt: "<applied>"
+                }
+            }
+        });
+        assert.equal(cliData.role, role);
+        assert.equal(cliData.enabled, requestBody.enabled);
+        assert.equal(cliData.previous, initial.enabled);
+        assert.equal(cliData.actor, "operator");
+        assert.notEqual(cliData.revision, initial.revision);
+        assert.deepEqual(canonical(mcpData), canonical(cliData));
+        assert.deepEqual(canonical(gatewayData), canonical(cliData));
+    } finally {
+        ROUTING_POLICY.restoreRuntimeState(previousPolicyState);
+        resetOperationHistoryForTests();
+        setDefaultPersistenceManager(previousPersistence);
+    }
+});
+
+test("an unavailable evaluation source keeps its sanitized 503 through the Incur gateway", async () => {
+    const incoming = makeRequest("GET", EVALUATIONS_OPERATION_PATH);
+    Object.assign(incoming.headers, {
+        authorization: "Bearer " + SERVICE_TOKEN,
+        "x-autodev-actor": "viewer"
+    });
+    const response = responseRecorder();
+    const evaluationRepository = {
+        listEvaluations: async () => {
+            throw new EvaluationSourceUnavailableError();
+        }
+    };
+
+    await withControlApiConfig(() =>
+        didHandleControlApiRequest(incoming, response, EVALUATIONS_OPERATION_PATH, {
+            repositoryRoot: REPOSITORY_ROOT,
+            evaluationRepository
+        })
+    );
+
+    assert.equal(response.statusCode, 503);
+    const error = responseBody(response)?.error as { readonly code?: string; readonly message?: string };
+    assert.equal(error.code, "autodev_control_evaluations_unavailable");
+    assert.equal(error.message, "Evaluation history is unavailable from the telemetry store.");
+});
+
+test("GET /control/evaluations is retired without a compatibility path", async () => {
+    const path = "/control/evaluations";
+    const incoming = makeRequest("GET", path);
+    Object.assign(incoming.headers, {
+        authorization: "Bearer " + SERVICE_TOKEN,
+        "x-autodev-actor": "viewer"
+    });
+    const response = responseRecorder();
+
+    await withControlApiConfig(() => didHandleControlApiRequest(incoming, response, path));
+
+    assert.equal(response.statusCode, 404);
+    assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_unknown_path");
+});
+
 test("viewers can POST an Incur read-only operation even when OpenAPI classifies its route as POST", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/compare-session-investigations";
     const incoming = makeRequest("POST", route, { beforeSessionId: "before" });
@@ -239,7 +501,15 @@ test("viewer MCP tool calls follow Incur readOnlyHint annotations", async () => 
 
     assert.equal(writeResponse.statusCode, 403);
     assert.equal(wasWriteCalled, false);
-    assert.deepEqual(writeAudit, [{ actor: { actor: "viewer", role: "viewer" }, operation: "update-provider-routing", outcome: "denied" }]);
+    assert.deepEqual(writeAudit, [
+        {
+            actor: { actor: "viewer", role: "viewer" },
+            operation: "update-provider-routing",
+            outcome: "denied",
+            resource: "/control/providers",
+            reason: "operator_required"
+        }
+    ]);
 });
 
 test("unsupported HTTP methods on generated routes return their Incur-derived Allow method", async () => {
@@ -334,7 +604,7 @@ test("Incur OpenAPI and HTTP handling use Zod input defaults and repeated query 
 });
 test("the Control API preserves temporary-unavailability HTTP statuses from canonical Incur errors", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/list-recent-sessions";
-    for (const code of ["autodev_task_lookup_unavailable", "autodev_chatgpt_lookup_store_unavailable"]) {
+    for (const code of ["autodev_task_lookup_unavailable", "autodev_chatgpt_lookup_store_unavailable", "autodev_control_qualification_unavailable"]) {
         const incoming = makeRequest("GET", route);
         const response = responseRecorder();
         const payload = { ok: false, error: { code, message: "The lookup store is unavailable." } };
@@ -352,7 +622,7 @@ test("the Control API preserves temporary-unavailability HTTP statuses from cano
     }
 });
 
-test("operators reach the canonical Incur mutation handler and the Control API audits its outcome", async () => {
+test("operators reach the canonical Incur mutation handler, which owns provider mutation auditing", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/update-provider-routing";
     const incoming = makeRequest("PATCH", route, {
         provider: "codex",
@@ -389,7 +659,7 @@ test("operators reach the canonical Incur mutation handler and the Control API a
     assert.deepEqual(await received?.json(), { provider: "codex", scope: "subagent", priority: 1 });
     assert.equal(received?.headers.get("authorization"), null);
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(audit, [{ actor: { actor: "operator", role: "operator" }, operation: "update-provider-routing", outcome: "ok" }]);
+    assert.deepEqual(audit, [], "the provider operation records its domain audit instead of a duplicate gateway record");
 });
 
 test("viewers are refused before a mutating Incur operation executes", async () => {
@@ -498,4 +768,64 @@ test("the Control API aborts Incur execution when the client disconnects", async
 
     assert.equal(forwardedSignal?.aborted, true);
     assert.equal(response.statusCode, 0, "the gateway does not write to a disconnected client");
+});
+
+test("Incur handlers can stop cooperatively from the Control API request signal", { timeout: 10_000 }, async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/wait-for-disconnect";
+    const requestStarted = Promise.withResolvers<void>();
+    const handlerStopped = Promise.withResolvers<void>();
+    let handlerObservedAbort = false;
+    const cli = Cli.create("operations").command("wait-for-disconnect", {
+        description: "Wait for the HTTP request to abort.",
+        options: z.object({}).strict(),
+        output: z.object({ aborted: z.boolean() }).strict(),
+        mcp: { annotations: { readOnlyHint: true } },
+        run: async ({ request }) => {
+            assert.ok(request, "Incur provides its inbound HTTP Request to the canonical handler");
+            requestStarted.resolve();
+            if (request.signal.aborted) handlerStopped.resolve();
+            else request.signal.addEventListener("abort", () => handlerStopped.resolve(), { once: true });
+            await handlerStopped.promise;
+            handlerObservedAbort = request.signal.aborted;
+            return { aborted: handlerObservedAbort };
+        }
+    });
+    const openApiPath = Openapi.fromCli(cli).paths?.["/wait-for-disconnect"];
+    assert.ok(openApiPath, "Incur generates the HTTP path from the canonical command");
+    const method = "get" in openApiPath ? "GET" : "POST";
+    const incoming = makeRequest(method, route, method === "GET" ? undefined : {});
+    const response = responseRecorder();
+
+    const pending = didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "operator", role: "operator" },
+        { cli, fetch: (request) => cli.fetch(request) }
+    );
+
+    await requestStarted.promise;
+    response.emit("close");
+    await pending;
+
+    assert.equal(handlerObservedAbort, true);
+    assert.equal(response.statusCode, 0, "the gateway never writes an aborted operation to a disconnected client");
+});
+
+test("the retired qualification Control API path is an unknown route", async () => {
+    const route = "/control/qualification";
+    const request = makeRequest("GET", route);
+    Object.assign(request.headers, {
+        authorization: "Bearer " + SERVICE_TOKEN,
+        "x-autodev-actor": "viewer"
+    });
+    const response = responseRecorder();
+
+    await withControlApiConfig(() => didHandleControlApiRequest(request, response, route));
+
+    assert.equal(response.statusCode, 404);
+    const body = responseBody(response);
+    const error = body?.error as Record<string, unknown> | undefined;
+    assert.equal(error?.code, "autodev_control_api_unknown_path");
+    assert.equal(error?.message, "Unknown Control API path.");
 });

@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { workspaceApprovalBadgeLabel, workspaceApprovalBadgeVariant, workspaceApprovalStatus } from "../src/features/workspaces/approval-status.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
-import { isWorkspaceId, isWorkspacesReturnPath, workspacePath } from "../src/lib/workspace-paths.ts";
+import { isWorkspaceId, isWorkspacesReturnPath, workspacePath } from "../src/lib/routes.ts";
 
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";
 
@@ -48,7 +48,7 @@ function activeApproval(overrides: Partial<WorkspacePlaytestApproval> = {}): Wor
     };
 }
 
-test("paths.ts builds and validates exactly the canonical workspace detail route", () => {
+test("routes.ts builds and validates exactly the canonical workspace detail route", () => {
     assert.ok(isWorkspaceId(WORKSPACE_ID));
     assert.equal(workspacePath(WORKSPACE_ID), "/workspaces/SimulatorLife/FixtureGame");
     assert.ok(isWorkspacesReturnPath("/workspaces"));

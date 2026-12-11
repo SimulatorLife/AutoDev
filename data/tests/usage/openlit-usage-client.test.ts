@@ -76,7 +76,7 @@ function makeWidget(key: string, overrides: Record<string, unknown> = {}): Usage
 }
 
 const partialPayload = {
-    schema: "autodev-openlit-usage-v6",
+    schema: "autodev-openlit-usage-v7",
     widgets: [
         makeWidget("logical-requests", {
             observed: true,
@@ -231,6 +231,15 @@ const partialPayload = {
             observed: true,
             rows: [{ commits: "2" }],
             valuePath: "0.commits"
+        }),
+        makeWidget("git-commits-over-time", {
+            observed: true,
+            rows: Array.from({ length: 12 }, (_, index) => ({
+                bucket: new Date(Date.UTC(2026, 9, 1) + Math.floor((7 * 24 * 60 * 60 * 1000 * index) / 12)).toISOString(),
+                count: index === 1 || index === 10 ? "1" : "0"
+            })),
+            xAxis: "bucket",
+            yAxis: "count"
         }),
         makeWidget("git-files-changed", {
             observed: true,
@@ -492,6 +501,11 @@ test("OpenLITUsageClient sends typed URL filter state with server credentials", 
         unsupportedFilters: [],
         partial: true,
         breakdownsPartial: false,
+        commitsOverTime: Array.from({ length: 12 }, (_, index) => ({
+            bucket: new Date(Date.UTC(2026, 9, 1) + Math.floor((7 * 24 * 60 * 60 * 1000 * index) / 12)).toISOString(),
+            count: index === 1 || index === 10 ? 1 : 0
+        })),
+        commitsOverTimePartial: false,
         commits: 2,
         filesChanged: 4,
         filesAdded: 2,
@@ -784,6 +798,8 @@ test("OpenLITUsageClient does not claim compaction metrics for provider or skill
         unsupportedFilters: ["skill"],
         partial: null,
         breakdownsPartial: false,
+        commitsOverTime: null,
+        commitsOverTimePartial: false,
         commits: null,
         filesChanged: null,
         filesAdded: null,
@@ -795,6 +811,26 @@ test("OpenLITUsageClient does not claim compaction metrics for provider or skill
         commitsByProvider: null,
         commitsByAgent: null
     });
+});
+
+test("Git commit time series is withheld when its bucket total does not reconcile", async () => {
+    const payload = structuredClone(partialPayload);
+    const timeSeries = payload.widgets.find((widget) => widget.key === "git-commits-over-time");
+    assert.ok(timeSeries);
+    const rows = timeSeries.rows as Record<string, unknown>[];
+    rows[0] = { ...rows[0], count: "2" };
+
+    const client = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "secret",
+        fetchImpl: async () => response(payload)
+    });
+    const result = await client.query(supportedSelection);
+    assert.equal(result.kind, "ok");
+    if (result.kind !== "ok") return;
+    assert.equal(result.data.metrics.gitChanges.commits, 2);
+    assert.equal(result.data.metrics.gitChanges.commitsOverTime, null);
+    assert.equal(result.data.metrics.gitChanges.commitsOverTimePartial, true);
 });
 
 test("Git Usage distinguishes a source-confirmed zero from no observed metric", async () => {
@@ -1770,7 +1806,7 @@ test("Agent launch Usage keeps root and child separate and enforces pre-selectio
         assert.equal(launches.root.started, 4);
         assert.equal(launches.root.failedBeforeStart, 1);
         assert.equal(launches.root.resolved, 6);
-        assert.equal(launches.root.pending, 0);
+        assert.equal(launches.root.unresolvedInRange, 0);
         assert.equal(launches.root.launchSuccessRatePercent, (4 / 6) * 100);
         assert.equal(launches.root.succeeded, 3);
         assert.equal(launches.root.failed, 1);

@@ -2,17 +2,33 @@ import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
+import { Parser, z } from "incur";
+
+import { controlApiProviderRolePatchResponseSchema } from "@simulatorlife/autodev-core";
+
+import { CONTROL_API_OPERATIONS_PATH, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { historyForResource, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../src/control-api/provider-routing-mutations.ts";
+import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
-import { responseRecorder } from "./support/control-api-harness.ts";
+import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "provider-reconciliation-secret-token-0123456789abcdef";
 const OPERATOR_ACTOR = "provider-operator";
 const VIEWER_ACTOR = "provider-viewer";
 const PROVIDER = "claude";
+
+test("Incur CLI parser coerces numeric literals inside mixed unions", () => {
+    const options = z.object({ priority: z.union([z.literal(1), z.literal(2), z.literal("auto")]) });
+
+    assert.deepEqual(Parser.parse(["--priority", "1"], { options }).options, { priority: 1 });
+    assert.deepEqual(Parser.parse(["--priority", "auto"], { options }).options, { priority: "auto" });
+    assert.throws(() => Parser.parse(["--priority", "3"], { options }), { name: "Incur.ValidationError" });
+});
 
 interface ProviderReconciliation {
     readonly status: {
@@ -35,26 +51,27 @@ interface ProviderRecord {
     readonly reconciliation: ProviderReconciliation;
 }
 
-function request(method: string, url: string, body?: Record<string, unknown>, actor: string = OPERATOR_ACTOR): IncomingMessage {
+function request(method: string, url: string, body?: Record<string, unknown> | string, actor: string = OPERATOR_ACTOR): IncomingMessage {
     const headers: Record<string, string> = {
         host: "127.0.0.1",
         authorization: `Bearer ${SERVICE_TOKEN}`,
         "x-autodev-actor": actor
     };
-    if (body) headers["content-type"] = "application/json";
-    return Object.assign(Readable.from(body ? [JSON.stringify(body)] : []), {
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const serializedBody = typeof body === "string" ? body : body === undefined ? null : JSON.stringify(body);
+    return Object.assign(Readable.from(serializedBody === null ? [] : [serializedBody]), {
         method,
         url,
         headers
     }) as IncomingMessage;
 }
 
-function harness(): {
+function harness(persistNow: () => Promise<boolean> = async () => true): {
     readonly restore: () => void;
     readonly call: (
         method: string,
         pathname: string,
-        body?: Record<string, unknown>,
+        body?: Record<string, unknown> | string,
         actor?: string
     ) => Promise<{ status: number; body: Record<string, unknown> | null }>;
 } {
@@ -69,11 +86,7 @@ function harness(): {
     // test exercises what the runtime reports, not where it stores it, so the
     // persistence is replaced with a manager that reports success: the mutation
     // then lands in the live routing policy exactly as it does in production.
-    const originalPersistence = setDefaultPersistenceManager({
-        async persistNow() {
-            return true;
-        }
-    } as unknown as RouterPersistence);
+    const originalPersistence = setDefaultPersistenceManager({ persistNow } as unknown as RouterPersistence);
 
     const restoreEnvironment = (name: string, previous: string | undefined): void => {
         if (previous === undefined) delete process.env[name];
@@ -118,6 +131,150 @@ async function readProvider(
     return provider;
 }
 
+const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const PROVIDER_ROUTING_PATH = `${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`;
+const PROVIDER_INVENTORY = {
+    observedAt: "2026-12-11T00:00:00.000Z",
+    role: "orchestrator",
+    scope: "orchestrator" as const,
+    roleEnabled: true,
+    selection: null,
+    providers: []
+};
+
+function providerOperationCli(
+    events: string[],
+    options: {
+        readonly persistNow?: () => Promise<boolean>;
+        readonly updateWorker?: () => void | Promise<void>;
+    } = {}
+) {
+    if (options.persistNow) {
+        const original = setDefaultPersistenceManager({ persistNow: options.persistNow } as unknown as RouterPersistence);
+        // The caller owns restoring the manager returned by this function.
+        return {
+            cli: createProviderOperationCli(events, options.updateWorker),
+            restorePersistence: () => setDefaultPersistenceManager(original)
+        };
+    }
+    return {
+        cli: createProviderOperationCli(events, options.updateWorker),
+        restorePersistence: () => undefined
+    };
+}
+
+function createProviderOperationCli(events: string[], updateWorker?: () => void | Promise<void>) {
+    const environment: NodeJS.ProcessEnv = {
+        ...process.env,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+        AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+        AUTODEV_XACPX_COORDINATOR_SESSION: "provider-routing-parity"
+    };
+    return createAutoDevelopmentCli({
+        environment,
+        operatorActor: OPERATOR_ACTOR,
+        request: async (_socketPath, method) => {
+            if (method === "coordinator.register_external") return null;
+            assert.equal(method, "provider.update");
+            events.push("worker.update");
+            await updateWorker?.();
+            return PROVIDER_INVENTORY;
+        }
+    });
+}
+
+async function runProviderOperationGateway(
+    cli: ReturnType<typeof createAutoDevelopmentCli>,
+    body: Record<string, unknown> | string,
+    role: "viewer" | "operator" = "operator"
+): Promise<{ readonly status: number; readonly body: Record<string, unknown> | null }> {
+    const actor = role === "operator" ? OPERATOR_ACTOR : VIEWER_ACTOR;
+    const incoming = request("PATCH", PROVIDER_ROUTING_PATH, body, actor);
+    const response = responseRecorder();
+    const handled = await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        PROVIDER_ROUTING_PATH,
+        { actor, role },
+        { cli, fetch: (forwarded) => cli.fetch(forwarded) }
+    );
+    assert.equal(handled, true);
+    return {
+        status: response.statusCode,
+        body: responseBody(response) as Record<string, unknown> | null
+    };
+}
+
+async function callProviderOperationMcp(cli: ReturnType<typeof createAutoDevelopmentCli>, input: Record<string, unknown>): Promise<unknown> {
+    const response = await cli.fetch(
+        new Request("http://autodev.test/mcp", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name: PROVIDER_ROUTING_OPERATION_NAME, arguments: input }
+            })
+        })
+    );
+    assert.equal(response.status, 200);
+    const payload = (await response.json()) as {
+        readonly result?: {
+            readonly structuredContent?: unknown;
+            readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+        };
+    };
+    const structured = payload.result?.structuredContent;
+    if (typeof structured === "object" && structured !== null) return structured;
+    const textContent = payload.result?.content?.find((content) => content.type === "text")?.text;
+    assert.ok(textContent, "MCP returns the operation result");
+    return JSON.parse(textContent);
+}
+
+async function callProviderOperationCli(cli: ReturnType<typeof createAutoDevelopmentCli>): Promise<unknown> {
+    const output: string[] = [];
+    let exitCode: number | null = 0;
+    await cli.serve([PROVIDER_ROUTING_OPERATION_NAME, "--provider", PROVIDER, "--scope", "subagent", "--priority", "1", "--json"], {
+        exit: (code) => {
+            exitCode = code;
+        },
+        stdout: (chunk) => {
+            output.push(chunk);
+        }
+    });
+    assert.equal(exitCode, 0, output.join(""));
+    const envelope = JSON.parse(output.join("")) as { readonly ok?: boolean; readonly data?: unknown };
+    return envelope.ok === true ? envelope.data : envelope;
+}
+
+function comparableProviderRoleResult(value: unknown): unknown {
+    const result = controlApiProviderRolePatchResponseSchema.parse(value);
+    return {
+        schema: result.schema,
+        provider: result.provider,
+        role: result.role,
+        priority: result.priority,
+        model: result.model,
+        reasoningEffort: result.reasoningEffort,
+        effectiveReasoningEffort: result.effectiveReasoningEffort,
+        reasoningEffortInForce: result.reasoningEffortInForce,
+        supportedReasoningLevels: result.supportedReasoningLevels,
+        previous: result.previous,
+        actor: result.actor,
+        reconciliation: {
+            status: {
+                convergence: result.reconciliation.status.convergence,
+                desiredGeneration: result.reconciliation.status.desiredGeneration,
+                observedGeneration: result.reconciliation.status.observedGeneration,
+                lastError: result.reconciliation.status.lastError
+            },
+            history: result.reconciliation.history
+        }
+    };
+}
+
 test("the providers read carries each provider's own reconciliation view", async () => {
     // The audit ring is process-wide, so an earlier spec's operation for the
     // same provider would otherwise decide what this one observes.
@@ -148,22 +305,28 @@ test("the providers read carries each provider's own reconciliation view", async
     }
 });
 
-test("a refused provider write is recorded but is not an apply", async () => {
+test("the retired provider role, agent-model and enablement routes never reach provider mutation handlers", async () => {
     resetOperationHistoryForTests();
     const h = harness();
+    const before = ROUTING_POLICY.runtimeState();
     try {
-        const denied = await h.call("PATCH", `/control/providers/${PROVIDER}`, { disabled: true }, VIEWER_ACTOR);
-        assert.equal(denied.status, 403);
+        const retiredRoutes = [
+            [`/control/providers/${PROVIDER}`, { disabled: true }],
+            [`/control/providers/${PROVIDER}/roles/subagent`, { priority: 1, model: null }],
+            [`/control/providers/${PROVIDER}/agents/worker`, { model: "sonnet" }]
+        ] as const;
+        for (const [pathname, body] of retiredRoutes) {
+            const response = await h.call("PATCH", pathname, body, OPERATOR_ACTOR);
+            assert.equal(response.status, 404, `${pathname} is removed`);
+        }
 
-        const provider = await readProvider(h.call);
-        const status = provider.reconciliation.status;
-        // A refusal changed nothing and applied nothing; the configuration the
-        // router serves is still observed live.
-        assert.equal(status.lastApplyAt, null);
-        assert.equal(status.observedGeneration, status.desiredGeneration);
-        // The refusal is still the operator's most recent operation.
-        assert.equal(provider.reconciliation.history.length, 1);
-        assert.equal(provider.reconciliation.history[0]?.outcome, "denied");
+        assert.deepEqual(ROUTING_POLICY.runtimeState(), before);
+        const retiredAudit = historyForResource(`/control/providers/${PROVIDER}`);
+        assert.equal(retiredAudit.length, retiredRoutes.length);
+        assert.ok(
+            retiredAudit.every((entry) => entry.action === "patch" && entry.outcome === "denied" && entry.reason === "unknown_control_resource"),
+            "the gateway records route retirement denials without entering provider mutation auditing"
+        );
     } finally {
         h.restore();
     }
@@ -194,5 +357,190 @@ test("an applied provider write is observed on the next read", async () => {
     } finally {
         h.restore();
         ROUTING_POLICY.clearProviderLimits(PROVIDER);
+    }
+});
+
+test("update-provider-routing returns one provider-role mutation across CLI, MCP and Control API HTTP", async () => {
+    resetOperationHistoryForTests();
+    const initialState = ROUTING_POLICY.runtimeState();
+    ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: true });
+    const baseline = ROUTING_POLICY.runtimeState();
+    const events: string[] = [];
+    const operation = providerOperationCli(events, {
+        persistNow: async () => {
+            events.push("persist");
+            return true;
+        }
+    });
+    const cli = operation.cli;
+    const input = { provider: PROVIDER, scope: "subagent", priority: 1 as const };
+
+    try {
+        ROUTING_POLICY.restoreRuntimeState(baseline);
+        events.length = 0;
+        const cliData = await callProviderOperationCli(cli);
+        assert.deepEqual(events.slice(-2), ["persist", "worker.update"]);
+
+        ROUTING_POLICY.restoreRuntimeState(baseline);
+        resetOperationHistoryForTests();
+        events.length = 0;
+        const mcpData = await callProviderOperationMcp(cli, input);
+        assert.deepEqual(events.slice(-2), ["persist", "worker.update"]);
+
+        ROUTING_POLICY.restoreRuntimeState(baseline);
+        resetOperationHistoryForTests();
+        events.length = 0;
+        const http = await runProviderOperationGateway(cli, input);
+        assert.equal(http.status, 200);
+        assert.deepEqual(events.slice(-2), ["persist", "worker.update"]);
+        const httpData = http.body?.data ?? http.body;
+
+        const expected = comparableProviderRoleResult(cliData);
+        assert.deepEqual(comparableProviderRoleResult(mcpData), expected, "MCP executes the same role mutation");
+        assert.deepEqual(comparableProviderRoleResult(httpData), expected, "Control API HTTP executes the same role mutation");
+        const [audit] = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`);
+        assert.equal(audit?.action, "patch_provider_role");
+        assert.equal(audit?.actor, OPERATOR_ACTOR);
+        assert.equal(audit?.outcome, "ok");
+    } finally {
+        ROUTING_POLICY.restoreRuntimeState(initialState);
+        operation.restorePersistence();
+    }
+});
+
+test("provider operation admission preserves authorization, body bounds, statuses, rollback and post-commit routing", async () => {
+    resetOperationHistoryForTests();
+    const initialState = ROUTING_POLICY.runtimeState();
+    ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: true });
+    const baseline = ROUTING_POLICY.runtimeState();
+    const events: string[] = [];
+    let failPersistence = false;
+    let failWorker = false;
+    const operation = providerOperationCli(events, {
+        persistNow: async () => {
+            events.push("persist");
+            if (failPersistence) throw new Error("persistence fixture failure");
+            return true;
+        },
+        updateWorker: () => {
+            if (failWorker) throw new Error("worker fixture failure");
+        }
+    });
+    const cli = operation.cli;
+    const roleUpdate = { provider: PROVIDER, scope: "subagent", priority: 1 };
+
+    try {
+        const denied = await runProviderOperationGateway(cli, roleUpdate, "viewer");
+        assert.equal(denied.status, 403);
+        assert.deepEqual(events, [], "a viewer mutation is rejected before reaching Incur");
+
+        const beforeInvalid = ROUTING_POLICY.runtimeState();
+        const invalid = await runProviderOperationGateway(cli, { ...roleUpdate, unexpected: true });
+        assert.equal(invalid.status, 400);
+        assert.deepEqual(ROUTING_POLICY.runtimeState(), beforeInvalid);
+        assert.deepEqual(events, []);
+
+        const oversizedBody = JSON.stringify({ provider: PROVIDER, enabled: true, padding: "x".repeat(66_000) });
+        const oversized = await runProviderOperationGateway(cli, oversizedBody);
+        assert.equal(oversized.status, 413);
+        assert.equal((oversized.body?.error as { code?: string } | undefined)?.code, "autodev_control_api_payload_too_large");
+        assert.deepEqual(events, []);
+
+        events.length = 0;
+        const unknownProvider = await runProviderOperationGateway(cli, { ...roleUpdate, provider: "not-a-provider" });
+        assert.equal(unknownProvider.status, 404);
+        assert.deepEqual(events, []);
+
+        ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: false });
+        events.length = 0;
+        const disabled = await runProviderOperationGateway(cli, roleUpdate);
+        assert.equal(disabled.status, 409);
+        assert.deepEqual(events, []);
+
+        ROUTING_POLICY.restoreRuntimeState(baseline);
+        const beforePersistenceFailure = ROUTING_POLICY.runtimeState();
+        failPersistence = true;
+        events.length = 0;
+        resetOperationHistoryForTests();
+        const persistenceFailure = await runProviderOperationGateway(cli, roleUpdate);
+        assert.equal(persistenceFailure.status, 500);
+        assert.deepEqual(ROUTING_POLICY.runtimeState(), beforePersistenceFailure);
+        assert.deepEqual(events, ["persist"]);
+        const [failedPersistenceAudit] = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`);
+        assert.equal(failedPersistenceAudit?.actor, OPERATOR_ACTOR);
+        assert.equal(failedPersistenceAudit?.outcome, "error");
+        assert.equal(failedPersistenceAudit?.reason, "persistence_failed");
+
+        failPersistence = false;
+        failWorker = true;
+        ROUTING_POLICY.restoreRuntimeState(baseline);
+        events.length = 0;
+        resetOperationHistoryForTests();
+        const workerFailure = await runProviderOperationGateway(cli, roleUpdate);
+        assert.equal(workerFailure.status, 503);
+        assert.deepEqual(events, ["persist", "worker.update"]);
+        assert.notDeepEqual(ROUTING_POLICY.runtimeState(), baseline, "the main Runtime commit survives a later worker update failure");
+        const [failedWorkerAudit] = historyForResource(`/control/providers/${PROVIDER}/roles/subagent`);
+        assert.equal(failedWorkerAudit?.actor, OPERATOR_ACTOR);
+        assert.equal(failedWorkerAudit?.outcome, "error");
+        assert.equal(failedWorkerAudit?.reason, "live_routing_update_failed");
+    } finally {
+        ROUTING_POLICY.restoreRuntimeState(initialState);
+        operation.restorePersistence();
+    }
+});
+
+test("provider updates revalidate queued mutations after the prior commit", async () => {
+    resetOperationHistoryForTests();
+    const initialState = ROUTING_POLICY.runtimeState();
+    ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: true });
+    const events: string[] = [];
+    let signalPersistStarted: (() => void) | undefined;
+    let releasePersist: (() => void) | undefined;
+    const persistStarted = new Promise<void>((resolve) => {
+        signalPersistStarted = resolve;
+    });
+    const pendingPersist = new Promise<void>((resolve) => {
+        releasePersist = resolve;
+    });
+    let persistCount = 0;
+    const originalPersistence = setDefaultPersistenceManager({
+        async persistNow() {
+            events.push("persist");
+            if (persistCount++ === 0) {
+                signalPersistStarted?.();
+                await pendingPersist;
+            }
+            return true;
+        }
+    } as unknown as RouterPersistence);
+
+    let disable: Promise<unknown> | undefined;
+    let roleChange: Promise<unknown> | undefined;
+    try {
+        disable = updateProviderRoutingControl({ provider: PROVIDER, enabled: false }, OPERATOR_ACTOR, async () => {
+            events.push("worker.disable");
+            return true;
+        });
+        await persistStarted;
+        roleChange = updateProviderRoutingControl({ provider: PROVIDER, scope: "subagent", priority: 1 }, OPERATOR_ACTOR, async () => {
+            events.push("worker.role");
+            return true;
+        });
+        releasePersist?.();
+
+        await disable;
+        await assert.rejects(roleChange, (error: unknown) => {
+            assert.ok(error instanceof ProviderRoutingMutationError);
+            assert.equal(error.code, "autodev_control_api_provider_disabled");
+            return true;
+        });
+        assert.equal(ROUTING_POLICY.isProviderDisabled(PROVIDER), true);
+        assert.deepEqual(events, ["persist", "worker.disable"]);
+    } finally {
+        releasePersist?.();
+        await Promise.allSettled([disable, roleChange].filter((result): result is Promise<unknown> => result !== undefined));
+        ROUTING_POLICY.restoreRuntimeState(initialState);
+        setDefaultPersistenceManager(originalPersistence);
     }
 });

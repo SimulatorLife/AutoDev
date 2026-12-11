@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 import { NextRequest } from "next/server.js";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -12,60 +13,9 @@ import { clearUsageTelemetryCacheForTests } from "../src/lib/server/usage-teleme
 
 const usageToken = "usage-page-test-token";
 const traceSpanId = "0123456789abcdef";
-const usageWidgetIds = [
-    "logical-requests",
-    "input-tokens",
-    "output-tokens",
-    "cache-rate",
-    "p95-latency",
-    "p95-provider-queue",
-    "p95-provider-site",
-    "attempts-by-provider",
-    "attempts-by-model",
-    "requests-by-agent",
-    "requests-by-model",
-    "requests-by-workspace",
-    "mcp-calls",
-    "mcp-duration",
-    "mcp-errors",
-    "mcp-by-tool",
-    "mcp-by-server",
-    "attempt-errors-by-provider",
-    "context-compactions",
-    "context-compactions-over-time",
-    "context-compactions-by-workspace",
-    "context-compactions-by-model",
-    "context-compactions-by-agent",
-    "context-compactions-by-provider",
-    "git-commits",
-    "git-files-changed",
-    "git-files-added",
-    "git-files-deleted",
-    "git-lines-added",
-    "git-lines-removed",
-    "git-partial-commits",
-    "git-commits-by-workspace",
-    "git-commits-by-provider",
-    "git-commits-by-agent",
-    "provider-hops",
-    "provider-hops-over-time",
-    "provider-hops-by-route",
-    "provider-hops-by-provider",
-    "provider-hops-by-role",
-    "provider-hops-by-workspace",
-    "provider-hops-by-reason",
-    "agent-launches-root-stages",
-    "agent-launches-child-stages",
-    "agent-launches-root-rejections",
-    "agent-launches-child-rejections",
-    "agent-launches-failed-before-start-by-provider",
-    "agent-launches-by-role",
-    "skill-events-by-event",
-    "estimated-cost"
-] as const;
 const usageResponse = {
-    schema: "autodev-openlit-usage-v6",
-    widgets: usageWidgetIds.map((key) => ({
+    schema: "autodev-openlit-usage-v7",
+    widgets: USAGE_WIDGET_IDS.map((key) => ({
         key,
         querySucceeded: false,
         observed: false,
@@ -797,7 +747,7 @@ test("unresolved ChatGPT UUID renders truthful unresolved notice and diagnostics
         );
         assert.match(markup, /No retained verified ChatGPT conversation mapping/u);
         assert.match(markup, /Verify conversation identity/u);
-        assert.match(markup, /gateway conversations verify --conversation 6b16ca76-a258-83ea-bf02-179343a1e025/u);
+        assert.match(markup, /operations begin-chatgpt-conversation-verification --conversation-id 6b16ca76-a258-83ea-bf02-179343a1e025/u);
     } finally {
         restoreControl();
         restore();
@@ -1029,8 +979,10 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
         assert.match(overviewMarkup, /Across 2 MCP server\(s\)/u);
         assert.match(overviewMarkup, /read_text_file/u);
         assert.match(overviewMarkup, /list_directory/u);
+        assert.ok(overviewMarkup.includes('href="/mcps/commands"'));
+        assert.ok(overviewMarkup.includes('href="/tools/mcp__commands__test"'));
         assert.match(overviewMarkup, /Skill reads/u);
-        assert.match(overviewMarkup, /bug-fix/u);
+        assert.ok(overviewMarkup.includes('href="/skills/bug-fix"'));
         assert.match(overviewMarkup, /Delegated child model usage/u);
         assert.match(overviewMarkup, /\$0\.12/u);
         assert.match(overviewMarkup, /Delegated tasks/u);
@@ -1107,8 +1059,8 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
             if (url === "http://openlit.test/api/autodev/usage") {
                 return Response.json(usageResponse);
             }
-            if (url === "http://control.test/control/mcps") {
-                return Response.json({
+            if (url === "http://control.test/control/operations/get-mcp-catalog") {
+                return incurSuccessResponse({
                     schema: "autodev-control-mcps-v3",
                     source: ".rulesync/mcp.jsonc",
                     gateway: {
@@ -1190,7 +1142,7 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
         // The inventory renders inside the historical metrics, so the pending
         // page does not read it.
         assert.doesNotMatch(pending, /data-mcp-inventory-status/u);
-        assert.ok(requests.includes("http://control.test/control/mcps"));
+        assert.ok(requests.includes("http://control.test/control/operations/get-mcp-catalog"));
         assert.ok(requests.includes("http://control.test/control/mcp-runtime"));
         assert.match(markup, /data-mcp-inventory-status="observed"/u);
         assert.match(markup, /playwright/u);
@@ -1216,7 +1168,7 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
             if (url === "http://openlit.test/api/autodev/usage") {
                 return Response.json(usageResponse);
             }
-            if (url === "http://control.test/control/mcps" || url === "http://control.test/control/mcp-runtime") {
+            if (url === "http://control.test/control/operations/get-mcp-catalog" || url === "http://control.test/control/mcp-runtime") {
                 return new Response("unavailable", { status: 503 });
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);
@@ -1278,8 +1230,8 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
     try {
         const fetchMock = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
-            if (url === "http://control.test/control/runtime") {
-                return Response.json(runtimePayload);
+            if (isControlOperationRequest(url, "get-runtime-status")) {
+                return incurSuccessResponse(runtimePayload);
             }
             if (url === "http://control.test/control/mcp-runtime") {
                 return Response.json({
@@ -1325,14 +1277,14 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
         );
         assert.match(observedMarkup, /data-session-native-tasks="sess-liv…4455">1 active<\/span>/u);
         assert.match(
-            observedMarkup,
+            observedMarkup.replace(/<[^>]+>/gu, ""),
             /commands \/ test — 1 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-liv…4455/u
         );
 
         fetchMock.mock.mockImplementation(async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
-            if (url === "http://control.test/control/runtime") {
-                return Response.json(runtimePayload);
+            if (isControlOperationRequest(url, "get-runtime-status")) {
+                return incurSuccessResponse(runtimePayload);
             }
             if (url === "http://control.test/control/mcp-runtime") {
                 return new Response("unavailable", { status: 503 });
@@ -1415,7 +1367,7 @@ test("typed and explicit delegated task lookups show the task in the shared sess
             sessionReads.map((url) => new URL(url).searchParams.get("sessionId")),
             [workerSession, workerSession]
         );
-        assert.equal(requests.filter((url) => url.includes("/control/runtime") || url.includes("/usage/metrics")).length, 0);
+        assert.equal(requests.filter((url) => isControlOperationRequest(url, "get-runtime-status") || url.includes("/usage/metrics")).length, 0);
     } finally {
         restoreControl();
         restore();

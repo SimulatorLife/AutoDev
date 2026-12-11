@@ -13,6 +13,7 @@ import { ReconciliationPanel } from "../../components/status/ConvergenceBadge.ts
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref } from "../../lib/routes.ts";
 import type { PromptHistoryState } from "./history-state.ts";
 import { PromptMarkdown } from "./prompt-markdown.ts";
 
@@ -370,7 +371,7 @@ export function PromptDetailView({
             ? React.createElement(
                   NavigationLink,
                   {
-                      href: `/agents/${encodeURIComponent(prompt.name)}`,
+                      href: agentDetailHref(prompt.name),
                       className: `text-xs font-semibold ${ACTION_LINK_CLASS} block mb-1`
                   },
                   `Agent: ${prompt.name} →`
@@ -403,14 +404,16 @@ export function PromptDetailView({
             },
             "Evaluations results →"
         ),
-        React.createElement(
-            NavigationLink,
-            {
-                href: `/usage?role=${encodeURIComponent(prompt.name)}`,
-                className: ACTION_LINK_CLASS
-            },
-            "Token & request usage →"
-        )
+        isRole
+            ? React.createElement(
+                  NavigationLink,
+                  {
+                      href: `/usage?agent=${encodeURIComponent(prompt.name)}`,
+                      className: ACTION_LINK_CLASS
+                  },
+                  "Token & request usage →"
+              )
+            : null
     );
     const observabilityPanel = React.createElement(
         "div",

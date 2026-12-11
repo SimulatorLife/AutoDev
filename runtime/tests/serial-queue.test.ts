@@ -26,6 +26,26 @@ test("createSerialQueue runs operations one at a time in call order", async () =
     assert.deepEqual(events, ["start a", "end a", "start b", "end b", "start c", "end c"]);
 });
 
+test("createSerialQueue waits for active and queued operations to finish", async () => {
+    const serialize = createSerialQueue();
+    const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+    let wasFirstFinished = false;
+    const first = serialize(async () => {
+        await hold;
+        wasFirstFinished = true;
+    });
+    const second = serialize(async () => {
+        assert.equal(wasFirstFinished, true);
+    });
+    const idlePromise = serialize.onIdle();
+    const stillWaiting = Symbol("still-waiting");
+    const idleState = await Promise.race([idlePromise, new Promise<typeof stillWaiting>((resolve) => setImmediate(() => resolve(stillWaiting)))]);
+    assert.equal(idleState, stillWaiting);
+
+    release();
+    await Promise.all([first, second, idlePromise]);
+});
+
 test("createSerialQueue rejects only the failed caller and keeps serving the rest", async () => {
     const serialize = createSerialQueue();
     const failed = serialize(async () => {

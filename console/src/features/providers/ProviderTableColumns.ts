@@ -6,7 +6,7 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { type DataTableFeatures } from "../../components/tables/DataTable.ts";
 import { ENTITY_LINK_CLASS, MONO_ID_CLASS, MONO_ID_LINK_CLASS, MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
-import { modelPath, providerPath, providersPath } from "../../lib/provider-paths.ts";
+import { modelPath, providerPath, providersPath } from "../../lib/routes.ts";
 import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { ModelToggle } from "./ModelToggle.ts";
 import { type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";

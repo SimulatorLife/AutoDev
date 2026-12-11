@@ -12,15 +12,16 @@ import { CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/lay
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { FIELD_BOX_CLASS, FieldBox, gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
-import { Tag } from "../../components/status/Tag.ts";
-import { CHIP_TONE_CLASS } from "../../components/tables/Chips.ts";
 import { resolveActiveTabId, type TabDefinition, TabNav } from "../../components/tabs/Tabs.ts";
 import { MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, mcpDetailHref, mcpToolPath } from "../../lib/routes.ts";
 import { McpAppliedConfig } from "./applied-config.ts";
 import { McpDeclarationEditor } from "./declaration-editor.ts";
+import { McpToolInventoryPanel } from "./McpToolInventoryPanel.ts";
 import {
     isMcpGatewayLedgerLive,
     McpConnectionBadge,
@@ -44,6 +45,18 @@ export type McpDeclarationSaveOutcome = "conflict" | "validation" | "apply-faile
 
 const CONFIGURED_STATUS = "configured" as const;
 const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
+
+function roleNameLinks(roles: readonly string[]): React.ReactNode {
+    if (roles.length === 0) return NOT_OBSERVED_VALUE;
+    return roles.map((role, index) =>
+        React.createElement(
+            React.Fragment,
+            { key: `${role}-${index}` },
+            index === 0 ? null : ", ",
+            React.createElement(EntityLink, { href: agentDetailHref(role) }, role)
+        )
+    );
+}
 
 /**
 The operator-approved catalogue a backend serves.
@@ -297,7 +310,11 @@ function ConfiguredToolAllowlist({ configuredTools }: { readonly configuredTools
                 React.createElement(
                     "div",
                     { className: "flex flex-wrap items-center gap-2" },
-                    React.createElement("span", { className: "font-semibold text-fg" }, tool.name),
+                    React.createElement(
+                        EntityLink,
+                        { href: tool.server ? mcpToolPath(tool.server, tool.name) : undefined, className: "font-semibold" },
+                        tool.name
+                    ),
                     React.createElement(
                         "span",
                         {
@@ -317,13 +334,7 @@ function ConfiguredToolAllowlist({ configuredTools }: { readonly configuredTools
                               },
                               "No configured role exposure"
                           )
-                        : tool.exposedRoles.map((role) =>
-                              React.createElement(Tag, {
-                                  key: role,
-                                  className: CHIP_TONE_CLASS,
-                                  children: role
-                              })
-                          )
+                        : tool.exposedRoles.map((role) => React.createElement(EntityLink, { key: role, href: agentDetailHref(role) }, role))
                 )
             )
         )
@@ -355,11 +366,7 @@ function ObservedActivity({
         { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
         React.createElement(FieldBox, { label: "Observed calls" }, String(observation.toolCalls)),
         React.createElement(FieldBox, { label: "Average call duration" }, averageDurationText),
-        React.createElement(
-            FieldBox,
-            { label: "Roles observed" },
-            observation.roles.length === 0 ? NOT_OBSERVED_VALUE : observation.roles.map((role) => role.role).join(", ")
-        )
+        React.createElement(FieldBox, { label: "Roles observed" }, roleNameLinks(observation.roles.map((role) => role.role)))
     );
     const roleList =
         observation.roles.length === 0
@@ -370,7 +377,10 @@ function ObservedActivity({
                   ...observation.roles.map((role) =>
                       React.createElement(
                           FieldBox,
-                          { label: role.role, valueClassName: "text-sm text-fg" },
+                          {
+                              label: React.createElement(EntityLink, { href: agentDetailHref(role.role) }, role.role),
+                              valueClassName: "text-sm text-fg"
+                          },
                           `${role.health}${role.lastSeenAt ? `, last seen ${role.lastSeenAt}` : ""}`
                       )
                   )
@@ -530,7 +540,7 @@ export function McpDetailView({
     activeTab
 }: McpDetailViewProperties): React.JSX.Element {
     const activeTabId = resolveActiveTabId(MCP_DETAIL_TABS, activeTab, DEFAULT_MCP_DETAIL_TAB);
-    const basePath = `/mcps/${encodeURIComponent(server.name)}`;
+    const basePath = mcpDetailHref(server.name);
     // The observation is joined by name, not assumed: a server the Runtime has
     // never seen has no observation, and the page says so rather than showing an
     // empty verdict.
@@ -691,10 +701,10 @@ export function McpDetailView({
             "section",
             {
                 className: DETAIL_PANEL_CLASS,
-                "aria-label": "Configured tool allowlist",
-                "data-mcp-configured-tools-section": "true",
+                "aria-label": "MCP tools",
                 "data-section": "mcp-tools"
             },
+            React.createElement(McpToolInventoryPanel, { server: server.name }),
             React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Configured tool allowlist"),
             React.createElement(
                 "p",
@@ -702,7 +712,7 @@ export function McpDetailView({
                 "Partial projection of explicitly enumerated role MCP/plugin allowlist tools joined from the Tools capability catalog. Does not imply the remote server is connected or that these are its full live tool inventory."
             ),
             React.createElement(ConfiguredToolAllowlist, { configuredTools }),
-            React.createElement(McpObservedTools, { evidence: observation })
+            React.createElement(McpObservedTools, { evidence: observation, server: server.name })
         ),
         resources: React.createElement(
             "section",
@@ -765,10 +775,14 @@ export function McpDetailView({
                           React.createElement(
                               "li",
                               { key: role },
-                              React.createElement(StatusBadge, {
-                                  status: CONFIGURED_STATUS,
-                                  label: role
-                              })
+                              React.createElement(
+                                  EntityLink,
+                                  { href: agentDetailHref(role) },
+                                  React.createElement(StatusBadge, {
+                                      status: CONFIGURED_STATUS,
+                                      label: role
+                                  })
+                              )
                           )
                       )
                   )

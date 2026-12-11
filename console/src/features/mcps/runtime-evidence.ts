@@ -10,6 +10,7 @@ import {
 import React from "react";
 
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { FieldBox } from "../../components/panels/DetailGrid.ts";
 import {
     NOT_OBSERVED_LABEL,
@@ -20,6 +21,7 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, isWorkspaceId, mcpDetailHref, mcpToolPath, usageSessionEntryHref, workspacePath } from "../../lib/routes.ts";
 
 const FLEX_COLUMN_DETAILS_CLASS = "flex flex-col gap-2";
 
@@ -45,10 +47,41 @@ function compareNativeTaskScopes(left: NativeTaskScope, right: NativeTaskScope):
     );
 }
 
-function formatNativeTaskScope(scope: NativeTaskScope, shouldIncludeServer: boolean, formatSessionId?: (sessionId: string) => string): string {
-    const prefix = shouldIncludeServer ? `${scope.server} / ${scope.tool}` : scope.tool;
-    const sessionLabel = scope.sessionId === null ? NOT_OBSERVED_LABEL : formatSessionId ? formatSessionId(scope.sessionId) : scope.sessionId;
-    return `${prefix} — ${scope.count} ${NATIVE_TASK_STATUS_LABELS[scope.status]}; role: ${scope.role ?? NOT_OBSERVED_LABEL}; workspace: ${scope.workspace ?? NOT_OBSERVED_LABEL}; session: ${sessionLabel}`;
+function scopeAttributionLinks(
+    role: string | null,
+    workspace: string | null,
+    sessionId: string | null,
+    formatSessionId?: (sessionId: string) => string
+): React.ReactElement {
+    const sessionLabel = sessionId === null ? NOT_OBSERVED_LABEL : formatSessionId ? formatSessionId(sessionId) : sessionId;
+    const sessionHref = sessionId !== null && sessionId.length > 0 && formatSessionId === undefined ? usageSessionEntryHref(sessionId) : undefined;
+    const workspaceHref = workspace !== null && isWorkspaceId(workspace) ? workspacePath(workspace) : undefined;
+    return React.createElement(
+        React.Fragment,
+        null,
+        "role: ",
+        role === null || role.length === 0 ? NOT_OBSERVED_LABEL : React.createElement(EntityLink, { href: agentDetailHref(role) }, role),
+        "; workspace: ",
+        workspace === null ? NOT_OBSERVED_LABEL : React.createElement(EntityLink, { href: workspaceHref }, workspace),
+        "; session: ",
+        sessionId === null ? NOT_OBSERVED_LABEL : React.createElement(EntityLink, { href: sessionHref }, sessionLabel)
+    );
+}
+
+function renderNativeTaskScope(
+    scope: NativeTaskScope,
+    shouldIncludeServer: boolean,
+    formatSessionId?: (sessionId: string) => string
+): React.ReactElement {
+    return React.createElement(
+        React.Fragment,
+        null,
+        shouldIncludeServer ? React.createElement(EntityLink, { href: mcpDetailHref(scope.server) }, scope.server) : null,
+        shouldIncludeServer ? " / " : null,
+        React.createElement(EntityLink, { href: mcpToolPath(scope.server, scope.tool) }, scope.tool),
+        ` — ${scope.count} ${NATIVE_TASK_STATUS_LABELS[scope.status]}; `,
+        scopeAttributionLinks(scope.role, scope.workspace, scope.sessionId, formatSessionId)
+    );
 }
 
 function renderNativeTaskScopeItem(
@@ -57,7 +90,7 @@ function renderNativeTaskScopeItem(
     formatSessionId?: (sessionId: string) => string
 ): React.JSX.Element {
     const key = JSON.stringify([scope.server, scope.tool, scope.status, scope.role, scope.workspace, scope.sessionId]);
-    return React.createElement("li", { key, className: MUTED_META_CLASS }, formatNativeTaskScope(scope, shouldIncludeServer, formatSessionId));
+    return React.createElement("li", { key, className: MUTED_META_CLASS }, renderNativeTaskScope(scope, shouldIncludeServer, formatSessionId));
 }
 
 function renderNativeTaskScopeList(
@@ -395,7 +428,13 @@ export function McpPendingActivity({
                               key: JSON.stringify([scope.tool, scope.role, scope.workspace, scope.sessionId]),
                               className: MUTED_META_CLASS
                           },
-                          `${scope.tool} — ${scope.count} pending; role: ${scope.role ?? NOT_OBSERVED_LABEL}; workspace: ${scope.workspace ?? NOT_OBSERVED_LABEL}; session: ${scope.sessionId ?? NOT_OBSERVED_LABEL}`
+                          React.createElement(
+                              React.Fragment,
+                              null,
+                              React.createElement(EntityLink, { href: mcpToolPath(scope.server, scope.tool) }, scope.tool),
+                              ` — ${scope.count} pending; `,
+                              scopeAttributionLinks(scope.role, scope.workspace, scope.sessionId)
+                          )
                       )
                   )
               )
@@ -502,7 +541,13 @@ no longer offers may still be listed. The heading says so, because the
 configured allowlist above it is a different thing and the page keeps the
 two apart.
 */
-export function McpObservedTools({ evidence }: { readonly evidence: ControlApiMcpRuntimeEvidence | null }): React.JSX.Element | null {
+export function McpObservedTools({
+    evidence,
+    server
+}: {
+    readonly evidence: ControlApiMcpRuntimeEvidence | null;
+    readonly server: string;
+}): React.JSX.Element | null {
     if (!evidence || evidence.tools.length === 0) return null;
     return React.createElement(
         "div",
@@ -519,7 +564,10 @@ export function McpObservedTools({ evidence }: { readonly evidence: ControlApiMc
             ...evidence.tools.map((tool) =>
                 React.createElement(
                     FieldBox,
-                    { label: tool.name, valueClassName: "text-sm text-fg" },
+                    {
+                        label: React.createElement(EntityLink, { href: mcpToolPath(server, tool.name) }, tool.name),
+                        valueClassName: "text-sm text-fg"
+                    },
                     `${String(tool.count)} call${tool.count === 1 ? "" : "s"}${tool.errors > 0 ? `, ${String(tool.errors)} failed` : ""}`
                 )
             )

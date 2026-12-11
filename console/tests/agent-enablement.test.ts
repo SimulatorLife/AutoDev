@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { POST } from "../app/api/agents/[role]/route.ts";
 import { AgentEnablementControl } from "../src/features/agents/AgentEnablementControl.ts";
-import { patchAgentEnablement } from "../src/lib/server/control-api.ts";
+import { updateAgentEnablement } from "../src/lib/server/control-api.ts";
 
 const REVISION_1 = "a".repeat(64);
 const REVISION_2 = "b".repeat(64);
@@ -106,46 +106,50 @@ test("the enablement pill's name carries the state and the action", () => {
     );
 });
 
-test("agent enablement fetcher PATCHes role with exact revision request", async () => {
-    let captured: { url: string; init: RequestInit } | undefined;
-    const result = await patchAgentEnablement(
-        "ORCHESTRATOR",
-        { enabled: false, expectedRevision: REVISION_1 },
+test("agent enablement client uses the generated Incur mutation with exact revision request", async () => {
+    let captured: Request | undefined;
+    const result = await updateAgentEnablement(
+        { role: "ORCHESTRATOR", enabled: false, expectedRevision: REVISION_1 },
         { baseUrl: "http://runtime.test", serviceToken: "server-secret" },
         {
             fetchImpl: async (input, init) => {
-                captured = { url: String(input), init: init ?? {} };
+                captured = input instanceof Request ? input : new Request(input, init);
                 return Response.json({
-                    schema: "autodev-control-agent-enablement-v1",
-                    role: "orchestrator",
-                    enabled: false,
-                    previous: true,
-                    revision: REVISION_2,
-                    actor: "local",
-                    reconciliation: {
-                        status: {
-                            convergence: "pending",
-                            desiredGeneration: null,
-                            observedGeneration: null,
-                            lastApplyAt: null,
-                            lastObservationAt: null,
-                            lastError: null,
-                            explanation: "Pending."
-                        },
-                        history: []
+                    ok: true,
+                    data: {
+                        schema: "autodev-control-agent-enablement-v1",
+                        role: "orchestrator",
+                        enabled: false,
+                        previous: true,
+                        revision: REVISION_2,
+                        actor: "local",
+                        reconciliation: {
+                            status: {
+                                convergence: "pending",
+                                desiredGeneration: null,
+                                observedGeneration: null,
+                                lastApplyAt: null,
+                                lastObservationAt: null,
+                                lastError: null,
+                                explanation: "Pending."
+                            },
+                            history: []
+                        }
                     }
                 });
             }
         }
     );
     assert.equal(result.kind, "ok");
-    assert.equal(captured?.url, "http://runtime.test/control/agents/orchestrator");
-    assert.equal(captured?.init.method, "PATCH");
-    assert.deepEqual(JSON.parse(String(captured?.init.body)), {
+    assert.ok(captured);
+    assert.equal(captured.url, "http://runtime.test/control/operations/update-agent-enablement");
+    assert.equal(captured.method, "PATCH");
+    assert.deepEqual(await captured.clone().json(), {
+        role: "orchestrator",
         enabled: false,
         expectedRevision: REVISION_1
     });
-    assert.equal(new Headers(captured?.init.headers).get("authorization"), "Bearer server-secret");
+    assert.equal(captured.headers.get("authorization"), "Bearer server-secret");
 });
 
 test("same-origin Agent form redirects in place and does not reflect success", async () => {
@@ -154,26 +158,30 @@ test("same-origin Agent form redirects in place and does not reflect success", a
     process.env.AUTODEV_CONTROL_API_TOKEN = "server-secret";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://runtime.test";
     let requestBody: unknown;
-    const fetchMock = mock.method(globalThis, "fetch", (async (_input: RequestInfo | URL, init?: RequestInit) => {
-        requestBody = JSON.parse(String(init?.body));
+    const fetchMock = mock.method(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        requestBody = await request.clone().json();
         return Response.json({
-            schema: "autodev-control-agent-enablement-v1",
-            role: "orchestrator",
-            enabled: false,
-            previous: true,
-            revision: REVISION_2,
-            actor: "local",
-            reconciliation: {
-                status: {
-                    convergence: "pending",
-                    desiredGeneration: null,
-                    observedGeneration: null,
-                    lastApplyAt: null,
-                    lastObservationAt: null,
-                    lastError: null,
-                    explanation: "Pending."
-                },
-                history: []
+            ok: true,
+            data: {
+                schema: "autodev-control-agent-enablement-v1",
+                role: "orchestrator",
+                enabled: false,
+                previous: true,
+                revision: REVISION_2,
+                actor: "local",
+                reconciliation: {
+                    status: {
+                        convergence: "pending",
+                        desiredGeneration: null,
+                        observedGeneration: null,
+                        lastApplyAt: null,
+                        lastObservationAt: null,
+                        lastError: null,
+                        explanation: "Pending."
+                    },
+                    history: []
+                }
             }
         });
     }) as typeof fetch);
@@ -199,6 +207,7 @@ test("same-origin Agent form redirects in place and does not reflect success", a
         assert.equal(response.status, 303);
         assert.equal(response.headers.get("location"), "/agents");
         assert.deepEqual(requestBody, {
+            role: "orchestrator",
             enabled: false,
             expectedRevision: REVISION_1
         });

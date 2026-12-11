@@ -15,7 +15,7 @@ import {
     type SessionLinkedGoalMcpUsageSummary
 } from "../src/features/usage/SessionDiagnosticsView.ts";
 import { UsageFleetDiagnosticsView } from "../src/features/usage/UsageFleetDiagnosticsView.ts";
-import { usageSessionHref } from "../src/lib/routes.ts";
+import { agentDetailHref, mcpDetailHref, mcpToolPath, skillDetailHref, usageSessionHref } from "../src/lib/routes.ts";
 
 function render(
     tab: string,
@@ -93,6 +93,44 @@ test("shared session URL builder preserves custom span paging and preset scope",
     assert.equal(preset.has("endDate"), false);
 });
 
+test("resource detail URL builders encode names as route segments", () => {
+    assert.equal(agentDetailHref("browser tester"), "/agents/browser%20tester");
+    assert.equal(mcpDetailHref("filesystem server"), "/mcps/filesystem%20server");
+    assert.equal(mcpToolPath("filesystem server", "read_file"), "/tools/mcp__filesystem%20server__read_file");
+    assert.equal(skillDetailHref("code review"), "/skills/code%20review");
+});
+
+test("session activity links attributed MCP and skill names to their detail pages", () => {
+    const evidence: UsageSessionEvidence = {
+        total: 1,
+        limit: 50,
+        offset: 0,
+        hasMore: false,
+        partial: false,
+        estimatedCostUsd: null,
+        spans: [],
+        toolCalls: {
+            status: "observed",
+            partial: false,
+            rows: [
+                { server: "filesystem server", tool: "read_file", calls: 2, errors: 0 },
+                { server: null, tool: "unknown", calls: 1, errors: 0 }
+            ]
+        },
+        skillReads: {
+            status: "observed",
+            partial: false,
+            rows: [{ skill: "code review", reads: 1, errors: 0 }]
+        }
+    };
+    const markup = render("overview", undefined, sessionDiagnosticsReport(), undefined, evidence);
+    assert.match(markup, /<a\b[^>]*href="\/mcps\/filesystem%20server"[^>]*>filesystem server<\/a>/u);
+    assert.match(markup, /<a\b[^>]*href="\/skills\/code%20review"[^>]*>code review<\/a>/u);
+    assert.ok(markup.includes('href="/tools/mcp__filesystem%20server__read_file"'));
+    assert.match(markup, /Unattributed server/u);
+    assert.doesNotMatch(markup, /<a\b[^>]*>Unattributed server<\/a>/u);
+});
+
 test("the threads table shows authoritative per-thread routed providers", () => {
     const report = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(report));
@@ -102,12 +140,13 @@ test("the threads table shows authoritative per-thread routed providers", () => 
     for (const header of ["Role", "Routed provider(s)", "Model"]) {
         assert.ok(markup.includes(`>${header}<`));
     }
-    assert.match(markup, />orchestrator</);
+    assert.ok(markup.includes('href="/agents/orchestrator"'));
     // A thread the router saw shows the upstream models it was served by...
     assert.match(markup, />gemini → sonnet</);
     // ...and one it did not see falls back to the model Codex requested.
     assert.match(markup, />autodev\/orchestrator</);
-    assert.match(markup, />antigravity → claude</);
+    assert.ok(markup.includes('href="/providers/antigravity"'));
+    assert.ok(markup.includes('href="/providers/claude"'));
     assert.doesNotMatch(markup, />local_model_router</);
 });
 
@@ -208,12 +247,16 @@ test("an unknown provider remains visible as a gap in the routed sequence", () =
         ...report,
         router: [{ ...summary, providerSequence: ["claude", "?", "openai"] }]
     });
-    assert.match(markup, />claude → Unknown provider → openai</);
+    assert.ok(markup.includes('href="/providers/claude"'));
+    assert.ok(markup.includes(">Unknown provider</span>"));
+    assert.ok(markup.includes('href="/providers/openai"'));
     const requestMarkup = render("requests", undefined, {
         ...report,
         router: [{ ...summary, providerSequence: ["claude", "?", "openai"] }]
     });
-    assert.match(requestMarkup, />claude → Unknown provider → openai</);
+    assert.ok(requestMarkup.includes('href="/providers/claude"'));
+    assert.ok(requestMarkup.includes(">Unknown provider</span>"));
+    assert.ok(requestMarkup.includes('href="/providers/openai"'));
 });
 
 test("a thread with no observed provider reads Not observed", () => {

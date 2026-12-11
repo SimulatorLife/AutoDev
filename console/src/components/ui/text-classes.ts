@@ -116,6 +116,16 @@ without perceiving the hue shift, and the colour is what ties the link to the
 rest of the Console's accent vocabulary. `Chip` has carried exactly this pair
 all along, which is what settled it.
 
+The entity link rests in the colour it was written in and lights up in the
+accent on hover; the action link is the one that rests in the accent. That
+difference is the only thing that tells an operator "this name opens that
+thing" apart from "this control leaves here", so the entity link must not
+carry a resting colour of its own — and it must not be composed with one
+either. `MONO_ID_CLASS` says `text-fg`, `Chip`'s tone says
+`text-fg-secondary`, and an accent at rest would put two utilities for one
+property in the same class string, where the stylesheet decides the winner
+rather than the author.
+
 Callers compose this with whatever typeface and size the surrounding column
 uses — a mono identifier in a dense table, the body face where the name is
 also prose. What they do not do is choose their own hover.

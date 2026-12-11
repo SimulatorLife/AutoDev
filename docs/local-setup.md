@@ -1427,7 +1427,7 @@ bash scripts/openlit/down.sh
 
 ### Console startup contract
 
-Use `pnpm run dev` as the supported development entrypoint. Directly launching the Next.js workspace bypasses backend reconciliation and contract validation and is intentionally not exposed as a root script. The production Console launcher performs the same read-only Control API compatibility check and validates the OpenLIT Usage v6 response before it starts `next start`.
+Use `pnpm run dev` as the supported development entrypoint. Directly launching the Next.js workspace bypasses backend reconciliation and contract validation and is intentionally not exposed as a root script. The production Console launcher performs the same read-only Control API compatibility check and validates the OpenLIT Usage v7 response before it starts `next start`.
 
 The normal `pnpm run install:autodev` release materializes the Console LaunchAgent, verifies that this Runtime owns the Console port, builds Next into a unique staging directory, leaves the active production artifact untouched on build failure, then reloads/verifies the managed Console after Runtime. `bash scripts/install.sh --materialize-only` deliberately skips both the production build and service restart for an active session. The installer owns the Console port: it stops a Console process this Runtime owns — a previous install's console, or a development server occupying the configured port — and takes the port for the managed Console, so a repeated install converges instead of failing. It never kills a listener it does not own and never publishes over a foreign listener's port; that listener has to be stopped, or the port changed with `AUTODEV_CONSOLE_PORT`.
 
@@ -1439,7 +1439,7 @@ Control API base defaults to `http://127.0.0.1:4101` and can be configured with
 `AUTODEV_CONTROL_API_BASE_URL`. `pnpm run dev` validates the configured endpoint’s
 compatibility revision, Providers, provider-model discovery, and Playtesting contracts before starting
 Next.js. The production launcher runs the same Control API check and verifies
-the OpenLIT Usage v6 contract before `next start`; neither startup path starts
+the OpenLIT Usage v7 contract before `next start`; neither startup path starts
 with known-stale backend responses. The runner Playtesting MCP uses a **separate, Playtesting-only**
 `AUTODEV_PLAYTEST_CONTROL_API_TOKEN` provisioned in the Runtime and MCP process,
 plus the trusted `AUTODEV_PLAYTEST_CONTROL_API_ACTOR` and exact
@@ -1480,9 +1480,9 @@ by the game adapter. To query Usage, set
 separately generated value in `$CODEX_HOME/openlit-secrets.env`;
 `AUTODEV_OPENLIT_USAGE_URL` defaults to `http://127.0.0.1:3000`. The custom PostgreSQL/pgvector memory store and `/memory` product surface have been removed. Mem0 integration is postponed; do not bootstrap a legacy memory connector or database. The external OpenLIT Memory portal is gone, so `AUTODEV_OPENLIT_UI_URL` no longer has a consumer — delete it from `$CODEX_HOME/.env` and do not reintroduce it. The Console launcher forwards only the two URL variables the server actually reads (`AUTODEV_CONTROL_API_BASE_URL`, `AUTODEV_OPENLIT_USAGE_URL`). Do not source or expose the full secret file to browser code.
 
-If `/usage` reports `autodev_openlit_usage_unreachable`, check that OpenLIT is running and that `AUTODEV_OPENLIT_USAGE_URL` points to an address reachable from the Console server. The local default is port 3000; start the OpenLIT stack with `scripts/openlit/up.sh` when Docker is available. A successful HTTP response with an invalid Usage schema is reported separately as `autodev_openlit_usage_invalid_response`. Verify that OpenLIT serves the required AutoDev Usage v6 contract; if that live contract is valid, rebuild and restart the managed Console so its long-lived server process loads the matching bundle. Neither failure state renders metric panels or substitutes sample values.
+If `/usage` reports `autodev_openlit_usage_unreachable`, check that OpenLIT is running and that `AUTODEV_OPENLIT_USAGE_URL` points to an address reachable from the Console server. The local default is port 3000; start the OpenLIT stack with `scripts/openlit/up.sh` when Docker is available. A successful HTTP response with an invalid Usage schema is reported separately as `autodev_openlit_usage_invalid_response`. Verify that OpenLIT serves the required AutoDev Usage v7 contract; if that live contract is valid, rebuild and restart the managed Console so its long-lived server process loads the matching bundle. Neither failure state renders metric panels or substitutes sample values.
 
-The AutoDev summary response is `autodev-openlit-usage-v6`, including validated widget data, filter options, bounded recent-attempt data, and Git change metrics. After changing the Usage patch set (including the v4 compaction and v5 Git metrics widgets), rebuild and restart the patched OpenLIT stack with `scripts/openlit/up.sh`; the Console deliberately rejects older response contracts instead of silently dropping data.
+The AutoDev summary response is `autodev-openlit-usage-v7`, including validated widget data, filter options, bounded recent-attempt data, and Git change metrics. After changing the Usage patch set (including compaction, Git metrics, and v7 Git commit time-series widgets), rebuild and restart the patched OpenLIT stack with `scripts/openlit/up.sh`; the Console deliberately rejects older response contracts instead of silently dropping data.
 
 The two Console server-only tokens are seeded into the server environment by
 exactly one writer: `scripts/openlit/bootstrap-secrets.sh`, which is the same
@@ -1555,8 +1555,8 @@ yet.
 
 The Console GitHub page always shows the workflow definitions parsed from
 `.github/workflows/`. Observed Actions state and recent runs come from the
-read-only Control API route `/control/github`, which issues only `GET`
-requests for the repository's Actions workflows and runs. That route runs
+read-only canonical operation `get-github-workflows`, which issues only `GET`
+requests for the repository's Actions workflows and runs. That operation runs
 inside the model router process: the `com.codex.model-router` LaunchAgent
 starts `scripts/run-autodev-model-router.sh`. The launcher takes the ingress
 and its initial worker from the same published release under `$CODEX_HOME` and

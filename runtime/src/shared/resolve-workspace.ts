@@ -1,5 +1,7 @@
 import { statSync } from "node:fs";
 
+export { resolveWorkspaceIdentity, type WorkspaceIdentityOptions } from "@simulatorlife/autodev-data/workspaces";
+
 export const WORKSPACE_KEYS = Object.freeze(["cwd", "project_root", "working_directory"]);
 
 export type JsonObject = Record<string, unknown>;

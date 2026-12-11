@@ -473,7 +473,12 @@ test("[host] OpenCLI durable execution store handles lost responses, idempotency
         }
     });
 
+    const roleTurnRequests: Array<{ readonly method: string; readonly url: string }> = [];
     const server = createServer((request, response) => {
+        const url = request.url ?? "";
+        if (url.startsWith("/internal/role-turns/")) {
+            roleTurnRequests.push({ method: request.method ?? "", url });
+        }
         if (isDropResponseOnce && request.url === "/internal/role-turn") {
             isDropResponseOnce = false;
             // Let the handler complete and record terminal settlement, then destroy the
@@ -563,6 +568,10 @@ test("[host] OpenCLI durable execution store handles lost responses, idempotency
     assert.equal(queried.status, "found");
     assert.equal(queried.execution.settled, true);
     assert.equal(queried.execution.state, "failed");
+    assert.deepEqual(roleTurnRequests.at(-1), {
+        method: "GET",
+        url: `/internal/role-turns/${exec2}`
+    });
 
     // 4. Cancellation endpoint settles an in-flight turn cleanly.
     const exec3 = randomUUID();
@@ -588,6 +597,10 @@ test("[host] OpenCLI durable execution store handles lost responses, idempotency
     assert.equal(cancelled.status, "found");
     assert.equal(cancelled.execution.settled, true);
     assert.equal(cancelled.execution.state, "cancelled");
+    assert.deepEqual(roleTurnRequests.at(-1), {
+        method: "POST",
+        url: `/internal/role-turns/${exec3}/cancel`
+    });
     const error3 = await inFlight;
     assert.ok(error3 instanceof OpencliCommandError && error3.settled === true);
 

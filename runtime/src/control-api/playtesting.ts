@@ -365,7 +365,7 @@ function requestParameters(request: IncomingMessage, pathname: string): { readon
     return { pathname: url.pathname, params: url.searchParams };
 }
 
-function doesWorkspaceExist(workspaceId: string, catalog: ReturnType<ConfigRepository["readWorkspaceCatalog"]>): boolean {
+export function doesWorkspaceExist(workspaceId: string, catalog: ReturnType<ConfigRepository["readWorkspaceCatalog"]>): boolean {
     return catalog.status === "valid" && catalog.workspaces.some((workspace) => workspace.id === workspaceId);
 }
 

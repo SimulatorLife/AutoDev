@@ -16,8 +16,8 @@ import { PROVIDER_ROLES, type ProviderRole, type ProviderRolePriority } from "@s
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { withControlFailure, withControlRefusal } from "../../../../../../src/lib/control-failure.ts";
-import { isProvidersReturnPath, providersPath } from "../../../../../../src/lib/provider-paths.ts";
-import { patchProviderRole, readControlApiConfig } from "../../../../../../src/lib/server/control-api.ts";
+import { isProvidersReturnPath, providersPath } from "../../../../../../src/lib/routes.ts";
+import { readControlApiConfig, updateProviderRouting } from "../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../../../src/lib/server/mutation-rejection.ts";
 import { providerMutationRefusalFor } from "../../../../../../src/lib/server/provider-mutation-refusal.ts";
@@ -87,10 +87,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pr
     const config = readControlApiConfig();
     if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
 
-    const result = await patchProviderRole(
-        provider,
-        role,
+    const result = await updateProviderRouting(
         {
+            provider,
+            scope: role,
             priority,
             model,
             ...(reasoningEffort !== undefined && { reasoningEffort })

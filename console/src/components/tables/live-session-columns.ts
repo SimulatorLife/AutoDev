@@ -2,11 +2,11 @@ import { formatClientSurface, isChatgptObservedSessionId, type UsageActiveSessio
 import type { ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
-import { usageSessionEntryHref } from "../../lib/routes.ts";
-import { NavigationLink } from "../navigation/NavigationLink.ts";
+import { agentDetailHref, modelPath, providerPath } from "../../lib/routes.ts";
+import { EntityLink } from "../navigation/EntityLink.ts";
+import { SessionIdentityLink } from "../navigation/SessionIdentityLink.ts";
 import { NOT_OBSERVED_VALUE } from "../status/StatusBadge.ts";
 import { InstantDisplay } from "../ui/InstantDisplay.ts";
-import { ACTION_LINK_CLASS } from "../ui/text-classes.ts";
 import type { DataTableFeatures } from "./DataTable.ts";
 
 /**
@@ -21,14 +21,14 @@ function isUnmanagedHostSession(session: { readonly sessionId: string; readonly 
     return session.sessionId.startsWith("native:") && session.clientSurface !== null && UNMANAGED_HOST_CLIENTS.has(session.clientSurface);
 }
 
-export type UsageActiveSessionIdentity = NonNullable<UsageActiveSessions["sessionIdentities"]>[number];
-
 export function redactedSessionLabel(sessionId: string): string {
     if (sessionId.length <= 4) return "••••";
     const prefixLength = Math.min(8, Math.max(2, Math.floor(sessionId.length / 2)));
     const suffixLength = Math.min(4, Math.max(1, Math.floor(sessionId.length / 4)));
     return `${sessionId.slice(0, prefixLength)}…${sessionId.slice(-suffixLength)}`;
 }
+
+export type UsageActiveSessionIdentity = NonNullable<UsageActiveSessions["sessionIdentities"]>[number];
 
 /**
 The live session rows link straight into the session-scoped Usage view.
@@ -58,14 +58,7 @@ export function liveSessionColumns(
             id: "session",
             header: "Session",
             cell: ({ row: { original: session } }) =>
-                React.createElement(
-                    NavigationLink,
-                    {
-                        href: usageSessionEntryHref(session.sessionId),
-                        className: ACTION_LINK_CLASS
-                    },
-                    redactedSessionLabel(session.sessionId)
-                ),
+                React.createElement(SessionIdentityLink, { sessionId: session.sessionId, label: redactedSessionLabel(session.sessionId) }),
             meta: {
                 weight: 120,
                 align: "tokens"
@@ -91,20 +84,32 @@ export function liveSessionColumns(
         {
             id: "provider",
             header: "Provider",
-            cell: ({ row: { original: session } }) => session.provider ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: session } }) =>
+                session.provider ? React.createElement(EntityLink, { href: providerPath(session.provider) }, session.provider) : NOT_OBSERVED_VALUE,
             meta: { weight: 120, align: "tokens" }
         },
         {
             id: "model",
             header: "Model",
-            cell: ({ row: { original: session } }) => session.model ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: session } }) =>
+                session.model
+                    ? React.createElement(
+                          EntityLink,
+                          { href: session.provider ? modelPath(session.provider, session.model) : undefined },
+                          session.model
+                      )
+                    : NOT_OBSERVED_VALUE,
             meta: { weight: 150, align: "tokens" }
         },
         {
             id: "role",
             header: "Role",
             cell: ({ row: { original: session } }) =>
-                session.role ?? (isUnmanagedHostSession(session) ? UNMANAGED_HOST_ROLE_LABEL : NOT_OBSERVED_VALUE),
+                session.role
+                    ? React.createElement(EntityLink, { href: agentDetailHref(session.role) }, session.role)
+                    : isUnmanagedHostSession(session)
+                      ? UNMANAGED_HOST_ROLE_LABEL
+                      : NOT_OBSERVED_VALUE,
             meta: { weight: 100, align: "tokens" }
         },
         {

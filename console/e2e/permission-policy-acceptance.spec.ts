@@ -77,4 +77,8 @@ test("the role matrix names each role's access level", async ({ page, request })
     await expect(readOnlyRoles).toHaveCount(1);
     const readWriteRoles = page.locator('[data-permission-access="read-write"]');
     await expect(readWriteRoles).toHaveCount(2);
+
+    await page.getByRole("row").getByRole("link", { name: "default", exact: true }).click();
+    await expect(page).toHaveURL(/\/agents\/default$/u);
+    await expect(page.locator('[data-live-agent-role="default"]')).toBeVisible();
 });

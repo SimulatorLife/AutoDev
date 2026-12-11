@@ -22,6 +22,7 @@ facts, and the operator is told which one happened.
 import { CONTROL_API_REVISION_PATTERN } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
+import { mcpDetailHref } from "../../../../src/lib/routes.ts";
 import { type CanonicalSourceSaveOutcome, editorBaseRevision } from "../../../../src/lib/server/canonical-source.ts";
 import { patchMcpServer, readControlApiConfig } from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
@@ -46,7 +47,7 @@ that answered with a redirect to the server's Overview would leave the
 operator on a tab that says nothing about what they just changed.
 */
 function redirectToMcpServer(name: string, outcome?: CanonicalSourceSaveOutcome, basedOn?: string): NextResponse {
-    const path = `/mcps/${encodeURIComponent(name)}`;
+    const path = mcpDetailHref(name);
     const query = new URLSearchParams({ tab: "configuration" });
     if (outcome) query.set("save", outcome);
     if (basedOn) query.set("based", basedOn);

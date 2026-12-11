@@ -3,9 +3,11 @@ import React from "react";
 
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { modelPath, providerPath } from "../../lib/routes.ts";
 
 const FLEX_COLUMN_GAP_2_CLASS = "flex flex-col gap-2";
 
@@ -94,7 +96,11 @@ function renderSpecializedTurns(report: RecoveryDiagnosticsReportContract): Reac
                           React.createElement(
                               "li",
                               { key: entry.id, className: MUTED_META_CLASS },
-                              `${entry.id} — ${entry.provider}/${entry.model}; state: ${entry.state}; supervisor: ${String(entry.supervisorPid ?? "none")}; action: ${entry.recommendedAction}`
+                              `${entry.id} — `,
+                              React.createElement(EntityLink, { href: providerPath(entry.provider) }, entry.provider),
+                              "/",
+                              React.createElement(EntityLink, { href: modelPath(entry.provider, entry.model) }, entry.model),
+                              `; state: ${entry.state}; supervisor: ${String(entry.supervisorPid ?? "none")}; action: ${entry.recommendedAction}`
                           )
                       )
               )

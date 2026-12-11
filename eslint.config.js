@@ -123,7 +123,7 @@ const architectureFiles = [
     { category: "package-config", pattern: "console/next.config.ts" },
     {
         category: "console-routes",
-        pattern: "console/src/lib/{provider-paths,workspace-paths,routes}.ts"
+        pattern: "console/src/lib/routes.ts"
     },
     {
         category: "runtime-router-status",

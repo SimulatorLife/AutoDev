@@ -7,7 +7,7 @@ import { AutoSubmitSelectField } from "../../components/forms/AutoSubmitSelectFi
 import { TextField } from "../../components/forms/TextField.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { workspaceConfigPath } from "../../lib/workspace-paths.ts";
+import { workspaceConfigPath } from "../../lib/routes.ts";
 import { workspaceConfigDisabledReason } from "./config.ts";
 import { workspaceConfigBadgeLabel, workspaceConfigBadgeVariant } from "./workspace-health.ts";
 

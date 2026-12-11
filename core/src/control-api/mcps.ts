@@ -4,10 +4,12 @@ import type { AgentRole } from "../agents/types.ts";
 import { controlApiRevisionSchema, reconciliationViewSchema, ruleSyncValidationIssueListSchema } from "./shared.ts";
 
 export const CONTROL_API_MCPS_SCHEMA_ID = "autodev-control-mcps-v3" as const;
+export const CONTROL_API_MCP_CATALOG_OPERATION_NAME = "get-mcp-catalog" as const;
 export const CONTROL_API_MCPS_SOURCE = ".rulesync/mcp.jsonc" as const;
 export const CONTROL_API_MCP_RUNTIME_SCHEMA_ID = "autodev-control-mcp-runtime-v4" as const;
 export const CONTROL_API_MCP_APPLIED_SCHEMA_ID = "autodev-control-mcp-applied-v3" as const;
 export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID = "autodev-control-mcp-server-patch-v2" as const;
+export const CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME = "update-mcp-server" as const;
 export const CHATGPT_TUNNEL_SCHEMA_ID = "autodev-chatgpt-tunnel-v2" as const;
 export const EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID = "autodev-external-workspace-admissions-v1" as const;
 export const EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH = "/control/mcp-gateway/external-workspaces";
@@ -430,13 +432,34 @@ does not mention is left as the declaration has it, and a key the request takes
 away is `null`. The body therefore carries exactly the revision and the
 launch configuration, and nothing else.
 */
-export const controlApiMcpServerPatchRequestSchema = z
-    .object({
-        expectedRevision: z.string(),
-        launch: controlApiMcpServerPatchLaunchSchema
+const controlApiMcpServerPatchFields = {
+    expectedRevision: z.string(),
+    launch: controlApiMcpServerPatchLaunchSchema
+};
+
+const controlApiMcpServerNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u);
+
+export const controlApiMcpServerPatchRequestSchema = z.object(controlApiMcpServerPatchFields).strict().readonly();
+
+const controlApiMcpServerPatchOperationLaunchSchema = z.union([
+    controlApiMcpServerPatchLaunchSchema,
+    z.string().transform((value, context) => {
+        try {
+            return controlApiMcpServerPatchLaunchSchema.parse(JSON.parse(value));
+        } catch {
+            context.addIssue({ code: "custom", message: "launch must be a valid JSON-encoded MCP launch configuration." });
+            return z.NEVER;
+        }
     })
-    .strict()
-    .readonly();
+]);
+
+export const controlApiMcpServerPatchOperationOptionsSchema = z
+    .object({
+        name: controlApiMcpServerNameSchema,
+        expectedRevision: z.string(),
+        launch: controlApiMcpServerPatchOperationLaunchSchema
+    })
+    .strict();
 
 export const controlApiMcpServerPatchResponseSchema = z
     .object({
@@ -461,6 +484,21 @@ export const chatgptTunnelStatusSchema = z
         tunnelId: z.string().nullable()
     })
     .readonly();
+export type ChatgptTunnelStatus = z.infer<typeof chatgptTunnelStatusSchema>;
+
+export const chatgptTunnelMutationSchema = z.discriminatedUnion("action", [
+    z.object({ action: z.literal("disable"), expectedRevision: controlApiRevisionSchema }).strict(),
+    z.object({ action: z.literal("enable"), expectedRevision: controlApiRevisionSchema }).strict(),
+    z.object({ action: z.literal("forget"), expectedRevision: controlApiRevisionSchema }).strict(),
+    z
+        .object({
+            action: z.literal("rotate"),
+            expectedRevision: controlApiRevisionSchema,
+            runtimeKey: z.string().min(1).max(4096)
+        })
+        .strict()
+]);
+export type ChatgptTunnelMutation = z.infer<typeof chatgptTunnelMutationSchema>;
 
 const externalConversationDigestSchema = z.string().regex(/^[0-9a-f]{24}$/u);
 const externalRoleSchema = z.string().regex(/^[a-z0-9-]+$/u);
@@ -772,7 +810,7 @@ export const chatgptGoalProbeAmbiguitySchema = z.discriminatedUnion("reason", [
     z.strictObject({ reason: z.literal("rpc_error"), rpcErrorCode: z.int32() })
 ]);
 
-const chatgptGoalProbeEvidenceSchema = z
+export const chatgptGoalProbeEvidenceSchema = z
     .strictObject({
         probeId: z.string().uuid(),
         role: z.string().min(1).max(64),
@@ -787,6 +825,8 @@ const chatgptGoalProbeEvidenceSchema = z
         hostDelivery: z.literal("not_observed")
     })
     .readonly();
+
+export const chatgptGoalProbeEvidenceListSchema = z.array(chatgptGoalProbeEvidenceSchema).readonly().nullable();
 
 const chatgptGoalBrowserRecoveryViewSchema = z
     .strictObject({
@@ -846,7 +886,7 @@ export const chatgptGoalsStatusSchema = z
         automaticContinuationTransport: z.enum(["unqualified", "qualified", "unavailable"]),
         userConfirmedContinuationTransport: z.enum(["configured", "unavailable", "unknown"]),
         userConfirmedContinuationRoles: z.array(externalRoleSchema).readonly(),
-        diagnosticProbes: z.array(chatgptGoalProbeEvidenceSchema).readonly().nullable(),
+        diagnosticProbes: chatgptGoalProbeEvidenceListSchema,
         browserTabs: z.array(chatgptGoalBrowserTabViewSchema).readonly().nullable(),
         goals: z.array(chatgptGoalOperatorViewSchema).readonly()
     })
@@ -914,4 +954,5 @@ export type ControlApiMcpAppliedServer = z.infer<typeof controlApiMcpAppliedServ
 export type ControlApiMcpDeclaredServer = z.infer<typeof controlApiMcpDeclaredServerSchema>;
 export type ControlApiMcpAppliedResponse = z.infer<typeof controlApiMcpAppliedResponseSchema>;
 export type ControlApiMcpServerPatchRequest = z.infer<typeof controlApiMcpServerPatchRequestSchema>;
+export type ControlApiMcpServerPatchOperationOptions = z.infer<typeof controlApiMcpServerPatchOperationOptionsSchema>;
 export type ControlApiMcpServerPatchResponse = z.infer<typeof controlApiMcpServerPatchResponseSchema>;

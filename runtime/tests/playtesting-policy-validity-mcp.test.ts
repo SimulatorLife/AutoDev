@@ -45,7 +45,7 @@ import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data
 
 import { loadApprovedPlaytestDefinition } from "../src/playtesting/approved-config.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { createPlaytestMcpServer } from "../src/playtesting/mcp.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
 import { commitFixtureCheckout, isolatedPlaytestPreparer } from "./support/playtest-checkout.ts";
 

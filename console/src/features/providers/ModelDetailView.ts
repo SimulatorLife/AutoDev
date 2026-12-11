@@ -16,7 +16,7 @@ import { ControlFailureNotice } from "../../components/status/ControlFailureNoti
 import { ConvergenceBadge } from "../../components/status/ConvergenceBadge.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { modelPath, providerPath } from "../../lib/provider-paths.ts";
+import { modelPath, providerPath } from "../../lib/routes.ts";
 import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { ModelToggle } from "./ModelToggle.ts";
 import { providerModelAvailability, type ProviderModelDiscoveryState } from "./provider-model-discovery.ts";
@@ -59,7 +59,7 @@ function ProviderRoleState({ provider }: { readonly provider: ControlApiProvider
 
 export function ModelDetailView({ model, provider, modelDiscovery, runtime, controlFailed }: ModelDetailViewProperties): React.JSX.Element {
     const availability = providerModelAvailability(modelDiscovery, model.provider, model.id);
-    const modelUsageHref = `/usage?model=${encodeURIComponent(model.id)}`;
+    const modelUsageHref = `/usage?${new URLSearchParams({ model: model.id, provider: model.provider })}`;
     const modelIdentity = React.createElement(
         "div",
         null,

@@ -31,6 +31,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-subagents";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
 import { verifiedOpencliSettlement } from "../providers/opencli-role.ts";
 import { AllocationUnavailableError } from "../router/routing.ts";
 import { operatorCodexHome } from "../shared/codex-login.ts";
@@ -1052,7 +1053,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 "task.list",
                 "task.get",
                 "agent.list",
-                "provider.list"
+                "provider.list",
+                "provider.model-catalog"
             ].includes(method) &&
             !DISCOVERY_ALLOWED_PEER_RPC_METHODS.has(method)
         ) {
@@ -1360,6 +1362,13 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Unknown agent role.");
                 }
                 return manager.providerInventory(requestedRole);
+            }
+
+            case "provider.model-catalog": {
+                if (!coordinatorSession) {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "coordinatorSession is required");
+                }
+                return readControlApiModelCatalog();
             }
 
             case "provider.update": {

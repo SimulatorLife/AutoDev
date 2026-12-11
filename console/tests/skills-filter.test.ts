@@ -105,6 +105,15 @@ test("a role keeps the skills assigned to it", () => {
     );
 });
 
+test("eligible role chips link to the matching agent details", () => {
+    const markup = renderSkills();
+
+    assert.ok(markup.includes('href="/agents/worker"'));
+    assert.ok(markup.includes('aria-label="Open agent role worker for skill code-review"'));
+    assert.ok(markup.includes('href="/agents/reviewer"'));
+    assert.ok(markup.includes('aria-label="Open agent role reviewer for skill release-notes"'));
+});
+
 test("an empty role is the whole catalogue", () => {
     assert.equal(filterSkills(CATALOG, { role: "" }, ROLES_BY_SKILL).length, 3);
     assert.equal(filterSkills(CATALOG, { role: " ".repeat(3) }, ROLES_BY_SKILL).length, 3);

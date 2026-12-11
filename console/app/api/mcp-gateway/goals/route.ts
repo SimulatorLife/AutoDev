@@ -1,11 +1,9 @@
-import { CHATGPT_GOALS_CONTROL_PATH, type ChatgptGoalOperatorMutation } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { postControlApi, readControlApiConfig } from "../../../../src/lib/server/control-api.ts";
+import { readControlApiConfig, updateChatgptGoal, type ChatgptGoalOperationMutation } from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../src/lib/server/mutation-rejection.ts";
 
-const SIMPLE_GOAL_ACTIONS = new Set(["pause", "resume", "cancel", "clear"]);
 const RECORD_KEY_PATTERN = /^[0-9a-f]{64}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
@@ -29,20 +27,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return redirectGoal("failed");
     }
 
-    let mutation: ChatgptGoalOperatorMutation;
-    if (action && SIMPLE_GOAL_ACTIONS.has(action)) {
+    let mutation: ChatgptGoalOperationMutation;
+    if (action === "pause" || action === "resume" || action === "cancel") {
+        if (form.size !== 3) return redirectGoal("failed");
+        mutation = { action, body: { recordKey, expectedRevision } };
+    } else if (action === "clear") {
         const reason = form.get("reason")?.trim();
-        if (action === "clear") {
-            if (!reason || reason.length > 300 || form.size !== 4 || form.getAll("reason").length !== 1) return redirectGoal("failed");
-        } else if (form.size !== 3) {
+        if (!reason || reason.length > 300 || form.size !== 4 || form.getAll("reason").length !== 1) {
             return redirectGoal("failed");
         }
-        mutation = {
-            action: action as "pause" | "resume" | "cancel" | "clear",
-            recordKey,
-            expectedRevision,
-            ...(reason && { reason })
-        };
+        mutation = { action, body: { recordKey, expectedRevision, reason } };
     } else if (action === "reconcile_ambiguous") {
         const dispatchId = (form.get("dispatchId") ?? "").trim();
         const outcome = form.get("outcome");
@@ -55,19 +49,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         ) {
             return redirectGoal("failed");
         }
-        mutation = {
-            action: "reconcile_ambiguous",
-            recordKey,
-            expectedRevision,
-            dispatchId,
-            outcome
-        };
+        mutation = { action, body: { recordKey, expectedRevision, dispatchId, outcome } };
     } else {
         return redirectGoal("failed");
     }
 
     const config = readControlApiConfig();
     if (!config) return redirectGoal("failed");
-    const result = await postControlApi(CHATGPT_GOALS_CONTROL_PATH, mutation, config, { timeoutMs: 30_000 });
+    const result = await updateChatgptGoal(mutation, config, { timeoutMs: 30_000 });
     return redirectGoal(result.kind === "ok" ? "ok" : "failed");
 }

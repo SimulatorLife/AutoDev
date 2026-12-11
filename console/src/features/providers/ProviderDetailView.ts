@@ -12,6 +12,7 @@ import React from "react";
 import { ENTITY_EYEBROW_CLASS, EntityTitle, SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { LiveCountRefresh } from "../../components/navigation/LiveCountRefresh.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
@@ -21,7 +22,7 @@ import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE } from "../../components/status
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ENTITY_LINK_CLASS, MONO_VALUE_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
-import { modelPath, providerPath } from "../../lib/provider-paths.ts";
+import { modelPath, providerPath } from "../../lib/routes.ts";
 import { liveAgentCountValue, liveAgentRoleBreakdown } from "../live-agent-count.ts";
 import { CLI_VERSIONS_NOT_OBSERVED, type ProviderCliVersionState, ProviderCliVersionText, providerCliVersionView } from "./provider-cli-version.ts";
 import {
@@ -247,7 +248,14 @@ function ModelsPanel({
                       {
                           className: "flex flex-col gap-1 font-mono text-xs text-fg-secondary"
                       },
-                      ...provider.models.map(({ tier, model }) => React.createElement("li", { key: tier }, `${tier}: ${model}`))
+                      ...provider.models.map(({ tier, model }) =>
+                          React.createElement(
+                              "li",
+                              { key: tier },
+                              `${tier}: `,
+                              React.createElement(EntityLink, { href: modelPath(provider.id, model) }, model)
+                          )
+                      )
                   )
               )
             : null;

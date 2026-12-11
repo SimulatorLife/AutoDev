@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { resolveAutoDevWorkspaceId, workspaceTelemetryKey } from "../src/telemetry/workspace-identity.ts";
+import { workspaceTelemetryKey } from "../src/telemetry/workspace-identity.ts";
 
 const unavailableCatalog = {
     status: "unavailable" as const,
@@ -23,7 +23,6 @@ test("a nested working directory resolves to its repository remote identity", ()
             '[core]\n\trepositoryformatversion = 0\n\n[remote "origin"]\n\turl = https://github.com/acme/telemetry-fixture.git\n'
         );
 
-        assert.equal(resolveAutoDevWorkspaceId(nested, { workspaceCatalog: unavailableCatalog }), "acme/telemetry-fixture");
         assert.equal(workspaceTelemetryKey(nested, { workspaceCatalog: unavailableCatalog }), "acme/telemetry-fixture");
     } finally {
         rmSync(workspace, { recursive: true, force: true });
@@ -50,8 +49,17 @@ test("a registered local workspace owns nested paths without a repository remote
             revision: null
         };
 
-        assert.equal(resolveAutoDevWorkspaceId(nested, { workspaceCatalog: catalog }), "local/telemetry-fixture");
         assert.equal(workspaceTelemetryKey(nested, { workspaceCatalog: catalog }), "local/telemetry-fixture");
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
+});
+
+test("telemetry uses a bounded directory label when no canonical workspace ID is available", () => {
+    const workspace = mkdtempSync(path.join(tmpdir(), "autodev-unregistered-workspace-"));
+    mkdirSync(path.join(workspace, ".git"));
+    try {
+        assert.equal(workspaceTelemetryKey(workspace, { workspaceCatalog: unavailableCatalog }), path.basename(workspace));
     } finally {
         rmSync(workspace, { recursive: true, force: true });
     }

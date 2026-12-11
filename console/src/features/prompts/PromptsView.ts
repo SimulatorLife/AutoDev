@@ -15,6 +15,7 @@ import { Chip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { PathText } from "../../components/tables/PathText.ts";
 import { ENTITY_LINK_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref } from "../../lib/routes.ts";
 import { filterPrompts, PROMPTS_LIST_PATH } from "./prompts-list-url.ts";
 
 export interface PromptsViewProperties {
@@ -230,7 +231,7 @@ export function PromptsView({
                         ? React.createElement(
                               Chip,
                               {
-                                  href: `/agents/${encodeURIComponent(prompt.name)}`,
+                                  href: agentDetailHref(prompt.name),
                                   className: "text-accent",
                                   // The chip's visible text is the same in every row, so its
                                   // accessible name has to carry the row it belongs to.

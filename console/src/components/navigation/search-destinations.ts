@@ -9,8 +9,7 @@ import {
     parseChatgptConversationReference
 } from "@simulatorlife/autodev-core";
 
-import { modelPath, providerPath } from "../../lib/provider-paths.ts";
-import { workspacePath } from "../../lib/workspace-paths.ts";
+import { agentDetailHref, modelPath, providerPath, workspacePath } from "../../lib/routes.ts";
 
 export interface SearchableDestination {
     readonly title: string;
@@ -77,7 +76,7 @@ export function searchDestinations(data: {
             title: agent.role,
             detail: "Agent role",
             type: "Agent role" as const,
-            path: `/agents/${encodeURIComponent(agent.id)}`
+            path: agentDetailHref(agent.id)
         })) ?? []),
         ...(data.workspaces?.catalogStatus === "valid"
             ? data.workspaces.workspaces.map((workspace) => ({

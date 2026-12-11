@@ -24,6 +24,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { errorMessage } from "../shared/error-message.ts";
+import { createSerialQueue } from "../shared/serial-queue.ts";
 import { createGenericAdapter, type GenericAdapter, GenericAdapterError, type GenericAdapterOptions } from "./generic-adapter.ts";
 import { JsonLineFramer } from "./jsonl-framer.ts";
 
@@ -184,14 +185,14 @@ export async function startGenericAdapterHost(options: GenericAdapterHostOptions
 
     // Requests are answered strictly in order. A protocol whose replies can
     // overtake each other makes revision binding ambiguous.
-    let queue: Promise<void> = Promise.resolve();
-    const enqueue = async (previous: Promise<void>, message: string): Promise<void> => {
-        await previous;
-        await handle(message);
-    };
+    const queue = createSerialQueue();
+    let queueFailure: { readonly error: unknown } | null = null;
     const onData = (chunk: Buffer): void => {
         for (const line of framer.push(chunk)) {
-            queue = enqueue(queue, line.toString("utf8"));
+            const pending = queue(() => handle(line.toString("utf8")));
+            void pending.catch((error: unknown) => {
+                queueFailure ??= { error };
+            });
         }
     };
     options.input.on("data", onData);
@@ -203,7 +204,8 @@ export async function startGenericAdapterHost(options: GenericAdapterHostOptions
                 options.input.once("end", resolve);
                 options.input.once("close", resolve);
             });
-            await queue;
+            await queue.onIdle();
+            if (queueFailure) throw queueFailure.error;
         },
         notify: (method, parameters) => {
             write({

@@ -112,6 +112,21 @@ export function latestAuditEvidence(envelopes: readonly Record<string, unknown>[
     return null;
 }
 
+/**
+The latest accepted audit evidence for a resource, reduced to reconciliation
+fields. A missing entry remains unobserved rather than receiving a fabricated
+last-apply timestamp.
+*/
+export function findLatestAuditFor(resourceFilter: string): {
+    readonly timestamp: string;
+    readonly desiredGeneration: string | null;
+    readonly observedGeneration: string | null;
+    readonly restartRequired: boolean;
+    readonly reason: string | null;
+} | null {
+    return latestAuditEvidence(getOperationHistory(resourceFilter));
+}
+
 export function historyForResource(resource: string) {
     return auditEnvelopesToHistory(getOperationHistory(resource));
 }

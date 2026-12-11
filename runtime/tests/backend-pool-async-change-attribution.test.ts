@@ -472,7 +472,10 @@ test("a host launcher's filesystem mutations are attributed to the session Codex
         await write("unnamed.txt", {}, 605);
 
         assert.deepEqual(
-            readLedgerRecords(f.codexHome).map((record) => [record.path, record.sessionId]),
+            readLedgerRecords(f.codexHome).map((record) => {
+                assert.ok("path" in record);
+                return [record.path, record.sessionId];
+            }),
             [
                 ["named.txt", codexSession],
                 ["string-form.txt", codexSession],

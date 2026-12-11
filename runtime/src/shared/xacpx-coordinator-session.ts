@@ -12,6 +12,7 @@ const READ_ONLY_XACPX_METHODS = new Set([
     "task.watch",
     "agent.list",
     "provider.list",
+    "provider.model-catalog",
     "peer.list",
     "peer.get",
     "peer.watch"
@@ -68,6 +69,7 @@ const COORDINATOR_SESSION_METHODS = new Set([
     "group.new",
     "task.get",
     "provider.list",
+    "provider.model-catalog",
     "provider.update",
     "task.watch",
     "task.approve",

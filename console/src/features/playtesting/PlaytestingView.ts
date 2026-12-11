@@ -17,6 +17,7 @@ import { SelectField } from "../../components/forms/SelectField.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailDrawer } from "../../components/panels/DetailDrawer.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
@@ -27,6 +28,7 @@ import { TabNav } from "../../components/tabs/Tabs.ts";
 import { TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { isWorkspaceId, workspacePath } from "../../lib/routes.ts";
 import { PlaytestComparisonDecisionForm } from "./PlaytestComparisonDecisionForm.ts";
 import { episodeScenarioLabel, executionStatusBadge, gameOutcomeBadge, sessionMetaLine } from "./playtesting-episode-presentation.ts";
 import {
@@ -1789,9 +1791,17 @@ function playtestingControlsDescription(scope: PlaytestingScope, selectedWorkspa
     const summary =
         scope.workspaceId === null
             ? "Choose a workspace to browse results or start a playtest."
-            : selectedWorkspace?.enabled === false
-              ? `Playtests recorded for ${scope.workspaceId} · the workspace is disabled, so its history is read-only`
-              : `Playtests recorded for ${scope.workspaceId}`;
+            : React.createElement(
+                  React.Fragment,
+                  null,
+                  "Playtests recorded for ",
+                  React.createElement(
+                      EntityLink,
+                      { href: selectedWorkspace && isWorkspaceId(selectedWorkspace.id) ? workspacePath(selectedWorkspace.id) : null },
+                      scope.workspaceId
+                  ),
+                  selectedWorkspace?.enabled === false ? " · the workspace is disabled, so its history is read-only" : null
+              );
     return React.createElement(
         "div",
         { className: "flex min-w-0 flex-col gap-1" },

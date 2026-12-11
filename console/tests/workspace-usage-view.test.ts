@@ -6,6 +6,7 @@ import type { UsageWorkspaceRequestBreakdown } from "@simulatorlife/autodev-core
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { USAGE_API_SCHEMA } from "../src/features/usage/usage-api.ts";
 import { type WorkspaceRequestLookup, workspaceRequestLookup, workspaceRequestValue } from "../src/features/workspaces/workspace-usage.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
 import { workspaceRequestReadings } from "../src/features/workspaces/WorkspaceRequestTelemetry.ts";
@@ -34,7 +35,7 @@ function readyTelemetry(source: Parameters<typeof workspaceRequestLookup>[0]): R
         {
             status: "ready",
             payload: {
-                schema: "autodev-console-usage-v1",
+                schema: USAGE_API_SCHEMA,
                 scope: "workspace-requests",
                 source
             }

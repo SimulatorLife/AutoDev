@@ -115,7 +115,7 @@ test("command profile auto-detection keeps AutoDev scripts isolated from consume
     }
 });
 
-test("Control API /control/github supports consumer automationRepository while rejecting unconfigured or local-only repos", async () => {
+test("the GitHub workflow view supports consumer automationRepository while rejecting unconfigured or local-only repos", async () => {
     const temporary = mkdtempSync(path.join(tmpdir(), "autodev-github-consumer-"));
     const previousAutodevHome = process.env.AUTODEV_HOME;
     const previousRepositoryEnvironment = process.env.AUTODEV_GITHUB_REPOSITORY;

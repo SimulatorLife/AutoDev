@@ -18,9 +18,10 @@ import path from "node:path";
 
 import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { resolveWorkspaceIdentity } from "@simulatorlife/autodev-data/workspaces";
 
 import { autodevHome } from "../shared/autodev-home.ts";
-import { resolveAutoDevWorkspaceId, workspaceTelemetryKey } from "../telemetry/workspace-identity.ts";
+import { workspaceTelemetryKey } from "../telemetry/workspace-identity.ts";
 import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission, readLocalAdmissionKey } from "../shared/local-admission.ts";
@@ -332,10 +333,10 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                 home: context.home
             });
             const catalog = configRepository.readWorkspaceCatalog();
-            const resolvedWorkspaceId = resolveAutoDevWorkspaceId(workspace, {
+            const resolvedWorkspaceId = resolveWorkspaceIdentity(workspace, {
                 ...workspaceIdentityOptions,
                 workspaceCatalog: catalog
-            });
+            }).workspaceId;
             let commandProfile =
                 catalog.status === "valid" && resolvedWorkspaceId
                     ? (catalog.workspaces.find((entry) => entry.id === resolvedWorkspaceId)?.commandProfile ?? null)

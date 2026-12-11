@@ -3,7 +3,40 @@ import { realpathSync } from "node:fs";
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CHANGE_ATTRIBUTION_PAGE_LIMIT,
+    CONTROL_API_CONTRACT,
+    CONTROL_API_CONTRACT_OPERATION_NAME,
+    chatgptGoalOperatorMutationSchema,
+    controlApiContractResponseSchema,
+    chatgptGoalProbeEvidenceListSchema,
+    chatgptGoalsStatusSchema,
     type ChatgptConversationLookup,
+    controlApiGithubManagedJobPatchResponseSchema,
+    controlApiGithubManagedJobUpdateOptionsSchema,
+    controlApiGithubResponseSchema,
+    controlApiGithubWorkflowEnablementPatchResponseSchema,
+    controlApiGithubWorkflowEnablementUpdateOptionsSchema,
+    CONTROL_API_AGENTS_OPERATION_NAME,
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_HOOKS_OPERATION_NAME,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    controlApiMcpServerPatchOperationOptionsSchema,
+    controlApiMcpServerPatchResponseSchema,
+    CONTROL_API_TOOLS_OPERATION_NAME,
+    controlApiEvaluationsResponseSchema,
+    controlApiModelsResponseSchema,
+    controlApiProviderRoutingUpdateResponseSchema,
+    controlApiToolsRequestSchema,
+    controlApiToolsResponseSchema,
+    controlApiAgentsResponseSchema,
+    controlApiAgentEnablementPatchResponseSchema,
+    controlApiAgentEnablementUpdateOptionsSchema,
+    controlApiHooksResponseSchema,
+    controlApiMcpsResponseSchema,
+    controlApiQualificationResponseSchema,
+    controlApiRuntimeResponseSchema,
     controlApiWorkspacePatchResponseSchema,
     controlApiWorkspacesResponseSchema,
     delegatedTaskLookupSchema,
@@ -31,12 +64,28 @@ import {
     sessionRecentListResponseSchema,
     workspaceCatalogUpdateInputSchema
 } from "@simulatorlife/autodev-core";
-import { WorkspaceCatalogConflictError, WorkspaceCatalogUnknownWorkspaceError, WorkspaceCatalogValidationError } from "@simulatorlife/autodev-data";
+import {
+    EvaluationRepository,
+    EvaluationSourceUnavailableError,
+    WorkspaceCatalogConflictError,
+    WorkspaceCatalogUnknownWorkspaceError,
+    WorkspaceCatalogValidationError
+} from "@simulatorlife/autodev-data";
 import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 import { Cli, z } from "incur";
 
+import { createPlaytestingOperationOptions } from "../playtesting/mcp-main.ts";
+import { createPlaytestingOperationsCli, type PlaytestMcpOptions } from "../playtesting/mcp.ts";
+
 import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
+import {
+    applyGatewayOperatorGoalAction,
+    getGatewayOperatorGoalLastClear,
+    GoalWorkSettlementError,
+    readGatewayOperatorGoalStatus
+} from "../mcp/chatgpt-goal-operator.ts";
 import { createOpenCliChatgptTabDriver, type ChatgptBrowserTabDriver } from "../mcp/chatgpt-browser-turns.ts";
+import { chatgptGoalOperatorClearReceiptSchema, type ChatgptGoalOperatorAction } from "../mcp/chatgpt-goals.ts";
 import {
     createChatgptConversationAliasStore,
     diagnosticsVerificationPrompt,
@@ -46,6 +95,22 @@ import {
 } from "../mcp/chatgpt-conversation-aliases.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
 import { auditMutation } from "../control-api/operation-audit.ts";
+import { readAgentsCatalog } from "../control-api/agents-catalog.ts";
+import { AgentEnablementMutationError, updateAgentEnablement } from "../control-api/agent-mutations.ts";
+import { readHooksCatalog } from "../control-api/hooks-catalog.ts";
+import { readMcpCatalog } from "../control-api/mcp-catalog.ts";
+import { defaultMcpCodexHome, McpServerMutationError, updateMcpServer } from "../control-api/mcp-mutations.ts";
+import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../control-api/provider-routing-mutations.ts";
+import {
+    githubManagedJobAuditResource,
+    githubWorkflowAuditResource,
+    githubWorkflowsView,
+    updateGithubManagedJobPolicy,
+    updateGithubWorkflowEnablement
+} from "../control-api/github.ts";
+import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
+import { QualificationRunUnavailableError, qualificationView } from "../control-api/qualification.ts";
+import { readToolsCatalog } from "./tools-catalog.ts";
 import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
@@ -73,6 +138,53 @@ const ROLE_ENV = "AUTODEV_AGENT_ROLE";
 const WORKSPACE_ENV = "AUTODEV_MCP_WORKSPACE";
 const INTERNAL_REPOSITORY_ENV = "AUTODEV_INTERNAL_REPO_ROOT";
 const COORDINATOR_ENV = "AUTODEV_XACPX_COORDINATOR_SESSION";
+
+export const CHATGPT_GOAL_OPERATOR_OPERATION_NAMES = {
+    status: "get-chatgpt-goal-status",
+    probes: "list-chatgpt-goal-probes",
+    lastClear: "get-chatgpt-goal-receipt",
+    pause: "pause-chatgpt-goal",
+    resume: "resume-chatgpt-goal",
+    cancel: "cancel-chatgpt-goal",
+    clear: "archive-chatgpt-goal",
+    reconcile: "reconcile-chatgpt-goal"
+} as const;
+
+export const CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS: ReadonlySet<string> = new Set([
+    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.pause,
+    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.resume,
+    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.cancel,
+    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.clear,
+    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.reconcile
+]);
+
+/**
+The canonical GitHub operations. The identifier of the workflow or managed job
+travels in the operation body rather than in the URL, so one operation owns one
+request contract on every surface.
+*/
+export const PROVIDER_ROUTING_OPERATION_NAME = "update-provider-routing" as const;
+
+export const GITHUB_CONTROL_OPERATION_NAMES = {
+    workflows: "get-github-workflows",
+    workflowEnablement: "update-github-workflow-enablement",
+    managedJobEnablement: "update-github-managed-job-enablement"
+} as const;
+
+/**
+The audit identities of the GitHub mutations. They name the same actions the
+retired Control API routes recorded, so an operator's audit history keeps its
+meaning after the routes are gone.
+*/
+export const GITHUB_CONTROL_AUDIT_ACTIONS = {
+    workflowEnablement: "patch_github_workflow_enablement",
+    managedJobEnablement: "patch_github_managed_job_enablement"
+} as const;
+
+export const GITHUB_CONTROL_MUTATION_OPERATIONS: ReadonlySet<string> = new Set([
+    GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement,
+    GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement
+]);
 
 export interface AutoDevelopmentMcpScope {
     readonly workspace: string;
@@ -308,7 +420,7 @@ const ROUTING_UPDATE_MCP_ANNOTATIONS = {
     openWorldHint: false
 };
 
-const EXTERNAL_WORKSPACE_MUTATION_MCP_ANNOTATIONS = {
+const OPERATOR_MUTATION_MCP_ANNOTATIONS = {
     readOnlyHint: false,
     destructiveHint: false,
     idempotentHint: false,
@@ -325,8 +437,12 @@ export interface AutoDevelopmentOperationsOptions {
     readonly environment?: NodeJS.ProcessEnv;
     readonly request?: typeof requestXacpxOrchestration;
     readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: { readonly environment?: NodeJS.ProcessEnv }) => Promise<unknown>;
+    readonly evaluationRepository?: Pick<EvaluationRepository, "listEvaluations">;
     readonly operatorActor?: string | null;
     readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;
+    readonly playtestingOptions?: Partial<
+        Pick<PlaytestMcpOptions, "sessionProvider" | "playtestRunControl" | "playtestRepository" | "approvalRepository" | "readWorkspaceCatalog">
+    >;
 }
 
 const nullableString = z.string().nullable();
@@ -388,6 +504,7 @@ const providerInventorySchema = z
         providers: z.array(providerInventoryItemSchema)
     })
     .strict();
+const providerRoutingUpdateOutputSchema = z.union([providerInventorySchema, controlApiProviderRoutingUpdateResponseSchema]);
 
 const metricNames = ["toolCalls", "tokens", "filesRead", "repeatedReads", "searches", "repeatedSearches", "ccc", "cgc", "lsp"] as const;
 const metricNameSchema = z.enum(metricNames);
@@ -418,6 +535,63 @@ const investigationComparisonSchema = z
     })
     .strict();
 
+const chatgptGoalProbeListOutputSchema = z.strictObject({
+    probes: chatgptGoalProbeEvidenceListSchema
+});
+const chatgptGoalLastClearOutputSchema = z.strictObject({
+    receipt: chatgptGoalOperatorClearReceiptSchema.nullable()
+});
+const chatgptGoalRecordMutationOptionsSchema = chatgptGoalOperatorMutationSchema.options[0].omit({ action: true });
+const chatgptGoalReconcileOptionsSchema = chatgptGoalOperatorMutationSchema.options[1].omit({ action: true });
+
+function readChatgptGoalStatus(environment: NodeJS.ProcessEnv): z.output<typeof chatgptGoalsStatusSchema> {
+    try {
+        return readGatewayOperatorGoalStatus(resolveAutoDevelopmentCodexHome(environment));
+    } catch {
+        throw new AutoDevelopmentDiagnosticsError("autodev_chatgpt_goals_unavailable", "ChatGPT goal state is unavailable or invalid.");
+    }
+}
+
+function requireChatgptGoalOperator(operatorActor: string | null | undefined): void {
+    if (!operatorActor?.trim()) {
+        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_forbidden", "ChatGPT goal controls require an operator.");
+    }
+}
+
+function chatgptGoalOperatorTarget(options: z.output<typeof chatgptGoalRecordMutationOptionsSchema>): {
+    readonly recordKey: string;
+    readonly expectedRevision: number;
+    readonly reason?: string;
+} {
+    return {
+        recordKey: options.recordKey,
+        expectedRevision: options.expectedRevision,
+        ...(options.reason !== undefined ? { reason: options.reason } : {})
+    };
+}
+
+function applyChatgptGoalOperatorAction(
+    environment: NodeJS.ProcessEnv,
+    operatorActor: string | null | undefined,
+    action: ChatgptGoalOperatorAction
+): z.output<typeof chatgptGoalsStatusSchema> {
+    requireChatgptGoalOperator(operatorActor);
+    const codexHome = resolveAutoDevelopmentCodexHome(environment);
+    try {
+        applyGatewayOperatorGoalAction(codexHome, action);
+    } catch (error) {
+        const message = errorMessage(error);
+        const conflict = error instanceof GoalWorkSettlementError || message.includes("revision changed") || message.includes("busy");
+        const code = conflict
+            ? "autodev_chatgpt_goal_conflict"
+            : message.includes("not found")
+              ? "autodev_chatgpt_goal_not_found"
+              : "autodev_chatgpt_goal_action_invalid";
+        throw new AutoDevelopmentDiagnosticsError(code, message);
+    }
+    return readChatgptGoalStatus(environment);
+}
+
 type OperationErrorContext = {
     readonly error: (options: { readonly code: string; readonly message: string }) => never;
 };
@@ -428,11 +602,13 @@ async function execute<T>(context: OperationErrorContext, operation: () => Promi
     } catch (error) {
         return context.error({
             code:
-                error instanceof AutoDevelopmentDiagnosticsError
+                error instanceof ProviderRoutingMutationError
                     ? error.code
-                    : error instanceof ExternalWorkspaceAdmissionError
-                      ? `autodev_external_workspace_${error.code}`
-                      : "autodev_operation_failed",
+                    : error instanceof AutoDevelopmentDiagnosticsError
+                      ? error.code
+                      : error instanceof ExternalWorkspaceAdmissionError
+                        ? `autodev_external_workspace_${error.code}`
+                        : "autodev_operation_failed",
             message: errorMessage(error)
         });
     }
@@ -458,9 +634,29 @@ function externalWorkspaceAdmissionsView(environment: NodeJS.ProcessEnv): z.outp
 }
 
 function requireExternalWorkspaceOperator(operatorActor: string | null | undefined): string {
+    return requireOperatorActor(operatorActor, "External workspace admission controls require an operator.");
+}
+
+/**
+The GitHub mutations name the operator that changed a workflow or a managed
+job, so they need an identified operator rather than merely an authorized one.
+*/
+function requireGithubOperator(operatorActor: string | null | undefined): string {
+    return requireOperatorActor(operatorActor, "GitHub workflow and managed job controls require an operator.");
+}
+
+/**
+The role the GitHub read reports its write capabilities for. An unidentified
+caller is a viewer: it may read the catalog but never change it.
+*/
+function githubActorRole(operatorActor: string | null | undefined): "viewer" | "operator" {
+    return operatorActor?.trim() ? "operator" : "viewer";
+}
+
+function requireOperatorActor(operatorActor: string | null | undefined, message: string): string {
     const actor = operatorActor?.trim();
     if (!actor) {
-        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_forbidden", "External workspace admission controls require an operator.");
+        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_forbidden", message);
     }
     return actor;
 }
@@ -475,10 +671,13 @@ export function createAutoDevelopmentCli({
     environment = process.env,
     request = requestXacpxOrchestration,
     diagnostics = readAutoDevelopmentDiagnostics,
+    evaluationRepository = new EvaluationRepository(),
     operatorActor = null,
-    chatgptBrowserTabDriver
+    chatgptBrowserTabDriver,
+    playtestingOptions
 }: AutoDevelopmentOperationsOptions = {}) {
     const socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
+    const playtestingOperations = createPlaytestingOperationsCli(createPlaytestingOperationOptions(environment, playtestingOptions));
     let registration: Promise<void> | undefined;
 
     const registerCoordinator = async (scope: AutoDevelopmentMcpScope): Promise<void> => {
@@ -525,6 +724,192 @@ export function createAutoDevelopmentCli({
                     return routerRuntimeStatusSchema.parse(await fetchRouterStatus(environment));
                 })
         })
+        .command("get-runtime-status", {
+            description: "Read the source-backed Runtime lifecycle, concurrency, live activity, and telemetry observation status.",
+            options: z.object({}).strict(),
+            output: controlApiRuntimeResponseSchema,
+            mcp: { title: "Get AutoDev Runtime status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    return readControlApiRuntimeStatus(Date.now());
+                })
+        })
+        .command("get-qualification-status", {
+            description: "Read the last recorded qualification report and whether it is stale for the installed Runtime generation.",
+            options: z.object({}).strict(),
+            output: controlApiQualificationResponseSchema,
+            mcp: { title: "Get AutoDev qualification status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    try {
+                        return controlApiQualificationResponseSchema.parse(
+                            qualificationView(resolveAutoDevelopmentCodexHome(environment), environment)
+                        );
+                    } catch (handlerError) {
+                        if (handlerError instanceof QualificationRunUnavailableError) {
+                            throw new AutoDevelopmentDiagnosticsError(
+                                "autodev_control_qualification_unavailable",
+                                "The recorded qualification run is unreadable."
+                            );
+                        }
+                        throw handlerError;
+                    }
+                })
+        })
+        .command(CONTROL_API_CONTRACT_OPERATION_NAME, {
+            description: "Read the current Control API contract identifier and version.",
+            options: z.object({}).strict(),
+            output: controlApiContractResponseSchema,
+            mcp: { title: "Get AutoDev API contract", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    return controlApiContractResponseSchema.parse(CONTROL_API_CONTRACT);
+                })
+        })
+        .command("get-model-catalog", {
+            description: [
+                "Read operator-assigned and currently discovered provider models with catalog display names,",
+                "enablement, and convergence status."
+            ].join(" "),
+            options: z.object({}).strict(),
+            output: controlApiModelsResponseSchema,
+            mcp: { title: "Get AutoDev model catalog", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, async () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return controlApiModelsResponseSchema.parse(
+                        await callRouter(scope, "provider.model-catalog", {
+                            coordinatorSession: scope.coordinatorSession
+                        })
+                    );
+                })
+        })
+        .command(CONTROL_API_MCP_CATALOG_OPERATION_NAME, {
+            description: "Read the canonical MCP declarations and workspace-scoped gateway trust state.",
+            options: z.object({}).strict(),
+            output: controlApiMcpsResponseSchema,
+            mcp: { title: "Get AutoDev MCP catalog", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return readMcpCatalog(scope.workspace, environment);
+                })
+        })
+        .command(CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME, {
+            description: [
+                "Update one MCP server's launch configuration in the canonical declaration using a compare-and-swap on its revision.",
+                "The Runtime applies the projection and reconciles the shared gateway before returning the resulting state. Requires an operator."
+            ].join(" "),
+            options: controlApiMcpServerPatchOperationOptionsSchema,
+            output: controlApiMcpServerPatchResponseSchema,
+            mcp: operatorActor ? { title: "Update an MCP server", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Updating the canonical MCP declaration requires an operator.");
+                    try {
+                        return await updateMcpServer({
+                            repositoryRoot: scope.workspace,
+                            codexHome: defaultMcpCodexHome(environment),
+                            ...(environment.HOME === undefined ? {} : { home: environment.HOME.trim() }),
+                            actor,
+                            request: options
+                        });
+                    } catch (handlerError) {
+                        if (handlerError instanceof McpServerMutationError) {
+                            throw new AutoDevelopmentDiagnosticsError(handlerError.code, handlerError.message);
+                        }
+                        throw handlerError;
+                    }
+                })
+        })
+        .command(CONTROL_API_TOOLS_OPERATION_NAME, {
+            description: "Read the canonical tool catalog with source authority, role exposure, and source-observation status.",
+            options: controlApiToolsRequestSchema,
+            output: controlApiToolsResponseSchema,
+            mcp: { title: "Get AutoDev tools catalog", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return readToolsCatalog(scope.workspace);
+                })
+        })
+        .command(CONTROL_API_AGENTS_OPERATION_NAME, {
+            description: "Read configured agent roles, prompt availability, provider eligibility, and Runtime enablement state.",
+            options: z.object({}).strict(),
+            output: controlApiAgentsResponseSchema,
+            mcp: { title: "Get AutoDev agents", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return readAgentsCatalog(scope.workspace);
+                })
+        })
+        .command(CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME, {
+            description: [
+                "Update one Agent's Runtime-owned enablement state using a compare-and-swap on its revision.",
+                "The Router persists the mutation before returning its reconciliation state. Requires an operator."
+            ].join(" "),
+            options: controlApiAgentEnablementUpdateOptionsSchema,
+            output: controlApiAgentEnablementPatchResponseSchema,
+            mcp: operatorActor ? { title: "Update Agent enablement", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Updating Agent enablement requires an operator.");
+                    try {
+                        return await updateAgentEnablement(options, actor);
+                    } catch (handlerError) {
+                        if (handlerError instanceof AgentEnablementMutationError) {
+                            throw new AutoDevelopmentDiagnosticsError(handlerError.code, handlerError.message);
+                        }
+                        throw handlerError;
+                    }
+                })
+        })
+        .command(CONTROL_API_HOOKS_OPERATION_NAME, {
+            description: "Read the canonical hook declaration for the Runtime-managed Codex target.",
+            options: z.object({}).strict(),
+            output: controlApiHooksResponseSchema,
+            mcp: { title: "Get AutoDev hooks", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return readHooksCatalog(scope.workspace);
+                })
+        })
+        .command(CONTROL_API_EVALUATIONS_OPERATION_NAME, {
+            description: "Read a bounded window of retained evaluation results from the telemetry store.",
+            options: z.object({}).strict(),
+            output: controlApiEvaluationsResponseSchema,
+            mcp: { title: "Get AutoDev evaluation results", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    try {
+                        const page = await evaluationRepository.listEvaluations();
+                        return controlApiEvaluationsResponseSchema.parse({
+                            schema: CONTROL_API_EVALUATIONS_SCHEMA_ID,
+                            source: "openlit_evaluation",
+                            readOnly: true,
+                            totalEvaluations: page.total,
+                            truncated: page.total > page.results.length,
+                            evaluations: page.results
+                        });
+                    } catch (handlerError) {
+                        if (handlerError instanceof EvaluationSourceUnavailableError) {
+                            throw new AutoDevelopmentDiagnosticsError(
+                                "autodev_control_evaluations_unavailable",
+                                "Evaluation history is unavailable from the telemetry store."
+                            );
+                        }
+                        throw handlerError;
+                    }
+                })
+        })
         .command("list-model-providers", {
             description: [
                 "Read current AutoDev Router provider enablement, priorities, assigned and effective models and reasoning effort, discovered models,",
@@ -546,31 +931,38 @@ export function createAutoDevelopmentCli({
         });
 
     const operationsProviders = operations
-        .command("update-provider-routing", {
+        .command(PROVIDER_ROUTING_OPERATION_NAME, {
             description: [
                 "Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort,",
                 "or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools."
             ].join(" "),
             options: providerRoutingUpdateSchema,
-            output: providerInventorySchema,
+            output: providerRoutingUpdateOutputSchema,
             mcp: { title: "Update AutoDev provider routing", annotations: ROUTING_UPDATE_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
-                    return providerInventorySchema.parse(
-                        await callRouter(scope, "provider.update", {
-                            coordinatorSession: scope.coordinatorSession,
-                            provider: options.provider.trim(),
-                            ...(options.enabled !== undefined && { enabled: options.enabled }),
-                            ...(options.scope && { scope: options.scope }),
-                            ...(options.agentRole && { agentRole: options.agentRole.trim() }),
-                            ...(options.priority !== undefined && { priority: options.priority }),
-                            ...(options.model !== undefined && { model: options.model === null ? null : options.model.trim() }),
-                            ...(options.reasoningEffort !== undefined && {
-                                reasoningEffort: options.reasoningEffort === null ? null : options.reasoningEffort.trim()
-                            })
+                    await ensureCoordinator(scope);
+                    const request = {
+                        provider: options.provider.trim(),
+                        ...(options.enabled !== undefined && { enabled: options.enabled }),
+                        ...(options.scope && { scope: options.scope }),
+                        ...(options.agentRole && { agentRole: options.agentRole.trim() }),
+                        ...(options.priority !== undefined && { priority: options.priority }),
+                        ...(options.model !== undefined && { model: options.model === null ? null : options.model.trim() }),
+                        ...(options.reasoningEffort !== undefined && {
+                            reasoningEffort: options.reasoningEffort === null ? null : options.reasoningEffort.trim()
                         })
+                    };
+                    const result = await updateProviderRoutingControl(request, operatorActor, async () =>
+                        providerInventorySchema.parse(
+                            await callRouter(scope, "provider.update", {
+                                coordinatorSession: scope.coordinatorSession,
+                                ...request
+                            })
+                        )
                     );
+                    return providerRoutingUpdateOutputSchema.parse(result.data);
                 })
         })
         .command("get-session-diagnostics", {
@@ -722,7 +1114,7 @@ export function createAutoDevelopmentCli({
             description: "Update one workspace's canonical configuration using the revision returned by the workspace catalog. Requires an operator.",
             options: workspaceCatalogUpdateInputSchema,
             output: controlApiWorkspacePatchResponseSchema,
-            mcp: operatorActor ? { title: "Update a workspace configuration", annotations: EXTERNAL_WORKSPACE_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor ? { title: "Update a workspace configuration", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -755,6 +1147,108 @@ export function createAutoDevelopmentCli({
                         changes: { id: options.workspaceId, revision: written.revision }
                     });
                     return workspaceCatalogUpdateResponse(scope.workspace, written);
+                })
+        })
+        .command(GITHUB_CONTROL_OPERATION_NAMES.workflows, {
+            description: [
+                "Read the GitHub Actions workflow catalog, the observed Actions runtime state, the bounded recent run sample,",
+                "the operator write capabilities, and the local scheduler policy for AutoDev-managed jobs."
+            ].join(" "),
+            options: z.object({}).strict(),
+            output: controlApiGithubResponseSchema,
+            mcp: { title: "Get GitHub workflows", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, async () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return controlApiGithubResponseSchema.parse(
+                        await githubWorkflowsView(scope.workspace, { actorRole: githubActorRole(operatorActor) })
+                    );
+                })
+        })
+        .command(GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement, {
+            description: [
+                "Enable or disable one GitHub Actions workflow with a compare-and-swap on its observed state,",
+                "and an independent re-read that confirms the resulting state. Requires an operator."
+            ].join(" "),
+            options: controlApiGithubWorkflowEnablementUpdateOptionsSchema,
+            output: controlApiGithubWorkflowEnablementPatchResponseSchema,
+            mcp: operatorActor ? { title: "Update GitHub workflow enablement", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireGithubOperator(operatorActor);
+                    const result = await updateGithubWorkflowEnablement(
+                        scope.workspace,
+                        options.workflowId,
+                        { enabled: options.enabled, expectedState: options.expectedState },
+                        actor
+                    );
+                    if (!result.ok) {
+                        auditMutation({
+                            actor,
+                            actorVerified: true,
+                            role: "operator",
+                            action: GITHUB_CONTROL_AUDIT_ACTIONS.workflowEnablement,
+                            resource: githubWorkflowAuditResource(options.workflowId),
+                            outcome: result.status === 409 ? "denied" : "error",
+                            changes: null,
+                            reason: result.code
+                        });
+                        throw new AutoDevelopmentDiagnosticsError(result.code, result.message);
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: GITHUB_CONTROL_AUDIT_ACTIONS.workflowEnablement,
+                        resource: githubWorkflowAuditResource(options.workflowId),
+                        outcome: "ok",
+                        changes: { workflowId: options.workflowId, enabled: options.enabled, observedState: result.data.observedState }
+                    });
+                    return controlApiGithubWorkflowEnablementPatchResponseSchema.parse(result.data);
+                })
+        })
+        .command(GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement, {
+            description: [
+                "Enable or disable one AutoDev-managed GitHub Actions job in .github/workflows/weights.json",
+                "with a compare-and-swap on the policy revision and an independent re-read that confirms the result. Requires an operator."
+            ].join(" "),
+            options: controlApiGithubManagedJobUpdateOptionsSchema,
+            output: controlApiGithubManagedJobPatchResponseSchema,
+            mcp: operatorActor ? { title: "Update a GitHub managed job", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireGithubOperator(operatorActor);
+                    const result = updateGithubManagedJobPolicy(
+                        scope.workspace,
+                        options.jobId,
+                        { enabled: options.enabled, expectedRevision: options.expectedRevision },
+                        actor
+                    );
+                    if (!result.ok) {
+                        auditMutation({
+                            actor,
+                            actorVerified: true,
+                            role: "operator",
+                            action: GITHUB_CONTROL_AUDIT_ACTIONS.managedJobEnablement,
+                            resource: githubManagedJobAuditResource(options.jobId),
+                            outcome: result.status === 409 ? "denied" : "error",
+                            changes: null,
+                            reason: result.code
+                        });
+                        throw new AutoDevelopmentDiagnosticsError(result.code, result.message);
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: GITHUB_CONTROL_AUDIT_ACTIONS.managedJobEnablement,
+                        resource: githubManagedJobAuditResource(options.jobId),
+                        outcome: "ok",
+                        changes: { jobId: options.jobId, enabled: options.enabled, revision: result.data.revision }
+                    });
+                    return controlApiGithubManagedJobPatchResponseSchema.parse(result.data);
                 })
         })
         .command("list-chatgpt-conversation-aliases", {
@@ -791,9 +1285,7 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: beginChatgptConversationVerificationOptionsSchema,
             output: chatgptConversationVerificationOutputSchema,
-            mcp: operatorActor
-                ? { title: "Begin ChatGPT conversation verification", annotations: EXTERNAL_WORKSPACE_MUTATION_MCP_ANNOTATIONS }
-                : false,
+            mcp: operatorActor ? { title: "Begin ChatGPT conversation verification", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -897,7 +1389,7 @@ export function createAutoDevelopmentCli({
                 "Admit a verified external conversation digest to an authorized workspace. Requires an operator and the current admission revision.",
             options: externalWorkspaceAdmissionInputSchema,
             output: externalWorkspaceAdmissionsStatusSchema,
-            mcp: operatorActor ? { title: "Admit an external workspace", annotations: EXTERNAL_WORKSPACE_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor ? { title: "Admit an external workspace", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const admittedBy = requireExternalWorkspaceOperator(operatorActor);
@@ -918,7 +1410,7 @@ export function createAutoDevelopmentCli({
             description: "Revoke an external conversation workspace binding. Requires an operator and the current admission revision.",
             options: externalWorkspaceRevocationInputSchema,
             output: externalWorkspaceAdmissionsStatusSchema,
-            mcp: operatorActor ? { title: "Revoke an external workspace", annotations: EXTERNAL_WORKSPACE_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor ? { title: "Revoke an external workspace", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     requireExternalWorkspaceOperator(operatorActor);
@@ -931,5 +1423,94 @@ export function createAutoDevelopmentCli({
                     });
                     return externalWorkspaceAdmissionsView(environment);
                 })
-        });
-}
+        })
+        .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.status, {
+            description: "Read the global ChatGPT goal status and list, including verified workspace bindings and settlement evidence.",
+            options: z.object({}).strict(),
+            output: chatgptGoalsStatusSchema,
+            mcp: { title: "Get global ChatGPT goal status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) => execute({ error }, () => readChatgptGoalStatus(environment))
+        })
+        .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.probes, {
+            description: "Read recent ChatGPT goal diagnostic probe evidence.",
+            options: z.object({}).strict(),
+            output: chatgptGoalProbeListOutputSchema,
+            mcp: { title: "List ChatGPT goal probes", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => chatgptGoalProbeListOutputSchema.parse({ probes: readChatgptGoalStatus(environment).diagnosticProbes }))
+        })
+        .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.lastClear, {
+            description: "Read the last operator clear receipt for one ChatGPT goal record.",
+            options: z.strictObject({ recordKey: z.string().regex(/^[0-9a-f]{64}$/u) }),
+            output: chatgptGoalLastClearOutputSchema,
+            mcp: { title: "Get ChatGPT goal clear receipt", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    try {
+                        return chatgptGoalLastClearOutputSchema.parse({
+                            receipt: getGatewayOperatorGoalLastClear(resolveAutoDevelopmentCodexHome(environment), options.recordKey)
+                        });
+                    } catch {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_chatgpt_goals_unavailable",
+                            "ChatGPT goal state is unavailable or invalid."
+                        );
+                    }
+                })
+        })
+        .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.pause, {
+            description: "Pause a ChatGPT goal at its expected revision. Requires an operator.",
+            options: chatgptGoalRecordMutationOptionsSchema,
+            output: chatgptGoalsStatusSchema,
+            mcp: operatorActor ? { title: "Pause a ChatGPT goal", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    applyChatgptGoalOperatorAction(environment, operatorActor, { action: "pause", ...chatgptGoalOperatorTarget(options) })
+                )
+        })
+        .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.resume, {
+            description: "Resume a ChatGPT goal at its expected revision after verifying settled workspace work. Requires an operator.",
+            options: chatgptGoalRecordMutationOptionsSchema,
+            output: chatgptGoalsStatusSchema,
+            mcp: operatorActor ? { title: "Resume a ChatGPT goal", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    applyChatgptGoalOperatorAction(environment, operatorActor, { action: "resume", ...chatgptGoalOperatorTarget(options) })
+                )
+        })
+        .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.cancel, {
+            description: "Cancel a ChatGPT goal at its expected revision. Requires an operator.",
+            options: chatgptGoalRecordMutationOptionsSchema,
+            output: chatgptGoalsStatusSchema,
+            mcp: operatorActor ? { title: "Cancel a ChatGPT goal", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    applyChatgptGoalOperatorAction(environment, operatorActor, { action: "cancel", ...chatgptGoalOperatorTarget(options) })
+                )
+        })
+        .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.clear, {
+            description: "Clear a settled ChatGPT goal with a settlement note at its expected revision. Requires an operator.",
+            options: chatgptGoalRecordMutationOptionsSchema,
+            output: chatgptGoalsStatusSchema,
+            mcp: operatorActor ? { title: "Clear a ChatGPT goal", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    applyChatgptGoalOperatorAction(environment, operatorActor, { action: "clear", ...chatgptGoalOperatorTarget(options) })
+                )
+        })
+        .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.reconcile, {
+            description: "Reconcile an ambiguous ChatGPT goal continuation dispatch at its expected revision. Requires an operator.",
+            options: chatgptGoalReconcileOptionsSchema,
+            output: chatgptGoalsStatusSchema,
+            mcp: operatorActor ? { title: "Reconcile a ChatGPT goal dispatch", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    applyChatgptGoalOperatorAction(environment, operatorActor, {
+                        action: "reconcile_ambiguous",
+                        ...chatgptGoalOperatorTarget(options),
+                        dispatchId: options.dispatchId,
+                        outcome: options.outcome
+                    })
+                )
+        })
+        .command(playtestingOperations);

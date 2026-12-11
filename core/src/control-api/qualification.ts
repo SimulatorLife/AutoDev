@@ -37,11 +37,6 @@ The contract revision the Runtime and the Console must agree on.
 export const CONTROL_API_QUALIFICATION_SCHEMA_ID = "autodev-control-qualification-v1" as const;
 
 /**
-The read-only path the last recorded qualification run is published on.
-*/
-export const QUALIFICATION_CONTROL_PATH = "/control/qualification" as const;
-
-/**
 Every verdict a qualification check can carry.
 */
 export const QUALIFICATION_STATUSES = ["passed", "failed", "blocked", "unsupported", "untested"] as const;

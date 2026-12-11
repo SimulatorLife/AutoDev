@@ -15,6 +15,7 @@ import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailDrawer } from "../../components/panels/DetailDrawer.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
@@ -42,6 +43,7 @@ import {
     SECTION_LABEL_CLASS
 } from "../../components/ui/text-classes.ts";
 import { ERROR_TONE_CLASS, NEUTRAL_TONE_CLASS, SUCCESS_TONE_CLASS } from "../../components/ui/tones.ts";
+import { agentDetailHref } from "../../lib/routes.ts";
 import {
     clampEvaluationsPage,
     DEFAULT_EVALUATIONS_TAB,
@@ -837,8 +839,12 @@ themselves are too long to also fit there without cutting them, which is the
 same reason an unselected row shows a metric count rather than a metric list.
 Opening a run is where the numbers are read.
 */
+function evaluationPromptLink(prompt: string): React.ReactElement {
+    return React.createElement(EntityLink, { href: `/prompts/${encodeURIComponent(prompt)}` }, prompt);
+}
+
 function renderResultDetail(evaluation: EvaluationResult, nav: EvaluationsNav): React.JSX.Element {
-    const promptValue = reportedPrompt(evaluation) ?? NO_PROMPT_LABEL;
+    const prompt = reportedPrompt(evaluation);
     const traceValue = drawerTraceValue(evaluation, nav);
     return React.createElement(
         DetailDrawer,
@@ -856,9 +862,13 @@ function renderResultDetail(evaluation: EvaluationResult, nav: EvaluationsNav): 
         React.createElement(
             DetailGrid,
             { columns: 4 },
-            React.createElement(DetailValue, { key: "role", label: "Target role" }, evaluation.agentRole),
+            React.createElement(
+                DetailValue,
+                { key: "role", label: "Target role" },
+                React.createElement(EntityLink, { href: agentDetailHref(evaluation.agentRole) }, evaluation.agentRole)
+            ),
             React.createElement(DetailValue, { key: "model", label: "Model" }, evaluation.model),
-            React.createElement(DetailValue, { key: "prompt", label: "Prompt" }, promptValue),
+            React.createElement(DetailValue, { key: "prompt", label: "Prompt" }, prompt ? evaluationPromptLink(prompt) : NO_PROMPT_LABEL),
             React.createElement(
                 DetailValue,
                 {
@@ -1011,14 +1021,17 @@ function passRate(counts: OutcomeTally): string {
     return counts.runs === 0 ? "No results" : NOT_OBSERVED_LABEL;
 }
 
-function comparisonColumns(label: string): readonly ColumnDef<DataTableFeatures, readonly [string, OutcomeTally]>[] {
+function comparisonColumns(
+    label: string,
+    hrefFor?: (name: string) => string
+): readonly ColumnDef<DataTableFeatures, readonly [string, OutcomeTally]>[] {
     return [
         {
             id: "target",
             header: label,
             cell: ({ row }) => {
                 const [name] = row.original;
-                return React.createElement("span", { className: MONO_ID_CLASS }, name);
+                return React.createElement(EntityLink, { href: hrefFor?.(name), className: MONO_ID_CLASS }, name);
             },
             meta: {
                 weight: 260,
@@ -1098,7 +1111,8 @@ function renderComparison(
     description: string,
     label: string,
     evaluations: readonly EvaluationResult[],
-    key: (evaluation: EvaluationResult) => string
+    key: (evaluation: EvaluationResult) => string,
+    hrefFor?: (name: string) => string
 ): React.JSX.Element {
     const rows = [...tallyBy(evaluations, key)].sort(([left], [right]) => COMPARISON_COLLATOR.compare(left, right));
     return React.createElement(
@@ -1115,7 +1129,7 @@ function renderComparison(
         React.createElement("p", { className: MUTED_META_CLASS }, description),
         React.createElement<DataTableProperties<readonly [string, OutcomeTally]>>(DataTable, {
             data: rows,
-            columns: comparisonColumns(label),
+            columns: comparisonColumns(label, hrefFor),
             keyExtractor: ([name]) => name,
             emptyMessage: `No evaluation targets were observed in this view, so there is nothing to compare by ${label.toLowerCase()}.`
         })
@@ -1479,8 +1493,9 @@ export function EvaluationsView({
         {
             id: "target",
             header: "Target",
-            cell: ({ row: { original: evaluation } }) =>
-                React.createElement(
+            cell: ({ row: { original: evaluation } }) => {
+                const prompt = reportedPrompt(evaluation);
+                return React.createElement(
                     "div",
                     { className: "flex flex-col gap-0.5" },
                     React.createElement(
@@ -1502,7 +1517,7 @@ export function EvaluationsView({
                     // The prompt is the axis the Prompts resource links in on and the axis
                     // the filter narrows by, so a history that cannot show it makes both of
                     // those links land on a row set the operator cannot reason about.
-                    reportedPrompt(evaluation) === undefined
+                    prompt === undefined
                         ? React.createElement(StatusBadge, {
                               status: NOT_OBSERVED_STATUS,
                               label: NO_PROMPT_LABEL,
@@ -1514,9 +1529,10 @@ export function EvaluationsView({
                                   className: `${MUTED_META_CLASS} break-words`,
                                   "data-evaluation-prompt": true
                               },
-                              reportedPrompt(evaluation)
+                              evaluationPromptLink(prompt)
                           )
-                ),
+                );
+            },
             meta: {
                 // The role and the prompt are one identity -- what the run evaluated -- so
                 // they share a column rather than each taking ~120px of a 864px budget
@@ -1676,7 +1692,8 @@ export function EvaluationsView({
                       `${comparedRuns} grouped by the agent role it evaluated. Pass rate is computed over the runs that supplied an explicit verdict.`,
                       "Target role",
                       evaluations,
-                      (evaluation) => evaluation.agentRole
+                      (evaluation) => evaluation.agentRole,
+                      agentDetailHref
                   ),
                   renderComparison(
                       "Outcomes by model",

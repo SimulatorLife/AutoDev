@@ -57,7 +57,8 @@ import type { PlaytestAnalystProcess, PlaytestAnalystProcessResult } from "../sr
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { PlaytestSandboxUnavailableError, type PreparedPlaytestSandbox } from "../src/playtesting/docker-sandbox.ts";
 import type { PlaytestEpisodeRunOptions } from "../src/playtesting/episode-runner.ts";
-import { createPlaytestMcpServer, type PlaytestMcpOptions, type PlaytestMcpServer } from "../src/playtesting/mcp.ts";
+import { type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
+import { createPlaytestMcpServer, type PlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import {
     assertPlaytestStdioSessionBinding,
     playtestMcpSessionProvider,
@@ -304,10 +305,18 @@ function enabledWorkspaceCatalog(): () => WorkspaceCatalogRead {
 function parsedMcpError(result: any): Record<string, unknown> {
     assert.equal(result.isError, true);
     const payload = JSON.parse(result.content[0].text);
-    assert.equal(typeof payload.error?.code, "string");
+    assert.equal(typeof payload.error?.code, "string", JSON.stringify(result));
     assert.equal(typeof payload.error?.category, "string");
     assert.equal(typeof payload.error?.retryable, "boolean");
     return payload.error;
+}
+
+function assertIncurValidationError(result: any): Record<string, unknown> {
+    assert.equal(result.isError, true);
+    const payload = JSON.parse(result.content[0].text);
+    assert.equal(payload.code, "VALIDATION_ERROR", JSON.stringify(result));
+    assert.ok(Array.isArray(payload.fieldErrors) && payload.fieldErrors.length > 0);
+    return payload;
 }
 
 function fixturePreparedSandbox(approval: WorkspacePlaytestApproval): PreparedPlaytestSandbox {
@@ -1304,7 +1313,7 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
                 batchId: "model-chosen-batch"
             }
         });
-        assert.equal(parsedMcpError(callerChosenBatch).code, "playtest_invalid_request");
+        assertIncurValidationError(callerChosenBatch);
 
         const successfulLaunchRequest = batchLaunch({
             requestId: "run-retry-acceptance-1",
@@ -3254,7 +3263,7 @@ test("playtest MCP: batch-only contract rejects unapproved cells and over-budget
                 ]
             })
         });
-        assert.equal(parsedMcpError(overStepCell).code, "playtest_invalid_request");
+        assertIncurValidationError(overStepCell);
         assert.equal(launchAttempts, 0);
         assert.equal(insertedBatches.length, 0);
     } finally {
@@ -4505,6 +4514,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
             episodeId: episodeOne.episodeId,
             chronologicalSummary: "An unavailable sibling is not packet evidence.",
             status: "hypothesis",
+            rubricHash: packet.rubricHash,
             evidenceRefs: [{ kind: "episode", id: episodeOne.episodeId }],
             reportCompleteness: {
                 crossSessionContext: {
@@ -4699,7 +4709,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
         const runnerReview = await submitReview({
             episodeId: "ep-1",
             chronologicalSummary: "summary",
-            status: "verified",
+            status: "hypothesis",
             evidenceRefs: [{ kind: "episode", id: "ep-1" }],
             rubricHash: "f".repeat(64)
         });
@@ -4753,7 +4763,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
             evidenceRefs: [],
             rubricHash: "f".repeat(64)
         });
-        assert.equal(parsedMcpError(emptyEvidenceReview).code, "playtest_invalid_request");
+        assertIncurValidationError(emptyEvidenceReview);
 
         // 3. Fails for a nonexistent episode (never silently "verified").
         const missingEpisodeReview = await submitReview({
@@ -4793,7 +4803,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
             ]
         });
         assert.equal(fabricatedEventReview.isError, true);
-        assert.equal(parsedMcpError(fabricatedEventReview).code, "playtest_invalid_request");
+        assertIncurValidationError(fabricatedEventReview);
 
         const unresolvedHypothesis = await submitReview({
             episodeId: "ep-1",
@@ -4816,7 +4826,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
             evidenceRefs: [{ kind: "episode", id: "ep-1" }],
             rubricHash: "f".repeat(64)
         });
-        assert.equal(parsedMcpError(verifiedConclusion).code, "playtest_invalid_request");
+        assertIncurValidationError(verifiedConclusion);
 
         const verifiedFinding = await submitReview({
             episodeId: "ep-1",
@@ -4837,7 +4847,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
                 }
             ]
         });
-        assert.equal(parsedMcpError(verifiedFinding).code, "playtest_invalid_request");
+        assertIncurValidationError(verifiedFinding);
 
         // Scope and event types are server-derived. A caller cannot inject
         // alternate families/phases/modalities or pretend a trace emitted a
@@ -4869,7 +4879,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
                 }
             ]
         });
-        assert.equal(parsedMcpError(forgedIdentity).code, "playtest_invalid_request");
+        assertIncurValidationError(forgedIdentity);
 
         const unobservedAction = await submitReview({
             episodeId: "ep-1",
@@ -4918,7 +4928,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
                 }
             ]
         });
-        assert.equal(parsedMcpError(forgedFindingState).code, "playtest_invalid_request");
+        assertIncurValidationError(forgedFindingState);
 
         const oversizedFindingReview = await submitReview({
             episodeId: "ep-1",
@@ -4940,7 +4950,7 @@ test("playtest MCP server: submitReview validates evidence against the real stor
                 evidenceRefs: [{ kind: "event", id: "evt-real-1" }]
             }))
         });
-        assert.equal(parsedMcpError(oversizedFindingReview).code, "playtest_invalid_request");
+        assertIncurValidationError(oversizedFindingReview);
         assert.equal(insertedFindings.length, 0);
 
         const unselectedEpisodeReview = await submitReview({

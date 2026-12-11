@@ -68,6 +68,7 @@ import {
     selectPlaytestBatchReviews
 } from "@simulatorlife/autodev-core";
 
+import { encodePlaytestCursor } from "../../src/playtesting/cursor.ts";
 import {
     type PlaytestHumanAggregateRecord,
     PlaytestInvalidCursorError,
@@ -2953,6 +2954,89 @@ test("Data persists actor/workspace-scoped launch receipts and detects conflicti
         batchId: "batch-conflicting-request"
     });
     await assert.rejects(repository.getLaunchIntent("workspace-a/game", "operator-a", "request-1"), /conflicting launch-intent records/u);
+});
+
+test("latest-version lists share workspace scope, latest filtering, and keyset pagination", async () => {
+    const calls: URL[] = [];
+    const repository = new PlaytestRepository({
+        fetchImpl: async (input) => {
+            const url = new URL(String(input));
+            calls.push(url);
+            const query = url.searchParams.get("query") ?? "";
+            return new Response(query.includes("count() AS total") ? '{"total":"0"}' : "", { status: 200 });
+        }
+    });
+    const cursorDate = "2026-10-01T00:00:00.000Z";
+    const cursor = encodePlaytestCursor({ orderedAt: cursorDate, tiebreakId: "cursor-row" });
+    const pages = await Promise.all([
+        repository.listFindings({ workspaceId: "workspace-a/game", status: "open" }, { cursor }),
+        repository.listReviews({ workspaceId: "workspace-a/game", episodeId: "episode-filter" }, { cursor }),
+        repository.listComparisons({ workspaceId: "workspace-a/game", decision: "eligible-for-owner-promotion" }, { cursor }),
+        repository.listBenchmarks({ workspaceId: "workspace-a/game", referenceBuildSha: "a".repeat(40) }, { cursor }),
+        repository.listExperiments({ workspaceId: "workspace-a/game", state: "approved" }, { cursor }),
+        repository.listHumanStudies({ workspaceId: "workspace-a/game", approved: true }, { cursor })
+    ]);
+    assert.deepEqual(
+        pages.map((page) => [page.rows.length, page.total, page.nextCursor]),
+        Array.from({ length: 6 }, () => [0, 0, null])
+    );
+
+    const specifications = [
+        { table: "playtest_findings", partitionBy: "workspace_id, finding_id", idColumn: "finding_id", filter: "status = {status:String}" },
+        {
+            table: "playtest_reviews",
+            partitionBy: "workspace_id, episode_id, review_id",
+            idColumn: "review_id",
+            filter: "episode_id = {episodeId:String}"
+        },
+        {
+            table: "playtest_comparisons",
+            partitionBy: "workspace_id, comparison_id",
+            idColumn: "comparison_id",
+            filter: "decision = {decision:String}"
+        },
+        {
+            table: "playtest_benchmarks",
+            partitionBy: "workspace_id, benchmark_id",
+            idColumn: "benchmark_id",
+            filter: "reference_build_sha = {referenceBuildSha:String}"
+        },
+        { table: "playtest_experiments", partitionBy: "workspace_id, experiment_id", idColumn: "experiment_id", filter: "state = {state:String}" },
+        {
+            table: "playtest_human_studies",
+            partitionBy: "workspace_id, study_id",
+            idColumn: "study_id",
+            filter: "approved = {approved:UInt8}"
+        }
+    ];
+
+    for (const specification of specifications) {
+        const isTableQuery = (query: string | null) => query?.includes(`FROM ${specification.table} WHERE`) ?? false;
+        const selectCall = calls.find((url) => {
+            const query = url.searchParams.get("query");
+            return isTableQuery(query) && !query?.includes("count() AS total");
+        });
+        const countCall = calls.find((url) => {
+            const query = url.searchParams.get("query");
+            return isTableQuery(query) && query?.includes("count() AS total");
+        });
+        assert.ok(selectCall, `missing SELECT for ${specification.table}`);
+        assert.ok(countCall, `missing count for ${specification.table}`);
+        const selectQuery = selectCall.searchParams.get("query")!;
+        const countQuery = countCall.searchParams.get("query")!;
+        assert.ok(selectQuery.includes(`PARTITION BY ${specification.partitionBy}`));
+        assert.ok(selectQuery.includes(`WHERE workspace_id = {workspaceId:String}) WHERE rn = 1`));
+        assert.ok(selectQuery.includes(`ORDER BY created_at DESC, ${specification.idColumn} DESC LIMIT {limit:UInt32}`));
+        assert.ok(selectQuery.indexOf("WHERE rn = 1") < selectQuery.indexOf(specification.filter));
+        assert.ok(countQuery.includes("WHERE rn = 1 AND"));
+        assert.ok(countQuery.indexOf("WHERE rn = 1") < countQuery.indexOf(specification.filter));
+        assert.ok(selectQuery.includes(`AND ${specification.idColumn} < {cursorTiebreakId:String}`));
+        assert.equal(selectCall.searchParams.get("param_workspaceId"), "workspace-a/game");
+        assert.equal(selectCall.searchParams.get("param_cursorOrderedAt"), cursorDate);
+        assert.equal(selectCall.searchParams.get("param_cursorTiebreakId"), "cursor-row");
+        assert.equal(countCall.searchParams.get("param_workspaceId"), "workspace-a/game");
+        assert.equal(countCall.searchParams.has("param_cursorOrderedAt"), false);
+    }
 });
 
 test("comparisons, benchmarks, and experiments support cursor pagination, full totals, and workspace isolation", async () => {

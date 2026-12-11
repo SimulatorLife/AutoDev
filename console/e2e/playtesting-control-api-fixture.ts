@@ -9,6 +9,8 @@ import {
     buildPlaytestFindingIdentity,
     compareStrings,
     CONTROL_API_CONTRACT,
+    CONTROL_API_CONTRACT_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
@@ -39,6 +41,8 @@ import {
     recordPlaytestOwnerDecision,
     selectPlaytestBatchReviews
 } from "@simulatorlife/autodev-core";
+
+import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
 
 import { canonicalSource, moveCanonicalSource, resetCanonicalSources } from "./canonical-source-fixture.ts";
 import { fixtureTaskLookup, GOALS_FIXTURE } from "./execution-lookup-fixture.ts";
@@ -3786,9 +3790,10 @@ active in GitHub and one that was disabled by hand, one whose runtime state
 was never loaded, one that declares no trigger event and one that declares
 no schedule.
 */
-const GITHUB_WORKFLOW_PATCH_ROUTE = /^\/control\/github\/workflows\/([^/]+)$/u;
+const GITHUB_WORKFLOWS_OPERATION_PATH = "/control/operations/get-github-workflows";
 const SCHEDULER_WORKFLOW_FILE = "_scheduler.yml";
-const GITHUB_JOB_PATCH_ROUTE = /^\/control\/github\/jobs\/([^/]+)$/u;
+const GITHUB_WORKFLOW_ENABLEMENT_OPERATION_PATH = "/control/operations/update-github-workflow-enablement";
+const GITHUB_MANAGED_JOB_OPERATION_PATH = "/control/operations/update-github-managed-job-enablement";
 
 /**
 The outcome a GitHub write settles as: the successful write, or one of the
@@ -4070,27 +4075,27 @@ mutation of its own.
 The failure the fixture answers a GitHub mutation with.
 
 Every mutation failure is the same shape -- a code, a sentence, and the
-status the Control API would answer with -- so it is written once.
+status the Control API would answer with -- so it is written once. The
+Runtime answers an operation with its envelope, so the failure carries one
+too.
 */
 function sendGithubMutationFailure(response: ServerResponse, code: string, message: string, status: number): void {
-    sendJson(response, { error: { code, message, status } }, status);
+    sendJson(response, { ok: false, error: { code, message } }, status);
 }
 
 /**
 A write to one workflow's enablement.
 */
 async function didHandleGithubWorkflowMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    const wfMatch = GITHUB_WORKFLOW_PATCH_ROUTE.exec(url.pathname);
-    if (!wfMatch) {
+    if (url.pathname !== GITHUB_WORKFLOW_ENABLEMENT_OPERATION_PATH) {
         return false;
     }
     if (request.method !== "PATCH") {
         response.writeHead(405).end();
         return true;
     }
-    const workflowId = decodeURIComponent(wfMatch[1]!);
     const body = await readJsonBody(request);
-    if (!body || typeof body.enabled !== "boolean" || typeof body.expectedState !== "string") {
+    if (!body || typeof body.workflowId !== "string" || typeof body.enabled !== "boolean" || typeof body.expectedState !== "string") {
         sendGithubMutationFailure(response, "autodev_control_api_invalid_body", "Invalid body.", 400);
         return true;
     }
@@ -4106,6 +4111,7 @@ async function didHandleGithubWorkflowMutation(request: IncomingMessage, respons
         sendGithubMutationFailure(response, "autodev_control_github_unconfirmed", "State unconfirmed.", 502);
         return true;
     }
+    const workflowId = body.workflowId;
     const currentState = githubFixtureState.workflowStates[workflowId];
     if (!currentState) {
         sendGithubMutationFailure(response, "autodev_control_github_unknown_workflow", "Unknown workflow.", 404);
@@ -4118,15 +4124,19 @@ async function didHandleGithubWorkflowMutation(request: IncomingMessage, respons
     const nextState = body.enabled ? "active" : "disabled_manually";
     githubFixtureState.workflowStates[workflowId] = nextState;
     sendJson(response, {
-        schema: "autodev-control-github-workflow-enablement-v1",
-        repository: "SimulatorLife/AutoDev",
-        workflowId,
-        actionsWorkflowId: workflowId === SCHEDULER_WORKFLOW_FILE ? 101 : 102,
-        enabled: body.enabled,
-        previousState: currentState,
-        observedState: nextState,
-        confirmed: true,
-        actor: "operator"
+        ok: true,
+        data: {
+            schema: "autodev-control-github-workflow-enablement-v1",
+            repository: "SimulatorLife/AutoDev",
+            workflowId,
+            actionsWorkflowId: workflowId === SCHEDULER_WORKFLOW_FILE ? 101 : 102,
+            enabled: body.enabled,
+            previousState: currentState,
+            observedState: nextState,
+            confirmed: true,
+            actor: "operator"
+        },
+        meta: { operation: "update-github-workflow-enablement" }
     });
     return true;
 }
@@ -4135,17 +4145,15 @@ async function didHandleGithubWorkflowMutation(request: IncomingMessage, respons
 A write to one managed job's enablement.
 */
 async function didHandleGithubJobMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    const jobMatch = GITHUB_JOB_PATCH_ROUTE.exec(url.pathname);
-    if (!jobMatch) {
+    if (url.pathname !== GITHUB_MANAGED_JOB_OPERATION_PATH) {
         return false;
     }
     if (request.method !== "PATCH") {
         response.writeHead(405).end();
         return true;
     }
-    const jobId = decodeURIComponent(jobMatch[1]!);
     const body = await readJsonBody(request);
-    if (!body || typeof body.enabled !== "boolean" || typeof body.expectedRevision !== "string") {
+    if (!body || typeof body.jobId !== "string" || typeof body.enabled !== "boolean" || typeof body.expectedRevision !== "string") {
         sendGithubMutationFailure(response, "autodev_control_api_invalid_body", "Invalid body.", 400);
         return true;
     }
@@ -4161,6 +4169,7 @@ async function didHandleGithubJobMutation(request: IncomingMessage, response: Se
         sendGithubMutationFailure(response, "autodev_control_github_unconfirmed", "Job write unconfirmed.", 502);
         return true;
     }
+    const jobId = body.jobId;
     const previous = githubFixtureState.jobStates[jobId];
     if (previous === undefined) {
         sendGithubMutationFailure(response, "autodev_control_github_unknown_job", "Unknown managed job.", 404);
@@ -4169,17 +4178,21 @@ async function didHandleGithubJobMutation(request: IncomingMessage, response: Se
     githubFixtureState.jobStates[jobId] = body.enabled;
     githubFixtureState.policyRevisionCounter += 1;
     sendJson(response, {
-        schema: "autodev-control-github-managed-job-patch-v1",
-        jobId,
-        workflowId: jobId === "scheduler:plan-and-dispatch" ? SCHEDULER_WORKFLOW_FILE : "target-automerge.yml",
-        enabled: body.enabled,
-        previous,
-        revision: githubPolicyRevision(),
-        observedEnabled: body.enabled,
-        confirmed: true,
-        policyScope: "local_checkout",
-        remoteApplied: false,
-        actor: "operator"
+        ok: true,
+        data: {
+            schema: "autodev-control-github-managed-job-patch-v1",
+            jobId,
+            workflowId: jobId === "scheduler:plan-and-dispatch" ? SCHEDULER_WORKFLOW_FILE : "target-automerge.yml",
+            enabled: body.enabled,
+            previous,
+            revision: githubPolicyRevision(),
+            observedEnabled: body.enabled,
+            confirmed: true,
+            policyScope: "local_checkout",
+            remoteApplied: false,
+            actor: "operator"
+        },
+        meta: { operation: "update-github-managed-job-enablement" }
     });
     return true;
 }
@@ -4226,52 +4239,56 @@ function didHandleGithubRead(request: IncomingMessage, response: ServerResponse,
         });
         return true;
     }
-    if (url.pathname !== "/control/github") return false;
+    if (url.pathname !== GITHUB_WORKFLOWS_OPERATION_PATH) return false;
     if (request.method !== "GET") {
         response.writeHead(405).end();
         return true;
     }
     const workflows = githubWorkflows();
     sendJson(response, {
-        schema: "autodev-control-github-v2",
-        source: ".github/workflows",
-        readOnly: false,
-        capabilities: {
-            workflowEnablement: {
-                supported: true,
-                available: !runtimeState.isGithubUnavailable,
-                reason: runtimeState.isGithubUnavailable ? "GitHub Actions API is unavailable." : null
+        ok: true,
+        data: {
+            schema: "autodev-control-github-v2",
+            source: ".github/workflows",
+            readOnly: false,
+            capabilities: {
+                workflowEnablement: {
+                    supported: true,
+                    available: !runtimeState.isGithubUnavailable,
+                    reason: runtimeState.isGithubUnavailable ? "GitHub Actions API is unavailable." : null
+                },
+                managedJobEnablement: {
+                    supported: true,
+                    available: true,
+                    reason: null
+                },
+                dispatch: false,
+                cancel: false,
+                rerun: false,
+                scheduleMutation: false,
+                definitionEdits: false
             },
-            managedJobEnablement: {
-                supported: true,
-                available: true,
-                reason: null
-            },
-            dispatch: false,
-            cancel: false,
-            rerun: false,
-            scheduleMutation: false,
-            definitionEdits: false
+            catalogStatus: "valid",
+            totalWorkflows: workflows.length,
+            workflows,
+            runtimeFactsAvailable: !runtimeState.isGithubUnavailable,
+            runtimeStatus: runtimeState.isGithubUnavailable ? "unavailable" : "available",
+            runtimeMessage: runtimeState.isGithubUnavailable ? "The GitHub Actions API could not be reached for the configured repository." : null,
+            repository: "SimulatorLife/AutoDev",
+            stats: runtimeState.isGithubUnavailable
+                ? null
+                : {
+                      totalRuns: 30,
+                      successfulRuns: 21,
+                      failedRuns: 5,
+                      inProgressRuns: 2,
+                      cancelledRuns: 2,
+                      successRate: 0.7
+                  },
+            recentRuns: runtimeState.isGithubUnavailable ? null : githubRecentRuns(),
+            scheduling: githubSchedulingFixture()
         },
-        catalogStatus: "valid",
-        totalWorkflows: workflows.length,
-        workflows,
-        runtimeFactsAvailable: !runtimeState.isGithubUnavailable,
-        runtimeStatus: runtimeState.isGithubUnavailable ? "unavailable" : "available",
-        runtimeMessage: runtimeState.isGithubUnavailable ? "The GitHub Actions API could not be reached for the configured repository." : null,
-        repository: "SimulatorLife/AutoDev",
-        stats: runtimeState.isGithubUnavailable
-            ? null
-            : {
-                  totalRuns: 30,
-                  successfulRuns: 21,
-                  failedRuns: 5,
-                  inProgressRuns: 2,
-                  cancelledRuns: 2,
-                  successRate: 0.7
-              },
-        recentRuns: runtimeState.isGithubUnavailable ? null : githubRecentRuns(),
-        scheduling: githubSchedulingFixture()
+        meta: { operation: "get-github-workflows" }
     });
     return true;
 }
@@ -4442,15 +4459,17 @@ page has to render the store's size and the window's size as the different
 facts they are.
 */
 function didHandleEvaluationsRead(url: URL, response: ServerResponse): boolean {
-    if (url.pathname !== "/control/evaluations") return false;
+    if (url.pathname !== `${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`) return false;
     const rows = evaluationRows();
     sendJson(response, {
-        schema: "autodev-control-evaluations-v1",
-        source: "fixture",
-        readOnly: true,
-        totalEvaluations: EVALUATION_STORE,
-        truncated: EVALUATION_STORE > rows.length,
-        evaluations: rows
+        data: {
+            schema: "autodev-control-evaluations-v1",
+            source: "fixture",
+            readOnly: true,
+            totalEvaluations: EVALUATION_STORE,
+            truncated: EVALUATION_STORE > rows.length,
+            evaluations: rows
+        }
     });
     return true;
 }
@@ -4508,8 +4527,9 @@ function didHandleHookCatalogRead(url: URL, response: ServerResponse): boolean {
 }
 
 /**
-The catalog resources the Console reads: the MCP catalog and the Configure
-group's agents, skills, hooks, prompts and permissions.
+The catalog operation and resources the Console reads: the API contract,
+the MCP catalog and the Configure group's agents, skills, hooks, prompts
+and permissions.
 
 Each response carries the states the Console has to keep apart -- a
 declared server and one that exists only in a target projection, an
@@ -4518,10 +4538,12 @@ and an unobserved one -- so the pages are exercised against the states
 rather than against a single happy row.
 */
 function didHandleCatalogResourceRead(url: URL, response: ServerResponse): boolean {
-    if (url.pathname === "/control/contracts") {
+    if (url.pathname === `${DIAGNOSTICS_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`) {
         sendJson(response, {
-            schema: "autodev-control-api-contract-v1",
-            version: CONTROL_API_CONTRACT.version
+            data: {
+                schema: CONTROL_API_CONTRACT.schema,
+                version: CONTROL_API_CONTRACT.version
+            }
         });
         return true;
     }

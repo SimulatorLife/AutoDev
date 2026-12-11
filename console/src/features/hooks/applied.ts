@@ -2,8 +2,10 @@ import type { ControlApiHookEvent, ControlApiHooksAppliedResponse } from "@simul
 import React from "react";
 
 import { NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { MONO_ID_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { hookEventPath } from "../../lib/routes.ts";
 
 /**
 The vocabulary the applied hook projection's two surfaces share.
@@ -87,7 +89,8 @@ export function hookAppliedEventPanel(event: ControlApiHookEvent): React.JSX.Ele
             className: `${NESTED_PANEL_CLASS} flex flex-col gap-1 font-mono text-xs`,
             "data-hook-applied-event": event.event
         },
-        React.createElement("span", { className: MONO_ID_CLASS }, event.event),
+        // The published event is the event the Console has a page for.
+        React.createElement(EntityLink, { href: hookEventPath(event.event), className: MONO_ID_CLASS }, event.event),
         event.actions.map((action, index) =>
             React.createElement(
                 "div",

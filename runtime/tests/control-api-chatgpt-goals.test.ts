@@ -6,14 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-    CHATGPT_GOALS_CONTROL_PATH,
-    CHATGPT_GOALS_SCHEMA_ID,
-    type ChatgptGoalsStatus,
-    chatgptGoalsStatusSchema,
-    LOCAL_CONTROL_API_ACTOR
-} from "@simulatorlife/autodev-core";
+import { CHATGPT_GOALS_SCHEMA_ID, type ChatgptGoalsStatus, chatgptGoalsStatusSchema, LOCAL_CONTROL_API_ACTOR } from "@simulatorlife/autodev-core";
 
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
+import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src/mcp/chatgpt-goal-operator.ts";
 import { createGoalProbePermits, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
@@ -25,9 +21,19 @@ import { ensureLocalAdmission, gatewayXacpxCoordinatorSession } from "../src/mcp
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 
+async function operationData<T>(response: Response): Promise<T> {
+    const envelope = (await response.json()) as { readonly ok?: boolean; readonly data?: T };
+    assert.equal(envelope.ok, true);
+    return envelope.data as T;
+}
+
 async function withControlServer(codexHome: string, token: string, run: (baseUrl: string) => Promise<void>): Promise<void> {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
+    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
     process.env.AUTODEV_CONTROL_API_TOKEN = token;
+    process.env.AUTODEV_CONTROL_VIEWERS = "viewer";
+    process.env.AUTODEV_CONTROL_OPERATORS = LOCAL_CONTROL_API_ACTOR;
     const server = http.createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
         void (async () => {
@@ -44,15 +50,16 @@ async function withControlServer(codexHome: string, token: string, run: (baseUrl
         await run(`http://127.0.0.1:${String(address.port)}`);
     } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
-        if (previousToken === undefined) {
-            delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        } else {
-            process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        }
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
+        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
+        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
+        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
     }
 }
 
-test("Control API /control/mcp-gateway/goals enforces auth, lists goals, and performs revision-fenced operator actions", async () => {
+test("Incur goal operations enforce authentication, revision fencing, operator actions, and error mapping", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goals-"));
     const codexHome = path.join(root.path, ".codex");
     const goalsDirectory = path.join(mcpGatewayDirectory(codexHome), "goals");
@@ -83,21 +90,35 @@ test("Control API /control/mcp-gateway/goals enforces auth, lists goals, and per
     };
 
     await withControlServer(codexHome, token, async (baseUrl) => {
-        const endpoint = `${baseUrl}${CHATGPT_GOALS_CONTROL_PATH}`;
+        const operations = `${baseUrl}${CONTROL_API_OPERATIONS_PATH}`;
+        const statusEndpoint = `${operations}/get-chatgpt-goal-status`;
+        const operationEndpoint = (name: string) => `${operations}/${name}`;
 
-        // Unauthenticated rejected.
-        const unauth = await fetch(endpoint);
+        const retiredRoute = await fetch(`${baseUrl}/control/mcp-gateway/goals`, { headers });
+        assert.equal(retiredRoute.status, 404, "the dedicated goals route has no compatibility handler");
+
+        // Reads are available to any authenticated actor; writes are operator-only.
+        const unauth = await fetch(statusEndpoint);
         assert.equal(unauth.status, 401);
+        const viewerHeaders = { ...headers, "x-autodev-actor": "viewer" };
+        const viewerRead = await fetch(statusEndpoint, { headers: viewerHeaders });
+        assert.equal(viewerRead.status, 200);
+        const viewerMutation = await fetch(operationEndpoint("pause-chatgpt-goal"), {
+            method: "POST",
+            headers: viewerHeaders,
+            body: JSON.stringify({ recordKey: "a".repeat(64), expectedRevision: 1 })
+        });
+        assert.equal(viewerMutation.status, 403);
 
-        // Unsupported method returns 405 with Allow: GET, POST.
-        const del = await fetch(endpoint, { method: "DELETE", headers });
+        // This generated read operation accepts GET only.
+        const del = await fetch(statusEndpoint, { method: "DELETE", headers });
         assert.equal(del.status, 405);
-        assert.equal(del.headers.get("allow"), "GET, POST");
+        assert.equal(del.headers.get("allow"), "GET");
 
         // GET returns active goal.
-        const initialResp = await fetch(endpoint, { headers });
+        const initialResp = await fetch(statusEndpoint, { headers });
         assert.equal(initialResp.status, 200);
-        const initial = (await initialResp.json()) as {
+        const initial = await operationData<{
             schema: string;
             automaticContinuationTransport: string;
             userConfirmedContinuationTransport: string;
@@ -109,7 +130,7 @@ test("Control API /control/mcp-gateway/goals enforces auth, lists goals, and per
                 title: string;
                 objective: string | null;
             }>;
-        };
+        }>(initialResp);
         assert.equal(initial.schema, CHATGPT_GOALS_SCHEMA_ID);
         assert.equal(initial.automaticContinuationTransport, "unqualified");
         assert.equal(initial.userConfirmedContinuationTransport, "unavailable");
@@ -119,66 +140,80 @@ test("Control API /control/mcp-gateway/goals enforces auth, lists goals, and per
         assert.equal(initial.goals[0]!.title, "Control API goal");
         assert.equal(initial.goals[0]!.objective, "Preserve the recorded objective");
 
-        // POST pause succeeds and advances revision.
-        const pausedResp = await fetch(endpoint, {
+        const invalidRecord = await fetch(operationEndpoint("pause-chatgpt-goal"), {
             method: "POST",
             headers,
-            body: JSON.stringify({
-                action: "pause",
-                recordKey,
-                expectedRevision: 1,
-                reason: "Operator check"
-            })
+            body: JSON.stringify({ recordKey: "invalid", expectedRevision: 1 })
+        });
+        assert.equal(invalidRecord.status, 400);
+
+        const missingRecord = await fetch(operationEndpoint("pause-chatgpt-goal"), {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ recordKey: "b".repeat(64), expectedRevision: 1 })
+        });
+        assert.equal(missingRecord.status, 404);
+
+        // POST pause succeeds and advances revision.
+        const pausedResp = await fetch(operationEndpoint("pause-chatgpt-goal"), {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ recordKey, expectedRevision: 1, reason: "Operator check" })
         });
         assert.equal(pausedResp.status, 200);
-        const paused = (await pausedResp.json()) as typeof initial;
+        const paused = await operationData<typeof initial>(pausedResp);
         assert.equal(paused.goals[0]!.status, "paused");
         assert.equal(paused.goals[0]!.revision, 2);
 
         // Stale revision fails with 409 conflict.
-        const conflict = await fetch(endpoint, {
+        const conflict = await fetch(operationEndpoint("resume-chatgpt-goal"), {
             method: "POST",
             headers,
-            body: JSON.stringify({
-                action: "resume",
-                recordKey,
-                expectedRevision: 1
-            })
+            body: JSON.stringify({ recordKey, expectedRevision: 1 })
         });
         assert.equal(conflict.status, 409);
 
-        const orphanedResume = await fetch(endpoint, {
+        const orphanedResume = await fetch(operationEndpoint("resume-chatgpt-goal"), {
             method: "POST",
             headers,
-            body: JSON.stringify({ action: "resume", recordKey, expectedRevision: 2 })
+            body: JSON.stringify({ recordKey, expectedRevision: 2 })
         });
         assert.equal(orphanedResume.status, 409);
         assert.match(await orphanedResume.text(), /requires the goal's current workspace binding/u);
 
         const clear = (reason?: string) =>
-            fetch(endpoint, {
+            fetch(operationEndpoint("archive-chatgpt-goal"), {
                 method: "POST",
                 headers,
-                body: JSON.stringify({
-                    action: "clear",
-                    recordKey,
-                    expectedRevision: 2,
-                    ...(reason && { reason })
-                })
+                body: JSON.stringify({ recordKey, expectedRevision: 2, ...(reason && { reason }) })
             });
         const missingAttestation = await clear();
         assert.equal(missingAttestation.status, 400);
         assert.equal(store.get(scope).goal?.status, "paused");
+        const oversized = await fetch(operationEndpoint("pause-chatgpt-goal"), {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ recordKey, expectedRevision: 2, reason: "x".repeat(33_000) })
+        });
+        assert.equal(oversized.status, 413);
 
         const clearedResp = await clear("Inspected the old workspace and confirmed all work settled.");
         assert.equal(clearedResp.status, 200);
-        const cleared = (await clearedResp.json()) as typeof initial;
+        const cleared = await operationData<typeof initial>(clearedResp);
         assert.equal(cleared.goals.length, 0);
         assert.partialDeepStrictEqual(store.getLastOperatorClear(recordKey), {
             source: "operator_attestation",
             revision: 3,
             reason: "Inspected the old workspace and confirmed all work settled.",
             goal: { title: "Control API goal", status: "paused" }
+        });
+        const receiptResponse = await fetch(`${operationEndpoint("get-chatgpt-goal-receipt")}?recordKey=${encodeURIComponent(recordKey)}`, {
+            headers
+        });
+        assert.equal(receiptResponse.status, 200);
+        assert.partialDeepStrictEqual((await operationData<{ readonly receipt: unknown }>(receiptResponse)).receipt, {
+            revision: 3,
+            reason: "Inspected the old workspace and confirmed all work settled."
         });
 
         store.set(
@@ -190,10 +225,20 @@ test("Control API /control/mcp-gateway/goals enforces auth, lists goals, and per
             })
         );
         assert.equal(store.getLastOperatorClear(recordKey)?.goal.title, "Control API goal");
+        assert.ok(
+            getOperationHistory("/control/mcp-gateway/goals").some(
+                (record) => record.action === "update_chatgpt_goals" && record.resource === "/control/mcp-gateway/goals" && record.outcome === "ok"
+            ),
+            "goal mutations keep their established audit identity"
+        );
+
+        writeFileSync(path.join(goalsDirectory, `${recordKey}.json`), "{");
+        const unavailable = await fetch(statusEndpoint, { headers });
+        assert.equal(unavailable.status, 503, "unreadable goal state keeps its established unavailable status");
     });
 });
 
-test("the goals Control API exposes redacted probe receipts and preserves goal availability if the history is unreadable", async () => {
+test("the canonical goal status and probe operations expose redacted receipts and tolerate unreadable probe history", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-goal-probes-"));
     const codexHome = path.join(root.path, ".codex");
     const directory = path.join(mcpGatewayDirectory(codexHome), "goals");
@@ -228,18 +273,29 @@ test("the goals Control API exposes redacted probe receipts and preserves goal a
     const token = "test-control-api-token-probes";
     await withControlServer(codexHome, token, async (baseUrl) => {
         const read = async () => {
-            const response = await fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
+            const response = await fetch(baseUrl + CONTROL_API_OPERATIONS_PATH + "/get-chatgpt-goal-status", {
                 headers: { authorization: `Bearer ${token}`, "x-autodev-actor": LOCAL_CONTROL_API_ACTOR }
             });
             assert.equal(response.status, 200);
-            const body = await response.text();
-            assert.equal(body.includes(permit), false);
-            assert.equal(body.includes(claim.settlementToken), false);
-            assert.equal(body.includes(scope.conversationKey), false);
-            return chatgptGoalsStatusSchema.parse(JSON.parse(body));
+            const body = await operationData<unknown>(response);
+            const encoded = JSON.stringify(body);
+            assert.equal(encoded.includes(permit), false);
+            assert.equal(encoded.includes(claim.settlementToken), false);
+            assert.equal(encoded.includes(scope.conversationKey), false);
+            return chatgptGoalsStatusSchema.parse(body);
         };
         const view = await read();
         assert.deepEqual(view.diagnosticProbes, probeReceipts.listRecent(now));
+        const probeResponse = await fetch(baseUrl + CONTROL_API_OPERATIONS_PATH + "/list-chatgpt-goal-probes", {
+            headers: { authorization: `Bearer ${token}`, "x-autodev-actor": LOCAL_CONTROL_API_ACTOR }
+        });
+        assert.equal(probeResponse.status, 200);
+        const probeText = await probeResponse.text();
+        assert.equal(probeText.includes(permit), false);
+        assert.equal(probeText.includes(claim.settlementToken), false);
+        assert.equal(probeText.includes(scope.conversationKey), false);
+        const probeEnvelope = JSON.parse(probeText) as { readonly data: { readonly probes: unknown } };
+        assert.deepEqual(probeEnvelope.data.probes, probeReceipts.listRecent(now));
         assert.partialDeepStrictEqual(view.diagnosticProbes?.[0], {
             probeId: claim.probeId,
             widgetResourceUri: GOAL_UI_URI,
@@ -252,6 +308,11 @@ test("the goals Control API exposes redacted probe receipts and preserves goal a
         const unavailable = await read();
         assert.equal(unavailable.diagnosticProbes, null);
         assert.equal(unavailable.goals[0]?.title, "Keep the goal visible");
+        const unavailableProbes = await fetch(baseUrl + CONTROL_API_OPERATIONS_PATH + "/list-chatgpt-goal-probes", {
+            headers: { authorization: `Bearer ${token}`, "x-autodev-actor": LOCAL_CONTROL_API_ACTOR }
+        });
+        assert.equal(unavailableProbes.status, 200);
+        assert.deepEqual((await operationData<{ readonly probes: unknown }>(unavailableProbes)).probes, null);
     });
 });
 
@@ -381,14 +442,14 @@ test("goal delegation exposes exact-session task metadata from the Router journa
         });
         await withControlServer(codexHome, "goal-delegation-test-token", async (baseUrl) => {
             const read = async () => {
-                const response = await fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
+                const response = await fetch(baseUrl + CONTROL_API_OPERATIONS_PATH + "/get-chatgpt-goal-status", {
                     headers: {
                         authorization: "Bearer goal-delegation-test-token",
                         "x-autodev-actor": LOCAL_CONTROL_API_ACTOR
                     }
                 });
                 assert.equal(response.status, 200);
-                const result = (await response.json()) as ChatgptGoalsStatus;
+                const result = await operationData<ChatgptGoalsStatus>(response);
                 return result.goals[0];
             };
             const observed = await read();
@@ -426,14 +487,18 @@ test("goal delegation exposes exact-session task metadata from the Router journa
                 reason: "Reviewed the workspace and its pending work."
             };
             const post = (action: "clear" | "resume", expectedRevision = clearAction.expectedRevision) =>
-                fetch(baseUrl + CHATGPT_GOALS_CONTROL_PATH, {
+                fetch(baseUrl + CONTROL_API_OPERATIONS_PATH + (action === "clear" ? "/archive-chatgpt-goal" : "/resume-chatgpt-goal"), {
                     method: "POST",
                     headers: {
                         authorization: "Bearer goal-delegation-test-token",
                         "x-autodev-actor": LOCAL_CONTROL_API_ACTOR,
                         "content-type": "application/json"
                     },
-                    body: JSON.stringify({ ...clearAction, action, expectedRevision })
+                    body: JSON.stringify({
+                        recordKey: clearAction.recordKey,
+                        expectedRevision,
+                        ...(action === "clear" && { reason: clearAction.reason })
+                    })
                 });
             const clear = () => post("clear");
             const resume = () => post("resume");
@@ -586,16 +651,22 @@ test("operator clear waits for pending nested Commands and archives invalidated 
     };
 
     await withControlServer(codexHome, token, async (baseUrl) => {
-        const endpoint = baseUrl + CHATGPT_GOALS_CONTROL_PATH;
-        const clear = () => fetch(endpoint, { method: "POST", headers, body: JSON.stringify(action) });
+        const statusEndpoint = baseUrl + CONTROL_API_OPERATIONS_PATH + "/get-chatgpt-goal-status";
+        const clearEndpoint = baseUrl + CONTROL_API_OPERATIONS_PATH + "/archive-chatgpt-goal";
+        const clear = () =>
+            fetch(clearEndpoint, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ recordKey: action.recordKey, expectedRevision: action.expectedRevision, reason: action.reason })
+            });
         const lease = createWorkspaceLease(path.join(codexHome, "run"), commandWorkspaceKey(nested)).tryAcquire();
         assert.ok(lease);
         try {
             // Leave the command intent pending to simulate a broker that stopped before settlement.
             store.beginWorkspaceCommand(nested);
-            const listing = await fetch(endpoint, { headers });
+            const listing = await fetch(statusEndpoint, { headers });
             assert.equal(listing.status, 200);
-            const status = (await listing.json()) as ChatgptGoalsStatus;
+            const status = await operationData<ChatgptGoalsStatus>(listing);
             assert.partialDeepStrictEqual(status.goals[0], {
                 commandsRecovery: "busy",
                 revision: initial.revision,

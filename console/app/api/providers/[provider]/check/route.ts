@@ -16,7 +16,7 @@ request: the redirected page shows that verdict.
 
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { isProvidersReturnPath, providersPath } from "../../../../../src/lib/provider-paths.ts";
+import { isProvidersReturnPath, providersPath } from "../../../../../src/lib/routes.ts";
 import { checkProvider, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
 import { mutationFailure, redirectTo, runtimeRejection } from "../../../../../src/lib/server/mutation-rejection.ts";

@@ -813,7 +813,7 @@ const receiptV2Schema = z.strictObject({
     expiresAt: z.number().safe()
 });
 
-const operatorClearReceiptSchema = z.strictObject({
+export const chatgptGoalOperatorClearReceiptSchema = z.strictObject({
     source: z.literal("operator_attestation"),
     revision: revisionSchema,
     clearedAt: z.iso.datetime(),
@@ -825,7 +825,7 @@ const operatorClearReceiptSchema = z.strictObject({
         .refine((value) => !value.includes("\0")),
     goal: goalSchema
 });
-export type ChatgptGoalOperatorClearReceipt = z.infer<typeof operatorClearReceiptSchema>;
+export type ChatgptGoalOperatorClearReceipt = z.infer<typeof chatgptGoalOperatorClearReceiptSchema>;
 
 const storedGoalV1Schema = z.strictObject({
     version: z.literal(1),
@@ -833,7 +833,7 @@ const storedGoalV1Schema = z.strictObject({
     revision: revisionSchema,
     goal: goalSchema.nullable(),
     receipts: z.array(receiptV1Schema).max(MAX_RECENT_IDEMPOTENCY_KEYS),
-    lastOperatorClear: operatorClearReceiptSchema.optional()
+    lastOperatorClear: chatgptGoalOperatorClearReceiptSchema.optional()
 });
 
 const settlementReceiptSchema = z.strictObject({
@@ -857,7 +857,7 @@ const storedGoalV2Schema = z
             .regex(/^[0-9a-f]{64}$/u)
             .optional(),
         settlementReceipts: z.array(settlementReceiptSchema).max(MAX_RECENT_DISPATCHES).optional(),
-        lastOperatorClear: operatorClearReceiptSchema.optional()
+        lastOperatorClear: chatgptGoalOperatorClearReceiptSchema.optional()
     })
     .refine(
         (record) => (record.goal === null) === (record.ownerScopeDigest === null),
@@ -3814,7 +3814,7 @@ export function createChatgptGoalStore(
                         if (!reconciled) throw new Error("Active goal record not found.");
                         archivedGoal = recoverInactiveDispatch(reconciled, record.revision, now);
                     }
-                    const lastOperatorClear = operatorClearReceiptSchema.parse({
+                    const lastOperatorClear = chatgptGoalOperatorClearReceiptSchema.parse({
                         source: "operator_attestation",
                         revision,
                         clearedAt: nowIso,

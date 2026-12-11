@@ -3,7 +3,8 @@ import test from "node:test";
 
 import { compareStrings, type PlaytestBatch, type PlaytestEpisode } from "@simulatorlife/autodev-core";
 
-import { createPlaytestMcpServer, type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
+import { type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
 
 const WORKSPACE_ID = "owner/game";
@@ -311,7 +312,12 @@ test("a selection is bounded and rejects duplicates as one selection", async () 
     };
     // The bound is enforced by the input schema, before any workspace read.
     assert.equal(response.isError, true);
-    assert.match(response.content[0]!.text, /playtest_invalid_request/u);
+    const validation = JSON.parse(response.content[0]!.text) as {
+        readonly code: string;
+        readonly fieldErrors: readonly { readonly path: string }[];
+    };
+    assert.equal(validation.code, "VALIDATION_ERROR");
+    assert.ok(validation.fieldErrors.some(({ path }) => path === "episodeIds"));
 });
 
 test("the analyst MCP role cannot dispatch cross-session packet preparation", async () => {

@@ -210,6 +210,12 @@ test("a clean URL still renders four source buttons and an 'all' role chip", () 
     assert.equal(allRole?.href, "/tools");
 });
 
+test("MCP source names link to the matching server detail page", () => {
+    const markup = renderTools({ source: "all", role: "" });
+
+    assert.match(markup, /<a\b[^>]*href="\/mcps\/example"[^>]*>example<\/a>/u);
+});
+
 test("the tool detail links point at the encoded wire id for each row", () => {
     const markup = renderTools({ source: "all", role: "" });
     // The wire id is `mcp__<server>__<name>` for MCP entries, or just `name`

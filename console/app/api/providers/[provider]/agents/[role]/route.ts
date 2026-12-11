@@ -13,8 +13,8 @@ was rendered on, with a could-not-be-confirmed or refusal notice on failure.
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { withControlFailure, withControlRefusal } from "../../../../../../src/lib/control-failure.ts";
-import { isProvidersReturnPath, providersPath } from "../../../../../../src/lib/provider-paths.ts";
-import { patchAgentModel, readControlApiConfig } from "../../../../../../src/lib/server/control-api.ts";
+import { isProvidersReturnPath, providersPath } from "../../../../../../src/lib/routes.ts";
+import { readControlApiConfig, updateProviderRouting } from "../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../../../src/lib/server/mutation-rejection.ts";
 import { providerMutationRefusalFor } from "../../../../../../src/lib/server/provider-mutation-refusal.ts";
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pr
     const config = readControlApiConfig();
     if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
 
-    const result = await patchAgentModel(provider, role, rawModel.length > 0 ? rawModel : null, config);
+    const result = await updateProviderRouting({ provider, agentRole: role, model: rawModel.length > 0 ? rawModel : null }, config);
     if (result.kind === "ok") return redirectTo(returnTo);
     logMutationRejection({ route: ROUTE, ...runtimeRejection(result), resource });
     const refusal = providerMutationRefusalFor(result);

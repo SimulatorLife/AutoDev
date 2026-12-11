@@ -1,14 +1,14 @@
 /**
 Server-only Console Agent enablement mutation route. The browser submits a
 bounded same-origin form; only this server route holds the Control API
-credential and forwards the revision-checked PATCH to Runtime.
+credential and forwards the revision-checked Incur operation to Runtime.
 */
 
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { AGENTS_PATH, isAgentsReturnPath } from "../../../../src/features/agents/paths.ts";
 import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
-import { patchAgentEnablement, readControlApiConfig } from "../../../../src/lib/server/control-api.ts";
+import { AGENTS_PATH, isAgentsReturnPath } from "../../../../src/lib/routes.ts";
+import { readControlApiConfig, updateAgentEnablement } from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, parseEnabled, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
 import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../src/lib/server/mutation-rejection.ts";
 
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ro
 
     const config = readControlApiConfig();
     if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
-    const result = await patchAgentEnablement(role, { enabled, expectedRevision }, config);
+    const result = await updateAgentEnablement({ role, enabled, expectedRevision }, config);
     if (result.kind === "ok") return redirectTo(returnTo);
     // A stale revision is a conflict, and the operator's next move is different
     // from every other refusal: the enablement changed after this page was

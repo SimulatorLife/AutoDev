@@ -11,10 +11,10 @@ import { responseBody, responseRecorder } from "./support/control-api-harness.ts
 
 const SERVICE_TOKEN = "t".repeat(64);
 
-function authenticatedRequest(): IncomingMessage {
+function authenticatedRequest(url = "/control/operations/get-runtime-status"): IncomingMessage {
     return Object.assign(Readable.from([]), {
         method: "GET",
-        url: "/control/runtime",
+        url,
         headers: {
             host: "127.0.0.1",
             authorization: `Bearer ${SERVICE_TOKEN}`,
@@ -24,11 +24,31 @@ function authenticatedRequest(): IncomingMessage {
 }
 
 async function readRuntime(): Promise<Record<string, unknown> | null> {
+    const route = "/control/operations/get-runtime-status";
     const response = responseRecorder();
-    await didHandleControlApiRequest(authenticatedRequest(), response, "/control/runtime");
+    await didHandleControlApiRequest(authenticatedRequest(route), response, route);
     assert.equal(response.statusCode, 200);
-    return responseBody(response);
+    const envelope = responseBody(response);
+    assert.equal(envelope?.ok, true);
+    return (envelope?.data as Record<string, unknown> | undefined) ?? null;
 }
+
+test("the direct runtime route is retired in favor of the canonical Incur operation", async () => {
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
+    process.env.AUTODEV_CONTROL_OPERATORS = "runtime-count-test";
+    try {
+        const response = responseRecorder();
+        await didHandleControlApiRequest(authenticatedRequest("/control/runtime"), response, "/control/runtime");
+        assert.equal(response.statusCode, 404);
+    } finally {
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
+        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+    }
+});
 
 test("runtime distinguishes unobserved live activity from an observed zero", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;

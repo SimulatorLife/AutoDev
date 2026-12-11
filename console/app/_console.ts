@@ -41,10 +41,10 @@ Eighteen pages open with this guard, and each one used to spell all three
 parts itself: the title, the machine code, and the sentence naming the
 environment variable. Only the noun varied — "agent configuration",
 "governed memory", "tool catalog data" — and that part is genuinely per page.
-`/evaluations` names evaluation *results*, because the Runtime exposes one
-`GET /control/evaluations` returning retained results and no definitions read
-behind it; a page that sent an operator looking for a surface it does not read
-would point them at a thing the credential was never going to produce.
+`/evaluations` names evaluation *results*, because the Runtime exposes a
+`get-evaluations` operation returning retained results and no definitions
+read behind it; a page that sent an operator looking for a surface it does not
+read would point them at a thing the credential was never going to produce.
 
 The other two parts are not per page, and they are the parts that go stale.
 Renaming `AUTODEV_CONTROL_API_TOKEN` or retitling the shell meant eighteen

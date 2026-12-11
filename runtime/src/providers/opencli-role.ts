@@ -315,16 +315,17 @@ export function resolveOpencliServiceEndpoint(environment: NodeJS.ProcessEnv = p
     return { baseUrl: `http://${authority}:${port}`, token };
 }
 
-/**
-Query the authoritative OpenCLI browser service for a previously admitted
-execution's durable state and settlement status.
-*/
-export async function queryOpencliRoleTurn(
+type OpencliRoleTurnLookupOptions = {
+    readonly signal?: AbortSignal;
+    readonly environment?: NodeJS.ProcessEnv;
+};
+
+type OpencliRoleTurnLookupAction = "status" | "cancel";
+
+async function lookupOpencliRoleTurn(
     executionId: string,
-    options: {
-        readonly signal?: AbortSignal;
-        readonly environment?: NodeJS.ProcessEnv;
-    } = {}
+    action: OpencliRoleTurnLookupAction,
+    options: OpencliRoleTurnLookupOptions
 ): Promise<OpencliExecutionLookupResult> {
     if (!z.string().uuid().safeParse(executionId).success) {
         return { status: "unavailable", message: "Invalid OpenCLI execution id." };
@@ -335,16 +336,20 @@ export async function queryOpencliRoleTurn(
     } catch (error) {
         return { status: "unavailable", message: errorMessage(error) };
     }
-    const deadline = AbortSignal.timeout(STATUS_QUERY_TIMEOUT_MS);
+    const isCancellation = action === "cancel";
+    const deadline = AbortSignal.timeout(STATUS_QUERY_TIMEOUT_MS + (isCancellation ? 5000 : 0));
     const requestSignal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
     let response: Response;
     try {
-        response = await fetch(`${endpoint.baseUrl}${OPENCLI_ROLE_TURNS_PREFIX}${encodeURIComponent(executionId)}`, {
-            method: "GET",
-            headers: { authorization: `Bearer ${endpoint.token}` },
-            redirect: "error",
-            signal: requestSignal
-        });
+        response = await fetch(
+            `${endpoint.baseUrl}${OPENCLI_ROLE_TURNS_PREFIX}${encodeURIComponent(executionId)}${isCancellation ? "/cancel" : ""}`,
+            {
+                method: isCancellation ? "POST" : "GET",
+                headers: { authorization: `Bearer ${endpoint.token}` },
+                redirect: "error",
+                signal: requestSignal
+            }
+        );
     } catch (error) {
         return { status: "unavailable", message: errorMessage(error) };
     }
@@ -353,7 +358,7 @@ export async function queryOpencliRoleTurn(
     if (!parsed.success) {
         return {
             status: "unavailable",
-            message: `OpenCLI status endpoint returned an invalid payload (HTTP ${response.status}).`
+            message: `OpenCLI ${action} endpoint returned an invalid payload (HTTP ${response.status}).`
         };
     }
     if (parsed.data.ok) {
@@ -370,57 +375,19 @@ export async function queryOpencliRoleTurn(
 }
 
 /**
+Query the authoritative OpenCLI browser service for a previously admitted
+execution's durable state and settlement status.
+*/
+export function queryOpencliRoleTurn(executionId: string, options: OpencliRoleTurnLookupOptions = {}): Promise<OpencliExecutionLookupResult> {
+    return lookupOpencliRoleTurn(executionId, "status", options);
+}
+
+/**
 Request cancellation of an in-flight OpenCLI execution and return its updated
 authoritative state from the browser service.
 */
-export async function cancelOpencliRoleTurn(
-    executionId: string,
-    options: {
-        readonly signal?: AbortSignal;
-        readonly environment?: NodeJS.ProcessEnv;
-    } = {}
-): Promise<OpencliExecutionLookupResult> {
-    if (!z.string().uuid().safeParse(executionId).success) {
-        return { status: "unavailable", message: "Invalid OpenCLI execution id." };
-    }
-    let endpoint: { readonly baseUrl: string; readonly token: string };
-    try {
-        endpoint = resolveOpencliServiceEndpoint(options.environment);
-    } catch (error) {
-        return { status: "unavailable", message: errorMessage(error) };
-    }
-    const deadline = AbortSignal.timeout(STATUS_QUERY_TIMEOUT_MS + 5000);
-    const requestSignal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
-    let response: Response;
-    try {
-        response = await fetch(`${endpoint.baseUrl}${OPENCLI_ROLE_TURNS_PREFIX}${encodeURIComponent(executionId)}/cancel`, {
-            method: "POST",
-            headers: { authorization: `Bearer ${endpoint.token}` },
-            redirect: "error",
-            signal: requestSignal
-        });
-    } catch (error) {
-        return { status: "unavailable", message: errorMessage(error) };
-    }
-    const payload: unknown = await readJsonOrNull(response);
-    const parsed = executionLookupResponseSchema.safeParse(payload);
-    if (!parsed.success) {
-        return {
-            status: "unavailable",
-            message: `OpenCLI cancel endpoint returned an invalid payload (HTTP ${response.status}).`
-        };
-    }
-    if (parsed.data.ok) {
-        return {
-            status: "found",
-            execution: parsed.data.execution,
-            durable: parsed.data.durable === true
-        };
-    }
-    if (response.status === 404 && parsed.data.error.code === "EXECUTION_NOT_FOUND") {
-        return { status: "not_found", durable: parsed.data.durable === true };
-    }
-    return { status: "unavailable", message: parsed.data.error.message };
+export function cancelOpencliRoleTurn(executionId: string, options: OpencliRoleTurnLookupOptions = {}): Promise<OpencliExecutionLookupResult> {
+    return lookupOpencliRoleTurn(executionId, "cancel", options);
 }
 
 /**

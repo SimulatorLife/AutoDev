@@ -36,7 +36,6 @@ export * from "./features/hooks/applied.ts";
 export * from "./features/hooks/declaration.ts";
 export * from "./features/hooks/HookEventDetailView.ts";
 export * from "./features/hooks/HooksView.ts";
-export * from "./features/hooks/paths.ts";
 export * from "./features/mcps/McpDetailView.ts";
 export * from "./features/mcps/McpGatewayPanel.ts";
 export * from "./features/mcps/McpsView.ts";
@@ -55,4 +54,35 @@ export * from "./features/usage/usage-api.ts";
 export * from "./features/usage/UsageView.ts";
 export * from "./features/workspaces/WorkspacesView.ts";
 export * from "./lib/control-failure.ts";
-export * from "./lib/provider-paths.ts";
+export {
+    agentDetailHref,
+    AGENTS_PATH,
+    canonicalNavPath,
+    canonicalSectionFromPath,
+    hookEventPath,
+    HOOKS_PATH,
+    isAgentsReturnPath,
+    isProvidersReturnPath,
+    isWorkspaceId,
+    isWorkspacesReturnPath,
+    mcpDetailHref,
+    mcpToolPath,
+    modelPath,
+    PERMISSIONS_PATH,
+    providerPath,
+    PROVIDERS_PATH,
+    PROVIDERS_TABS,
+    providersPath,
+    type ProvidersTab,
+    qualifiedMcpToolName,
+    skillDetailHref,
+    usageScopeHref,
+    usageSessionEntryHref,
+    usageSessionHref,
+    workspaceConfigPath,
+    workspacePath,
+    workspacePlaytestApprovalPath,
+    WORKSPACES_PATH,
+    workspaceVisualPlaytestTargetRevocationPath,
+    workspaceVisualPlaytestTargetsPath
+} from "./lib/routes.ts";

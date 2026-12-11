@@ -9,7 +9,7 @@ import { TextField } from "../../components/forms/TextField.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { gridRowClass } from "../../components/panels/DetailGrid.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { workspacePath, workspacePlaytestApprovalPath } from "../../lib/workspace-paths.ts";
+import { workspacePath, workspacePlaytestApprovalPath } from "../../lib/routes.ts";
 import { WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "./limits-fields.ts";
 
 const ISSUE_REPORTING_OPTIONS = [

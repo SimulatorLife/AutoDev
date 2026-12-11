@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { projectIdFromRemoteUrl, readRepositoryWorkspaceId, resolveSkillScopes } from "../src/skills/scope.ts";
+import { resolveSkillScopes } from "../src/skills/scope.ts";
+import { projectIdFromRemoteUrl, readRepositoryWorkspaceId } from "../src/workspaces/repository-identity.ts";
 
 interface Sandbox {
     readonly root: string;

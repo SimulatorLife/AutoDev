@@ -623,8 +623,9 @@ export interface RecordAgentLaunchStageOptions {
 
 /**
 Record that one launch attempt reached `stage`. Launch success is
-started / (started + rejected + failed_before_start); attempts that have
-not resolved are the attempted count less those three.
+started / (started + rejected + failed_before_start). The range-level
+unresolved count is attempted less those three stage counts; it is not a
+live count of currently pending launches.
 */
 export function recordAgentLaunchStage(options: RecordAgentLaunchStageOptions): void {
     ensureOtelInitialized();

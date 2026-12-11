@@ -1,0 +1,546 @@
+import {
+    buildReconciliationView,
+    CONTROL_API_PROVIDER_AGENT_MODEL_PATCH_SCHEMA_ID,
+    CONTROL_API_PROVIDER_ENABLED_PATCH_SCHEMA_ID,
+    CONTROL_API_PROVIDER_ROLE_PATCH_SCHEMA_ID,
+    controlApiProviderAgentModelPatchResponseSchema,
+    controlApiProviderEnabledPatchResponseSchema,
+    controlApiProviderRolePatchResponseSchema,
+    isAntigravityProvider,
+    isSelectableProviderModelDiscovery,
+    type ControlApiProviderAgentModelPatchResponse,
+    type ControlApiProviderEnabledPatchResponse,
+    type ControlApiProviderRolePatchResponse,
+    type ProviderRole,
+    type ProviderRoleAssignment
+} from "@simulatorlife/autodev-core";
+import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
+import { auditMutation, historyForResource } from "./operation-audit.ts";
+import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
+import { providerMutationReconciliation } from "./provider-reconciliation.ts";
+import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
+import { hasRoleContract } from "../shared/execution-contract.ts";
+import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
+import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
+
+const UNKNOWN_PROVIDER_ERROR = "autodev_control_api_unknown_provider";
+const UNKNOWN_PROVIDER_MESSAGE = "Unknown provider.";
+const BAD_BODY_ERROR = "autodev_control_api_bad_body";
+const PERSISTENCE_ERROR = "autodev_control_api_persistence_failed";
+const ROUTING_SYNC_ERROR = "autodev_control_api_provider_routing_sync_failed";
+const EMPTY_REASONING_EFFORTS: ReadonlySet<unknown> = new Set([undefined, null, ""]);
+const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "auto", "disabled"]);
+
+export class ProviderRoutingMutationError extends Error {
+    readonly code: string;
+
+    constructor(code: string, message: string) {
+        super(message);
+        this.code = code;
+    }
+}
+
+type ProviderRoutingRequest = ProviderRoutingUpdateSettings & {
+    readonly provider: string;
+};
+
+export type ProviderRoutingMutationResult<T> =
+    | { readonly kind: "inventory"; readonly data: T }
+    | { readonly kind: "provider-role"; readonly data: ControlApiProviderRolePatchResponse }
+    | { readonly kind: "provider-agent-model"; readonly data: ControlApiProviderAgentModelPatchResponse }
+    | { readonly kind: "provider-enabled"; readonly data: ControlApiProviderEnabledPatchResponse };
+
+function isProviderRolePriority(value: unknown): value is ProviderRoleAssignment["priority"] {
+    return PROVIDER_ROLE_PRIORITIES.has(value);
+}
+
+function providerIsKnown(provider: string): boolean {
+    return Object.hasOwn(ROUTING_POLICY.config.providers ?? {}, provider) || ROUTES.some((route) => route.provider === provider);
+}
+
+function providerDiscoveryFor(provider: string) {
+    return getControlApiProviderModelDiscoverySnapshot()?.providers.find((entry) => entry.provider === provider)?.discovery ?? null;
+}
+
+/**
+Whether a model is already assigned, or is present in the cached selectable
+provider listing and the RoutingPolicy still considers it available.
+*/
+function isProviderModelChoice(provider: string, model: string, current: string | null): boolean {
+    if (model === current) return true;
+    const discovery = providerDiscoveryFor(provider);
+    return (
+        ROUTING_POLICY.isModelAvailableForProvider(provider, model) &&
+        isSelectableProviderModelDiscovery(discovery) &&
+        discovery.models.some((candidate) => candidate.id === model && candidate.routeability.status === "supported")
+    );
+}
+
+function updateKind(update: ProviderRoutingRequest, hasOperator: boolean): "provider-role" | "provider-agent-model" | "provider-enabled" | null {
+    if (!hasOperator) return null;
+    const { enabled, scope, agentRole, priority, model, reasoningEffort } = update;
+    if (
+        enabled !== undefined &&
+        scope === undefined &&
+        agentRole === undefined &&
+        priority === undefined &&
+        model === undefined &&
+        reasoningEffort === undefined
+    ) {
+        return "provider-enabled";
+    }
+    if (scope !== undefined && agentRole === undefined && enabled === undefined && priority !== undefined) {
+        return "provider-role";
+    }
+    if (
+        agentRole !== undefined &&
+        enabled === undefined &&
+        scope === undefined &&
+        priority === undefined &&
+        model !== undefined &&
+        reasoningEffort === undefined
+    ) {
+        return "provider-agent-model";
+    }
+    return null;
+}
+
+function providerResource(provider: string, ...segments: readonly string[]): string {
+    return [CONTROL_API_PROVIDERS_PATH, provider, ...segments]
+        .map((segment, index) => (index === 0 ? segment : encodeURIComponent(segment)))
+        .join("/");
+}
+
+function recordMutation(
+    actor: string,
+    action: string,
+    resource: string,
+    outcome: "ok" | "denied" | "error",
+    changes: Record<string, unknown> | null,
+    options: {
+        readonly reason?: string;
+        readonly reconciliation?: {
+            readonly desiredGeneration: string;
+            readonly observedGeneration: string | null;
+            readonly restartRequired: false;
+        };
+    } = {}
+): void {
+    auditMutation({
+        actor,
+        actorVerified: true,
+        role: "operator",
+        action,
+        resource,
+        outcome,
+        changes,
+        ...(options.reason !== undefined && { reason: options.reason }),
+        ...(options.reconciliation ?? {})
+    });
+}
+
+function isProviderRoleRequest(update: ProviderRoutingRequest): update is ProviderRoutingRequest & {
+    readonly scope: ProviderRole;
+    readonly priority: ProviderRoleAssignment["priority"];
+} {
+    return update.scope !== undefined && update.priority !== undefined;
+}
+
+function isProviderAgentModelRequest(update: ProviderRoutingRequest): update is ProviderRoutingRequest & {
+    readonly agentRole: string;
+    readonly model: string | null;
+} {
+    return update.agentRole !== undefined && update.model !== undefined;
+}
+
+function isProviderEnabledRequest(update: ProviderRoutingRequest): update is ProviderRoutingRequest & { readonly enabled: boolean } {
+    return update.enabled !== undefined;
+}
+
+function restorePolicy(snapshot: ReturnType<typeof ROUTING_POLICY.runtimeState>): void {
+    try {
+        ROUTING_POLICY.restoreRuntimeState(snapshot);
+    } catch {
+        // Preserve the original mutation failure; the audit record reports it.
+    }
+}
+
+function invalidRoleAssignmentMessage(): string {
+    return 'Provider role body must carry a priority of 1, 2, 3, "auto" or "disabled", an optional reasoningEffort that the assigned model supports, and a model that is null, unchanged from the current assignment, or routeable with a current provider listing or documented declaration.';
+}
+
+async function updateProviderRole<T>(
+    request: ProviderRoutingRequest & { readonly scope: ProviderRole; readonly priority: ProviderRoleAssignment["priority"] },
+    actor: string,
+    updateLiveRouting: () => Promise<T>
+): Promise<ProviderRoutingMutationResult<T>> {
+    const provider = request.provider.toLowerCase();
+    const role = request.scope;
+    const resource = providerResource(request.provider, "roles", role);
+    const priority = request.priority;
+    const model = request.model ?? null;
+    const rawEffort = request.reasoningEffort;
+    const reasoningEffort = EMPTY_REASONING_EFFORTS.has(rawEffort) ? null : typeof rawEffort === "string" ? rawEffort.trim() : rawEffort;
+    const reasoningCatalog = providerReasoningLevels(provider);
+    const assignedModel = typeof model === "string" ? model : null;
+    const modelInfo = assignedModel ? catalogReasoning(reasoningCatalog, provider, assignedModel) : undefined;
+    const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
+    const reasoningEffortIsValid =
+        reasoningEffort === null ||
+        (typeof reasoningEffort === "string" && model !== null && (modelInfo === undefined || supportedReasoningLevels.includes(reasoningEffort)));
+
+    const audit = (
+        outcome: "ok" | "denied" | "error",
+        changes: Record<string, unknown> | null,
+        reason?: string,
+        reconciliation?: {
+            readonly desiredGeneration: string;
+            readonly observedGeneration: string | null;
+            readonly restartRequired: false;
+        }
+    ) =>
+        recordMutation(actor, "patch_provider_role", resource, outcome, changes, {
+            ...(reason && { reason }),
+            ...(reconciliation && { reconciliation })
+        });
+
+    if (!isProviderRolePriority(priority) || (model !== null && typeof model !== "string") || !reasoningEffortIsValid) {
+        audit("error", null, "invalid_body");
+        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
+    }
+    if (!providerIsKnown(provider)) {
+        audit("error", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }) }, "unknown_provider");
+        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+    }
+
+    const fixedEffort = isAntigravityProvider(provider) ? modelEffort(assignedModel ?? "") : null;
+    const effectiveReasoningEffort = fixedEffort ?? reasoningEffort ?? modelInfo?.defaultLevel ?? null;
+    const reasoningEffortInForce = fixedEffort === null || reasoningEffort === null || reasoningEffort === effectiveReasoningEffort;
+
+    if (ROUTING_POLICY.isProviderDisabled(provider)) {
+        audit("denied", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }) }, "provider_disabled");
+        throw new ProviderRoutingMutationError(
+            "autodev_control_api_provider_disabled",
+            "This provider is disabled. Enable it before changing its roles."
+        );
+    }
+
+    const capabilityReason = ROUTING_POLICY.providerRoleCapabilityExplanation(provider, role);
+    if (capabilityReason !== null && priority !== "disabled") {
+        audit("denied", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }) }, "provider_cannot_delegate");
+        throw new ProviderRoutingMutationError(
+            "autodev_control_api_provider_cannot_delegate",
+            capabilityReason + " Enable a provider with a delegation path for the " + role + " role instead."
+        );
+    }
+
+    const previous = ROUTING_POLICY.assignmentFor(provider, role) ?? null;
+    if (model !== null && !isProviderModelChoice(provider, model, previous?.model ?? null)) {
+        audit("error", null, "invalid_body");
+        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
+    }
+
+    const snapshot = ROUTING_POLICY.runtimeState();
+    const clearsAssignment = priority === "auto" && model === null && reasoningEffort === null;
+    if (clearsAssignment) {
+        ROUTING_POLICY.clearProviderAssignment(provider, role);
+    } else {
+        const update: ProviderRoutingUpdateSettings = { scope: role, priority, model, reasoningEffort };
+        if (!ROUTING_POLICY.updateProviderSettings(provider, update)) {
+            audit("error", null, "invalid_body");
+            throw new ProviderRoutingMutationError(BAD_BODY_ERROR, invalidRoleAssignmentMessage());
+        }
+    }
+    try {
+        await persistRoutingPolicy();
+    } catch {
+        restorePolicy(snapshot);
+        audit("error", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }), previous }, "persistence_failed");
+        throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider role change could not be persisted.");
+    }
+
+    try {
+        await updateLiveRouting();
+    } catch {
+        audit("error", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }), previous }, "live_routing_update_failed");
+        throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider role was persisted but live Router state could not be updated.");
+    }
+
+    const observed = ROUTING_POLICY.assignmentFor(provider, role) ?? null;
+    const desiredGeneration = role + ":" + priority + "/" + (model ?? "none");
+    const observedGeneration =
+        (observed?.priority ?? "auto") === priority && (observed?.model ?? null) === model && (observed?.reasoningEffort ?? null) === reasoningEffort
+            ? desiredGeneration
+            : null;
+    const appliedAt = new Date().toISOString();
+    const auditReconciliation = {
+        desiredGeneration,
+        observedGeneration,
+        restartRequired: false as const
+    };
+    const reconciliation = buildReconciliationView({
+        evidence: {
+            desiredGeneration,
+            observedGeneration,
+            lastApplyAt: appliedAt,
+            lastObservationAt: observedGeneration === null ? null : appliedAt,
+            lastError: null
+        },
+        history: historyForResource(resource),
+        hasObservation: observedGeneration !== null
+    });
+    audit("ok", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }), previous }, undefined, auditReconciliation);
+
+    return {
+        kind: "provider-role",
+        data: controlApiProviderRolePatchResponseSchema.parse({
+            schema: CONTROL_API_PROVIDER_ROLE_PATCH_SCHEMA_ID,
+            provider,
+            role,
+            priority,
+            model,
+            reasoningEffort,
+            effectiveReasoningEffort,
+            reasoningEffortInForce,
+            supportedReasoningLevels,
+            previous,
+            actor,
+            reconciliation
+        })
+    };
+}
+
+async function updateProviderAgentModel<T>(
+    request: ProviderRoutingRequest & { readonly agentRole: string; readonly model: string | null },
+    actor: string,
+    updateLiveRouting: () => Promise<T>
+): Promise<ProviderRoutingMutationResult<T>> {
+    const provider = request.provider.toLowerCase();
+    const role = request.agentRole.trim().toLowerCase();
+    const model = request.model;
+    const resource = providerResource(request.provider, "agents", role);
+    const audit = (
+        outcome: "ok" | "denied" | "error",
+        changes: Record<string, unknown> | null,
+        reason?: string,
+        reconciliation?: { readonly desiredGeneration: string; readonly observedGeneration: string | null; readonly restartRequired: false }
+    ) =>
+        recordMutation(actor, "patch_provider_agent_model", resource, outcome, changes, {
+            ...(reason && { reason }),
+            ...(reconciliation && { reconciliation })
+        });
+
+    if (!providerIsKnown(provider)) {
+        audit("error", null, "unknown_provider");
+        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+    }
+    if (role === "orchestrator" || !hasRoleContract(role)) {
+        audit("error", null, "unknown_role");
+        throw new ProviderRoutingMutationError("autodev_control_api_unknown_agent_role", "Unknown agent role.");
+    }
+    if (ROUTING_POLICY.isProviderDisabled(provider)) {
+        audit("error", null, "provider_disabled");
+        throw new ProviderRoutingMutationError("autodev_control_api_provider_disabled", "Enable the provider before changing its agent models.");
+    }
+
+    const previous = ROUTING_POLICY.agentModelFor(provider, role) ?? null;
+    if (model !== null && (typeof model !== "string" || !isProviderModelChoice(provider, model, previous))) {
+        audit("error", null, "invalid_body");
+        throw new ProviderRoutingMutationError(
+            BAD_BODY_ERROR,
+            "Agent model body must carry only a model that is null (use the tier's model), unchanged, or routeable with a current provider listing or documented declaration."
+        );
+    }
+
+    const snapshot = ROUTING_POLICY.runtimeState();
+    if (!ROUTING_POLICY.updateProviderSettings(provider, { agentRole: role, model })) {
+        audit("error", null, "invalid_body");
+        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Agent model body is invalid.");
+    }
+    try {
+        await persistRoutingPolicy();
+    } catch {
+        restorePolicy(snapshot);
+        audit("error", { model, previous }, "persistence_failed");
+        throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Agent model change could not be persisted.");
+    }
+
+    try {
+        await updateLiveRouting();
+    } catch {
+        audit("error", { model, previous }, "live_routing_update_failed");
+        throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Agent model was persisted but live Router state could not be updated.");
+    }
+    const applied = ROUTING_POLICY.agentModelFor(provider, role) ?? null;
+    const reconciliation = providerMutationReconciliation(resource, role + "=" + (model ?? "tier"), applied === model);
+    audit("ok", { model, previous }, undefined, reconciliation.audit);
+
+    return {
+        kind: "provider-agent-model",
+        data: controlApiProviderAgentModelPatchResponseSchema.parse({
+            schema: CONTROL_API_PROVIDER_AGENT_MODEL_PATCH_SCHEMA_ID,
+            provider,
+            role,
+            model: applied,
+            previous,
+            actor,
+            reconciliation: reconciliation.view
+        })
+    };
+}
+
+async function updateProviderEnabled<T>(
+    request: ProviderRoutingRequest & { readonly enabled: boolean },
+    actor: string,
+    updateLiveRouting: () => Promise<T>
+): Promise<ProviderRoutingMutationResult<T>> {
+    const provider = request.provider.toLowerCase();
+    const resource = providerResource(request.provider);
+    const disabled = !request.enabled;
+    const audit = (
+        outcome: "ok" | "denied" | "error",
+        changes: Record<string, unknown> | null,
+        reason?: string,
+        reconciliation?: { readonly desiredGeneration: string; readonly observedGeneration: string | null; readonly restartRequired: false }
+    ) =>
+        recordMutation(actor, "patch_provider_enabled", resource, outcome, changes, {
+            ...(reason && { reason }),
+            ...(reconciliation && { reconciliation })
+        });
+
+    if (!providerIsKnown(provider)) {
+        audit("error", null, "unknown_provider");
+        throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+    }
+
+    const previous = ROUTING_POLICY.isProviderDisabled(provider);
+    const snapshot = ROUTING_POLICY.runtimeState();
+    if (!ROUTING_POLICY.updateProviderSettings(provider, { enabled: request.enabled })) {
+        audit("error", null, "invalid_body");
+        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Provider enablement body must contain a boolean enabled value.");
+    }
+    try {
+        await persistRoutingPolicy();
+    } catch {
+        restorePolicy(snapshot);
+        audit("error", { disabled, previous }, "persistence_failed");
+        throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider enablement change could not be persisted.");
+    }
+
+    try {
+        await updateLiveRouting();
+    } catch {
+        audit("error", { disabled, previous }, "live_routing_update_failed");
+        throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider enablement was persisted but live Router state could not be updated.");
+    }
+    const isObserved = ROUTING_POLICY.isProviderDisabled(provider) === disabled;
+    const reconciliation = providerMutationReconciliation(resource, "disabled=" + (disabled ? "true" : "false"), isObserved);
+    audit("ok", { disabled, previous }, undefined, reconciliation.audit);
+
+    return {
+        kind: "provider-enabled",
+        data: controlApiProviderEnabledPatchResponseSchema.parse({
+            schema: CONTROL_API_PROVIDER_ENABLED_PATCH_SCHEMA_ID,
+            provider,
+            disabled,
+            previous,
+            actor,
+            reconciliation: reconciliation.view
+        })
+    };
+}
+
+/**
+Commit an operation through the main Runtime policy and persistence owner,
+then update the XACPX worker's in-memory policy for live routing.
+*/
+export async function updateProviderRoutingControl<T>(
+    input: ProviderRoutingRequest,
+    operatorActor: string | null | undefined,
+    updateLiveRouting: () => Promise<T>
+): Promise<ProviderRoutingMutationResult<T>> {
+    const parsed = providerRoutingUpdateSchema.safeParse(input);
+    if (!parsed.success) {
+        throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Provider routing update is invalid.");
+    }
+
+    const { provider } = parsed.data;
+    // Zod's output type permits explicit undefined for optional fields. Drop those
+    // keys before handing the update to the exact-optional Runtime policy contract.
+    const update: ProviderRoutingUpdateSettings = {
+        ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
+        ...(parsed.data.scope !== undefined ? { scope: parsed.data.scope } : {}),
+        ...(parsed.data.agentRole !== undefined ? { agentRole: parsed.data.agentRole } : {}),
+        ...(parsed.data.priority !== undefined ? { priority: parsed.data.priority } : {}),
+        ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
+        ...(parsed.data.reasoningEffort !== undefined ? { reasoningEffort: parsed.data.reasoningEffort } : {})
+    };
+    const request: ProviderRoutingRequest = { provider, ...update };
+    const actor = operatorActor?.trim() ?? "";
+    const kind = updateKind(request, actor.length > 0);
+
+    return serializeRouterStateMutation(async () => {
+        if (kind === "provider-role" && isProviderRoleRequest(request)) {
+            return updateProviderRole(request, actor, updateLiveRouting);
+        }
+        if (kind === "provider-agent-model" && isProviderAgentModelRequest(request)) {
+            return updateProviderAgentModel(request, actor, updateLiveRouting);
+        }
+        if (kind === "provider-enabled" && isProviderEnabledRequest(request)) {
+            return updateProviderEnabled(request, actor, updateLiveRouting);
+        }
+
+        const normalizedProvider = provider.toLowerCase();
+        if (!providerIsKnown(normalizedProvider)) {
+            if (actor) {
+                recordMutation(actor, "update_provider_routing", providerResource(provider), "error", null, { reason: "unknown_provider" });
+            }
+            throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
+        }
+
+        const snapshot = ROUTING_POLICY.runtimeState();
+        if (!ROUTING_POLICY.updateProviderSettings(normalizedProvider, update)) {
+            if (actor) {
+                recordMutation(actor, "update_provider_routing", providerResource(provider), "error", null, { reason: "invalid_body" });
+            }
+            throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Provider routing update is invalid.");
+        }
+        try {
+            await persistRoutingPolicy();
+        } catch {
+            restorePolicy(snapshot);
+            if (actor) {
+                recordMutation(
+                    actor,
+                    "update_provider_routing",
+                    providerResource(provider),
+                    "error",
+                    { ...update },
+                    { reason: "persistence_failed" }
+                );
+            }
+            throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider routing change could not be persisted.");
+        }
+
+        let data: T;
+        try {
+            data = await updateLiveRouting();
+        } catch {
+            if (actor) {
+                recordMutation(
+                    actor,
+                    "update_provider_routing",
+                    providerResource(provider),
+                    "error",
+                    { ...update },
+                    { reason: "live_routing_update_failed" }
+                );
+            }
+            throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider routing was persisted but live Router state could not be updated.");
+        }
+        if (actor) {
+            recordMutation(actor, "update_provider_routing", providerResource(provider), "ok", { ...update });
+        }
+        return { kind: "inventory", data };
+    });
+}

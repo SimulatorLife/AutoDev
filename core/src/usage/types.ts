@@ -46,6 +46,7 @@ export type UsageWidgetId =
     | "context-compactions-by-agent"
     | "context-compactions-by-provider"
     | "git-commits"
+    | "git-commits-over-time"
     | "git-files-changed"
     | "git-files-added"
     | "git-files-deleted"
@@ -70,6 +71,9 @@ export type UsageWidgetId =
     | "agent-launches-by-role"
     | "skill-events-by-event"
     | "estimated-cost";
+
+/** The fixed number of bounded buckets in the Git commit time series. */
+export const USAGE_GIT_COMMIT_TIME_BUCKET_COUNT = 12;
 
 /**
 One bounded time bucket from an observed Usage time-series widget.
@@ -193,7 +197,7 @@ export type UsageAgentLaunchNotApplicableReason = UsageGitChangeNotApplicableRea
 
 /**
 Stage and outcome counters for one launch kind (`root` or `child`).
-Pre-selection counters (`attempted`, `rejected`, `resolved`, `pending`,
+Pre-selection counters (`attempted`, `rejected`, `resolved`, `unresolvedInRange`,
 `launchSuccessRatePercent`, `rejectionReasons`) become `null` when Usage is
 filtered by `provider` or `model`.
 */
@@ -204,7 +208,8 @@ export interface UsageAgentLaunchSummary {
     readonly started: number | null;
     readonly failedBeforeStart: number | null;
     readonly resolved: number | null;
-    readonly pending: number | null;
+    /** In-window stage difference; this is not a live active-pending count. */
+    readonly unresolvedInRange: number | null;
     readonly launchSuccessRatePercent: number | null;
     readonly succeeded: number | null;
     readonly failed: number | null;
@@ -244,6 +249,10 @@ export interface UsageGitChangeMetrics {
   True when one or more bounded category queries may be truncated.
   */
     readonly breakdownsPartial: boolean;
+    /** Source-confirmed commit counter deltas grouped into the selected range's time buckets. */
+    readonly commitsOverTime: readonly UsageTimeBucketCount[] | null;
+    /** True when the bucket query was partial or did not reconcile with the range total. */
+    readonly commitsOverTimePartial: boolean;
     readonly commits: number | null;
     readonly filesChanged: number | null;
     readonly filesAdded: number | null;

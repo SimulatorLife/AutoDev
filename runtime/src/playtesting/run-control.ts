@@ -168,6 +168,18 @@ export class PlaytestMcpValidationError extends Error {
     }
 }
 
+export class PlaytestSessionContextError extends Error {
+    readonly status: number;
+    readonly code: string;
+
+    constructor(status: number, code: string, message: string) {
+        super(message);
+        this.status = status;
+        this.code = code;
+        this.name = "PlaytestSessionContextError";
+    }
+}
+
 export class PlaytestMcpConflictError extends Error {
     constructor(message: string) {
         super(message);
@@ -6577,6 +6589,14 @@ export function playtestMcpErrorDetails(error: unknown): {
             category: "validation",
             retryable: false,
             message: "The playtesting cursor is invalid."
+        };
+    }
+    if (error instanceof PlaytestSessionContextError) {
+        return {
+            code: error.code,
+            category: error.status === 403 ? "authorization" : "validation",
+            retryable: false,
+            message: error.message
         };
     }
     if (error instanceof PlaytestMcpAuthorizationError) {

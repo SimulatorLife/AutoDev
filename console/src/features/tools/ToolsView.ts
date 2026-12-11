@@ -9,6 +9,7 @@ import { resolveFilter, type UnappliedFilter } from "../../components/filters/re
 import { CALLOUT_ACCENT_CLASS, CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
@@ -17,6 +18,7 @@ import { CHIP_CLASS, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { ACTION_LINK_CLASS, ENTITY_LINK_CLASS, MONO_ID_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { ACCENT_TONE_CLASS, SUCCESS_TONE_CLASS } from "../../components/ui/tones.ts";
+import { mcpDetailHref } from "../../lib/routes.ts";
 import { qualifiedToolName, toolId } from "./tool-identity.ts";
 import type { ToolsListFilters } from "./tools-list-filters.ts";
 import { filterTools, isToolSource, TOOL_SOURCE_LABEL, toolDetailHref, TOOLS_LIST_PATH, toolsRoleHref, toolsSourceHref } from "./tools-list-url.ts";
@@ -197,7 +199,7 @@ and the branch is a lookup, rather than three copies of the same anchor.
 function editSurfaceTarget(surface: NonNullable<ToolCatalogItem["canonicalEditSurface"]>): { readonly href: string; readonly fallbackLabel: string } {
     if (surface.section === "mcps") {
         return {
-            href: `/mcps/${encodeURIComponent(surface.identifier)}`,
+            href: mcpDetailHref(surface.identifier),
             fallbackLabel: `MCP ${surface.identifier}`
         };
     }
@@ -455,20 +457,16 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                                   : "bg-chart-3/15 text-chart-3 border-chart-3/40"
                         }`,
                         dataAttributes: { "data-source": tool.source },
-                        // An MCP server name has no length limit, so below the width this
-                        // column is sized for the pill still truncates. `Tag` titles itself
-                        // from its own content, so the whole value is recoverable however
-                        // narrow the cell gets.
-                        children: tool.server ? `${tool.source} (${tool.server})` : tool.source
+                        // The source stays a short tag; its server name is a separate
+                        // detail link so it can wrap independently in this cell.
+                        children: tool.source
                     }),
+                    tool.server ? React.createElement(EntityLink, { href: mcpDetailHref(tool.server) }, tool.server) : null,
                     React.createElement("span", { className: MUTED_META_CLASS }, sourceAuthorityLabel(tool.sourceAuthority))
                 ),
             meta: {
-                // Sized for the pill, not the header: `mcp (codegraphcontext)` measures
-                // 195px with its own padding and border, and an MCP server name has no
-                // length limit, so the column truncates. At 170 it granted 166px and cut
-                // every one of those pills by 29px. The 30 it needs came off Tool, which
-                // had it spare once the cell stopped repeating the server name.
+                // The source tag is short, while the separate server link wraps to
+                // preserve the server identity at narrow table widths.
                 weight: 200
             }
         },
@@ -494,6 +492,10 @@ export function ToolsView({ tools, coverage, validity, executionContractObserved
                                   // The name has to say which tool the chip belongs to. Every tool
                                   // that exposes a role repeated the same filter link, so a links
                                   // list showed "Filter tools exposed to smart" once per tool.
+                                  //
+                                  // The chip filters this list by role, which is what the list is
+                                  // for; the role's own page is reached from the tool's page,
+                                  // where the same role opens the agent that may call it.
                                   const label = `Filter tools exposed to ${role} for ${tool.name}`;
                                   return React.createElement(
                                       NavigationLink,

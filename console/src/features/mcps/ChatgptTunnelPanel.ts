@@ -4,6 +4,7 @@ import React from "react";
 import { Button } from "../../components/forms/Button.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import {
     NOT_OBSERVED_LABEL,
@@ -14,6 +15,7 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref } from "../../lib/routes.ts";
 
 /*
 The optional ChatGPT tunnel: an authenticated external client of the shared
@@ -112,6 +114,7 @@ function tunnelDetails(status: ChatgptTunnelStatus): React.ReactElement {
             { label: "Published channels", valueClassName: null },
             chipList({
                 items: status.roles,
+                renderItem: (role) => React.createElement(EntityLink, { href: agentDetailHref(role) }, role),
                 emptyLabel: "No channel published",
                 testId: "chatgpt-tunnel-channels"
             })

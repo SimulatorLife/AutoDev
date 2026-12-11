@@ -10,9 +10,12 @@ The split is deliberate:
   cache (`$CODEX_HOME/cache/openlit-upstream.git`, falling back to a direct
   shallow fetch when uncacheable), check it out into a fresh workdir, apply each
   patch in `patches/openlit/` (in order) against the accumulating tree, and
-  normalize source mtimes from file contents so BuildKit and Next.js caches stay
-  warm across temporary checkouts. Refuses to run if the upstream HEAD does not
-  match the pinned commit.
+  check the syntax of changed TypeScript files before Docker builds the image.
+  The check uses the TypeScript dependency installed by `pnpm install` in AutoDev
+  and does not resolve imports or run a typecheck. The script then normalizes
+  source mtimes from file contents so BuildKit and Next.js caches stay warm across
+  temporary checkouts. It refuses a checkout whose HEAD differs from the pinned
+  commit.
 - `build-local.sh` — build the locally patched image using BuildKit layer and
   cache mounts (`82-optimize-dockerfile-build-cache.patch`) and lock the source
   commit, patch-set hash, image ID, and resulting digest. The local stack uses

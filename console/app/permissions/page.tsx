@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import React from "react";
 
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
-import { PERMISSIONS_PATH, PermissionsView } from "../../src/features/permissions/index.ts";
+import { PermissionsView } from "../../src/features/permissions/index.ts";
+import { PERMISSIONS_PATH } from "../../src/lib/routes.ts";
 import { controlApiFailureCode, fetchPermissions } from "../../src/lib/server/control-api.ts";
 import { permissionsFromControlApi } from "../../src/lib/server/views.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";

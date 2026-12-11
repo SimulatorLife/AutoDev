@@ -350,6 +350,14 @@ export const controlApiProviderAgentModelPatchResponseSchema = z
     })
     .readonly();
 
+export const controlApiProviderRoutingUpdateResponseSchema = z
+    .union([
+        controlApiProviderRolePatchResponseSchema,
+        controlApiProviderAgentModelPatchResponseSchema,
+        controlApiProviderEnabledPatchResponseSchema
+    ])
+    .readonly();
+
 export const controlApiProviderLimitsPatchResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_PROVIDER_LIMITS_PATCH_SCHEMA_ID),
@@ -423,6 +431,7 @@ export type ControlApiProvidersResponse = z.infer<typeof controlApiProvidersResp
 export type ControlApiProviderRolePatchResponse = z.infer<typeof controlApiProviderRolePatchResponseSchema>;
 export type ControlApiProviderEnabledPatchResponse = z.infer<typeof controlApiProviderEnabledPatchResponseSchema>;
 export type ControlApiProviderAgentModelPatchResponse = z.infer<typeof controlApiProviderAgentModelPatchResponseSchema>;
+export type ControlApiProviderRoutingUpdateResponse = z.infer<typeof controlApiProviderRoutingUpdateResponseSchema>;
 export type ControlApiProviderLimitsPatchResponse = z.infer<typeof controlApiProviderLimitsPatchResponseSchema>;
 export type ControlApiModelApiHost = z.infer<typeof controlApiModelApiHostSchema>;
 export type ControlApiProviderModelApi = z.infer<typeof controlApiProviderModelApiSchema>;

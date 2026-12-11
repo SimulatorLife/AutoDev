@@ -1,0 +1,761 @@
+diff --git a/src/client/src/lib/platform/connectors/datasource/types.ts b/src/client/src/lib/platform/connectors/datasource/types.ts
+--- a/src/client/src/lib/platform/connectors/datasource/types.ts
++++ b/src/client/src/lib/platform/connectors/datasource/types.ts
+@@ -421,5 +421,11 @@ export interface DataSourceAdapter {
+ 	metricTimeSeries(query: OpenLITQuery): Promise<DataFrame<NormalizedMetricPoint>>;
+ 	/** Exact window deltas for cumulative monotonic sums; unsupported sources omit this. */
+ 	metricCounterDeltas?(query: OpenLITQuery): Promise<DataFrame<NormalizedMetricPoint>>;
++	/** Fixed time buckets from the same cumulative counter delta window. */
++	metricCounterDeltaBuckets?(query: OpenLITQuery, bucketCount: number): Promise<DataFrame<{
++		readonly bucketIndex: number;
++		readonly count: number;
++		readonly partial: boolean;
++	}>>;
+ 	metricNames(window: QueryTimeRange): Promise<string[]>;
+ 
+diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
+--- a/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
++++ b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
+@@ -82,2 +82,3 @@
+ 		start: query.timeRange.start.toISOString(),
++		baseline_start: new Date(query.timeRange.start.getTime() - MAX_COUNTER_WINDOW_MS).toISOString(),
+ 		end: query.timeRange.end.toISOString(),
+@@ -95,10 +96,12 @@
+ 	const start = "parseDateTime64BestEffort({start:String}, 9, 'UTC')";
+ 	const end = "parseDateTime64BestEffort({end:String}, 9, 'UTC')";
++	const baselineStart = "parseDateTime64BestEffort({baseline_start:String}, 9, 'UTC')";
+ 	const where = `MetricName IN {metric_names:Array(String)}
+ 		AND ServiceName = {service_name:String}
+ 		AND IsMonotonic = 1
+ 		AND AggregationTemporality = 2
+ 		AND Attributes[{attribution_key:String}] = {attribution_value:String}
+ 		${selectionWhere}
++		AND TimeUnix >= ${baselineStart}
+ 		AND TimeUnix <= ${end}`;
+ 	const sql = `
+@@ -184,3 +187,5 @@
+ 		!Number.isFinite(query.timeRange.start.getTime()) ||
+ 		!Number.isFinite(query.timeRange.end.getTime()) ||
+-		query.timeRange.start >= query.timeRange.end
++		!Number.isFinite(new Date(query.timeRange.start.getTime() - MAX_COUNTER_WINDOW_MS).getTime()) ||
++		query.timeRange.start >= query.timeRange.end ||
++		query.timeRange.end.getTime() - query.timeRange.start.getTime() > MAX_COUNTER_WINDOW_MS
+diff --git a/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-deltas.test.ts b/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-deltas.test.ts
+--- a/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-deltas.test.ts
++++ b/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-deltas.test.ts
+@@ -99,3 +99,5 @@
+ 		expect(prepared.params.start).toBe("2026-10-01T00:00:00.000Z");
+ 		expect(prepared.params.end).toBe("2026-10-08T00:00:00.000Z");
++		expect(prepared.sql).toContain("{baseline_start:String}");
++		expect(prepared.params.baseline_start).toBe("2026-07-03T00:00:00.000Z");
+ 	});
+
+diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts b/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
+--- a/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
++++ b/src/client/src/lib/platform/connectors/datasource/clickhouse/adapter.ts
+@@ -21,3 +21,4 @@ import { readCounterDeltaSeries } from "./counter-deltas";
++import { readCounterDeltaBuckets } from "./counter-delta-buckets";
+ import {
+ 	getAttributeKeys,
+ } from "@/lib/platform/request";
+@@ -442,5 +443,16 @@ export class ClickHouseAdapter implements DataSourceAdapter {
+ 	): Promise<DataFrame<NormalizedMetricPoint>> {
+ 		return readCounterDeltaSeries(query, this.dbConfigId);
+ 	}
+ 
++	async metricCounterDeltaBuckets(
++		query: OpenLITQuery,
++		bucketCount: number,
++	): Promise<DataFrame<{
++		readonly bucketIndex: number;
++		readonly count: number;
++		readonly partial: boolean;
++	}>> {
++		return readCounterDeltaBuckets(query, bucketCount, this.dbConfigId);
++	}
++
+ 	async metricTimeSeries(
+
+diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-delta-buckets.ts b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-delta-buckets.ts
+new file mode 100644
+--- /dev/null
++++ b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-delta-buckets.ts
+@@ -0,0 +1,234 @@
++import { OTEL_METRICS_SUM_TABLE_NAME } from "@/lib/platform/common";
++import { queryConnectorMetrics } from "./direct-read";
++import { buildCounterDeltaQuery } from "./counter-deltas";
++import type { DataFrame, OpenLITQuery } from "../types";
++
++const MAX_COUNTER_SERIES = 10_000;
++
++interface MetricCounterDeltaBucket {
++	readonly bucketIndex: number;
++	readonly count: number;
++	readonly partial: boolean;
++}
++
++interface CounterDeltaBucketRow {
++	readonly bucketIndex?: unknown;
++	readonly count?: unknown;
++	readonly seriesCount?: unknown;
++	readonly partial?: unknown;
++}
++
++interface CounterDeltaBucketQuery {
++	readonly sql: string;
++	readonly params: Readonly<Record<string, unknown>>;
++}
++
++/** Read bounded commit-counter deltas grouped into fixed time buckets. */
++export async function readCounterDeltaBuckets(
++	query: OpenLITQuery,
++	bucketCount: number,
++	dbConfigId?: string,
++): Promise<DataFrame<MetricCounterDeltaBucket>> {
++	const prepared = buildCounterDeltaBucketsQuery(query, bucketCount);
++	const startedAt = Date.now();
++	const result = await queryConnectorMetrics(prepared.sql, dbConfigId, {
++		...prepared.params,
++	});
++	if (result.err || !Array.isArray(result.data)) {
++		throw result.err instanceof Error
++			? result.err
++			: new Error("ClickHouse metric-counter bucket query failed");
++	}
++
++	const rows = (result.data as unknown[]).map(toBucket);
++	const invalidBuckets =
++		rows.length !== bucketCount ||
++		rows.some((row, index) => row === null || row.bucketIndex !== index);
++	return {
++		fields: [],
++		rows: invalidBuckets ? [] : (rows as MetricCounterDeltaBucket[]),
++		meta: {
++			latencyMs: Date.now() - startedAt,
++			rowsScanned: rows.length,
++			...(invalidBuckets ? { truncated: true } : {}),
++		},
++	};
++}
++/** Reuse the range query's filter validation and typed parameters. */
++export function buildCounterDeltaBucketsQuery(
++	query: OpenLITQuery,
++	bucketCount: number,
++): CounterDeltaBucketQuery {
++	if (!Number.isSafeInteger(bucketCount) || bucketCount < 1 || bucketCount > 24) {
++		throw new Error("Invalid cumulative metric bucket count");
++	}
++	const prepared = buildCounterDeltaQuery(query);
++	const windowMs = query.timeRange.end.getTime() - query.timeRange.start.getTime();
++	if (!Number.isSafeInteger(windowMs) || windowMs <= 0) {
++		throw new Error("Invalid cumulative metric bucket window");
++	}
++
++	const dimensionIndexes = Object.keys(prepared.params)
++		.filter((key) => key.startsWith("dimension_") && key.endsWith("_key"))
++		.map((key) => Number(key.slice("dimension_".length, -"_key".length)))
++		.sort((left, right) => left - right);
++	const selectionWhere = dimensionIndexes
++		.map((index) =>
++			"AND Attributes[{dimension_" +
++			index +
++			"_key:String}] IN {dimension_" +
++			index +
++			"_values:Array(String)}",
++		)
++		.join("\n\t\t");
++	const start = "parseDateTime64BestEffort({start:String}, 9, 'UTC')";
++	const end = "parseDateTime64BestEffort({end:String}, 9, 'UTC')";
++	const baselineStart = "parseDateTime64BestEffort({baseline_start:String}, 9, 'UTC')";
++	const where = [
++		"MetricName IN {metric_names:Array(String)}",
++		"AND ServiceName = {service_name:String}",
++		"AND IsMonotonic = 1",
++		"AND AggregationTemporality = 2",
++		"AND Attributes[{attribution_key:String}] = {attribution_value:String}",
++		selectionWhere,
++		"AND TimeUnix >= " + baselineStart,
++		"AND TimeUnix <= " + end,
++	]
++		.filter(Boolean)
++		.join("\n\t\t");
++	const sql = [
++		"WITH matching_points AS (",
++		"\tSELECT MetricName, ServiceName, Attributes, ResourceAttributes, ScopeName,",
++		"\t\tScopeVersion, ScopeAttributes, StartTimeUnix, TimeUnix, Value,",
++		"\t\ttoJSONString(Attributes) AS attributes_key,",
++		"\t\ttoJSONString(ResourceAttributes) AS resource_attributes_key,",
++		"\t\ttoJSONString(ScopeAttributes) AS scope_attributes_key",
++		"\tFROM __OTEL_METRICS_SUM_TABLE__",
++		"\tWHERE " + where,
++		"), sample_points AS (",
++		"\tSELECT MetricName, ServiceName, attributes_key, resource_attributes_key,",
++		"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix, TimeUnix,",
++		"\t\tany(Attributes) AS Attributes, any(ResourceAttributes) AS ResourceAttributes,",
++		"\t\tany(ScopeAttributes) AS ScopeAttributes, any(Value) AS Value,",
++		"\t\ttoUInt8(min(Value) != max(Value)) AS pointConflict",
++		"\tFROM matching_points",
++		"\tGROUP BY MetricName, ServiceName, attributes_key, resource_attributes_key,",
++		"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix, TimeUnix",
++		"), baseline_points AS (",
++		"\tSELECT MetricName, ServiceName, attributes_key, resource_attributes_key,",
++		"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix,",
++		"\t\tmax(TimeUnix) AS TimeUnix, argMax(Attributes, TimeUnix) AS Attributes,",
++		"\t\targMax(ResourceAttributes, TimeUnix) AS ResourceAttributes,",
++		"\t\targMax(ScopeAttributes, TimeUnix) AS ScopeAttributes,",
++		"\t\targMax(Value, TimeUnix) AS Value,",
++		"\t\targMax(pointConflict, TimeUnix) AS pointConflict",
++		"\tFROM sample_points",
++		"\tWHERE TimeUnix < " + start,
++		"\tGROUP BY MetricName, ServiceName, attributes_key, resource_attributes_key,",
++		"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix",
++		"), series_points AS (",
++		"\tSELECT * FROM sample_points WHERE TimeUnix >= " + start,
++		"\tUNION ALL",
++		"\tSELECT * FROM baseline_points",
++		"), delta_points AS (",
++		"\tSELECT *,",
++		"\t\tlagInFrame(Value, 1, toFloat64(0)) OVER (",
++		"\t\t\tPARTITION BY MetricName, ServiceName, attributes_key, resource_attributes_key,",
++		"\t\t\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix",
++		"\t\t\tORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW",
++		"\t\t) AS previousValue,",
++		"\t\tlagInFrame(pointConflict, 1, toUInt8(0)) OVER (",
++		"\t\t\tPARTITION BY MetricName, ServiceName, attributes_key, resource_attributes_key,",
++		"\t\t\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix",
++		"\t\t\tORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW",
++		"\t\t) AS previousConflict,",
++		"\t\tlagInFrame(toUInt8(1), 1, toUInt8(0)) OVER (",
++		"\t\t\tPARTITION BY MetricName, ServiceName, attributes_key, resource_attributes_key,",
++		"\t\t\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix",
++		"\t\t\tORDER BY TimeUnix ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW",
++		"\t\t) AS hasPrevious",
++		"\tFROM series_points",
++	"), bucket_series AS (",
++	"\tSELECT",
++	"\t\ttoUInt32(least({bucket_count:UInt32} - 1,",
++	"\t\t\tintDiv((toUnixTimestamp64Milli(TimeUnix) - {start_ms:Int64}) *",
++	"\t\t\t\t{bucket_count:UInt32}, {window_ms:Int64}))) AS bucketIndex,",
++	"\t\tMetricName, attributes_key, resource_attributes_key, ScopeName,",
++	"\t\tScopeVersion, scope_attributes_key, StartTimeUnix,",
++	"\t\tsum(if(hasPrevious = 1 AND Value >= previousValue, Value - previousValue,",
++	"\t\t\tif(hasPrevious = 1, 0, Value))) AS delta,",
++	"\t\tmax(toUInt8(pointConflict = 1 OR previousConflict = 1 OR",
++	"\t\t\t(hasPrevious = 0 AND StartTimeUnix < " + start + ") OR",
++	"\t\t\t(hasPrevious = 1 AND Value < previousValue))) AS invalid",
++	"\tFROM delta_points",
++	"\tWHERE TimeUnix >= " + start,
++	"\tGROUP BY bucketIndex, MetricName, attributes_key, resource_attributes_key,",
++	"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix",
++	"), bounded_series AS (",
++	"\tSELECT * FROM bucket_series",
++	"\tORDER BY bucketIndex, MetricName, attributes_key, resource_attributes_key,",
++	"\t\tScopeName, ScopeVersion, scope_attributes_key, StartTimeUnix",
++	"\tLIMIT " + (MAX_COUNTER_SERIES + 1) + " BY bucketIndex",
++	"), bucket_totals AS (",
++	"\tSELECT bucketIndex, sum(delta) AS commitCount, count() AS seriesCount,",
++	"\t\tsum(invalid) AS invalidSeries",
++	"\tFROM bounded_series",
++	"\tGROUP BY bucketIndex",
++	")",
++	"SELECT buckets.bucketIndex AS bucketIndex,",
++	"\tifNull(bucket_totals.commitCount, 0) AS count,",
++	"\tifNull(bucket_totals.seriesCount, 0) AS seriesCount,",
++	"\ttoUInt8(ifNull(bucket_totals.invalidSeries, 0) > 0 OR",
++	"\t\tifNull(bucket_totals.seriesCount, 0) > {max_series:UInt64}) AS partial",
++	"FROM (SELECT toUInt32(number) AS bucketIndex FROM numbers({bucket_count:UInt32})) AS buckets",
++	"LEFT JOIN bucket_totals USING (bucketIndex)",
++	"ORDER BY bucketIndex",
++	]
++		.join("\n")
++		.replace("__OTEL_METRICS_SUM_TABLE__", OTEL_METRICS_SUM_TABLE_NAME);
++	return {
++		sql,
++		params: {
++			...prepared.params,
++			metric_names: ["autodev.git.commits"],
++			bucket_count: bucketCount,
++			start_ms: query.timeRange.start.getTime(),
++			window_ms: windowMs,
++			max_series: MAX_COUNTER_SERIES,
++		},
++	};
++}
++
++function toBucket(value: unknown): MetricCounterDeltaBucket | null {
++	if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
++	const row = value as CounterDeltaBucketRow;
++	const bucketIndex = safeCounter(row.bucketIndex);
++	const count = safeCounter(row.count);
++	const seriesCount = safeCounter(row.seriesCount);
++	const partial =
++		row.partial === 1 || row.partial === "1" || row.partial === true;
++	if (
++		bucketIndex === null ||
++		count === null ||
++		seriesCount === null ||
++		(typeof row.partial !== "boolean" && row.partial !== 0 && row.partial !== "0" &&
++			row.partial !== 1 && row.partial !== "1") ||
++		partial ||
++		seriesCount > MAX_COUNTER_SERIES
++	) {
++		return bucketIndex !== null && count !== null && seriesCount !== null
++			? { bucketIndex, count, partial: true }
++			: null;
++	}
++	return { bucketIndex, count, partial: false };
++}
++
++function safeCounter(value: unknown): number | null {
++	const parsed =
++		typeof value === "number"
++			? value
++			: typeof value === "string" && value.trim()
++				? Number(value)
++				: Number.NaN;
++	return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
++}
+
+diff --git a/src/client/src/app/api/autodev/usage/route.ts b/src/client/src/app/api/autodev/usage/route.ts
+--- a/src/client/src/app/api/autodev/usage/route.ts
++++ b/src/client/src/app/api/autodev/usage/route.ts
+@@ -5,1 +5,2 @@ import { readGitUsageWidgets } from "@/lib/autodev/usage-git-metrics";
++import { readGitCommitTimeSeriesWidget } from "@/lib/autodev/usage-git-commit-time-series";
+ import type { NormalizedSpan, OpenLITQuery } from "@/lib/platform/connectors/datasource/types";
+@@ -230,15 +231,17 @@ export async function POST(request: NextRequest): Promise<Response> {
+ 	const traceListPromise = readRecentAttempts(adapter, selection, timeRange);
+ 	const gitWidgetsPromise = readGitUsageWidgets(selection, timeRange, runUsageQuery);
++	const gitCommitTimeSeriesPromise = readGitCommitTimeSeriesWidget(selection, timeRange, runUsageQuery);
+-	const [filterOptions, widgets, traceList, gitWidgets] = await Promise.all([
++	const [filterOptions, widgets, traceList, gitWidgets, gitCommitTimeSeriesWidget] = await Promise.all([
+ 		filterOptionsPromise,
+ 		widgetQueries,
+ 		traceListPromise,
+ 		gitWidgetsPromise,
++		gitCommitTimeSeriesPromise,
+ 	]);
+ 
+ 	return Response.json({
+-		schema: "autodev-openlit-usage-v6",
+-		widgets: [...widgets, ...gitWidgets],
++		schema: "autodev-openlit-usage-v7",
++		widgets: [...widgets, ...gitWidgets, gitCommitTimeSeriesWidget],
+ 		filterOptions,
+ 		traceList,
+ 	});
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
+--- a/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
++++ b/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
+@@ -8,3 +8,4 @@ const mockGetTelemetryAdapter = jest.fn();
+ const mockListSpans = jest.fn();
+ const mockRunWidgetQuery = jest.fn();
+ const mockReadGitUsageWidgets = jest.fn();
++const mockReadGitCommitTimeSeriesWidget = jest.fn();
+@@ -24,2 +25,6 @@ jest.mock("@/lib/autodev/usage-git-metrics", () => ({
+ 	readGitUsageWidgets: (...args: unknown[]) => mockReadGitUsageWidgets(...args)
+ }));
++jest.mock("@/lib/autodev/usage-git-commit-time-series", () => ({
++	readGitCommitTimeSeriesWidget: (...args: unknown[]) =>
++		mockReadGitCommitTimeSeriesWidget(...args)
++}));
+@@ -51,2 +56,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+ 		rows: []
+ 	})));
++	mockReadGitCommitTimeSeriesWidget.mockReset();
++	mockReadGitCommitTimeSeriesWidget.mockResolvedValue({
++		key: "git-commits-over-time", querySucceeded: false, observed: false,
++		partial: false, rows: [], xAxis: "bucket", yAxis: "count"
++	});
+@@ -113,1 +123,1 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+-    expect(body.schema).toBe("autodev-openlit-usage-v6");
++    expect(body.schema).toBe("autodev-openlit-usage-v7");
+@@ -172,1 +182,1 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+-  it("returns the fixed Git metric widgets in the v5 response", async () => {
++  it("returns the fixed Git metric widgets in the v7 response", async () => {
+@@ -254,2 +264,4 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+-    expect(body.schema).toBe("autodev-openlit-usage-v6");
+-    expect(gitWidgets).toHaveLength(10);
++    expect(body.schema).toBe("autodev-openlit-usage-v7");
++    expect(gitWidgets).toHaveLength(11);
++    expect(gitWidgets.find((widget: { key: string }) => widget.key === "git-commits-over-time"))
++      .toMatchObject({ querySucceeded: false, xAxis: "bucket", yAxis: "count" });
+@@ -313,1 +331,1 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+-    expect(body.schema).toBe("autodev-openlit-usage-v6");
++    expect(body.schema).toBe("autodev-openlit-usage-v7");
+@@ -387,1 +405,1 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+-    expect(body.schema).toBe("autodev-openlit-usage-v6");
++    expect(body.schema).toBe("autodev-openlit-usage-v7");
+
+diff --git a/src/client/src/lib/autodev/usage-git-commit-time-series.ts b/src/client/src/lib/autodev/usage-git-commit-time-series.ts
+new file mode 100644
+--- /dev/null
++++ b/src/client/src/lib/autodev/usage-git-commit-time-series.ts
+@@ -0,0 +1,112 @@
++import {
++	getTelemetryAdapter,
++	resolveTelemetrySourceDescriptor,
++} from "@/lib/telemetry-source";
++import { buildGitMetricQuery } from "@/lib/autodev/usage-git-metrics";
++import type { UsageSelection } from "@/lib/autodev/usage-api";
++import type { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
++
++const WIDGET_KEY = "git-commits-over-time" as const;
++const BUCKET_COUNT = 12;
++const MAX_COUNTER_WINDOW_MS = 90 * 24 * 60 * 60 * 1_000;
++
++export interface GitCommitTimeSeriesWidget {
++	readonly key: typeof WIDGET_KEY;
++	readonly querySucceeded: boolean;
++	readonly observed: boolean;
++	readonly partial: boolean;
++	readonly rows: readonly Record<string, string | number>[];
++	readonly xAxis: "bucket";
++	readonly yAxis: "count";
++}
++
++const UNAVAILABLE_WIDGET: GitCommitTimeSeriesWidget = {
++	key: WIDGET_KEY,
++	querySucceeded: false,
++	observed: false,
++	partial: false,
++	rows: [],
++	xAxis: "bucket",
++	yAxis: "count",
++};
++
++function partialWidget(): GitCommitTimeSeriesWidget {
++	return {
++		...UNAVAILABLE_WIDGET,
++		querySucceeded: true,
++		partial: true,
++	};
++}
++
++/** Read selected-range commit buckets from the same attributed counters as Git totals. */
++export async function readGitCommitTimeSeriesWidget(
++	selection: UsageSelection,
++	range: { readonly start: Date; readonly end: Date },
++	query: typeof runUsageQuery,
++): Promise<GitCommitTimeSeriesWidget> {
++	const windowMs = range.end.getTime() - range.start.getTime();
++	if (
++		!Number.isSafeInteger(windowMs) ||
++		windowMs <= 0 ||
++		windowMs > MAX_COUNTER_WINDOW_MS ||
++		(selection.values.model?.length ?? 0) > 0 ||
++		(selection.values.skill?.length ?? 0) > 0
++	) {
++		return UNAVAILABLE_WIDGET;
++	}
++
++	try {
++		const descriptor = await resolveTelemetrySourceDescriptor({
++			signal: "metrics",
++		});
++		if (descriptor.type !== "clickhouse") return UNAVAILABLE_WIDGET;
++		const adapter = await getTelemetryAdapter({
++			signal: "metrics",
++			sourceId: descriptor.id,
++		});
++		if (
++			adapter.capabilities().cumulativeCounterDeltas !== true ||
++			typeof adapter.metricCounterDeltaBuckets !== "function"
++		) {
++			return UNAVAILABLE_WIDGET;
++		}
++		const frame = await query(() => adapter.metricCounterDeltaBuckets!(
++			buildGitMetricQuery(selection, range),
++			BUCKET_COUNT,
++		));
++		if (frame.meta?.truncated || frame.rows.length !== BUCKET_COUNT) {
++			return partialWidget();
++		}
++
++		const rows = [];
++		for (let index = 0; index < frame.rows.length; index += 1) {
++			const row = frame.rows[index];
++			if (
++				row.bucketIndex !== index ||
++				!Number.isSafeInteger(row.count) ||
++				row.count < 0 ||
++				typeof row.partial !== "boolean"
++			) {
++				return partialWidget();
++			}
++			rows.push({
++				bucket: new Date(
++					range.start.getTime() + Math.floor((windowMs * index) / BUCKET_COUNT),
++				).toISOString(),
++				count: row.count,
++			});
++		}
++		const partial = frame.rows.some((row) => row.partial);
++		return {
++			key: WIDGET_KEY,
++			querySucceeded: true,
++			observed: rows.some((row) => row.count > 0),
++			partial,
++			rows,
++			xAxis: "bucket",
++			yAxis: "count",
++		};
++	} catch {
++		return UNAVAILABLE_WIDGET;
++	}
++}
+
+diff --git a/src/client/src/__tests__/lib/autodev/usage-git-commit-time-series.test.ts b/src/client/src/__tests__/lib/autodev/usage-git-commit-time-series.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/client/src/__tests__/lib/autodev/usage-git-commit-time-series.test.ts
+@@ -0,0 +1,121 @@
++const mockResolveTelemetrySourceDescriptor = jest.fn();
++const mockGetTelemetryAdapter = jest.fn();
++const mockMetricCounterDeltaBuckets = jest.fn();
++
++jest.mock("@/lib/telemetry-source", () => ({
++	resolveTelemetrySourceDescriptor: (...args: unknown[]) =>
++		mockResolveTelemetrySourceDescriptor(...args),
++	getTelemetryAdapter: (...args: unknown[]) =>
++		mockGetTelemetryAdapter(...args),
++}));
++
++import { readGitCommitTimeSeriesWidget } from "@/lib/autodev/usage-git-commit-time-series";
++import type { UsageSelection } from "@/lib/autodev/usage-api";
++
++const selection: UsageSelection = {
++	range: "7D",
++	values: { workspace: ["repo-a"], provider: ["codex"], agent: ["worker"] },
++};
++const range = {
++	start: new Date("2026-10-01T00:00:00.000Z"),
++	end: new Date("2026-10-08T00:00:00.000Z"),
++};
++
++function bucketRows() {
++	return Array.from({ length: 12 }, (_, bucketIndex) => ({
++		bucketIndex,
++		count: bucketIndex === 1 || bucketIndex === 10 ? 1 : 0,
++		partial: false,
++	}));
++}
++
++function runImmediately<T>(task: () => Promise<T>): Promise<T> {
++	return task();
++}
++
++describe("Git commit time-series Usage reader", () => {
++	beforeEach(() => {
++		mockResolveTelemetrySourceDescriptor.mockReset();
++		mockResolveTelemetrySourceDescriptor.mockResolvedValue({
++			type: "clickhouse",
++			id: "builtin:default-db",
++		});
++		mockGetTelemetryAdapter.mockReset();
++		mockGetTelemetryAdapter.mockResolvedValue({
++			capabilities: () => ({ cumulativeCounterDeltas: true }),
++			metricCounterDeltaBuckets: mockMetricCounterDeltaBuckets,
++		});
++		mockMetricCounterDeltaBuckets.mockReset();
++		mockMetricCounterDeltaBuckets.mockResolvedValue({
++			rows: bucketRows(),
++			meta: {},
++		});
++	});
++
++	it("returns twelve selected-range buckets from the bounded attributed query", async () => {
++		const widget = await readGitCommitTimeSeriesWidget(selection, range, runImmediately);
++		expect(widget.key).toBe("git-commits-over-time");
++		expect(widget.querySucceeded).toBe(true);
++		expect(widget.observed).toBe(true);
++		expect(widget.partial).toBe(false);
++		expect(widget.rows).toHaveLength(12);
++		expect(widget.rows[0]).toEqual({
++			bucket: "2026-10-01T00:00:00.000Z",
++			count: 0,
++		});
++		expect(widget.rows.reduce((total, row) => total + Number(row.count), 0)).toBe(2);
++		expect(mockMetricCounterDeltaBuckets).toHaveBeenCalledWith(
++			expect.objectContaining({
++				signal: "metrics",
++				aiSelector: false,
++				filters: expect.arrayContaining([
++					expect.objectContaining({
++						key: "autodev.workspace",
++						value: ["repo-a"],
++					}),
++					expect.objectContaining({
++						key: "gen_ai.provider.name",
++						value: ["codex"],
++					}),
++					expect.objectContaining({
++						key: "autodev.agent.role",
++						value: ["worker"],
++					}),
++				]),
++			}),
++			12,
++		);
++	});
++
++	it("marks incomplete buckets partial and does not claim a measured zero on source failure", async () => {
++		mockMetricCounterDeltaBuckets.mockResolvedValueOnce({
++			rows: bucketRows().map((row, index) => ({
++				...row,
++				partial: index === 4,
++			})),
++			meta: {},
++		});
++		const partial = await readGitCommitTimeSeriesWidget(selection, range, runImmediately);
++		expect(partial.querySucceeded).toBe(true);
++		expect(partial.partial).toBe(true);
++
++		mockMetricCounterDeltaBuckets.mockRejectedValueOnce(new Error("private source failure"));
++		const unavailable = await readGitCommitTimeSeriesWidget(selection, range, runImmediately);
++		expect(unavailable.querySucceeded).toBe(false);
++		expect(unavailable.observed).toBe(false);
++		expect(JSON.stringify(unavailable)).not.toContain("private source failure");
++	});
++
++	it("keeps model and skill selections out of commit telemetry", async () => {
++		const widget = await readGitCommitTimeSeriesWidget(
++			{
++				...selection,
++				values: { ...selection.values, model: ["gpt-6-luna"] },
++			},
++			range,
++			runImmediately,
++		);
++		expect(widget.querySucceeded).toBe(false);
++		expect(mockResolveTelemetrySourceDescriptor).not.toHaveBeenCalled();
++	});
++});
+
+diff --git a/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-delta-buckets.test.ts b/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-delta-buckets.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-delta-buckets.test.ts
+@@ -0,0 +1,123 @@
++const mockQueryConnectorMetrics = jest.fn();
++
++jest.mock("@/lib/platform/common", () => ({
++	OTEL_METRICS_SUM_TABLE_NAME: "otel_metrics_sum",
++}));
++
++jest.mock(
++	"@/lib/platform/connectors/datasource/clickhouse/direct-read",
++	() => ({
++		queryConnectorMetrics: (...args: unknown[]) =>
++			mockQueryConnectorMetrics(...args),
++	}),
++);
++
++import {
++	buildCounterDeltaBucketsQuery,
++	readCounterDeltaBuckets,
++} from "@/lib/platform/connectors/datasource/clickhouse/counter-delta-buckets";
++import type { OpenLITQuery } from "@/lib/platform/connectors/datasource/types";
++
++const query: OpenLITQuery = {
++	signal: "metrics",
++	timeRange: {
++		start: new Date("2026-10-01T00:00:00.000Z"),
++		end: new Date("2026-10-08T00:00:00.000Z"),
++	},
++	aiSelector: false,
++	filters: [
++		{
++			target: "spanName",
++			op: "in",
++			value: [
++				"autodev.git.commits",
++				"autodev.git.files_changed",
++				"autodev.git.files_added",
++				"autodev.git.files_deleted",
++				"autodev.git.lines_added",
++				"autodev.git.lines_removed",
++			],
++		},
++		{
++			target: "attribute",
++			scope: "resource",
++			key: "service.name",
++			op: "eq",
++			value: "autodev-router",
++		},
++		{
++			target: "attribute",
++			scope: "metric",
++			key: "autodev.git.attribution",
++			op: "eq",
++			value: "commit_identity",
++		},
++		{
++			target: "attribute",
++			scope: "metric",
++			key: "autodev.workspace",
++			op: "in",
++			value: ["repo-a' OR 1=1 --"],
++		},
++	],
++};
++
++function bucketRows() {
++	return Array.from({ length: 12 }, (_, bucketIndex) => ({
++		bucketIndex,
++		count: bucketIndex === 1 || bucketIndex === 10 ? 1 : 0,
++		seriesCount: 1,
++		partial: 0,
++	}));
++}
++
++describe("ClickHouse cumulative metric buckets", () => {
++	beforeEach(() => mockQueryConnectorMetrics.mockReset());
++
++	it("uses the same typed source filters and cumulative deltas without averaging", () => {
++		const prepared = buildCounterDeltaBucketsQuery(query, 12);
++		expect(prepared.sql).toContain("otel_metrics_sum");
++		expect(prepared.sql).toContain("AggregationTemporality = 2");
++		expect(prepared.sql).toContain("IsMonotonic = 1");
++		expect(prepared.sql).toContain("lagInFrame(Value");
++		expect(prepared.sql).toContain("LIMIT 10001 BY bucketIndex");
++		expect(prepared.sql).not.toContain("avg(");
++		expect(prepared.sql).not.toContain("repo-a' OR 1=1 --");
++		expect(prepared.params.dimension_0_values).toEqual([
++			"repo-a' OR 1=1 --",
++		]);
++		expect(prepared.params.bucket_count).toBe(12);
++		expect(prepared.params.baseline_start).toBe("2026-07-03T00:00:00.000Z");
++		expect(prepared.params.metric_names).toEqual(["autodev.git.commits"]);
++		expect(prepared.params.start_ms).toBe(Date.parse("2026-10-01T00:00:00.000Z"));
++	});
++
++	it("returns every bucket and preserves source partial signals", async () => {
++		mockQueryConnectorMetrics.mockResolvedValue({
++			data: bucketRows().map((row, index) => ({
++				...row,
++				partial: index === 3 ? 1 : 0,
++			})),
++		});
++		const frame = await readCounterDeltaBuckets(query, 12, "db-1");
++		expect(frame.rows).toHaveLength(12);
++		expect(frame.rows[3]).toEqual({
++			bucketIndex: 3,
++			count: 0,
++			partial: true,
++		});
++		expect(frame.rows[0]?.partial).toBe(false);
++		expect(mockQueryConnectorMetrics).toHaveBeenCalledWith(
++			expect.stringContaining("numbers({bucket_count:UInt32})"),
++			"db-1",
++			expect.objectContaining({ bucket_count: 12 }),
++		);
++	});
++
++	it("reports a missing source bucket as truncated partial data", async () => {
++		mockQueryConnectorMetrics.mockResolvedValue({ data: bucketRows().slice(0, 11) });
++		const frame = await readCounterDeltaBuckets(query, 12, "db-1");
++		expect(frame.rows).toEqual([]);
++		expect(frame.meta?.truncated).toBe(true);
++	});
++});

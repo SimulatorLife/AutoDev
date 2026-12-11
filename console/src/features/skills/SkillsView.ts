@@ -16,6 +16,7 @@ import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { PathText } from "../../components/tables/PathText.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, skillDetailHref } from "../../lib/routes.ts";
 import { NOT_INSTALLED_LABEL, SKILL_SCOPE_LABEL, skillScopePlace } from "./skill-scope.ts";
 import type { SkillObservation, SkillTelemetry } from "./skill-telemetry.ts";
 import { filterSkills, SKILLS_LIST_PATH, type SkillsListFilters } from "./skills-list-url.ts";
@@ -319,7 +320,7 @@ export function SkillsView({
                     React.createElement(
                         NavigationLink,
                         {
-                            href: `/skills/${encodeURIComponent(skill.name)}`,
+                            href: skillDetailHref(skill.name),
                             className: `${ACTION_LINK_CLASS} block wrap-anywhere font-mono font-semibold`,
                             title: skill.name
                         },
@@ -394,7 +395,16 @@ export function SkillsView({
                         !executionContractObserved || executionContractRevision === null || item === undefined
                             ? NOT_OBSERVED_LABEL
                             : "No roles assigned",
-                    testId: "skill-roles"
+                    testId: "skill-roles",
+                    renderItem: (role) =>
+                        React.createElement(
+                            Chip,
+                            {
+                                href: agentDetailHref(role),
+                                label: `Open agent role ${role} for skill ${skill.name}`
+                            },
+                            role
+                        )
                 });
             },
             meta: {

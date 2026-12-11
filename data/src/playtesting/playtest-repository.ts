@@ -135,6 +135,31 @@ export interface PlaytestListOptions {
     readonly limit?: number;
 }
 
+interface LatestVersionWhere {
+    readonly innerWhere: string;
+    readonly outerClauses: readonly string[];
+    readonly params: Record<string, ClickHouseParameterValue>;
+}
+
+interface LatestVersionPageOptions<T> {
+    readonly listOptions: PlaytestListOptions;
+    readonly table: string;
+    readonly selectColumns: string;
+    readonly partitionBy: string;
+    readonly idColumn: string;
+    readonly cursorId: (record: T) => string;
+    readonly getWhere: () => LatestVersionWhere;
+    readonly decode: (row: Record<string, unknown>) => T;
+}
+
+function latestVersionWhere(filter: BoundWhereClause): LatestVersionWhere {
+    return {
+        innerWhere: WORKSPACE_ID_PREDICATE,
+        outerClauses: filter.clauses.slice(1),
+        params: filter.params
+    };
+}
+
 function clampLimit(limit: number | undefined): number {
     const requested = limit ?? DEFAULT_PLAYTEST_PAGE_SIZE;
     return Math.max(1, Math.min(requested, MAX_PLAYTEST_PAGE_SIZE));
@@ -351,6 +376,49 @@ export class PlaytestRepository {
             throw new PlaytestSourceUnavailableError("ClickHouse request failed", error);
         }
     }
+
+    private async listLatestVersionPage<T>(options: LatestVersionPageOptions<T>): Promise<PlaytestPage<T>> {
+        const limit = clampLimit(options.listOptions.limit);
+        const cursor = decodePlaytestCursor(options.listOptions.cursor);
+        const where = options.getWhere();
+        const outerWhere = appendCursorClause(
+            {
+                clauses: ["rn = 1", ...where.outerClauses],
+                params: where.params
+            },
+            cursor,
+            "created_at",
+            options.idColumn
+        );
+        const latestVersionsQuery =
+            `SELECT *, row_number() OVER (PARTITION BY ${options.partitionBy} ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
+            `FROM ${options.table} WHERE ${where.innerWhere}`;
+        const selectQuery =
+            `SELECT ${options.selectColumns} FROM (` +
+            `${latestVersionsQuery}) WHERE ${joinWhereClauses(outerWhere)} ORDER BY created_at DESC, ${options.idColumn} DESC ` +
+            `LIMIT {limit:UInt32} FORMAT JSONEachRow`;
+        const countQuery =
+            `SELECT count() AS total FROM (${latestVersionsQuery}) WHERE rn = 1 AND ` +
+            `${where.outerClauses.length > 0 ? where.outerClauses.join(" AND ") : "1 = 1"} FORMAT JSONEachRow`;
+
+        const [rowsText, countText] = await Promise.all([
+            this.execute(selectQuery, { ...outerWhere.params, limit }),
+            this.execute(countQuery, where.params)
+        ]);
+
+        const rawRows = parseNdjsonLines(rowsText);
+        const rows = rawRows.map(options.decode);
+        const total = parseTotalCount(countText);
+        const nextCursor =
+            rows.length === limit && rows.length > 0
+                ? encodePlaytestCursor({
+                      orderedAt: String(rawRows.at(-1)!.created_at),
+                      tiebreakId: options.cursorId(rows.at(-1)!)
+                  })
+                : null;
+        return { rows, total, nextCursor };
+    }
+
     /**
   Idempotently create every Playtesting table. Safe to call repeatedly.
   */
@@ -704,49 +772,18 @@ export class PlaytestRepository {
         return rows.length > 0 ? decodeFinding(rows[0]!) : null;
     }
 
-    async listFindings(filter: PlaytestFindingFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestFinding>> {
-        const limit = clampLimit(listOptions.limit);
-        const cursor = decodePlaytestCursor(listOptions.cursor);
-        const filterClause = buildFindingWhereClause(filter);
-        const restClauses = filterClause.clauses.slice(1);
-        const innerWhere = WORKSPACE_ID_PREDICATE;
-
-        let outerWhere: BoundWhereClause = {
-            clauses: ["rn = 1", ...restClauses],
-            params: filterClause.params
-        };
-        outerWhere = appendCursorClause(outerWhere, cursor, "created_at", "finding_id");
-
-        const selectQuery =
-            `SELECT workspace_id, finding_id, version, fingerprint, severity, status, verification_stage, evidence_status, created_at, payload_json FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, finding_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_FINDINGS_TABLE} WHERE ${innerWhere}) ` +
-            `WHERE ${joinWhereClauses(outerWhere)} ORDER BY created_at DESC, finding_id DESC ` +
-            `LIMIT {limit:UInt32} FORMAT JSONEachRow`;
-
-        const countQuery =
-            `SELECT count() AS total FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, finding_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_FINDINGS_TABLE} WHERE ${innerWhere}) WHERE rn = 1 AND ` +
-            `${restClauses.length > 0 ? restClauses.join(" AND ") : "1 = 1"} ` +
-            `FORMAT JSONEachRow`;
-
-        const [rowsText, countText] = await Promise.all([
-            this.execute(selectQuery, { ...outerWhere.params, limit }),
-            this.execute(countQuery, filterClause.params)
-        ]);
-
-        const rawRows = parseNdjsonLines(rowsText);
-        const rows = rawRows.map(decodeFinding);
-        const total = parseTotalCount(countText);
-        const nextCursor =
-            rows.length === limit && rows.length > 0
-                ? encodePlaytestCursor({
-                      orderedAt: String(rawRows.at(-1)!.created_at),
-                      tiebreakId: rows.at(-1)!.findingId
-                  })
-                : null;
-        return { rows, total, nextCursor };
+    listFindings(filter: PlaytestFindingFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestFinding>> {
+        return this.listLatestVersionPage<PlaytestFinding>({
+            listOptions,
+            table: PLAYTEST_FINDINGS_TABLE,
+            selectColumns:
+                "workspace_id, finding_id, version, fingerprint, severity, status, verification_stage, evidence_status, created_at, payload_json",
+            partitionBy: "workspace_id, finding_id",
+            idColumn: "finding_id",
+            cursorId: (finding) => finding.findingId,
+            getWhere: () => latestVersionWhere(buildFindingWhereClause(filter)),
+            decode: decodeFinding
+        });
     }
 
     async countFindings(filter: PlaytestFindingFilter): Promise<number> {
@@ -845,53 +882,25 @@ export class PlaytestRepository {
   version of each review is listed: a review is append-only, and a
   superseded version is not what the analyst concluded.
   */
-    async listReviews(filter: PlaytestReviewListFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestReviewSummary>> {
-        const limit = clampLimit(listOptions.limit);
-        const cursor = decodePlaytestCursor(listOptions.cursor);
-        const where = buildReviewWhereClause(filter);
-        const innerWhere = where.innerClauses.join(" AND ");
-        const restClauses = where.outerClauses;
+    listReviews(filter: PlaytestReviewListFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestReviewSummary>> {
+        return this.listLatestVersionPage<PlaytestReviewSummary>({
+            listOptions,
+            table: PLAYTEST_REVIEWS_TABLE,
+            selectColumns: "workspace_id, episode_id, review_id, version, created_at, payload_json",
+            partitionBy: "workspace_id, episode_id, review_id",
+            idColumn: "review_id",
+            cursorId: (review) => review.reviewId,
 
-        const outerWhere = appendCursorClause(
-            {
-                clauses: ["rn = 1", ...restClauses],
-                params: where.params
+            getWhere: () => {
+                const where = buildReviewWhereClause(filter);
+                return {
+                    innerWhere: where.innerClauses.join(" AND "),
+                    outerClauses: where.outerClauses,
+                    params: where.params
+                };
             },
-            cursor,
-            "created_at",
-            "review_id"
-        );
-
-        const selectQuery =
-            `SELECT workspace_id, episode_id, review_id, version, created_at, payload_json FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_REVIEWS_TABLE} WHERE ${innerWhere}) ` +
-            `WHERE ${joinWhereClauses(outerWhere)} ORDER BY created_at DESC, review_id DESC ` +
-            `LIMIT {limit:UInt32} FORMAT JSONEachRow`;
-
-        const countQuery =
-            `SELECT count() AS total FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, episode_id, review_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_REVIEWS_TABLE} WHERE ${innerWhere}) WHERE rn = 1 AND ` +
-            `${restClauses.length > 0 ? restClauses.join(" AND ") : "1 = 1"} ` +
-            `FORMAT JSONEachRow`;
-
-        const [rowsText, countText] = await Promise.all([
-            this.execute(selectQuery, { ...outerWhere.params, limit }),
-            this.execute(countQuery, where.params)
-        ]);
-
-        const rawRows = parseNdjsonLines(rowsText);
-        const rows = rawRows.map(decodeReviewSummary);
-        const total = parseTotalCount(countText);
-        const nextCursor =
-            rows.length === limit && rows.length > 0
-                ? encodePlaytestCursor({
-                      orderedAt: String(rawRows.at(-1)!.created_at),
-                      tiebreakId: rows.at(-1)!.reviewId
-                  })
-                : null;
-        return { rows, total, nextCursor };
+            decode: decodeReviewSummary
+        });
     }
 
     /**
@@ -977,49 +986,18 @@ export class PlaytestRepository {
         return rows.length > 0 ? decodeComparison(rows[0]!) : null;
     }
 
-    async listComparisons(filter: PlaytestComparisonFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestComparison>> {
-        const limit = clampLimit(listOptions.limit);
-        const cursor = decodePlaytestCursor(listOptions.cursor);
-        const filterClause = buildComparisonWhereClause(filter);
-        const restClauses = filterClause.clauses.slice(1);
-        const innerWhere = WORKSPACE_ID_PREDICATE;
-
-        let outerWhere: BoundWhereClause = {
-            clauses: ["rn = 1", ...restClauses],
-            params: filterClause.params
-        };
-        outerWhere = appendCursorClause(outerWhere, cursor, "created_at", "comparison_id");
-
-        const selectQuery =
-            `SELECT workspace_id, comparison_id, version, benchmark_id, experiment_id, baseline_id, baseline_version, candidate_id, candidate_version, measurement_version, decision, created_at, payload_json FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, comparison_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_COMPARISONS_TABLE} WHERE ${innerWhere}) ` +
-            `WHERE ${joinWhereClauses(outerWhere)} ORDER BY created_at DESC, comparison_id DESC ` +
-            `LIMIT {limit:UInt32} FORMAT JSONEachRow`;
-
-        const countQuery =
-            `SELECT count() AS total FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, comparison_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_COMPARISONS_TABLE} WHERE ${innerWhere}) WHERE rn = 1 AND ` +
-            `${restClauses.length > 0 ? restClauses.join(" AND ") : "1 = 1"} ` +
-            `FORMAT JSONEachRow`;
-
-        const [rowsText, countText] = await Promise.all([
-            this.execute(selectQuery, { ...outerWhere.params, limit }),
-            this.execute(countQuery, filterClause.params)
-        ]);
-
-        const rawRows = parseNdjsonLines(rowsText);
-        const rows = rawRows.map(decodeComparison);
-        const total = parseTotalCount(countText);
-        const nextCursor =
-            rows.length === limit && rows.length > 0
-                ? encodePlaytestCursor({
-                      orderedAt: String(rawRows.at(-1)!.created_at),
-                      tiebreakId: rows.at(-1)!.comparisonId
-                  })
-                : null;
-        return { rows, total, nextCursor };
+    listComparisons(filter: PlaytestComparisonFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestComparison>> {
+        return this.listLatestVersionPage<PlaytestComparison>({
+            listOptions,
+            table: PLAYTEST_COMPARISONS_TABLE,
+            selectColumns:
+                "workspace_id, comparison_id, version, benchmark_id, experiment_id, baseline_id, baseline_version, candidate_id, candidate_version, measurement_version, decision, created_at, payload_json",
+            partitionBy: "workspace_id, comparison_id",
+            idColumn: "comparison_id",
+            cursorId: (comparison) => comparison.comparisonId,
+            getWhere: () => latestVersionWhere(buildComparisonWhereClause(filter)),
+            decode: decodeComparison
+        });
     }
 
     async countComparisons(filter: PlaytestComparisonFilter): Promise<number> {
@@ -1054,49 +1032,17 @@ export class PlaytestRepository {
         return rows.length > 0 ? decodeBenchmark(rows[0]!) : null;
     }
 
-    async listBenchmarks(filter: PlaytestBenchmarkFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestBenchmark>> {
-        const limit = clampLimit(listOptions.limit);
-        const cursor = decodePlaytestCursor(listOptions.cursor);
-        const filterClause = buildBenchmarkWhereClause(filter);
-        const restClauses = filterClause.clauses.slice(1);
-        const innerWhere = WORKSPACE_ID_PREDICATE;
-
-        let outerWhere: BoundWhereClause = {
-            clauses: ["rn = 1", ...restClauses],
-            params: filterClause.params
-        };
-        outerWhere = appendCursorClause(outerWhere, cursor, "created_at", "benchmark_id");
-
-        const selectQuery =
-            `SELECT workspace_id, benchmark_id, version, reference_build_sha, measurement_version, created_at, payload_json FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, benchmark_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_BENCHMARKS_TABLE} WHERE ${innerWhere}) ` +
-            `WHERE ${joinWhereClauses(outerWhere)} ORDER BY created_at DESC, benchmark_id DESC ` +
-            `LIMIT {limit:UInt32} FORMAT JSONEachRow`;
-
-        const countQuery =
-            `SELECT count() AS total FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, benchmark_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_BENCHMARKS_TABLE} WHERE ${innerWhere}) WHERE rn = 1 AND ` +
-            `${restClauses.length > 0 ? restClauses.join(" AND ") : "1 = 1"} ` +
-            `FORMAT JSONEachRow`;
-
-        const [rowsText, countText] = await Promise.all([
-            this.execute(selectQuery, { ...outerWhere.params, limit }),
-            this.execute(countQuery, filterClause.params)
-        ]);
-
-        const rawRows = parseNdjsonLines(rowsText);
-        const rows = rawRows.map(decodeBenchmark);
-        const total = parseTotalCount(countText);
-        const nextCursor =
-            rows.length === limit && rows.length > 0
-                ? encodePlaytestCursor({
-                      orderedAt: String(rawRows.at(-1)!.created_at),
-                      tiebreakId: rows.at(-1)!.benchmarkId
-                  })
-                : null;
-        return { rows, total, nextCursor };
+    listBenchmarks(filter: PlaytestBenchmarkFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestBenchmark>> {
+        return this.listLatestVersionPage<PlaytestBenchmark>({
+            listOptions,
+            table: PLAYTEST_BENCHMARKS_TABLE,
+            selectColumns: "workspace_id, benchmark_id, version, reference_build_sha, measurement_version, created_at, payload_json",
+            partitionBy: "workspace_id, benchmark_id",
+            idColumn: "benchmark_id",
+            cursorId: (benchmark) => benchmark.benchmarkId,
+            getWhere: () => latestVersionWhere(buildBenchmarkWhereClause(filter)),
+            decode: decodeBenchmark
+        });
     }
 
     async countBenchmarks(filter: PlaytestBenchmarkFilter): Promise<number> {
@@ -1131,49 +1077,17 @@ export class PlaytestRepository {
         return rows.length > 0 ? decodeExperiment(rows[0]!) : null;
     }
 
-    async listExperiments(filter: PlaytestExperimentFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestExperiment>> {
-        const limit = clampLimit(listOptions.limit);
-        const cursor = decodePlaytestCursor(listOptions.cursor);
-        const filterClause = buildExperimentWhereClause(filter);
-        const restClauses = filterClause.clauses.slice(1);
-        const innerWhere = WORKSPACE_ID_PREDICATE;
-
-        let outerWhere: BoundWhereClause = {
-            clauses: ["rn = 1", ...restClauses],
-            params: filterClause.params
-        };
-        outerWhere = appendCursorClause(outerWhere, cursor, "created_at", "experiment_id");
-
-        const selectQuery =
-            `SELECT workspace_id, experiment_id, version, benchmark_id, state, created_at, payload_json FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, experiment_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_EXPERIMENTS_TABLE} WHERE ${innerWhere}) ` +
-            `WHERE ${joinWhereClauses(outerWhere)} ORDER BY created_at DESC, experiment_id DESC ` +
-            `LIMIT {limit:UInt32} FORMAT JSONEachRow`;
-
-        const countQuery =
-            `SELECT count() AS total FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, experiment_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_EXPERIMENTS_TABLE} WHERE ${innerWhere}) WHERE rn = 1 AND ` +
-            `${restClauses.length > 0 ? restClauses.join(" AND ") : "1 = 1"} ` +
-            `FORMAT JSONEachRow`;
-
-        const [rowsText, countText] = await Promise.all([
-            this.execute(selectQuery, { ...outerWhere.params, limit }),
-            this.execute(countQuery, filterClause.params)
-        ]);
-
-        const rawRows = parseNdjsonLines(rowsText);
-        const rows = rawRows.map(decodeExperiment);
-        const total = parseTotalCount(countText);
-        const nextCursor =
-            rows.length === limit && rows.length > 0
-                ? encodePlaytestCursor({
-                      orderedAt: String(rawRows.at(-1)!.created_at),
-                      tiebreakId: rows.at(-1)!.experimentId
-                  })
-                : null;
-        return { rows, total, nextCursor };
+    listExperiments(filter: PlaytestExperimentFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<PlaytestExperiment>> {
+        return this.listLatestVersionPage<PlaytestExperiment>({
+            listOptions,
+            table: PLAYTEST_EXPERIMENTS_TABLE,
+            selectColumns: "workspace_id, experiment_id, version, benchmark_id, state, created_at, payload_json",
+            partitionBy: "workspace_id, experiment_id",
+            idColumn: "experiment_id",
+            cursorId: (experiment) => experiment.experimentId,
+            getWhere: () => latestVersionWhere(buildExperimentWhereClause(filter)),
+            decode: decodeExperiment
+        });
     }
 
     async countExperiments(filter: PlaytestExperimentFilter): Promise<number> {
@@ -1224,49 +1138,17 @@ export class PlaytestRepository {
         return rows.length > 0 ? decodeHumanStudy(rows[0]!) : null;
     }
 
-    async listHumanStudies(filter: PlaytestHumanStudyFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<HumanPlaytestStudy>> {
-        const limit = clampLimit(listOptions.limit);
-        const cursor = decodePlaytestCursor(listOptions.cursor);
-        const filterClause = buildHumanStudyWhereClause(filter);
-        const restClauses = filterClause.clauses.slice(1);
-        const innerWhere = WORKSPACE_ID_PREDICATE;
-
-        let outerWhere: BoundWhereClause = {
-            clauses: ["rn = 1", ...restClauses],
-            params: filterClause.params
-        };
-        outerWhere = appendCursorClause(outerWhere, cursor, "created_at", "study_id");
-
-        const selectQuery =
-            `SELECT workspace_id, study_id, version, benchmark_id, instrument, approved, created_at, payload_json FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, study_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_HUMAN_STUDIES_TABLE} WHERE ${innerWhere}) ` +
-            `WHERE ${joinWhereClauses(outerWhere)} ORDER BY created_at DESC, study_id DESC ` +
-            `LIMIT {limit:UInt32} FORMAT JSONEachRow`;
-
-        const countQuery =
-            `SELECT count() AS total FROM (` +
-            `SELECT *, row_number() OVER (PARTITION BY workspace_id, study_id ORDER BY version DESC, cityHash64(payload_json) DESC, payload_json DESC) AS rn ` +
-            `FROM ${PLAYTEST_HUMAN_STUDIES_TABLE} WHERE ${innerWhere}) WHERE rn = 1 AND ` +
-            `${restClauses.length > 0 ? restClauses.join(" AND ") : "1 = 1"} ` +
-            `FORMAT JSONEachRow`;
-
-        const [rowsText, countText] = await Promise.all([
-            this.execute(selectQuery, { ...outerWhere.params, limit }),
-            this.execute(countQuery, filterClause.params)
-        ]);
-
-        const rawRows = parseNdjsonLines(rowsText);
-        const rows = rawRows.map(decodeHumanStudy);
-        const total = parseTotalCount(countText);
-        const nextCursor =
-            rows.length === limit && rows.length > 0
-                ? encodePlaytestCursor({
-                      orderedAt: String(rawRows.at(-1)!.created_at),
-                      tiebreakId: rows.at(-1)!.studyId
-                  })
-                : null;
-        return { rows, total, nextCursor };
+    listHumanStudies(filter: PlaytestHumanStudyFilter, listOptions: PlaytestListOptions = {}): Promise<PlaytestPage<HumanPlaytestStudy>> {
+        return this.listLatestVersionPage<HumanPlaytestStudy>({
+            listOptions,
+            table: PLAYTEST_HUMAN_STUDIES_TABLE,
+            selectColumns: "workspace_id, study_id, version, benchmark_id, instrument, approved, created_at, payload_json",
+            partitionBy: "workspace_id, study_id",
+            idColumn: "study_id",
+            cursorId: (study) => study.studyId,
+            getWhere: () => latestVersionWhere(buildHumanStudyWhereClause(filter)),
+            decode: decodeHumanStudy
+        });
     }
 
     async countHumanStudies(filter: PlaytestHumanStudyFilter): Promise<number> {

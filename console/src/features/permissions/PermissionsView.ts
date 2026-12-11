@@ -6,12 +6,14 @@ import { StatCard } from "../../components/cards/StatCard.ts";
 import { SourceView } from "../../components/code/SourceView.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { CHIP_TONE_CLASS, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { MONO_ID_CLASS, MONO_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, mcpDetailHref, mcpToolPath, skillDetailHref } from "../../lib/routes.ts";
 
 export interface PermissionsViewProperties {
     /**
@@ -95,7 +97,7 @@ export function PermissionsView({
         {
             id: "role",
             header: "Agent Role",
-            cell: ({ row: { original: r } }) => React.createElement("span", { className: MONO_ID_CLASS }, r.role),
+            cell: ({ row: { original: r } }) => React.createElement(EntityLink, { href: agentDetailHref(r.role), className: MONO_ID_CLASS }, r.role),
             meta: {
                 weight: 176
             }
@@ -121,6 +123,7 @@ export function PermissionsView({
             cell: ({ row: { original: r } }) =>
                 chipList({
                     items: r.allowedMcpServers,
+                    renderItem: (server) => React.createElement(EntityLink, { href: mcpDetailHref(server) }, server),
                     emptyLabel: "No MCP servers",
                     testId: "role-mcps",
                     className: "font-mono text-accent"
@@ -135,6 +138,7 @@ export function PermissionsView({
             cell: ({ row: { original: r } }) =>
                 chipList({
                     items: r.allowedSkills,
+                    renderItem: (skill) => React.createElement(EntityLink, { href: skillDetailHref(skill) }, skill),
                     emptyLabel: "No skills",
                     testId: "role-skills"
                 }),
@@ -287,7 +291,7 @@ function RoleToolExposure({
                               className: "flex flex-col gap-2",
                               "data-tool-role": role.role
                           },
-                          React.createElement("span", { className: MONO_ID_CLASS }, role.role),
+                          React.createElement(EntityLink, { href: agentDetailHref(role.role), className: MONO_ID_CLASS }, role.role),
                           React.createElement(
                               "div",
                               { className: "flex flex-col gap-1.5" },
@@ -299,9 +303,11 @@ function RoleToolExposure({
                                           className: "flex flex-wrap items-baseline gap-x-3 gap-y-1",
                                           "data-tool-server": server
                                       },
-                                      React.createElement("span", { className: MONO_META_CLASS }, server),
+                                      React.createElement(EntityLink, { href: mcpDetailHref(server), className: MONO_META_CLASS }, server),
                                       chipList({
                                           items: names,
+                                          renderItem: (tool) =>
+                                              React.createElement(EntityLink, { href: tool === "*" ? null : mcpToolPath(server, tool) }, tool),
                                           // Empty is a real grant state: the contract named this
                                           // server for the role with no tools on it.
                                           emptyLabel: "No tools on this server",

@@ -9,6 +9,7 @@ import {
     type ObservationSignalInventory,
     safeAutoDevelopmentSessionId,
     unobservedObservationSignals,
+    USAGE_GIT_COMMIT_TIME_BUCKET_COUNT,
     USAGE_VARIABLE_IDS,
     type UsageAgentLaunchMetrics,
     type UsageAgentLaunchPreSelectionFilter,
@@ -146,6 +147,7 @@ export const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     CONTEXT_COMPACTION_AGENT_WIDGET,
     CONTEXT_COMPACTION_PROVIDER_WIDGET,
     "git-commits",
+    "git-commits-over-time",
     "git-files-changed",
     "git-files-added",
     "git-files-deleted",
@@ -203,7 +205,7 @@ interface OpenLITWidgetResult {
 }
 
 interface OpenLITUsageResponse {
-    readonly schema: "autodev-openlit-usage-v6";
+    readonly schema: "autodev-openlit-usage-v7";
     readonly widgets: readonly OpenLITWidgetResult[];
     readonly filterOptions: Readonly<Record<UsageVariableId, { readonly supported: boolean; readonly values: readonly string[] }>>;
     readonly traceList: UsageTraceList;
@@ -918,7 +920,7 @@ function parseOpenLITTraceDetail(value: unknown): UsageTraceDetail | null {
 }
 
 function parseOpenLITUsageResponse(value: unknown): OpenLITUsageResponse | null {
-    if (!isRecord(value) || value.schema !== "autodev-openlit-usage-v6" || !Array.isArray(value.widgets)) return null;
+    if (!isRecord(value) || value.schema !== "autodev-openlit-usage-v7" || !Array.isArray(value.widgets)) return null;
 
     const widgets: OpenLITWidgetResult[] = [];
     const seenWidgetIds = new Set<UsageWidgetId>();
@@ -938,7 +940,7 @@ function parseOpenLITUsageResponse(value: unknown): OpenLITUsageResponse | null 
     const traceList = parseOpenLITTraceList(value.traceList);
     if (!traceList) return null;
     return {
-        schema: "autodev-openlit-usage-v6",
+        schema: "autodev-openlit-usage-v7",
         widgets,
         filterOptions,
         traceList
@@ -1329,6 +1331,8 @@ function unavailableGitChanges(
         unsupportedFilters,
         partial: null,
         breakdownsPartial: false,
+        commitsOverTime: null,
+        commitsOverTimePartial: false,
         commits: null,
         filesChanged: null,
         filesAdded: null,
@@ -1361,6 +1365,45 @@ function gitCount(widget: OpenLITWidgetResult | undefined): number | null {
     if (!widget?.querySucceeded) return null;
     if (!widget.observed || widget.rows.length === 0) return 0;
     return observedMetric(widget);
+}
+
+function gitCommitTimeSeriesForWidget(
+    widget: OpenLITWidgetResult | undefined,
+    commits: number
+): { readonly rows: readonly UsageTimeBucketCount[] | null; readonly partial: boolean } {
+    if (!widget?.querySucceeded) return { rows: null, partial: false };
+    if (widget.partial) return { rows: null, partial: true };
+    if (widget.xAxis !== "bucket" || widget.yAxis !== "count" || widget.rows.length !== USAGE_GIT_COMMIT_TIME_BUCKET_COUNT) {
+        return { rows: null, partial: true };
+    }
+
+    const rows: UsageTimeBucketCount[] = [];
+    let total = 0;
+    let previousBucket = "";
+    for (const candidate of widget.rows) {
+        if (!isRecord(candidate)) return { rows: null, partial: true };
+        const bucket = candidate.bucket;
+        const count = numberValue(candidate.count);
+        if (typeof bucket !== "string" || bucket.length > 64) return { rows: null, partial: true };
+        const bucketTime = Date.parse(bucket);
+        if (!Number.isFinite(bucketTime)) return { rows: null, partial: true };
+        const canonicalBucket = new Date(bucketTime).toISOString();
+        if (
+            canonicalBucket !== bucket ||
+            !Number.isSafeInteger(count) ||
+            count === null ||
+            count < 0 ||
+            bucket <= previousBucket
+        ) {
+            return { rows: null, partial: true };
+        }
+        if (total > Number.MAX_SAFE_INTEGER - count) return { rows: null, partial: true };
+        total += count;
+        previousBucket = bucket;
+        rows.push({ bucket, count });
+    }
+    if (total !== commits) return { rows: null, partial: true };
+    return { rows: commits === 0 ? [] : rows, partial: false };
 }
 
 /**
@@ -1447,6 +1490,7 @@ function gitChangeMetrics(widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResul
     }
     const partialWidget = widgets.get("git-partial-commits");
     const partialCommits = observedPartialCommitCount(partialWidget);
+    const commitTimeSeries = gitCommitTimeSeriesForWidget(widgets.get("git-commits-over-time"), commits ?? 0);
     const isLineTotalsComplete = partialCommits === 0;
     const breakdownIds: readonly UsageWidgetId[] = ["git-commits-by-workspace", "git-commits-by-provider", "git-commits-by-agent"];
     const isBreakdownsPartial = breakdownIds.some((id) => widgets.get(id)?.partial === true);
@@ -1467,6 +1511,8 @@ function gitChangeMetrics(widgets: ReadonlyMap<UsageWidgetId, OpenLITWidgetResul
         linesAdded: isLineTotalsComplete ? gitCount(widgets.get("git-lines-added")) : null,
         linesRemoved: isLineTotalsComplete ? gitCount(widgets.get("git-lines-removed")) : null,
         partialCommits,
+        commitsOverTime: commitTimeSeries.rows,
+        commitsOverTimePartial: commitTimeSeries.partial,
         commitsByWorkspace: breakdownRows(widgets.get("git-commits-by-workspace"), commits),
         commitsByProvider: breakdownRows(widgets.get("git-commits-by-provider"), commits),
         commitsByAgent: breakdownRows(widgets.get("git-commits-by-agent"), commits)
@@ -1501,7 +1547,7 @@ function emptyAgentLaunchSummary(): UsageAgentLaunchSummary {
         started: null,
         failedBeforeStart: null,
         resolved: null,
-        pending: null,
+        unresolvedInRange: null,
         launchSuccessRatePercent: null,
         succeeded: null,
         failed: null,
@@ -1565,7 +1611,7 @@ function buildAgentLaunchSummary(
             started,
             failedBeforeStart,
             resolved: null,
-            pending: null,
+            unresolvedInRange: null,
             launchSuccessRatePercent: null,
             succeeded,
             failed,
@@ -1583,7 +1629,7 @@ function buildAgentLaunchSummary(
         started,
         failedBeforeStart,
         resolved,
-        pending: attempted >= resolved ? attempted - resolved : null,
+        unresolvedInRange: attempted >= resolved ? attempted - resolved : null,
         launchSuccessRatePercent: deriveAgentLaunchSuccessRatePercent(started, rejected, failedBeforeStart),
         succeeded,
         failed,

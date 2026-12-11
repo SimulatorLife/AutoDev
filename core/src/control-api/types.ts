@@ -6,11 +6,16 @@ export {
     agentStatusSchema,
     CONTROL_API_AGENT_DETAIL_SCHEMA_ID,
     CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENTS_OPERATION_NAME,
     CONTROL_API_AGENTS_SCHEMA_ID,
     type ControlApiAgentDetailResponse,
     controlApiAgentDetailResponseSchema,
     type ControlApiAgentEnablementPatchRequest,
     controlApiAgentEnablementPatchRequestSchema,
+    type ControlApiAgentEnablementUpdateOptions,
+    controlApiAgentEnablementUpdateOptionsSchema,
+    controlApiAgentEnablementUpdateRoleSchema,
     type ControlApiAgentEnablementPatchResponse,
     controlApiAgentEnablementPatchResponseSchema,
     type ControlApiAgentRecord,
@@ -18,7 +23,12 @@ export {
     type ControlApiAgentsResponse,
     controlApiAgentsResponseSchema
 } from "./agents.ts";
-export { CONTROL_API_EVALUATIONS_SCHEMA_ID, type ControlApiEvaluationsResponse, controlApiEvaluationsResponseSchema } from "./evaluations.ts";
+export {
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    type ControlApiEvaluationsResponse,
+    controlApiEvaluationsResponseSchema
+} from "./evaluations.ts";
 export type {
     ControlApiGithubAgentCadence,
     ControlApiGithubApplicableSchedule,
@@ -26,6 +36,7 @@ export type {
     ControlApiGithubManagedJob,
     ControlApiGithubManagedJobPatchRequest,
     ControlApiGithubManagedJobPatchResponse,
+    ControlApiGithubManagedJobUpdateOptions,
     ControlApiGithubRepositorySchedule,
     ControlApiGithubResponse,
     ControlApiGithubRunStats,
@@ -33,6 +44,7 @@ export type {
     ControlApiGithubSharedScheduler,
     ControlApiGithubWorkflowEnablementPatchRequest,
     ControlApiGithubWorkflowEnablementPatchResponse,
+    ControlApiGithubWorkflowEnablementUpdateOptions,
     ControlApiGithubWorkflowRow,
     ControlApiGithubWorkflowRun,
     ControlApiGithubWriteCapability
@@ -47,6 +59,7 @@ export {
     controlApiGithubManagedJobPatchRequestSchema,
     controlApiGithubManagedJobPatchResponseSchema,
     controlApiGithubManagedJobSchema,
+    controlApiGithubManagedJobUpdateOptionsSchema,
     controlApiGithubRepositoryScheduleSchema,
     controlApiGithubResponseSchema,
     controlApiGithubRunStatsSchema,
@@ -54,6 +67,7 @@ export {
     controlApiGithubSharedSchedulerSchema,
     controlApiGithubWorkflowEnablementPatchRequestSchema,
     controlApiGithubWorkflowEnablementPatchResponseSchema,
+    controlApiGithubWorkflowEnablementUpdateOptionsSchema,
     controlApiGithubWorkflowRowSchema,
     controlApiGithubWorkflowRunSchema,
     controlApiGithubWriteCapabilitySchema,
@@ -61,6 +75,7 @@ export {
 } from "./github.ts";
 export {
     CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,
+    CONTROL_API_HOOKS_OPERATION_NAME,
     CONTROL_API_HOOKS_SCHEMA_ID,
     type ControlApiHookDeclaration,
     controlApiHookDeclarationSchema,
@@ -74,6 +89,23 @@ export {
     hookDeclarationOriginSchema,
     hookEventSchema
 } from "./hooks.ts";
+export {
+    CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
+    type ControlApiMcpToolInventoryResponse,
+    controlApiMcpToolInventoryResponseSchema,
+    MCP_TOOL_DESCRIPTION_MAX_CHARS,
+    MCP_TOOL_INVENTORY_MAX_ROLES,
+    MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE,
+    MCP_TOOL_SCHEMA_MAX_BYTES,
+    mcpToolInventoryAnnotationsSchema,
+    mcpToolInventoryCoverageSchema,
+    type McpToolInventoryReason,
+    mcpToolInventoryReasonSchema,
+    type McpToolInventoryRole,
+    mcpToolInventoryRoleSchema,
+    type McpToolInventoryTool,
+    mcpToolInventoryToolSchema
+} from "./mcp-tool-inventory.ts";
 export {
     areNativeTaskScopesReconciled,
     CHATGPT_GOAL_BROWSER_DECISIONS,
@@ -104,6 +136,8 @@ export {
     type ChatgptGoalProbeAmbiguity,
     chatgptGoalProbeAmbiguitySchema,
     type ChatgptGoalProbeEvidence,
+    chatgptGoalProbeEvidenceListSchema,
+    chatgptGoalProbeEvidenceSchema,
     type ChatgptGoalProgressEvaluationView,
     type ChatgptGoalProgressEvidenceView,
     type ChatgptGoalProviderWaitView,
@@ -111,6 +145,9 @@ export {
     chatgptGoalsStatusSchema,
     type ChatgptGoalStatusView,
     type ChatgptGoalStopReasonView,
+    type ChatgptTunnelMutation,
+    chatgptTunnelMutationSchema,
+    type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
     type CommandSchedulerActiveCommand,
     commandSchedulerActiveCommandSchema,
@@ -119,6 +156,8 @@ export {
     CONTROL_API_MCP_APPLIED_SCHEMA_ID,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
     CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
     CONTROL_API_MCPS_SCHEMA_ID,
     CONTROL_API_MCPS_SOURCE,
     type ControlApiMcpAppliedResponse,
@@ -143,6 +182,8 @@ export {
     controlApiMcpRuntimeServerSchema,
     type ControlApiMcpServerPatchRequest,
     controlApiMcpServerPatchRequestSchema,
+    controlApiMcpServerPatchOperationOptionsSchema,
+    type ControlApiMcpServerPatchOperationOptions,
     type ControlApiMcpServerPatchResponse,
     controlApiMcpServerPatchResponseSchema,
     controlApiMcpServerRowSchema,
@@ -384,6 +425,8 @@ export {
     controlApiProviderRoleAssignmentSchema,
     type ControlApiProviderRolePatchResponse,
     controlApiProviderRolePatchResponseSchema,
+    type ControlApiProviderRoutingUpdateResponse,
+    controlApiProviderRoutingUpdateResponseSchema,
     type ControlApiProvidersResetRequest,
     controlApiProvidersResetRequestSchema,
     type ControlApiProvidersResetResponse,
@@ -403,7 +446,6 @@ export {
     type ControlApiQualificationResponse,
     controlApiQualificationResponseSchema,
     QUALIFICATION_AREAS,
-    QUALIFICATION_CONTROL_PATH,
     QUALIFICATION_STATUSES,
     type QualificationArea,
     type QualificationCounts,
@@ -484,15 +526,18 @@ export {
     controlApiSkillUnresolvedAssignmentSchema,
     skillScopeSchema
 } from "./skills.ts";
-export type { ControlApiToolsResponse } from "./tools.ts";
-export { CONTROL_API_TOOLS_SCHEMA_ID, controlApiToolsResponseSchema, isControlApiToolsResponse, toolCatalogRowSchema } from "./tools.ts";
+export type { ControlApiToolsRequest, ControlApiToolsResponse } from "./tools.ts";
+export {
+    CONTROL_API_TOOLS_OPERATION_NAME,
+    CONTROL_API_TOOLS_SCHEMA_ID,
+    controlApiToolsRequestSchema,
+    controlApiToolsResponseSchema
+} from "./tools.ts";
 export {
     CONTROL_API_WORKSPACE_PATCH_SCHEMA_ID,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
     CONTROL_API_WORKSPACES_SCHEMA_ID,
-    type WorkspaceCatalogUpdateInput,
-    workspaceCatalogUpdateInputSchema,
     type ControlApiWorkspacePatchResponse,
     controlApiWorkspacePatchResponseSchema,
     type ControlApiWorkspacePlaytestApprovalResponse,
@@ -504,6 +549,8 @@ export {
     type ControlApiWorkspaceVisualPlaytestTargetsResponse,
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     workspaceCatalogStatusSchema,
+    type WorkspaceCatalogUpdateInput,
+    workspaceCatalogUpdateInputSchema,
     workspaceConfigHealthSchema,
     workspaceRuntimeAvailabilitySchema
 } from "./workspaces.ts";

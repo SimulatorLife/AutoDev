@@ -141,7 +141,9 @@ fi
 
 # Apply the patch set to an empty workdir. apply-patches.sh refuses to reset
 # or clean an existing worktree, even when it is at the pinned commit.
-"$REPO_ROOT/scripts/openlit/apply-patches.sh"
+if ! "$REPO_ROOT/scripts/openlit/apply-patches.sh"; then
+	exit 2
+fi
 
 # Build the first-party receiver plus the local UI/control/auth patch set.
 DOCKER_BUILDKIT=1 docker build \

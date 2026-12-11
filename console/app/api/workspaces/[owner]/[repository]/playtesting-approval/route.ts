@@ -29,7 +29,7 @@ import { fetchWorkspacePlaytestApproval, postWorkspacePlaytestApproval, readCont
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../../src/lib/server/mutation-rejection.ts";
 import { workspacePlaytestingRefusalFor } from "../../../../../../src/lib/server/workspace-playtesting-refusal.ts";
-import { isWorkspaceId, isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../../src/lib/workspace-paths.ts";
+import { isWorkspaceId, isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../../src/lib/routes.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

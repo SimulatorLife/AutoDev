@@ -28,7 +28,7 @@ import { editorBaseRevision } from "../../../../../src/lib/server/canonical-sour
 import { readControlApiConfig, updateWorkspaceCatalogEntry } from "../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../src/lib/server/mutation-rejection.ts";
-import { isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../src/lib/workspace-paths.ts";
+import { isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../src/lib/routes.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

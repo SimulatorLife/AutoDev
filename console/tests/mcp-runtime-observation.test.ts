@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import type { ControlApiMcpRuntimeResponse, RecoveryDiagnosticsReportContract } from "@simulatorlife/autodev-core";
+import type { ControlApiMcpRuntimeEvidence, ControlApiMcpRuntimeResponse, RecoveryDiagnosticsReportContract } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -10,6 +10,7 @@ import { RecoveryBlockersPanel } from "../src/features/mcps/RecoveryBlockersPane
 import {
     McpCommandSchedulerEvidence,
     McpNativeTaskEvidence,
+    McpObservedTools,
     mcpNativeTasksLabel,
     McpPendingActivity,
     mcpPendingCallsLabel,
@@ -78,6 +79,28 @@ const NO_NATIVE_TASK_SCOPES = {
     scopes: [],
     overflowTasks: 0
 };
+
+function visibleText(markup: string): string {
+    return markup.replaceAll(/<[^>]*>/gu, "").replaceAll(/\s+/gu, " ");
+}
+
+test("MCP observed tool names link to their server-qualified detail pages", () => {
+    const evidence: ControlApiMcpRuntimeEvidence = {
+        health: "observed",
+        lastSeenAt: null,
+        lastStatus: "ready",
+        initAttempts: null,
+        toolDiscoveryAttempts: null,
+        failures: 0,
+        toolCalls: 2,
+        averageDurationMs: 3,
+        roles: [],
+        tools: [{ name: "read_file", count: 2, errors: 0 }]
+    };
+    const html = renderToStaticMarkup(React.createElement(McpObservedTools, { evidence, server: "filesystem server" }));
+
+    assert.ok(html.includes('href="/tools/mcp__filesystem%20server__read_file"'));
+});
 
 test("the Console reads the MCP runtime observation the Runtime actually publishes", async () => {
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
@@ -232,7 +255,9 @@ test("pending RPC display distinguishes first activity, zero, partial and unavai
     assert.match(html, /Pending RPCs: At least 2/u);
     assert.match(html, /Partial coverage: 3 gateway calls/u);
     assert.match(html, /lsp_hover/u);
-    assert.match(html, /role: explorer; workspace: owner\/repository; session: Not observed/u);
+    assert.match(visibleText(html), /role: explorer; workspace: owner\/repository; session: Not observed/u);
+    assert.ok(html.includes('href="/agents/explorer"'));
+    assert.ok(html.includes('href="/workspaces/owner/repository"'));
     assert.match(html, /datetime="2026-11-28T12:00:00.000Z"/iu);
 });
 
@@ -271,7 +296,7 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
                     server: "lsp",
                     tool: "hover",
                     role: "explorer",
-                    workspace: "owner/repository",
+                    workspace: "AutoDev",
                     sessionId: null,
                     status: "terminal_unknown",
                     count: 1
@@ -292,12 +317,16 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.match(partial, /Backends with uncertain creation<\/dt><dd[^>]*>1<\/dd>/u);
     assert.match(partial, /Partial coverage: uncertain creation/u);
     assert.match(partial, /Partial scope coverage: 1 retained Task lacked a retained scope/u);
-    assert.match(partial, /commands \/ test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
-    assert.match(partial, /commands \/ lint — 2 completed \(retained\); role: Not observed; workspace: Not observed; session: Not observed/u);
-    assert.match(
-        partial,
-        /lsp \/ hover — 1 terminal, outcome unknown \(retained\); role: explorer; workspace: owner\/repository; session: Not observed/u
-    );
+    const partialText = visibleText(partial);
+    assert.match(partialText, /commands \/ test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
+    assert.match(partialText, /commands \/ lint — 2 completed \(retained\); role: Not observed; workspace: Not observed; session: Not observed/u);
+    assert.match(partialText, /lsp \/ hover — 1 terminal, outcome unknown \(retained\); role: explorer; workspace: AutoDev; session: Not observed/u);
+    assert.equal(partial.includes('href="/workspaces/AutoDev"'), false);
+    assert.ok(partial.includes('href="/mcps/commands"'));
+    assert.ok(partial.includes('href="/tools/mcp__commands__test"'));
+    assert.ok(partial.includes('href="/agents/validator"'));
+    assert.ok(partial.includes('href="/workspaces/owner/repository"'));
+    assert.ok(partial.includes('href="/usage?range=24H&amp;sessionId=session-1"'));
 
     // Per-server labels stay lower bounds under overflow/uncertainty and never claim 0.
     assert.equal(mcpNativeTasksLabel(runtime, "commands"), "At least 2 active, 2 retained");
@@ -324,6 +353,15 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
     assert.equal(mcpNativeTasksLabel(completeRuntime, "lsp"), "1 retained");
     assert.equal(mcpNativeTasksLabel(completeRuntime, "filesystem"), "0");
 
+    const maskedSessionMarkup = renderToStaticMarkup(
+        React.createElement(McpNativeTaskEvidence, {
+            runtime: completeRuntime,
+            formatSessionId: () => "redacted-session"
+        })
+    );
+    assert.match(visibleText(maskedSessionMarkup), /session: redacted-session/u);
+    assert.equal(maskedSessionMarkup.includes('href="/usage?range=24H&amp;sessionId=session-1"'), false);
+
     const detailHtml = renderToStaticMarkup(
         React.createElement(McpServerNativeTaskActivity, {
             runtime: completeRuntime,
@@ -331,8 +369,10 @@ test("native Task evidence distinguishes unavailable, observed zero, scoped attr
         })
     );
     assert.match(detailHtml, /Native Tasks: 2 active, 2 retained/u);
-    assert.match(detailHtml, /test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
-    assert.doesNotMatch(detailHtml, /hover/u);
+    assert.match(visibleText(detailHtml), /test — 2 working \(last reported\); role: validator; workspace: owner\/repository; session: session-1/u);
+    assert.ok(detailHtml.includes('href="/tools/mcp__commands__test"'));
+    assert.ok(detailHtml.includes('href="/usage?range=24H&amp;sessionId=session-1"'));
+    assert.doesNotMatch(detailHtml, /href="\/tools\/mcp__lsp__hover"/u);
 
     const otherServerDetail = renderToStaticMarkup(
         React.createElement(McpServerNativeTaskActivity, {

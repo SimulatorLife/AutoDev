@@ -80,7 +80,9 @@ const OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS = [
     "begin-chatgpt-conversation-verification",
     "update-workspace-catalog-entry",
     "admit-external-workspace",
-    "revoke-external-workspace"
+    "revoke-external-workspace",
+    "update-github-workflow-enablement",
+    "update-github-managed-job-enablement"
 ] as const;
 
 function operationNamesFromHelp(output: string): string[] {
@@ -376,12 +378,23 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         .sort(TOOL_NAME_COLLATOR.compare);
     assert.deepEqual(mcpOperationNames, httpOperationNames, "Incur publishes the same operation inventory over MCP and HTTP");
     assert.ok(mcpOperationNames.length > 0, "the first-party MCP surface has an operation inventory");
+    const modelCatalogTool = listedTools?.tools?.find((tool) => tool.name === "get-model-catalog");
+    const controlApiContractTool = listedTools?.tools?.find((tool) => tool.name === "get-control-api-contract");
+    assert.equal(controlApiContractTool?.annotations?.readOnlyHint, true);
+    assert.deepEqual(controlApiContractTool?.inputSchema?.properties, {}, "the contract operation has no input parameters");
+    assert.deepEqual(Object.keys(specification.paths?.["/get-control-api-contract"] ?? {}), ["get"]);
+    assert.equal(modelCatalogTool?.annotations?.readOnlyHint, true);
+    assert.deepEqual(modelCatalogTool?.inputSchema?.properties, {}, "the Core model catalog contract has no operation-specific inputs");
+    assert.deepEqual(Object.keys(specification.paths?.["/get-model-catalog"] ?? {}), ["get"]);
     const cliHelp = await runIncurCli(cli, ["--help"]);
     assert.deepEqual(operationNamesFromHelp(cliHelp), mcpOperationNames, "operator CLI help, MCP, and OpenAPI expose the same canonical inventory");
     for (const operation of OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS) {
         assert.ok(mcpOperationNames.includes(operation), `operator MCP exposes ${operation}`);
     }
     const diagnosticsOperations = [
+        "get-runtime-status",
+        "get-qualification-status",
+        "get-control-api-contract",
         "get-recovery-diagnostics",
         "get-delegated-task-lookup",
         "get-chatgpt-conversation-lookup",
@@ -389,7 +402,8 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         "list-workspace-catalog",
         "update-workspace-catalog-entry",
         "list-chatgpt-conversation-aliases",
-        "begin-chatgpt-conversation-verification"
+        "begin-chatgpt-conversation-verification",
+        "get-github-workflows"
     ];
     for (const operation of diagnosticsOperations) {
         assert.ok(mcpOperationNames.includes(operation), `MCP inventory includes ${operation}`);
@@ -399,6 +413,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.equal(listedTools.tools?.find((tool) => tool.name === "list-chatgpt-conversation-aliases")?.annotations?.readOnlyHint, true);
     assert.equal(listedTools.tools?.find((tool) => tool.name === "begin-chatgpt-conversation-verification")?.annotations?.readOnlyHint, false);
     assert.equal(listedTools.tools?.find((tool) => tool.name === "list-workspace-catalog")?.annotations?.readOnlyHint, true);
+    assert.equal(listedTools.tools?.find((tool) => tool.name === "get-qualification-status")?.annotations?.readOnlyHint, true);
     assert.equal(listedTools.tools?.find((tool) => tool.name === "update-workspace-catalog-entry")?.annotations?.readOnlyHint, false);
 
     const aliases = await mcpToolCall(client, "list-chatgpt-conversation-aliases", {});
@@ -494,9 +509,21 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.equal((updatedCodex.assigned as Record<string, unknown>).reasoningEffort, "high");
 });
 
-test("canonical diagnostics operations have CLI, MCP, and HTTP execution and validation parity", async (t) => {
+test("canonical read operations have CLI, MCP, and HTTP execution and validation parity", async (t) => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-operation-parity-"));
-    t.after(() => rmSync(codexHome, { recursive: true, force: true }));
+    const temporaryDirectory = createShortTemporaryDirectory("mcat-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
+    const orchestration = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        repositoryRoot: REPOSITORY_ROOT,
+        discoveryOnly: true,
+        manager: createScriptedAcpManager(async () => "unused")
+    });
+    t.after(async () => {
+        await orchestration.close();
+        rmSync(codexHome, { recursive: true, force: true });
+        rmSync(temporaryDirectory, { recursive: true, force: true });
+    });
 
     const cli = createAutoDevelopmentCli({
         environment: {
@@ -505,13 +532,32 @@ test("canonical diagnostics operations have CLI, MCP, and HTTP execution and val
             AUTODEV_AGENT_ROLE: "orchestrator",
             AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
             AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
-            AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-diagnostics-parity"
+            AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-diagnostics-parity",
+            XACPX_ORCHESTRATION_SOCKET: socketPath
         }
     });
     const client = await connectMcp(cli);
     const conversationId = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
     const taskId = "task-fc1d24ba-803";
     const operations = [
+        {
+            name: "get-model-catalog",
+            mcpOptions: {},
+            cliArgs: ["--json"],
+            query: {}
+        },
+        {
+            name: "get-control-api-contract",
+            mcpOptions: {},
+            cliArgs: ["--json"],
+            query: {}
+        },
+        {
+            name: "get-runtime-status",
+            mcpOptions: {},
+            cliArgs: ["--json"],
+            query: {}
+        },
         {
             name: "list-workspace-catalog",
             mcpOptions: {},

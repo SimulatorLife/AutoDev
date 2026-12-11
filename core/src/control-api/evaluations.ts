@@ -15,6 +15,7 @@ import { evaluationResultSchema } from "../evaluations/types.ts";
 The contract revision the Runtime and the Console must agree on.
 */
 export const CONTROL_API_EVALUATIONS_SCHEMA_ID = "autodev-control-evaluations-v1" as const;
+export const CONTROL_API_EVALUATIONS_OPERATION_NAME = "get-evaluations" as const;
 
 /**
 The whole response.

@@ -214,7 +214,7 @@ export const controlApiGithubSchedulingPolicySchema = z
     .readonly();
 
 /**
-The whole GET /control/github response.
+The whole `get-github-workflows` response.
 */
 export const controlApiGithubResponseSchema = z
     .object({
@@ -242,7 +242,7 @@ export const controlApiGithubResponseSchema = z
     .readonly();
 
 /**
-Request body for `PATCH /control/github/workflows/{workflowId}`.
+The `update-github-workflow-enablement` request body.
 */
 export const controlApiGithubWorkflowEnablementPatchRequestSchema = z
     .object({
@@ -253,7 +253,23 @@ export const controlApiGithubWorkflowEnablementPatchRequestSchema = z
     .readonly();
 
 /**
-Response body for `PATCH /control/github/workflows/{workflowId}`.
+Request body of the canonical `update-github-workflow-enablement` operation.
+
+The workflow identity travels in the body rather than in the URL so that one
+operation owns one request contract: the Console, the CLI and the MCP tool
+all send the same fields, and the Runtime never has to re-derive an
+identifier from a route.
+*/
+export const controlApiGithubWorkflowEnablementUpdateOptionsSchema = z
+    .object({
+        workflowId: z.string().trim().min(1),
+        enabled: z.boolean(),
+        expectedState: githubWorkflowMutableStateSchema
+    })
+    .strict();
+
+/**
+The `update-github-workflow-enablement` response body.
 */
 export const controlApiGithubWorkflowEnablementPatchResponseSchema = z
     .object({
@@ -270,7 +286,7 @@ export const controlApiGithubWorkflowEnablementPatchResponseSchema = z
     .readonly();
 
 /**
-Request body for `PATCH /control/github/jobs/{jobId}`.
+The `update-github-managed-job-enablement` request body.
 */
 export const controlApiGithubManagedJobPatchRequestSchema = z
     .object({
@@ -281,7 +297,20 @@ export const controlApiGithubManagedJobPatchRequestSchema = z
     .readonly();
 
 /**
-Response body for `PATCH /control/github/jobs/{jobId}`.
+Request body of the canonical `update-github-managed-job-enablement`
+operation. The managed job identity travels in the body for the same reason
+as the workflow identity: one operation owns one request contract.
+*/
+export const controlApiGithubManagedJobUpdateOptionsSchema = z
+    .object({
+        jobId: z.string().trim().min(1),
+        enabled: z.boolean(),
+        expectedRevision: controlApiRevisionSchema
+    })
+    .strict();
+
+/**
+The `update-github-managed-job-enablement` response body.
 */
 export const controlApiGithubManagedJobPatchResponseSchema = z
     .object({
@@ -313,5 +342,7 @@ export type ControlApiGithubSchedulingPolicy = z.infer<typeof controlApiGithubSc
 export type ControlApiGithubResponse = z.infer<typeof controlApiGithubResponseSchema>;
 export type ControlApiGithubWorkflowEnablementPatchRequest = z.infer<typeof controlApiGithubWorkflowEnablementPatchRequestSchema>;
 export type ControlApiGithubWorkflowEnablementPatchResponse = z.infer<typeof controlApiGithubWorkflowEnablementPatchResponseSchema>;
+export type ControlApiGithubWorkflowEnablementUpdateOptions = z.infer<typeof controlApiGithubWorkflowEnablementUpdateOptionsSchema>;
 export type ControlApiGithubManagedJobPatchRequest = z.infer<typeof controlApiGithubManagedJobPatchRequestSchema>;
 export type ControlApiGithubManagedJobPatchResponse = z.infer<typeof controlApiGithubManagedJobPatchResponseSchema>;
+export type ControlApiGithubManagedJobUpdateOptions = z.infer<typeof controlApiGithubManagedJobUpdateOptionsSchema>;

@@ -16,10 +16,8 @@ permissions:
 
 jobs:
   gates:
-    # AutoDev is a macOS product: its services are launchd jobs, its installer
-    # writes LaunchAgents, and the platform suite asserts that supervision
-    # contract. The gate runs where the product runs, so those assertions are
-    # measured instead of skipped.
+    # The full suite includes macOS-specific launchd and installer tests.
+    # Run it on macOS so those host contracts are measured instead of skipped.
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -104,9 +102,15 @@ jobs:
       # address, so a runner behind a shared address reaches that limit and the
       # gate fails on the quota rather than on the code. The automatic token
       # raises the limit, and the permissions here are read-only.
+      #
+      # The inventory suite skips its enforcement assertion unless the
+      # environment asks for it, so a lane that does not set the flag measures
+      # nothing about the legacy implementation files it is meant to keep out
+      # of the tree.
       - name: Test
         if: always()
         env:
+          AUTODEV_ENFORCE_INVENTORY: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm test
@@ -147,6 +151,9 @@ jobs:
       - name: Install AutoDev dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check generated Incur operation types on Linux
+        run: pnpm check:operation-types
+
       - name: Test Incur operation parity on Linux
         working-directory: runtime
         run: >-
@@ -156,6 +163,11 @@ jobs:
           tests/autodev-mcp.test.ts
           tests/autodev-operations-cli.test.ts
           tests/control-api-operations.test.ts
+          tests/control-api-preflight.test.ts
+          tests/operation-transport.integration.test.ts
+          tests/operation-supergateway-stdio.integration.test.ts
+          tests/qualification-operation.test.ts
+          tests/control-api-github.test.ts
 
       - name: Test pinned Supergateway MCP transport on Linux
         env:
@@ -190,13 +202,12 @@ jobs:
           tests/playtesting-generic-adapter-episode.test.ts
 
   operations-latest-node:
-    # The primary platform jobs use the pinned minimum Node version. This
-    # portable surface suite also runs on the latest supported Node 26 release
-    # across both documented AutoDev platforms.
+    # Run the transport surface on current hosted images for each supported
+    # OS and architecture with the latest Node 26 release.
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -216,6 +227,9 @@ jobs:
       - name: Install AutoDev dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check generated Incur operation types on latest Node 26
+        run: pnpm check:operation-types
+
       - name: Test Incur operation surfaces on latest Node 26
         working-directory: runtime
         run: >-
@@ -225,10 +239,15 @@ jobs:
           tests/autodev-mcp.test.ts
           tests/autodev-operations-cli.test.ts
           tests/control-api-operations.test.ts
+          tests/control-api-preflight.test.ts
+          tests/operation-transport.integration.test.ts
+          tests/operation-supergateway-stdio.integration.test.ts
+          tests/qualification-operation.test.ts
+          tests/control-api-github.test.ts
 
   windows:
-    # Extra portable operation-surface check. AutoDev's supported platforms
-    # remain macOS and Linux; this lane does not qualify a full Windows runtime.
+    # Native Windows is a first-class target. This lane checks the pinned
+    # minimum Node version and the operation transport surface there.
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -248,13 +267,22 @@ jobs:
       - name: Install AutoDev dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Test Incur operation surfaces on Windows
+      - name: Check generated Incur operation types on Windows
+        run: pnpm check:operation-types
+
+      - name: Test Incur operation and transport surfaces on Windows
         working-directory: runtime
         run: >-
           node
           --import ./tests/support/isolate-autodev-state.ts
           --test
+          tests/autodev-mcp.test.ts
           tests/autodev-operations-cli.test.ts
           tests/autodev-diagnostics.test.ts
           tests/control-api-diagnostics.test.ts
           tests/control-api-operations.test.ts
+          tests/control-api-preflight.test.ts
+          tests/operation-transport.integration.test.ts
+          tests/operation-supergateway-stdio.integration.test.ts
+          tests/qualification-operation.test.ts
+          tests/control-api-github.test.ts

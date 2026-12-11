@@ -46,7 +46,10 @@ test("the gateway panel reports readiness, published surfaces and effective gran
     assert.match(html, /data-mcp-gateway-status="Ready"/u);
     assert.match(html, /com\.codex\.autodev-mcp-gateway/u);
     assert.match(html, /http:\/\/127\.0\.0\.1:3312\/readyz/u);
-    assert.match(html, /reviewer → http:\/\/127\.0\.0\.1:3312\/reviewer\/mcp/u);
+    // The published surface names the role and the URL it is served on. The
+    // role is a named agent with its own page, so the name opens that page and
+    // the URL it is served on stays beside it.
+    assert.match(html, /href="\/agents\/reviewer"[^>]*>reviewer<\/a> → http:\/\/127\.0\.0\.1:3312\/reviewer\/mcp/u);
     assert.match(html, /data-mcp-gateway-grant="lsp"/u);
     assert.match(html, /Narrowed from 2 reviewed/u);
     // The memory grant was not narrowed, so it carries no narrowing note.
@@ -79,7 +82,7 @@ test("the gateway panel keeps not installed, not ready, unreadable and unobserve
 test("an MCP catalog whose gateway the panel cannot read fails closed", async () => {
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
     const serve = (body: unknown) => ({
-        fetchImpl: async () => Response.json(body)
+        fetchImpl: async () => Response.json({ ok: true, data: body })
     });
     assert.equal((await fetchMcps(config, serve(CATALOG))).kind, "ok");
     for (const broken of [

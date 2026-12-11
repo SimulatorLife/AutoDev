@@ -3,22 +3,42 @@ import test from "node:test";
 
 import {
     CHANGE_ATTRIBUTION_REPORT_SCHEMA,
-    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
-    emptyChangeAttributionScopeCounts
+    CONTROL_API_AGENTS_SCHEMA_ID,
+    CONTROL_API_HOOKS_SCHEMA_ID,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
+    CONTROL_API_MCPS_SCHEMA_ID,
+    CONTROL_API_TOOLS_OPERATION_NAME,
+    CONTROL_API_TOOLS_SCHEMA_ID,
+    emptyChangeAttributionScopeCounts,
+    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID
 } from "@simulatorlife/autodev-core";
+
 import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, hookDenialsResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
 import {
     beginChatgptConversationVerification,
     changeExternalWorkspaceAdmission,
+    type ChatgptGoalOperationMutation,
+    fetchAgents,
     fetchChangeAttribution,
-    fetchExternalWorkspaceAdmissions,
     fetchChatgptConversationLookup,
+    fetchChatgptGoals,
     fetchDelegatedTaskLookup,
+    fetchExternalWorkspaceAdmissions,
     fetchFleetSessionScan,
+    fetchGithubWorkflows,
     fetchHookDenials,
+    fetchHooks,
+    fetchMcps,
     fetchRecoveryDiagnostics,
     fetchSessionDiagnostics,
+    fetchTools,
     fetchWorkspaces,
+    patchGithubManagedJobEnablement,
+    patchGithubWorkflowEnablement,
+    patchMcpServer,
+    updateChatgptGoal,
     updateWorkspaceCatalogEntry
 } from "../src/lib/server/control-api.ts";
 
@@ -46,6 +66,240 @@ function stubbedFetch(body: unknown, status = 200): { readonly fetchImpl: typeof
 function incurSuccess(data: unknown): Record<string, unknown> {
     return { ok: true, data, meta: { operation: "test" } };
 }
+
+const GOAL_RECORD_KEY = "a".repeat(64);
+
+test("Agents catalog reads the generated Incur operation", async () => {
+    const agents = {
+        schema: CONTROL_API_AGENTS_SCHEMA_ID,
+        source: "execution-contract",
+        readOnly: false,
+        executionContractObserved: true,
+        totalAgents: 0,
+        agents: []
+    };
+    const agentsFetch = stubbedFetch(incurSuccess(agents));
+    const fetched = await fetchAgents(CONFIG, { fetchImpl: agentsFetch.fetchImpl });
+    assert.deepEqual(fetched, { kind: "ok", data: agents });
+    assert.equal(agentsFetch.requests.length, 1);
+    const request = agentsFetch.requests[0]!.request;
+    assert.equal(new URL(request.url).pathname, "/control/operations/get-agents");
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+});
+
+test("Hooks declaration reads the generated Incur operation", async () => {
+    const hooks = {
+        schema: CONTROL_API_HOOKS_SCHEMA_ID,
+        source: ".rulesync/hooks.jsonc",
+        readOnly: true,
+        valid: true,
+        issues: [],
+        revision: "a".repeat(64),
+        sourceText: "",
+        target: "codexcli",
+        events: []
+    };
+    const hooksFetch = stubbedFetch(incurSuccess(hooks));
+    const fetched = await fetchHooks(CONFIG, { fetchImpl: hooksFetch.fetchImpl });
+    assert.deepEqual(fetched, { kind: "ok", data: hooks });
+    assert.equal(hooksFetch.requests.length, 1);
+    const request = hooksFetch.requests[0]!.request;
+    assert.equal(new URL(request.url).pathname, "/control/operations/get-hooks");
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+});
+
+test("MCP catalog reads the generated Incur operation", async () => {
+    const catalog = {
+        schema: CONTROL_API_MCPS_SCHEMA_ID,
+        source: ".rulesync/mcp.jsonc",
+        revision: null,
+        readOnly: false,
+        valid: true,
+        issues: [],
+        servers: [],
+        gateway: {
+            label: "AutoDev MCP Gateway",
+            installed: false,
+            ready: false,
+            port: null,
+            readinessUrl: null,
+            generation: null,
+            workspace: null,
+            role: "",
+            roles: [],
+            surfaces: [],
+            reviewed: {},
+            grants: {},
+            error: null
+        }
+    };
+    const catalogFetch = stubbedFetch(incurSuccess(catalog));
+    const fetched = await fetchMcps(CONFIG, { fetchImpl: catalogFetch.fetchImpl });
+    assert.deepEqual(fetched, { kind: "ok", data: catalog });
+    assert.equal(catalogFetch.requests.length, 1);
+    const request = catalogFetch.requests[0]!.request;
+    assert.equal(new URL(request.url).pathname, `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`);
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+});
+
+test("MCP server mutation uses the generated Incur operation", async () => {
+    const mutation = {
+        schema: CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
+        name: "openaiDeveloperDocs",
+        target: "codexcli",
+        revision: "b".repeat(64),
+        changed: true,
+        launch: {
+            name: "openaiDeveloperDocs",
+            command: null,
+            args: [],
+            cwd: null,
+            url: "https://changed.example.test/mcp",
+            bearerTokenEnvVar: null,
+            httpHeaderNames: []
+        },
+        reconciliation: {
+            status: {
+                convergence: "converged",
+                desiredGeneration: "b".repeat(64),
+                observedGeneration: "b".repeat(64),
+                lastApplyAt: null,
+                lastObservationAt: "2026-12-11T12:00:00.000Z",
+                lastError: null,
+                explanation: "The declared and applied MCP configurations agree."
+            },
+            history: []
+        }
+    };
+    const mutationFetch = stubbedFetch(incurSuccess(mutation));
+    const payload = {
+        expectedRevision: "a".repeat(64),
+        launch: { url: "https://changed.example.test/mcp" }
+    };
+    const fetched = await patchMcpServer("openaiDeveloperDocs", payload, CONFIG, { fetchImpl: mutationFetch.fetchImpl });
+    assert.deepEqual(fetched, { kind: "ok", data: mutation });
+    assert.equal(mutationFetch.requests.length, 1);
+    const request = mutationFetch.requests[0]!.request;
+    assert.equal(new URL(request.url).pathname, `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`);
+    assert.equal(request.method, "PATCH");
+    assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+    assert.deepEqual(await request.json(), { name: "openaiDeveloperDocs", ...payload });
+});
+
+test("Tools catalog reads the generated Incur operation", async () => {
+    const catalog = {
+        schema: CONTROL_API_TOOLS_SCHEMA_ID,
+        source: ".rulesync/mcp.jsonc",
+        readOnly: true,
+        coverage: "complete",
+        validity: "valid",
+        executionContractObserved: true,
+        totalTools: 0,
+        tools: [],
+        usageLink: "/usage"
+    };
+    const catalogFetch = stubbedFetch(incurSuccess(catalog));
+    const fetched = await fetchTools(CONFIG, { fetchImpl: catalogFetch.fetchImpl });
+    assert.deepEqual(fetched, { kind: "ok", data: catalog });
+    assert.equal(catalogFetch.requests.length, 1);
+    const request = catalogFetch.requests[0]!.request;
+    assert.equal(new URL(request.url).pathname, `/control/operations/${CONTROL_API_TOOLS_OPERATION_NAME}`);
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+});
+
+// Every global ChatGPT goal mutation, with the generated operation it must
+// reach. The Console owns the mapping from an operator action to an Incur
+// operation path, so the table is the contract: a renamed operation, a
+// changed method or a dropped field fails here rather than in the Runtime
+// that the Console is supposed to be calling.
+const GOAL_MUTATION_CASES: readonly {
+    readonly expectedPath: string;
+    readonly mutation: ChatgptGoalOperationMutation;
+}[] = [
+    {
+        expectedPath: "/control/operations/pause-chatgpt-goal",
+        mutation: {
+            action: "pause",
+            body: { recordKey: GOAL_RECORD_KEY, expectedRevision: 3, reason: "Operator check" }
+        }
+    },
+    {
+        expectedPath: "/control/operations/resume-chatgpt-goal",
+        mutation: {
+            action: "resume",
+            body: { recordKey: GOAL_RECORD_KEY, expectedRevision: 4, reason: "Settled work verified" }
+        }
+    },
+    {
+        expectedPath: "/control/operations/cancel-chatgpt-goal",
+        mutation: {
+            action: "cancel",
+            body: { recordKey: GOAL_RECORD_KEY, expectedRevision: 5, reason: "Operator cancelled" }
+        }
+    },
+    {
+        expectedPath: "/control/operations/archive-chatgpt-goal",
+        mutation: {
+            action: "clear",
+            body: { recordKey: GOAL_RECORD_KEY, expectedRevision: 6, reason: "Settlement verified" }
+        }
+    },
+    {
+        expectedPath: "/control/operations/reconcile-chatgpt-goal",
+        mutation: {
+            action: "reconcile_ambiguous",
+            body: {
+                recordKey: GOAL_RECORD_KEY,
+                expectedRevision: 7,
+                dispatchId: "b7c3a71e-19c5-4fc7-97d2-df1fd193149c",
+                outcome: "acknowledged",
+                reason: "Dispatch was delivered"
+            }
+        }
+    }
+];
+
+test("global ChatGPT goal controls read the generated status operation", async () => {
+    const status = { schema: "autodev-chatgpt-goals-v5", goals: [] };
+    const statusFetch = stubbedFetch(incurSuccess(status));
+    const fetched = await fetchChatgptGoals(CONFIG, { fetchImpl: statusFetch.fetchImpl });
+    assert.deepEqual(fetched, { kind: "ok", data: status });
+    const statusRequest = statusFetch.requests[0]!.request;
+    assert.equal(new URL(statusRequest.url).pathname, "/control/operations/get-chatgpt-goal-status");
+    assert.equal(statusRequest.method, "GET");
+});
+
+test("global ChatGPT goal mutations use their generated operations", async () => {
+    const status = { schema: "autodev-chatgpt-goals-v5", goals: [] };
+    for (const { expectedPath, mutation } of GOAL_MUTATION_CASES) {
+        const mutationFetch = stubbedFetch(incurSuccess(status));
+        const updated = await updateChatgptGoal(mutation, CONFIG, { fetchImpl: mutationFetch.fetchImpl });
+        assert.deepEqual(updated, { kind: "ok", data: status });
+        assert.equal(mutationFetch.requests.length, 1);
+        const request = mutationFetch.requests[0]!.request;
+        assert.equal(new URL(request.url).pathname, expectedPath);
+        assert.equal(request.method, "POST");
+        assert.deepEqual(await request.clone().json(), mutation.body);
+        assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+        assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+        assert.equal(request.headers.get("accept"), "application/json");
+        assert.equal(request.cache, "no-store");
+    }
+
+    const failedFetch = stubbedFetch({ ok: false, error: { code: "autodev_chatgpt_goal_conflict", message: "The goal changed." } }, 409);
+    const conflict = await updateChatgptGoal(GOAL_MUTATION_CASES[0]!.mutation, CONFIG, { fetchImpl: failedFetch.fetchImpl, maxRetries: 3 });
+    assert.equal(conflict.kind, "http-error");
+    assert.equal(failedFetch.requests.length, 1, "goal mutations are never retried");
+});
 
 test("external workspace admissions use the generated list, admit and revoke operations", async () => {
     const admissions = {
@@ -379,14 +633,11 @@ test("Incur operation errors retain Control API error classification and are not
 test("Incur operation requests follow caller cancellation through the shared deadline policy", async () => {
     const caller = new AbortController();
     let upstreamSignal: AbortSignal | undefined;
-    let markStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-        markStarted = resolve;
-    });
+    const started = Promise.withResolvers<void>();
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init);
         upstreamSignal = request.signal;
-        markStarted();
+        started.resolve();
         return new Promise<Response>((_resolve, reject) => {
             request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
         });
@@ -405,4 +656,129 @@ test("Incur operation requests follow caller cancellation through the shared dea
     assert.equal(upstreamSignal?.aborted, true);
     assert.equal(result.kind, "unreachable");
     assert.ok(result.kind === "unreachable" && result.timedOut !== true, "caller cancellation is not classified as the Console deadline");
+});
+
+test("GitHub reads and mutations use their generated Incur operations", async () => {
+    const workflows = {
+        schema: "autodev-control-github-v2",
+        source: ".github/workflows",
+        readOnly: false,
+        capabilities: {
+            workflowEnablement: { supported: true, available: true, reason: null },
+            managedJobEnablement: { supported: true, available: true, reason: null },
+            dispatch: false,
+            cancel: false,
+            rerun: false,
+            scheduleMutation: false,
+            definitionEdits: false
+        },
+        catalogStatus: "valid",
+        totalWorkflows: 1,
+        workflows: [
+            {
+                id: "_scheduler.yml",
+                name: "scheduler",
+                path: ".github/workflows/_scheduler.yml",
+                events: ["schedule"],
+                schedules: ["*/15 * * * *"]
+            }
+        ],
+        runtimeFactsAvailable: false,
+        runtimeStatus: "unavailable",
+        runtimeMessage: null,
+        repository: null,
+        stats: null,
+        recentRuns: null,
+        scheduling: {
+            status: "valid",
+            source: ".github/workflows/weights.json",
+            revision: "a".repeat(64),
+            message: null,
+            sharedScheduler: null,
+            agents: [],
+            repositories: [],
+            managedJobs: []
+        }
+    };
+
+    const readFetch = stubbedFetch(incurSuccess(workflows));
+    const read = await fetchGithubWorkflows(CONFIG, { fetchImpl: readFetch.fetchImpl });
+    assert.equal(read.kind, "ok");
+    const readRequest = readFetch.requests[0]!.request;
+    assert.equal(new URL(readRequest.url).pathname, "/control/operations/get-github-workflows");
+    assert.equal(readRequest.method, "GET");
+    assert.equal(readRequest.cache, "no-store");
+
+    const workflowEnablement = {
+        schema: "autodev-control-github-workflow-enablement-v1",
+        repository: "SimulatorLife/AutoDev",
+        workflowId: "_scheduler.yml",
+        actionsWorkflowId: 101,
+        enabled: false,
+        previousState: "active",
+        observedState: "disabled_manually",
+        confirmed: true,
+        actor: "autodev-local"
+    };
+    const workflowFetch = stubbedFetch(incurSuccess(workflowEnablement));
+    const updatedWorkflow = await patchGithubWorkflowEnablement("_scheduler.yml", { enabled: false, expectedState: "active" }, CONFIG, {
+        fetchImpl: workflowFetch.fetchImpl
+    });
+    assert.equal(updatedWorkflow.kind, "ok");
+    const workflowRequest = workflowFetch.requests[0]!.request;
+    assert.equal(new URL(workflowRequest.url).pathname, "/control/operations/update-github-workflow-enablement");
+    assert.equal(workflowRequest.method, "PATCH");
+    assert.deepEqual(await workflowRequest.clone().json(), {
+        workflowId: "_scheduler.yml",
+        enabled: false,
+        expectedState: "active"
+    });
+
+    const managedJob = {
+        schema: "autodev-control-github-managed-job-patch-v1",
+        jobId: "scheduler:plan-and-dispatch",
+        workflowId: "_scheduler.yml",
+        enabled: false,
+        previous: true,
+        revision: "b".repeat(64),
+        observedEnabled: false,
+        confirmed: true,
+        policyScope: "local_checkout",
+        remoteApplied: false,
+        actor: "autodev-local"
+    };
+    const jobFetch = stubbedFetch(incurSuccess(managedJob));
+    const updatedJob = await patchGithubManagedJobEnablement(
+        "scheduler:plan-and-dispatch",
+        { enabled: false, expectedRevision: "a".repeat(64) },
+        CONFIG,
+        { fetchImpl: jobFetch.fetchImpl }
+    );
+    assert.equal(updatedJob.kind, "ok");
+    const jobRequest = jobFetch.requests[0]!.request;
+    assert.equal(new URL(jobRequest.url).pathname, "/control/operations/update-github-managed-job-enablement");
+    assert.equal(jobRequest.method, "PATCH");
+    assert.deepEqual(await jobRequest.clone().json(), {
+        jobId: "scheduler:plan-and-dispatch",
+        enabled: false,
+        expectedRevision: "a".repeat(64)
+    });
+
+    const failedWorkflowFetch = stubbedFetch(
+        { ok: false, error: { code: "autodev_control_github_state_conflict", message: "The workflow changed." } },
+        409
+    );
+    const conflict = await patchGithubWorkflowEnablement("_scheduler.yml", { enabled: false, expectedState: "active" }, CONFIG, {
+        fetchImpl: failedWorkflowFetch.fetchImpl,
+        maxRetries: 3
+    });
+    assert.equal(conflict.kind, "http-error");
+    assert.equal(failedWorkflowFetch.requests.length, 1, "a GitHub mutation is never retried");
+
+    for (const request of [readRequest, workflowRequest, jobRequest]) {
+        assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+        assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+        assert.equal(request.headers.get("accept"), "application/json");
+        assert.equal(request.cache, "no-store");
+    }
 });

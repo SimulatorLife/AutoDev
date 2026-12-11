@@ -7,7 +7,7 @@ validates the form and invokes one typed Control API operation server-side.
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
-import { isProvidersReturnPath, providersPath } from "../../../../src/lib/provider-paths.ts";
+import { isProvidersReturnPath, providersPath } from "../../../../src/lib/routes.ts";
 import { readControlApiConfig, resetProviderSettings } from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
 import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../src/lib/server/mutation-rejection.ts";

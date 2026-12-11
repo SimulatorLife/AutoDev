@@ -15,7 +15,7 @@ import { DataTable, type DataTableFeatures, type DataTableProperties } from "../
 import { PathText } from "../../components/tables/PathText.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
 import { ENTITY_LINK_CLASS, MONO_ID_CLASS } from "../../components/ui/text-classes.ts";
-import { workspacePath, WORKSPACES_PATH } from "../../lib/workspace-paths.ts";
+import { workspacePath, WORKSPACES_PATH } from "../../lib/routes.ts";
 import {
     workspaceApprovalBadgeLabel,
     workspaceApprovalBadgeVariant,

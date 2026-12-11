@@ -26,7 +26,7 @@ import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "../src/playtesting/analyst-process.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { preparePlaytestDiscoveryEvidencePacket } from "../src/playtesting/discovery-review.ts";
-import { createPlaytestMcpServer } from "../src/playtesting/mcp.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
 
 const WORKSPACE = "SimulatorLife/RacingGame";

@@ -18,7 +18,7 @@ import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { StatusBadge } from "../../components/status/StatusBadge.ts";
 import { SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { MONO_META_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { workspacePath, workspaceVisualPlaytestTargetRevocationPath, workspaceVisualPlaytestTargetsPath } from "../../lib/workspace-paths.ts";
+import { workspacePath, workspaceVisualPlaytestTargetRevocationPath, workspaceVisualPlaytestTargetsPath } from "../../lib/routes.ts";
 import { responseMessage } from "../playtesting/playtesting-run-messages.ts";
 
 export interface WorkspaceVisualTargetUnavailable {

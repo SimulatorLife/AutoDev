@@ -12,7 +12,9 @@ import {
     type CanonicalNavSection,
     type ChatgptTunnelStatus,
     compareStrings,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
+    CONTROL_API_TOOLS_OPERATION_NAME,
     type ControlApiAgentDetailResponse,
     type ControlApiMcpAppliedResponse,
     type ControlApiMcpRuntimeResponse,
@@ -239,6 +241,7 @@ const MEMORY_PAGE_ENV_KEYS = [
     "AUTODEV_OPENLIT_USAGE_URL"
 ] as const;
 const MCP_DECLARATION_REVISION = "a".repeat(64);
+const EVALUATIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 
 function saveConsolePageEnvironment(): Record<string, string | undefined> {
     return Object.fromEntries(MEMORY_PAGE_ENV_KEYS.map((key) => [key, process.env[key]]));
@@ -290,6 +293,8 @@ const UNOBSERVED_GIT_CHANGES = {
     linesAdded: null,
     linesRemoved: null,
     partialCommits: null,
+    commitsOverTime: null,
+    commitsOverTimePartial: false,
     commitsByWorkspace: null,
     commitsByProvider: null,
     commitsByAgent: null
@@ -302,6 +307,7 @@ const UNOBSERVED_AGENT_LAUNCH_SUMMARY = {
     started: null,
     failedBeforeStart: null,
     resolved: null,
+    unresolvedInRange: null,
     pending: null,
     launchSuccessRatePercent: null,
     succeeded: null,
@@ -366,6 +372,14 @@ const AGENT_RECONCILIATION: ControlApiAgentDetailResponse["reconciliation"] = {
 
 function setGlobalFetch(fetchImplementation: typeof fetch): void {
     Object.defineProperty(globalThis, "fetch", { value: fetchImplementation });
+}
+
+function fetchInputUrl(input: RequestInfo | URL): string {
+    return input instanceof Request ? input.url : String(input);
+}
+
+function evaluationOperationResponse(data: unknown): Response {
+    return Response.json({ ok: true, data });
 }
 
 test("every canonical navigation resource has its own icon, and no icon is orphaned", () => {
@@ -979,8 +993,12 @@ test("the Tools cell does not repeat the server name its own Source column state
 
     // The visible text is the tool's own name...
     assert.match(markup, />analyze_code_relationships</, "the cell shows the tool name, not the joined wire name");
-    // ...the server is still stated, once, by the Source pill...
-    assert.match(markup, /mcp \(codegraphcontext\)/);
+    // ...the server is still stated, once, by the Source cell: the pill says
+    // what kind of source it is and the server's own name is the link that
+    // opens that server's page...
+    assert.match(markup, /data-source="mcp"/, "the Source cell states the source kind");
+    assert.match(markup, /href="\/mcps\/codegraphcontext"/, "the server name opens the server's own page");
+    assert.match(markup, />codegraphcontext</, "the server name is stated by the Source cell");
     // ...and nothing lost the qualified identifier: it is the row's title and
     // its address.
     assert.match(markup, /title="mcp__codegraphcontext__analyze_code_relationships"/);
@@ -1768,12 +1786,13 @@ test("Agent detail separates configuration from unobserved runtime state", () =>
     const longName = (type: "skill" | "mcp", name: string) => (type === "skill" ? { type, name } : { type, name, server: name });
     const longSkillName = "s".repeat(70);
     const longMcpName = "m".repeat(70);
+    const unattributedMcpName = "mcp__unknown__tool";
     const markup = renderToStaticMarkup(
         React.createElement(AgentDetailView, {
             reconciliation: AGENT_RECONCILIATION,
             agent: {
                 ...CONFIGURED_AGENT,
-                tools: [longName("skill", longSkillName), longName("mcp", longMcpName)]
+                tools: [longName("skill", longSkillName), longName("mcp", longMcpName), { type: "mcp", name: unattributedMcpName }]
             }
         })
     );
@@ -1788,6 +1807,10 @@ test("Agent detail separates configuration from unobserved runtime state", () =>
     // carried its own geometry -- and with it neither `truncate` nor a cap the
     // chip could truncate against -- must not come back.
     assert.match(markup, /data-chips="agent-names"/);
+    assert.ok(markup.includes(`href="/skills/${encodeURIComponent(longSkillName)}"`));
+    assert.ok(markup.includes(`href="/mcps/${encodeURIComponent(longMcpName)}"`));
+    assert.ok(markup.includes(unattributedMcpName));
+    assert.equal(markup.includes(`href="/mcps/${encodeURIComponent(unattributedMcpName)}"`), false);
     assert.doesNotMatch(markup, /rounded border border-border-strong bg-surface-raised px-2 py-1 font-mono/);
 });
 
@@ -2324,7 +2347,7 @@ test("PromptsView and PromptDetailView render prompt types, linkage, and Git aut
     assert.match(detailMarkup, /href="\/agents\/orchestrator"/);
     assert.match(detailMarkup, /Observability Linkage/);
     assert.match(detailMarkup, /href="\/evaluations\?prompt=orchestrator"/);
-    assert.match(detailMarkup, /href="\/usage\?role=orchestrator"/);
+    assert.match(detailMarkup, /href="\/usage\?agent=orchestrator"/);
     assert.match(detailMarkup, /Canonical Markdown Source/);
     assert.match(detailMarkup, /2 lines/);
 
@@ -3467,23 +3490,26 @@ test("server Control API client uses only its configured token and fixed local a
         { baseUrl: "http://127.0.0.1:4101", serviceToken: token },
         {
             fetchImpl: async (input, init) => {
-                requests.push({
-                    url: String(input),
-                    headers: new Headers(init?.headers)
-                });
+                const request = new Request(input, init);
+                requests.push({ url: request.url, headers: request.headers });
                 return Response.json({
-                    schema: "autodev-control-tools-v1",
-                    source: "execution-contract",
-                    readOnly: true,
-                    coverage: "partial",
-                    totalTools: 0,
-                    tools: []
+                    ok: true,
+                    data: {
+                        schema: "autodev-control-tools-v2",
+                        source: "execution-contract",
+                        readOnly: true,
+                        coverage: "partial",
+                        validity: "valid",
+                        executionContractObserved: true,
+                        totalTools: 0,
+                        tools: []
+                    }
                 });
             }
         }
     );
 
-    assert.equal(requests[1]?.url, `http://127.0.0.1:4101${CONTROL_API_PATHS.tools}`);
+    assert.equal(requests[1]?.url, `http://127.0.0.1:4101${CONTROL_API_PATHS.operations}/${CONTROL_API_TOOLS_OPERATION_NAME}`);
     assert.equal(requests[1]?.headers.get("authorization"), `Bearer ${token}`);
     assert.equal(requests[1]?.headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
     assert.equal(JSON.stringify(result).includes(token), false);
@@ -4473,7 +4499,7 @@ test("UsageView with empty arrays still reports no synthetic counts", () => {
     assert.match(markup, /Not observed/);
     assert.match(markup, /No logical requests were observed in this time range/);
     assert.match(markup, /No provider attempts were observed in this time range/);
-    assert.match(markup, /No MCP tool calls were observed in this time range/);
+    assert.match(markup, /Per-tool telemetry was not observed/);
     assert.match(markup, /data-usage-observed="true"/);
 });
 
@@ -5162,6 +5188,7 @@ test("McpDetailView renders the runtime's own evidence for a server it has obser
     );
     assert.match(activityMarkup, /Observed calls/);
     assert.match(activityMarkup, /docs-researcher/);
+    assert.match(activityMarkup, /href="\/agents\/docs-researcher"/);
     assert.match(activityMarkup, /Average call duration/);
 
     const toolsMarkup = renderToStaticMarkup(
@@ -5179,6 +5206,7 @@ test("McpDetailView renders the runtime's own evidence for a server it has obser
     // them apart from the configured allowlist above them.
     assert.match(toolsMarkup, /Observed tool calls/);
     assert.match(toolsMarkup, /resolve-library-id/);
+    assert.match(toolsMarkup, /href="\/tools\/mcp__context7__resolve-library-id"/);
     assert.match(toolsMarkup, /what was seen in use/);
     assert.match(toolsMarkup, /Configured tool allowlist/);
 });
@@ -5673,6 +5701,29 @@ test("McpDetailView labels execution-contract role assignments as configured acc
     assert.match(markup, /Configured role access/);
     assert.match(markup, /No roles assigned to this server/);
     assert.equal(markup.includes("runtime projection"), false);
+});
+
+test("McpDetailView links configured server roles to their Agent details", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(McpDetailView, {
+            revision: "b".repeat(64),
+            sourceValidity: true,
+            runtime: NO_MCP_OBSERVATIONS,
+            applied: null,
+            configuredTools: [],
+            server: {
+                name: "commands",
+                enabled: true,
+                transport: "stdio",
+                declared: true,
+                roles: ["worker"],
+                targetOverrides: []
+            },
+            activeTab: "role-access"
+        })
+    );
+
+    assert.match(markup, /href="\/agents\/worker"/);
 });
 
 test("McpsView renders an explicit empty configured-role scope", () => {
@@ -6286,8 +6337,8 @@ test("the sidebar counts the resource, not the filter that emptied it", async ()
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
     setGlobalFetch(async (input) => {
         const url = String(input);
-        if (url.endsWith("/control/evaluations")) {
-            return Response.json({
+        if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
+            return evaluationOperationResponse({
                 schema: "autodev-control-evaluations-v1",
                 source: "openlit_evaluation",
                 readOnly: true,
@@ -6360,7 +6411,7 @@ test("a Control API that is reachable but slow is not reported as unreachable", 
     let isHungRead = true;
     setGlobalFetch(((input: RequestInfo | URL) => {
         const url = String(input);
-        if (isHungRead && url.endsWith("/control/evaluations")) {
+        if (isHungRead && fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
             return new Promise<Response>((_resolve, reject) => {
                 // Reject on abort, exactly as the platform fetch does, so the reader's
                 // catch is reached the way it is in production rather than by a stub
@@ -6406,7 +6457,7 @@ test("a Control API that is reachable but slow is not reported as unreachable", 
         isHungRead = false;
         setGlobalFetch((async (input: RequestInfo | URL) => {
             const url = String(input);
-            if (url.endsWith("/control/evaluations")) {
+            if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
                 throw new TypeError("fetch failed");
             }
             throw new Error(`Unexpected Evaluations page request: ${url}`);
@@ -6447,7 +6498,7 @@ test("a refused connection says what was refused without printing the address", 
         const error = new TypeError("fetch failed", { cause });
         setGlobalFetch((async (input: RequestInfo | URL) => {
             const url = String(input);
-            if (url.endsWith("/control/evaluations")) throw error;
+            if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) throw error;
             throw new Error(`Unexpected Evaluations page request: ${url}`);
         }) as typeof globalThis.fetch);
     };
@@ -6530,13 +6581,13 @@ test("a write abandoned at the deadline reads the same as a read that was", asyn
 
     try {
         hang();
-        const writeTimedOut = await postControlApi("/control/evaluations/anything", { anything: true }, config, { timeoutMs: 60 });
+        const writeTimedOut = await postControlApi("/control/operations/update-provider-routing", { anything: true }, config, { timeoutMs: 60 });
         assertUnreachable(writeTimedOut);
         assert.equal(writeTimedOut.timedOut, true, "a write abandoned at the deadline is a timeout too: " + JSON.stringify(writeTimedOut));
         assert.match(writeTimedOut.message, /did not answer within/, "and names the deadline rather than the platform's abort text");
 
         refuse();
-        const writeRefused = await postControlApi("/control/evaluations/anything", { anything: true }, config);
+        const writeRefused = await postControlApi("/control/operations/update-provider-routing", { anything: true }, config);
         assertUnreachable(writeRefused);
         assert.equal(writeRefused.timedOut, undefined, "a refused write is not a timeout: " + JSON.stringify(writeRefused));
         assert.match(
@@ -6557,7 +6608,7 @@ test("a write abandoned at the deadline reads the same as a read that was", asyn
 test("an unconfigured Control API says which results it would have read", async () => {
     // Every sibling page names what its own page reads when the credential is
     // missing. This one said "evaluation definitions" -- a surface the Runtime does
-    // not have, behind the same token: `/control/evaluations` is a single GET
+    // not have, behind the same token: `/control/operations/get-evaluations` is a single GET
     // returning retained results. An operator who set the token and then went
     // looking for definitions was looking for something the credential was never
     // going to produce, and the one line that was supposed to tell them what the
@@ -6626,8 +6677,8 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
         setGlobalFetch(async (input) => {
             const url = String(input);
             requested.push(url);
-            if (url.endsWith("/control/evaluations")) {
-                return Response.json({
+            if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
+                return evaluationOperationResponse({
                     schema: "autodev-control-evaluations-v1",
                     source: "openlit_evaluation",
                     readOnly: true,
@@ -6719,14 +6770,15 @@ test("EvaluationsPage loads the linked trace through the Usage token and keeps p
         process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input, init) => {
-            const url = String(input);
+            const request = input instanceof Request ? input : new Request(input, init);
+            const url = request.url;
             requests.push({
                 url,
-                headers: new Headers(init?.headers),
-                method: init?.method
+                headers: new Headers(request.headers),
+                method: request.method
             });
-            if (url.endsWith("/control/evaluations")) {
-                return Response.json({
+            if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
+                return evaluationOperationResponse({
                     schema: "autodev-control-evaluations-v1",
                     source: "openlit_evaluation",
                     readOnly: true,
@@ -6833,8 +6885,8 @@ test("the trace table marks the span the trace was opened for, and only that one
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input) => {
             const url = String(input);
-            if (url.endsWith("/control/evaluations")) {
-                return Response.json({
+            if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
+                return evaluationOperationResponse({
                     schema: "autodev-control-evaluations-v1",
                     source: "openlit_evaluation",
                     readOnly: true,
@@ -6922,8 +6974,8 @@ test("EvaluationsPage rejects malformed trace query IDs without calling the Usag
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input) => {
             const url = String(input);
-            if (url.endsWith("/control/evaluations")) {
-                return Response.json({
+            if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
+                return evaluationOperationResponse({
                     schema: "autodev-control-evaluations-v1",
                     source: "openlit_evaluation",
                     readOnly: true,
@@ -7392,8 +7444,8 @@ test("a repeated selection parameter is not a choice, and opens nothing", async 
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input) => {
             const url = String(input);
-            if (url.endsWith("/control/evaluations")) {
-                return Response.json({
+            if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
+                return evaluationOperationResponse({
                     schema: "autodev-control-evaluations-v1",
                     source: "openlit_evaluation",
                     readOnly: true,
@@ -7777,7 +7829,9 @@ test("page links keep the filters and the section and drop the open run", () => 
         }
     });
     assert.equal(comparisons.includes('data-feature="evaluations-pager"'), false, "a tab that aggregates every row has nothing to page");
-    assert.match(comparisons, /<td[^>]*>\s*<span class="font-mono[^"]*">implementer<\/span>/);
+    // The group is named by the role it aggregated, and the role is a named
+    // agent with its own page, so the name opens it.
+    assert.match(comparisons, /<a\b[^>]*href="\/agents\/implementer"[^>]*>implementer<\/a>/);
     assert.match(comparisons, />120<\/span>/, "the group counts every run in the window");
 });
 
@@ -8509,8 +8563,8 @@ test("a page past the end clamps to the last page, however far past it is", asyn
     process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-page-clamp-test-token";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
     setGlobalFetch(async (input) => {
-        if (String(input).endsWith("/control/evaluations")) {
-            return Response.json({
+        if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
+            return evaluationOperationResponse({
                 schema: "autodev-control-evaluations-v1",
                 source: "openlit_evaluation",
                 readOnly: true,
@@ -9404,7 +9458,7 @@ test("fetchEvaluations rejects a response that will not say whether it is capped
         evaluations: []
     };
 
-    const withoutFlag: typeof fetch = async () => Response.json(base, { status: 200 });
+    const withoutFlag: typeof fetch = async () => evaluationOperationResponse(base);
     const rejected = await fetchEvaluations({ baseUrl: "http://127.0.0.1:4101", serviceToken: "t" }, { fetchImpl: withoutFlag });
     assert.equal(rejected.kind, "invalid-response");
     if (rejected.kind === "invalid-response") {
@@ -9416,13 +9470,7 @@ test("fetchEvaluations rejects a response that will not say whether it is capped
         assert.match(rejected.code, /evaluations/, "an invalid Evaluations read is reported as an Evaluations read");
     }
 
-    const withFlag: typeof fetch = async () =>
-        Response.json(
-            { ...base, truncated: true },
-            {
-                status: 200
-            }
-        );
+    const withFlag: typeof fetch = async () => evaluationOperationResponse({ ...base, truncated: true });
     const accepted = await fetchEvaluations({ baseUrl: "http://127.0.0.1:4101", serviceToken: "t" }, { fetchImpl: withFlag });
     assert.equal(accepted.kind, "ok");
     if (accepted.kind !== "ok") {
@@ -9471,7 +9519,10 @@ test("fetchEvaluations rejects a response whose size claims contradict its rows"
         evaluations
     });
     const read = async (body: unknown) =>
-        fetchEvaluations({ baseUrl: "http://127.0.0.1:4101", serviceToken: "t" }, { fetchImpl: (async () => Response.json(body)) as typeof fetch });
+        fetchEvaluations(
+            { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" },
+            { fetchImpl: (async () => evaluationOperationResponse(body)) as typeof fetch }
+        );
 
     for (const [what, body] of [
         ["a total smaller than the rows it totals", envelope(1, false, [row("a"), row("b")])],
@@ -9509,8 +9560,8 @@ test("fetchEvaluations rejects a response whose size claims contradict its rows"
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
     setGlobalFetch((async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.endsWith("/control/evaluations")) {
-            return Response.json(envelope(1, false, [row("a"), row("b")]));
+        if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
+            return evaluationOperationResponse(envelope(1, false, [row("a"), row("b")]));
         }
         throw new Error(`Unexpected Evaluations page request: ${url}`);
     }) as typeof fetch);
@@ -10023,17 +10074,19 @@ test("EvaluationsView links valid span references and marks invalid ones", () =>
     assert.match(absent, /Not observed/);
 });
 
-test("fetchEvaluations issues authenticated GET to /control/evaluations", async () => {
+test("fetchEvaluations uses the authenticated generated Evaluations operation client", async () => {
     const config = {
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "test-token-123"
     };
     const mockFetch: typeof fetch = async (input, init) => {
-        assert.equal(input, "http://127.0.0.1:4101/control/evaluations");
-        const headers = new Headers(init?.headers);
+        const request = input instanceof Request ? input : new Request(input, init);
+        assert.equal(request.url, `http://127.0.0.1:4101${EVALUATIONS_OPERATION_PATH}`);
+        assert.equal(request.method, "GET");
+        const headers = new Headers(request.headers);
         assert.equal(headers.get("authorization"), "Bearer test-token-123");
         assert.equal(headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
-        return Response.json({
+        return evaluationOperationResponse({
             schema: "autodev-control-evaluations-v1",
             source: "openlit_evaluation",
             readOnly: true,
@@ -10205,61 +10258,66 @@ test("Prompts fetcher validates source state and rejects stale contracts", async
     assert.equal(writable.kind, "invalid-response");
 });
 
-test("fetchGithubWorkflows issues authenticated GET to /control/github", async () => {
+test("fetchGithubWorkflows issues authenticated GET to the generated GitHub operation", async () => {
     const config = {
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "test-token-123"
     };
-    const mockFetch: typeof fetch = async (input, init) => {
-        assert.equal(input, "http://127.0.0.1:4101/control/github");
-        const headers = new Headers(init?.headers);
+    const mockFetch: typeof fetch = async (input) => {
+        const request = input as Request;
+        assert.equal(new URL(request.url).pathname, "/control/operations/get-github-workflows");
+        const headers = new Headers(request.headers);
         assert.equal(headers.get("authorization"), "Bearer test-token-123");
         assert.equal(headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
         return Response.json({
-            schema: "autodev-control-github-v2",
-            source: ".github/workflows",
-            readOnly: false,
-            capabilities: {
-                workflowEnablement: { supported: true, available: false, reason: "AUTODEV_GITHUB_TOKEN is not configured." },
-                managedJobEnablement: { supported: true, available: false, reason: "Scheduler policy unavailable." },
-                dispatch: false,
-                cancel: false,
-                rerun: false,
-                scheduleMutation: false,
-                definitionEdits: false
+            ok: true,
+            data: {
+                schema: "autodev-control-github-v2",
+                source: ".github/workflows",
+                readOnly: false,
+                capabilities: {
+                    workflowEnablement: { supported: true, available: false, reason: "AUTODEV_GITHUB_TOKEN is not configured." },
+                    managedJobEnablement: { supported: true, available: false, reason: "Scheduler policy unavailable." },
+                    dispatch: false,
+                    cancel: false,
+                    rerun: false,
+                    scheduleMutation: false,
+                    definitionEdits: false
+                },
+                catalogStatus: "valid",
+                totalWorkflows: 1,
+                runtimeFactsAvailable: false,
+                // The Runtime emits the whole envelope on both the observed and the
+                // unavailable path, so the fixture carries every one of these: a partial
+                // fixture is what let a drifted payload pass unnoticed before the guard.
+                runtimeStatus: "unavailable",
+                runtimeMessage: "AUTODEV_GITHUB_TOKEN is not configured.",
+                repository: null,
+                stats: null,
+                // The Actions read did not happen, so the runs are not observed rather
+                // than empty: an empty list would say the workflows had never run.
+                recentRuns: null,
+                scheduling: {
+                    status: "unavailable",
+                    source: ".github/workflows/weights.json",
+                    revision: null,
+                    message: "Scheduler policy unavailable.",
+                    sharedScheduler: null,
+                    agents: [],
+                    repositories: [],
+                    managedJobs: []
+                },
+                workflows: [
+                    {
+                        id: "_scheduler.yml",
+                        name: "scheduler",
+                        path: ".github/workflows/_scheduler.yml",
+                        events: ["schedule", "workflow_dispatch"],
+                        schedules: ["*/15 * * * *"]
+                    }
+                ]
             },
-            catalogStatus: "valid",
-            totalWorkflows: 1,
-            runtimeFactsAvailable: false,
-            // The Runtime emits the whole envelope on both the observed and the
-            // unavailable path, so the fixture carries every one of these: a partial
-            // fixture is what let a drifted payload pass unnoticed before the guard.
-            runtimeStatus: "unavailable",
-            runtimeMessage: "AUTODEV_GITHUB_TOKEN is not configured.",
-            repository: null,
-            stats: null,
-            // The Actions read did not happen, so the runs are not observed rather
-            // than empty: an empty list would say the workflows had never run.
-            recentRuns: null,
-            scheduling: {
-                status: "unavailable",
-                source: ".github/workflows/weights.json",
-                revision: null,
-                message: "Scheduler policy unavailable.",
-                sharedScheduler: null,
-                agents: [],
-                repositories: [],
-                managedJobs: []
-            },
-            workflows: [
-                {
-                    id: "_scheduler.yml",
-                    name: "scheduler",
-                    path: ".github/workflows/_scheduler.yml",
-                    events: ["schedule", "workflow_dispatch"],
-                    schedules: ["*/15 * * * *"]
-                }
-            ]
+            meta: { operation: "get-github-workflows" }
         });
     };
     const result = await fetchGithubWorkflows(config, { fetchImpl: mockFetch });
@@ -12841,7 +12899,7 @@ test("ModelDetailView renders the model toggle under its provider's breadcrumbs"
     for (const role of ["orchestrator", "subagent"]) {
         assert.match(markup, new RegExp(`${role}: (P[123]|Disabled)`));
     }
-    assert.match(markup, /href="\/usage\?model=sonnet"/);
+    assert.match(markup, /href="\/usage\?model=sonnet&amp;provider=claude"/);
 });
 
 test("ModelDetailView surfaces model convergence as its own verdict beside the toggle", () => {
@@ -13616,17 +13674,29 @@ test("Console rejects a runtime response that does not match the v3 contract", a
             missingModel: 1
         }
     };
+    const operationResponse = (data: unknown) => Response.json({ ok: true, data });
+    const firstRequest: Array<{ url: string; method: string }> = [];
     assert.equal(
         (
             await fetchRuntime(config, {
-                fetchImpl: async () => Response.json(valid)
+                fetchImpl: async (input, init) => {
+                    const request = input instanceof Request ? input : new Request(input, init);
+                    firstRequest.push({ url: request.url, method: request.method });
+                    return operationResponse(valid);
+                }
             })
         ).kind,
         "ok"
     );
+    assert.deepEqual(firstRequest, [
+        {
+            url: "http://127.0.0.1:4101/control/operations/get-runtime-status",
+            method: "GET"
+        }
+    ]);
     const boundedLiveSessions = await fetchRuntime(config, {
         fetchImpl: async () =>
-            Response.json({
+            operationResponse({
                 ...valid,
                 liveSessions: {
                     identitiesObserved: Array.from({ length: CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT }, (_, index) => ({
@@ -13647,7 +13717,7 @@ test("Console rejects a runtime response that does not match the v3 contract", a
     assert.equal(boundedLiveSessions.kind, "ok", "the Console accepts the Runtime's valid capped identity projection");
     const withDenial = await fetchRuntime(config, {
         fetchImpl: async () =>
-            Response.json({
+            operationResponse({
                 ...valid,
                 concurrency: {
                     effectivePerSessionLimit: 8,
@@ -13814,7 +13884,7 @@ test("Console rejects a runtime response that does not match the v3 contract", a
         assert.equal(
             (
                 await fetchRuntime(config, {
-                    fetchImpl: async () => Response.json(broken)
+                    fetchImpl: async () => operationResponse(broken)
                 })
             ).kind,
             "invalid-response",
@@ -14003,6 +14073,8 @@ test("ToolDetailView renders source authority, edit surface, and unobserved hist
     assert.match(markup, /Historical use/);
     assert.match(markup, /No per-tool evidence could be matched/);
     assert.match(markup, /href="\/mcps\/lsp"/);
+    assert.ok(markup.includes('href="/agents/default"'));
+    assert.ok(markup.includes('href="/agents/worker"'));
     // No raw usage values are rendered when unobserved.
     assert.doesNotMatch(markup, /0</);
 });
@@ -14781,12 +14853,15 @@ test("a catalog row missing the fields its view reads fails closed instead of th
             managedJobs: []
         }
     });
-    const githubAccept = await fetchGithubWorkflows(config, serve(githubEnvelope([workflowRow])));
+    const serveGithub = (body: unknown) => ({
+        fetchImpl: async () => Response.json({ ok: true, data: body, meta: { operation: "get-github-workflows" } })
+    });
+    const githubAccept = await fetchGithubWorkflows(config, serveGithub(githubEnvelope([workflowRow])));
     assert.equal(githubAccept.kind, "ok");
     // The runs are null when the Actions read did not happen and a list when it
     // did, so the guard answers both. A third shape is not a shape the contract
     // has, and a runs field the Console cannot read must fail closed.
-    const invalidRecentRuns = await fetchGithubWorkflows(config, serve({ ...githubEnvelope([workflowRow]), recentRuns: "none" }));
+    const invalidRecentRuns = await fetchGithubWorkflows(config, serveGithub({ ...githubEnvelope([workflowRow]), recentRuns: "none" }));
     assert.equal(invalidRecentRuns.kind, "invalid-response");
     // Stats were checked only as "a record", so an *empty* one reached the view:
     // `Math.round(stats.successRate * 100)` published `NaN%` and `totalRuns` drew
@@ -14799,12 +14874,12 @@ test("a catalog row missing the fields its view reads fails closed instead of th
         cancelledRuns: 0,
         successRate: 0.83
     };
-    const completeStats = await fetchGithubWorkflows(config, serve({ ...githubEnvelope([workflowRow]), stats: statsRow }));
+    const completeStats = await fetchGithubWorkflows(config, serveGithub({ ...githubEnvelope([workflowRow]), stats: statsRow }));
     assert.equal(completeStats.kind, "ok", "a complete stats projection is accepted");
     for (const dropped of ["totalRuns", "successfulRuns", "failedRuns", "inProgressRuns", "cancelledRuns", "successRate"]) {
         const incomplete = await fetchGithubWorkflows(
             config,
-            serve({
+            serveGithub({
                 ...githubEnvelope([workflowRow]),
                 stats: { ...statsRow, [dropped]: undefined }
             })
@@ -14814,14 +14889,14 @@ test("a catalog row missing the fields its view reads fails closed instead of th
     // A null rate is an observed absence, not a missing one.
     const nullSuccessRate = await fetchGithubWorkflows(
         config,
-        serve({
+        serveGithub({
             ...githubEnvelope([workflowRow]),
             stats: { ...statsRow, successRate: null }
         })
     );
     assert.equal(nullSuccessRate.kind, "ok", "a null success rate is a real reading");
     for (const dropped of ["name", "path", "events", "schedules"]) {
-        const incomplete = await fetchGithubWorkflows(config, serve(githubEnvelope([{ ...workflowRow, [dropped]: undefined }])));
+        const incomplete = await fetchGithubWorkflows(config, serveGithub(githubEnvelope([{ ...workflowRow, [dropped]: undefined }])));
         assert.equal(incomplete.kind, "invalid-response", `a workflow row without "${dropped}" must not reach the view`);
     }
 
@@ -16966,7 +17041,7 @@ test("a Runtime response with no concurrency limit is readable, and says so", as
         serviceToken: "server-only"
     };
     const serve = (payload: unknown) => ({
-        fetchImpl: async () => Response.json(payload)
+        fetchImpl: async () => Response.json({ ok: true, data: payload })
     });
     const runtime = {
         schema: "autodev-control-runtime-v3",

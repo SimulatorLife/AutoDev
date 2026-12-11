@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -35,8 +35,8 @@ import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
     classifyXacpxStartupFailure,
-    type GatewayAdmission,
-    startChatgptBackendPool
+    startChatgptBackendPool,
+    type GatewayAdmission
 } from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
@@ -50,7 +50,6 @@ import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
     assertTunnelScope,
     chatgptTunnelChannels,
-    type ChatgptTunnelDependencies,
     chatgptTunnelStatus,
     createTunnel,
     ensureChatgptTunnel,
@@ -59,8 +58,8 @@ import {
     runChatgptTunnelDaemon,
     tunnelClientMcpEnvironment,
     tunnelMetadata,
-    tunnelMutationSchema,
-    validateRuntimeKey
+    validateRuntimeKey,
+    type ChatgptTunnelDependencies
 } from "../src/platform/chatgpt-tunnel-install.ts";
 import {
     dependencyEnvironment,
@@ -68,17 +67,18 @@ import {
     isMcpGatewayReady,
     isServiceReady,
     MCP_GATEWAY_LABEL,
-    type McpGatewayDependencies,
     privateRead,
     privateWrite,
     readMcpGatewayState,
     resolveSupergateway,
     runMcpGatewayDaemon,
     superviseChild,
-    verifyPublishedInventory
+    verifyPublishedInventory,
+    type McpGatewayDependencies
 } from "../src/platform/mcp-gateway-service.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
+import { chatgptTunnelMutationSchema } from "../src/shared/core-contract.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { localAdmissionPaths } from "../src/shared/local-admission.ts";
@@ -2117,7 +2117,7 @@ test(
             // are repository-owned. When the installer republishes the gateway's
             // roles, reconciling the tunnel re-projects one channel per role.
             assert.equal(
-                tunnelMutationSchema.safeParse({
+                chatgptTunnelMutationSchema.safeParse({
                     action: "configure",
                     expectedRevision: rotated.revision,
                     workspace,

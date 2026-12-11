@@ -48,6 +48,67 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
 -  const optionsSchema = options ? Schema.toJsonSchema(options) : undefined
 +  const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined
 +  const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined
+diff --git a/src/Mcp.ts b/src/Mcp.ts
+index 2539c455f8d70ca55b927728a94bdbf2483b26b1..0199a0c0c23b7e1a01f8bdaf4cf0a7c72acd8bfa 100644
+--- a/src/Mcp.ts
++++ b/src/Mcp.ts
+@@ -917,3 +917,12 @@ function registerDirectTool(
+   for (const [key, header] of Object.entries(tool.headers ?? {}))
+     mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header })
+-  const hasInput = Object.keys(mergedShape).length > 0
++  const strictInput = [
++    tool.command.args,
++    tool.command.options,
++    options.globals,
++  ].some(
++    (schema) =>
++      schema !== undefined &&
++      Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false,
++  )
++  const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape)
+@@ -924,5 +933,5 @@ function registerDirectTool(
+       ...(tool.title ? { title: tool.title } : undefined),
+       ...(tool.icons ? { icons: tool.icons } : undefined),
+       ...(tool.description ? { description: tool.description } : undefined),
+-      ...(hasInput ? { inputSchema: z.object(mergedShape) } : undefined),
++      inputSchema,
+       ...(tool.outputSchema
+@@ -942,3 +951,3 @@ function registerDirectTool(
+-      // registerTool passes (args, extra) when inputSchema is set, (extra) when not.
+-      const params = hasInput ? (callArgs[0] as Record<string, unknown>) : {}
+-      const extra = hasInput ? callArgs[1] : callArgs[0]
++      // registerTool always passes (args, extra) because every tool gets an input schema.
++      const params = callArgs[0] as Record<string, unknown>
++      const extra = callArgs[1]
+diff --git a/dist/Mcp.js b/dist/Mcp.js
+index 88b0d102b99a87db69f74d7b8cbe6224dd87bec1..18c374403880996f2d61e601188dd1365337dc74 100644
+--- a/dist/Mcp.js
++++ b/dist/Mcp.js
+@@ -460,3 +460,9 @@ function registerDirectTool(server, tool, options) {
+     for (const [key, header] of Object.entries(tool.headers ?? {}))
+         mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header });
+-    const hasInput = Object.keys(mergedShape).length > 0;
++    const strictInput = [
++        tool.command.args,
++        tool.command.options,
++        options.globals,
++    ].some((schema) => schema !== undefined &&
++        Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false);
++    const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape);
+@@ -464,5 +470,5 @@ function registerDirectTool(server, tool, options) {
+         ...(tool.title ? { title: tool.title } : undefined),
+         ...(tool.icons ? { icons: tool.icons } : undefined),
+         ...(tool.description ? { description: tool.description } : undefined),
+-        ...(hasInput ? { inputSchema: z.object(mergedShape) } : undefined),
++        inputSchema,
+         ...(tool.outputSchema
+@@ -481,3 +487,3 @@ function registerDirectTool(server, tool, options) {
+-        // registerTool passes (args, extra) when inputSchema is set, (extra) when not.
+-        const params = hasInput ? callArgs[0] : {};
+-        const extra = hasInput ? callArgs[1] : callArgs[0];
++        // registerTool always passes (args, extra) because every tool gets an input schema.
++        const params = callArgs[0];
++        const extra = callArgs[1];
 diff --git a/dist/Cli.js b/dist/Cli.js
 index 4d6e56ccdac24cccb70980b3cd01ab19edce2280..da51ef8bec73bb7c56bb0dfb4a1ceeac3e4a88e9 100644
 --- a/dist/Cli.js
@@ -104,3 +165,86 @@ index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d
 -    const optionsSchema = options ? Schema.toJsonSchema(options) : undefined;
 +    const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined;
 +    const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined;
+
+diff --git a/src/Parser.ts b/src/Parser.ts
+--- a/src/Parser.ts
++++ b/src/Parser.ts
+@@ -384,14 +384,35 @@
+ function coerce(value: unknown, name: string, schema: z.ZodObject<any>): unknown {
+   const field = schema.shape[name]
+   if (!field) return value
+   const inner = unwrap(field)
+   const typeName = inner.constructor.name
+ 
++  if (typeof value === 'string') {
++    const numericLiteral = coerceNumericLiteral(value, field)
++    if (numericLiteral !== undefined) return numericLiteral
++  }
+   if (inner.def.type === 'number' && typeof value === 'string') {
+     return Number(value)
+   }
+   if (typeName === 'ZodBoolean' && typeof value === 'string') {
+     return value === 'true'
+   }
+   return value
+ }
++
++function coerceNumericLiteral(value: string, schema: z.ZodType): number | undefined {
++  const def = schema.def as any
++  if (def.innerType) return coerceNumericLiteral(value, def.innerType)
++  if (def.type === 'union') {
++    for (const option of def.options as z.ZodType[]) {
++      const numericLiteral = coerceNumericLiteral(value, option)
++      if (numericLiteral !== undefined) return numericLiteral
++    }
++  }
++  if (def.type === 'literal') {
++    for (const literal of def.values as Set<unknown>) {
++      if (typeof literal === 'number' && String(literal) === value) return literal
++    }
++  }
++  return undefined
++}
+
+diff --git a/dist/Parser.js b/dist/Parser.js
+--- a/dist/Parser.js
++++ b/dist/Parser.js
+@@ -337,14 +337,38 @@
+ function coerce(value, name, schema) {
+     const field = schema.shape[name];
+     if (!field)
+         return value;
+     const inner = unwrap(field);
+     const typeName = inner.constructor.name;
++    if (typeof value === 'string') {
++        const numericLiteral = coerceNumericLiteral(value, field);
++        if (numericLiteral !== undefined)
++            return numericLiteral;
++    }
+     if (inner.def.type === 'number' && typeof value === 'string') {
+         return Number(value);
+     }
+     if (typeName === 'ZodBoolean' && typeof value === 'string') {
+         return value === 'true';
+     }
+     return value;
+ }
++function coerceNumericLiteral(value, schema) {
++    const def = schema.def;
++    if (def.innerType)
++        return coerceNumericLiteral(value, def.innerType);
++    if (def.type === 'union') {
++        for (const option of def.options) {
++            const numericLiteral = coerceNumericLiteral(value, option);
++            if (numericLiteral !== undefined)
++                return numericLiteral;
++        }
++    }
++    if (def.type === 'literal') {
++        for (const literal of def.values) {
++            if (typeof literal === 'number' && String(literal) === value)
++                return literal;
++        }
++    }
++    return undefined;
++}

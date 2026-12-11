@@ -1,12 +1,32 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 
+import {
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    controlApiAgentEnablementUpdateRoleSchema,
+    controlApiMcpServerPatchOperationOptionsSchema,
+    controlApiGithubManagedJobUpdateOptionsSchema,
+    controlApiGithubWorkflowEnablementUpdateOptionsSchema
+} from "@simulatorlife/autodev-core";
 import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi } from "incur";
 
+import {
+    CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS,
+    GITHUB_CONTROL_MUTATION_OPERATIONS,
+    GITHUB_CONTROL_OPERATION_NAMES,
+    PROVIDER_ROUTING_OPERATION_NAME
+} from "../operations/autodev.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
+import { GITHUB_CONTROL_AUDIT_RESOURCE, GITHUB_CONTROL_ERROR_STATUS, githubManagedJobAuditResource, githubWorkflowAuditResource } from "./github.ts";
+import { MCP_SERVER_MUTATION_AUDIT_RESOURCE, mcpServerMutationAuditResource } from "./mcp-mutations.ts";
+import { AGENT_ENABLEMENT_AUDIT_RESOURCE, agentAuditResource } from "./agents-catalog.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "./operations-path.ts";
+import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
+import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 
-export const CONTROL_API_OPERATIONS_PATH = "/control/operations";
+export { CONTROL_API_OPERATIONS_PATH };
 
 type AutoDevelopmentOperationsFetch = (request: Request) => Response | Promise<Response>;
 
@@ -20,6 +40,7 @@ export interface AutoDevelopmentOperationAudit {
     readonly operation: string;
     readonly outcome: "ok" | "denied" | "error";
     readonly workspaceId?: string;
+    readonly resource?: string;
     readonly reason?: string;
 }
 
@@ -214,12 +235,35 @@ function mcpOperationPolicy(catalog: CanonicalOperationCatalog, method: string, 
     };
 }
 
+const AGENT_ENABLEMENT_ERROR_STATUS = new Map<string, number>([
+    ["autodev_control_api_unknown_agent", 404],
+    ["autodev_control_api_agent_alias_unavailable", 409],
+    ["autodev_control_api_agent_enablement_conflict", 409],
+    ["autodev_control_api_persistence_failed", 500]
+]);
+const PROVIDER_ROUTING_ERROR_STATUS = new Map<string, number>([
+    ["autodev_control_api_bad_body", 400],
+    ["autodev_control_api_unknown_provider", 404],
+    ["autodev_control_api_unknown_agent_role", 404],
+    ["autodev_control_api_provider_disabled", 409],
+    ["autodev_control_api_provider_cannot_delegate", 409],
+    ["autodev_control_api_persistence_failed", 500],
+    ["autodev_control_api_provider_routing_sync_failed", 503]
+]);
 const HTTP_STATUS_BY_OPERATION_ERROR = new Map<string, number>([
+    ...GITHUB_CONTROL_ERROR_STATUS,
+    ...AGENT_ENABLEMENT_ERROR_STATUS,
+    ...PROVIDER_ROUTING_ERROR_STATUS,
     ["autodev_task_lookup_unavailable", 503],
     ["autodev_chatgpt_lookup_store_unavailable", 503],
     ["autodev_chatgpt_aliases_unavailable", 503],
     ["autodev_chatgpt_verification_unavailable", 503],
     ["autodev_chatgpt_verification_failed", 409],
+    ["autodev_control_api_forbidden", 403],
+    ["autodev_control_mcp_revision_conflict", 409],
+    ["autodev_control_mcp_invalid_declaration", 400],
+    ["autodev_control_mcp_apply_failed", 503],
+    ["autodev_control_mcp_gateway_reconcile_failed", 503],
     ["autodev_external_workspace_invalid_input", 400],
     ["autodev_external_workspace_workspace_refused", 400],
     ["autodev_external_workspace_already_bound", 409],
@@ -230,21 +274,42 @@ const HTTP_STATUS_BY_OPERATION_ERROR = new Map<string, number>([
     ["autodev_external_workspace_admissions_unavailable", 503],
     ["autodev_control_workspace_revision_conflict", 409],
     ["autodev_control_workspace_unknown", 404],
-    ["autodev_control_workspace_invalid_update", 400]
+    ["autodev_control_workspace_invalid_update", 400],
+    ["autodev_chatgpt_goals_unavailable", 503],
+    ["autodev_control_evaluations_unavailable", 503],
+    ["autodev_control_qualification_unavailable", 503],
+    ["autodev_chatgpt_goal_conflict", 409],
+    ["autodev_chatgpt_goal_not_found", 404],
+    ["autodev_chatgpt_goal_action_invalid", 400]
 ]);
 
 const EXTERNAL_WORKSPACE_MUTATION_OPERATIONS = new Set(["admit-external-workspace", "revoke-external-workspace"]);
 const WORKSPACE_CATALOG_MUTATION_OPERATION = "update-workspace-catalog-entry";
 const OPERATOR_ONLY_MUTATION_OPERATIONS = new Set([
+    ...CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS,
     ...EXTERNAL_WORKSPACE_MUTATION_OPERATIONS,
     "begin-chatgpt-conversation-verification",
-    WORKSPACE_CATALOG_MUTATION_OPERATION
+    WORKSPACE_CATALOG_MUTATION_OPERATION,
+    PROVIDER_ROUTING_OPERATION_NAME,
+    ...GITHUB_CONTROL_MUTATION_OPERATIONS,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME
 ]);
 
+/**
+The GitHub mutations carry a bounded body: the Console submits a form of at
+most 4 KiB, and the operation body it forwards is smaller than that.
+*/
+const GITHUB_CONTROL_BODY_LIMIT_BYTES = 4096;
+
 function operationRequestBodyLimit(operation: string): number | undefined {
-    if (EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(operation)) return 32_768;
-    if (operation === "begin-chatgpt-conversation-verification") return 8192;
-    return undefined;
+    return EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(operation) || CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS.has(operation)
+        ? 32_768
+        : operation === "begin-chatgpt-conversation-verification"
+          ? 8192
+          : operation === CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME || GITHUB_CONTROL_MUTATION_OPERATIONS.has(operation)
+            ? GITHUB_CONTROL_BODY_LIMIT_BYTES
+            : undefined;
 }
 
 interface OperationHttpOutcome {
@@ -360,10 +425,12 @@ function shouldRejectViewerMutation(
     audit: AutoDevelopmentOperationsRouteOptions["audit"]
 ): boolean {
     if (!policy.mutation || actor.role !== "viewer") return false;
+    const resource = operationAuditResource(policy.operation, undefined);
     audit?.({
         actor,
         operation: policy.operation,
         outcome: "denied",
+        ...(resource !== null && { resource }),
         ...(OPERATOR_ONLY_MUTATION_OPERATIONS.has(policy.operation) && { reason: "operator_required" })
     });
     sendOperationError(response, 403, "autodev_control_api_forbidden", "An operator role is required to run this operation.");
@@ -389,7 +456,14 @@ async function parseOperationRequestBody(
     const parsed = await readControlApiJsonObject(request, bodyLimit);
     if (parsed.ok) return { kind: "continue", body: parsed.body };
     if (admission.policy.mutation && OPERATOR_ONLY_MUTATION_OPERATIONS.has(admission.policy.operation)) {
-        options.audit?.({ actor, operation: admission.policy.operation, outcome: "error", reason: parsed.code });
+        const resource = operationAuditResource(admission.policy.operation, undefined);
+        options.audit?.({
+            actor,
+            operation: admission.policy.operation,
+            outcome: "error",
+            reason: parsed.code,
+            ...(resource !== null && { resource })
+        });
     }
     sendOperationError(response, parsed.status, parsed.code, parsed.message);
     return { kind: "handled" };
@@ -440,7 +514,8 @@ function auditMutation(
     policy: OperationPolicy,
     outcome: AutoDevelopmentOperationAudit["outcome"],
     reason?: string,
-    workspaceId?: string
+    workspaceId?: string,
+    resource?: string
 ): void {
     if (policy.mutation) {
         options.audit?.({
@@ -448,10 +523,120 @@ function auditMutation(
             operation: policy.operation,
             outcome,
             ...(policy.operation === WORKSPACE_CATALOG_MUTATION_OPERATION && workspaceId !== undefined && { workspaceId }),
+            ...(resource !== undefined && { resource }),
             ...(reason !== undefined && { reason })
         });
     }
 }
+
+/**
+Return a GitHub mutation resource parsed from its canonical input schema.
+When input is absent or invalid, keep the audit under the stable GitHub
+family without trusting raw request data.
+*/
+function operationAuditResource(operation: string, body: Record<string, unknown> | undefined): string | null {
+    if (operation === GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement) {
+        const parsed = controlApiGithubWorkflowEnablementUpdateOptionsSchema.safeParse(body);
+        return parsed.success ? githubWorkflowAuditResource(parsed.data.workflowId) : GITHUB_CONTROL_AUDIT_RESOURCE;
+    }
+    if (operation === GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement) {
+        const parsed = controlApiGithubManagedJobUpdateOptionsSchema.safeParse(body);
+        return parsed.success ? githubManagedJobAuditResource(parsed.data.jobId) : GITHUB_CONTROL_AUDIT_RESOURCE;
+    }
+    if (operation === CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME) {
+        const parsed = controlApiMcpServerPatchOperationOptionsSchema.safeParse(body);
+        return parsed.success ? mcpServerMutationAuditResource(parsed.data.name) : MCP_SERVER_MUTATION_AUDIT_RESOURCE;
+    }
+    if (operation === CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME) {
+        const parsed = controlApiAgentEnablementUpdateRoleSchema.safeParse(body?.role);
+        return parsed.success ? agentAuditResource(parsed.data.trim().toLowerCase()) : AGENT_ENABLEMENT_AUDIT_RESOURCE;
+    }
+    if (operation === PROVIDER_ROUTING_OPERATION_NAME) {
+        const parsed = providerRoutingUpdateSchema.safeParse(body);
+        if (!parsed.success) return CONTROL_API_PROVIDERS_PATH;
+        const suffix = parsed.data.scope
+            ? "/roles/" + encodeURIComponent(parsed.data.scope)
+            : parsed.data.agentRole
+              ? "/agents/" + encodeURIComponent(parsed.data.agentRole)
+              : "";
+        return CONTROL_API_PROVIDERS_PATH + "/" + encodeURIComponent(parsed.data.provider) + suffix;
+    }
+    return null;
+}
+
+/**
+Whether the operation already recorded the outcome of this request.
+
+The GitHub operations record their own outcome, because only the operation
+knows the confirmed state and the compare-and-swap conflict it hit. The
+gateway still records what the operation never saw: a rejected request body
+or a transport failure.
+*/
+function didOperationRecordItsOwnOutcome(operation: string, status: number, errorCode: string | undefined): boolean {
+    if (operation === PROVIDER_ROUTING_OPERATION_NAME) {
+        if (status < 400) return true;
+        return errorCode !== undefined && PROVIDER_ROUTING_ERROR_STATUS.has(errorCode);
+    }
+    if (operation === CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME) {
+        return status < 400 || (errorCode !== undefined && HTTP_STATUS_BY_OPERATION_ERROR.has(errorCode));
+    }
+    if (operation === CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME) {
+        return status < 400 || (errorCode !== undefined && AGENT_ENABLEMENT_ERROR_STATUS.has(errorCode));
+    }
+    if (!GITHUB_CONTROL_MUTATION_OPERATIONS.has(operation)) return false;
+    if (status < 400) return true;
+    return errorCode !== undefined && GITHUB_CONTROL_ERROR_STATUS.has(errorCode);
+}
+function operationAuditFailureReason(operation: string, status: number, errorCode: string | undefined): string | null {
+    if (status < 400) return null;
+    if (operation === WORKSPACE_CATALOG_MUTATION_OPERATION) {
+        if (errorCode === "autodev_control_workspace_revision_conflict") return "revision_conflict";
+        if (errorCode === "autodev_control_workspace_unknown") return "unknown_workspace";
+        if (errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR") return "invalid_update";
+        return "workspace_update_failed";
+    }
+    if (EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(operation)) {
+        if (errorCode?.startsWith("autodev_external_workspace_")) return errorCode.slice("autodev_external_workspace_".length);
+        return status === 400 ? "invalid_body" : "admission_apply_failed";
+    }
+    if (operation === PROVIDER_ROUTING_OPERATION_NAME) {
+        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+        return errorCode === "VALIDATION_ERROR" || status === 400 ? "invalid_body" : "provider_routing_update_failed";
+    }
+    if (operation === CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME) {
+        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+        if (errorCode === "VALIDATION_ERROR") return "invalid_body";
+        if (errorCode === "autodev_control_mcp_revision_conflict") return "revision_conflict";
+        if (errorCode === "autodev_control_mcp_invalid_declaration") return "invalid_declaration";
+        if (errorCode === "autodev_control_mcp_apply_failed") return "projection_apply_failed";
+        if (errorCode === "autodev_control_mcp_gateway_reconcile_failed") return "gateway_reconcile_failed";
+        return "mcp_mutation_failed";
+    }
+    if (operation === CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME) {
+        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+        if (errorCode === "VALIDATION_ERROR" || status === 400) return "invalid_body";
+        if (errorCode === "autodev_control_api_unknown_agent") return "unknown_agent";
+        if (errorCode === "autodev_control_api_agent_alias_unavailable") return "agent_alias_unavailable";
+        if (errorCode === "autodev_control_api_agent_enablement_conflict") return "revision_conflict";
+        if (errorCode === "autodev_control_api_persistence_failed") return "persistence_failed";
+        return "agent_enablement_failed";
+    }
+    if (GITHUB_CONTROL_MUTATION_OPERATIONS.has(operation)) {
+        return errorCode === "VALIDATION_ERROR" ? "invalid_body" : "github_mutation_failed";
+    }
+    return null;
+}
+
+function operationTransportFailureReason(operation: string): string | null {
+    if (operation === CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME) return "agent_enablement_failed";
+    if (operation === WORKSPACE_CATALOG_MUTATION_OPERATION) return "workspace_update_failed";
+    if (EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(operation)) return "admission_apply_failed";
+    if (operation === PROVIDER_ROUTING_OPERATION_NAME) return "provider_routing_update_failed";
+    if (operation === CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME) return "mcp_mutation_failed";
+    if (GITHUB_CONTROL_MUTATION_OPERATIONS.has(operation)) return "github_mutation_failed";
+    return null;
+}
+
 function destroyResponseIfOpen(response: ServerResponse): void {
     if (!response.destroyed && !response.writableEnded) response.destroy();
 }
@@ -485,42 +670,43 @@ async function forwardOperationRequest(
         const forwardedRequest = createForwardedOperationRequest(request, admission.method, admission.routePath, body, abortController.signal);
         const result = await options.fetch(forwardedRequest);
         if (abortController.signal.aborted) {
-            auditMutation(options, actor, admission.policy, "error", undefined, typeof body?.workspaceId === "string" ? body.workspaceId : undefined);
+            auditMutation(
+                options,
+                actor,
+                admission.policy,
+                "error",
+                undefined,
+                undefined,
+                operationAuditResource(admission.policy.operation, body) ?? undefined
+            );
             destroyResponseIfOpen(response);
             return;
         }
 
         const { status, errorCode } = await operationHttpOutcome(result);
         await writeOperationResponse(response, result, status, abortController.signal);
-        const reason =
-            WORKSPACE_CATALOG_MUTATION_OPERATION === admission.policy.operation && status >= 400
-                ? errorCode === "autodev_control_workspace_revision_conflict"
-                    ? "revision_conflict"
-                    : errorCode === "autodev_control_workspace_unknown"
-                        ? "unknown_workspace"
-                        : errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR"
-                            ? "invalid_update"
-                            : "workspace_update_failed"
-                : EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(admission.policy.operation) && status >= 400
-                    ? errorCode?.startsWith("autodev_external_workspace_")
-                        ? errorCode.slice("autodev_external_workspace_".length)
-                        : status === 400
-                            ? "invalid_body"
-                            : "admission_apply_failed"
-                    : undefined;
-        auditMutation(options, actor, admission.policy, status < 400 ? "ok" : "error", reason, typeof body?.workspaceId === "string" ? body.workspaceId : undefined);
+        if (didOperationRecordItsOwnOutcome(admission.policy.operation, status, errorCode)) {
+            return;
+        }
+        const reason = operationAuditFailureReason(admission.policy.operation, status, errorCode);
+        auditMutation(
+            options,
+            actor,
+            admission.policy,
+            status < 400 ? "ok" : "error",
+            reason ?? undefined,
+            typeof body?.workspaceId === "string" ? body.workspaceId : undefined,
+            operationAuditResource(admission.policy.operation, body) ?? undefined
+        );
     } catch {
         auditMutation(
             options,
             actor,
             admission.policy,
             "error",
-            WORKSPACE_CATALOG_MUTATION_OPERATION === admission.policy.operation
-                ? "workspace_update_failed"
-                : EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(admission.policy.operation)
-                    ? "admission_apply_failed"
-                    : undefined,
-            typeof body?.workspaceId === "string" ? body.workspaceId : undefined
+            operationTransportFailureReason(admission.policy.operation) ?? undefined,
+            typeof body?.workspaceId === "string" ? body.workspaceId : undefined,
+            operationAuditResource(admission.policy.operation, body) ?? undefined
         );
         sendOperationFailure(response, abortController.signal);
     } finally {

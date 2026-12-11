@@ -20,6 +20,7 @@ import { StatCard } from "../../components/cards/StatCard.ts";
 import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pagination } from "../../components/navigation/Pagination.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
@@ -29,6 +30,7 @@ import { DataTable, type DataTableFeatures } from "../../components/tables/DataT
 import { DiffCounts } from "../../components/ui/DiffCounts.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, modelPath, providerPath } from "../../lib/routes.ts";
 
 const COUNT_FORMATTER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const PANEL_STACK_CLASS = "flex flex-col gap-3";
@@ -189,10 +191,17 @@ function buildEvidenceColumns(
             header: "Actor",
             cell: ({ row }) => {
                 const item = row.original;
-                const role = item.commitActorRole ?? item.role ?? NOT_OBSERVED_LABEL;
+                const role = item.commitActorRole ?? item.role;
                 const provider = item.commitActorProvider ?? item.provider;
-                const parts = [role, provider, item.model].filter((part): part is string => Boolean(part));
-                return React.createElement("span", { className: "text-xs" }, parts.join(" · "));
+                return React.createElement(
+                    "span",
+                    { className: "text-xs" },
+                    role ? React.createElement(EntityLink, { href: agentDetailHref(role) }, role) : NOT_OBSERVED_LABEL,
+                    provider && " · ",
+                    provider && React.createElement(EntityLink, { href: providerPath(provider) }, provider),
+                    item.model && " · ",
+                    item.model && React.createElement(EntityLink, { href: item.provider ? modelPath(item.provider, item.model) : null }, item.model)
+                );
             }
         },
         {

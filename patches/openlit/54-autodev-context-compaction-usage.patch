@@ -191,8 +191,8 @@ index c706e27..40c032c 100644
 --- a/src/client/src/app/api/autodev/usage/route.ts
 +++ b/src/client/src/app/api/autodev/usage/route.ts
 @@ -38,7 +38,11 @@ const USAGE_WIDGET_IDS = {
- 	"mcp-by-tool": "47c52af8-0c4a-4e85-8a9e-a8f85745b204",
- 	"mcp-by-server": "47c52af8-0c4a-4e85-8a9e-a8f85745b209",
+ 	"mcp-tool-calls-by-server-and-tool": "47c52af8-0c4a-4e85-8a9e-a8f85745b210",
+ 	"mcp-tool-errors-by-server-and-tool": "47c52af8-0c4a-4e85-8a9e-a8f85745b211",
  	"attempt-errors-by-provider": "47c52af8-0c4a-4e85-8a9e-a8f85745b108",
  	"context-compactions": "47c52af8-0c4a-4e85-8a9e-a8f85745b109",
 +	"context-compactions-over-time": "47c52af8-0c4a-4e85-8a9e-a8f85745b112",

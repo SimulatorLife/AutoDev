@@ -34,6 +34,7 @@ import { CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS, PageBody } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { gridRowClass, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
@@ -44,7 +45,7 @@ import {
     StatusBadge,
     type StatusBadgeVariant
 } from "../../components/status/StatusBadge.ts";
-import { chipList } from "../../components/tables/Chips.ts";
+import { Chip, chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { TraceStatus } from "../../components/traces/TraceStatus.ts";
@@ -53,6 +54,7 @@ import { formatDurationMs, formatSpanDuration } from "../../components/ui/durati
 import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_ID_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, isWorkspaceId, mcpDetailHref, mcpToolPath, modelPath, providerPath, workspacePath } from "../../lib/routes.ts";
 import { mcpDefaultState, McpNativeTaskEvidence, mcpNativeTasksSummaryLabel } from "../mcps/runtime-evidence.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 import { UsageFreshnessControls, type UsageFreshnessProperties } from "./UsageFreshnessControls.ts";
@@ -576,7 +578,8 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
         {
             id: "provider",
             header: "Provider",
-            cell: ({ row: { original: attempt } }) => attempt.provider ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: attempt } }) =>
+                attempt.provider ? React.createElement(EntityLink, { href: providerPath(attempt.provider) }, attempt.provider) : NOT_OBSERVED_VALUE,
             meta: {
                 weight: 120,
                 align: "tokens"
@@ -585,7 +588,14 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
         {
             id: "model",
             header: "Model",
-            cell: ({ row: { original: attempt } }) => attempt.model ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: attempt } }) =>
+                attempt.model
+                    ? React.createElement(
+                          EntityLink,
+                          { href: attempt.provider ? modelPath(attempt.provider, attempt.model) : undefined },
+                          attempt.model
+                      )
+                    : NOT_OBSERVED_VALUE,
             meta: {
                 weight: 210,
                 align: "tokens"
@@ -594,7 +604,8 @@ function traceAttemptColumns(selection: UsageFilterSelection): readonly ColumnDe
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: attempt } }) => attempt.role ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: attempt } }) =>
+                attempt.role ? React.createElement(EntityLink, { href: agentDetailHref(attempt.role) }, attempt.role) : NOT_OBSERVED_VALUE,
             meta: {
                 weight: 120,
                 align: "tokens"
@@ -945,9 +956,9 @@ function renderLaunchSummaryCards(summary: UsageAgentLaunchSummary, isPreSelecti
             subtitle: "Admitted but failed before turn started"
         }),
         React.createElement(StatCard, {
-            title: "Pending",
-            value: launchSummaryCardValue(isPreSelectionApplicable, summary.pending),
-            subtitle: "Attempted minus resolved pre-start outcomes"
+            title: "Unresolved Attempts",
+            value: launchSummaryCardValue(isPreSelectionApplicable, summary.unresolvedInRange),
+            subtitle: "Attempted less resolved stages in the selected range"
         }),
         React.createElement(StatCard, {
             title: "Work Outcomes (OK / Fail / Cancel)",
@@ -1024,7 +1035,7 @@ function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.E
                       role: "status",
                       "data-agent-launches-preselection": NOT_APPLICABLE_STATUS
                   },
-                  `Pre-selection launch counters (Attempted, Rejected, Launch Success Rate, Pending, rejection reasons, and attempts by role) are Not applicable under the selected ${metrics.preSelectionUnsupportedFilters.join(" and ")} filter. Admitted, Started, Failed Before Start, and work outcome counters remain filtered.`
+                  `Pre-selection launch counters (Attempted, Rejected, Launch Success Rate, Unresolved Attempts, rejection reasons, and attempts by role) are Not applicable under the selected ${metrics.preSelectionUnsupportedFilters.join(" and ")} filter. Admitted, Started, Failed Before Start, and work outcome counters remain filtered.`
               ),
         metrics.breakdownsPartial
             ? React.createElement(
@@ -1192,6 +1203,14 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
             : metrics.status === "not-observed"
               ? "No source-confirmed AutoDev commits were observed in this time range."
               : null;
+    const commitsOverTimeChart = usageBarChartPanel(
+        "Agent Commits Over Time",
+        usageTimeBucketData(metrics.commitsOverTime, "Agent commit time bucket"),
+        "Source-confirmed agent commits by time bucket",
+        "Agent commit time-series data not observed.",
+        "No source-confirmed agent commits were observed in this time range.",
+        CHART_PALETTE.series3
+    );
     return React.createElement(
         "section",
         {
@@ -1220,6 +1239,13 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                   `Partial diff measurements were observed for ${formatCount(metrics.partialCommits)} commit${metrics.partialCommits === 1 ? "" : "s"}; line totals are unavailable because one or more diffs could not be fully summarized.`
               )
             : null,
+        metrics.commitsOverTimePartial
+            ? React.createElement(
+                  "p",
+                  { className: CALLOUT_WARNING_CLASS, role: "status", "data-git-commits-over-time": "partial" },
+                  "Commit time buckets did not reconcile with the range total, so the chart is hidden."
+              )
+            : null,
         metrics.breakdownsPartial
             ? React.createElement(
                   "p",
@@ -1232,6 +1258,7 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
               )
             : null,
         renderGitChangeSummaryCards(metrics),
+        React.createElement("div", { className: "grid grid-cols-1 items-start gap-6" }, commitsOverTimeChart),
         React.createElement(
             "div",
             { className: gridRowClass(3, "gap-6") },
@@ -1243,7 +1270,8 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                     notObservedMessage: "Workspace commit telemetry not observed.",
                     emptyMessage: "No workspace-attributed commits were observed.",
                     barClass: CHART_PALETTE.series1.bar,
-                    valueClass: CHART_PALETTE.series1.value
+                    valueClass: CHART_PALETTE.series1.value,
+                    hrefForName: (name: string) => (isWorkspaceId(name) ? workspacePath(name) : undefined)
                 },
                 {
                     title: "Commits by provider",
@@ -1252,7 +1280,8 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                     notObservedMessage: "Provider commit telemetry not observed.",
                     emptyMessage: "No provider-attributed commits were observed.",
                     barClass: CHART_PALETTE.series2.bar,
-                    valueClass: CHART_PALETTE.series2.value
+                    valueClass: CHART_PALETTE.series2.value,
+                    hrefForName: (name: string) => (name.length > 0 ? providerPath(name) : undefined)
                 },
                 {
                     title: "Commits by agent role",
@@ -1261,7 +1290,8 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                     notObservedMessage: "Agent-role commit telemetry not observed.",
                     emptyMessage: "No agent-attributed commits were observed.",
                     barClass: CHART_PALETTE.series4.bar,
-                    valueClass: CHART_PALETTE.series4.value
+                    valueClass: CHART_PALETTE.series4.value,
+                    hrefForName: (name: string) => (name.length > 0 ? agentDetailHref(name) : undefined)
                 }
             ].map((chart) =>
                 React.createElement(
@@ -1272,11 +1302,18 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
                         data:
                             chart.data === null
                                 ? null
-                                : chart.data.map((item) => ({
-                                      label: formatDimension(item.name),
-                                      value: item.count,
-                                      valueText: formatCount(item.count)
-                                  })),
+                                : chart.data.map((item) => {
+                                      const label = formatDimension(item.name);
+                                      const href = chart.hrefForName(item.name);
+                                      return {
+                                          label,
+                                          ...(href !== undefined && {
+                                              displayLabel: React.createElement(EntityLink, { href }, label)
+                                          }),
+                                          value: item.count,
+                                          valueText: formatCount(item.count)
+                                      };
+                                  }),
                         label: chart.label,
                         notObservedMessage: chart.notObservedMessage,
                         emptyMessage: chart.emptyMessage,
@@ -1372,6 +1409,18 @@ function providerHopTimeChart(metrics: UsageMetricsData): React.JSX.Element {
     return React.createElement("div", { className: LIST_PANEL_CLASS }, title, chart);
 }
 
+function providerHopRouteDisplayLabel(route: string): React.ReactNode {
+    const [from, to, extra] = route.split(" → ", 3);
+    if (!from || !to || extra !== undefined) return route;
+    return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(EntityLink, { href: providerPath(from) }, from),
+        " → ",
+        React.createElement(EntityLink, { href: providerPath(to) }, to)
+    );
+}
+
 function providerHopBreakdownPanel(
     titleText: string,
     breakdown: ProviderHopBreakdown | null | undefined,
@@ -1383,16 +1432,27 @@ function providerHopBreakdownPanel(
         | (typeof CHART_PALETTE)["series3"]
         | (typeof CHART_PALETTE)["series4"]
         | (typeof CHART_PALETTE)["series5"],
-    unsupportedFilters: readonly string[]
+    unsupportedFilters: readonly string[],
+    hrefForName?: (name: string) => string | undefined,
+    displayLabelForName?: (name: string) => React.ReactNode
 ): React.JSX.Element {
     const data =
         breakdown === null || breakdown === undefined
             ? null
-            : breakdown.map((item) => ({
-                  label: formatDimension(item.name),
-                  value: item.count,
-                  valueText: formatCount(item.count)
-              }));
+            : breakdown.map((item) => {
+                  const label = formatDimension(item.name);
+                  const href = hrefForName?.(item.name);
+                  return {
+                      label,
+                      ...(displayLabelForName === undefined
+                          ? href === undefined
+                            ? {}
+                            : { displayLabel: React.createElement(EntityLink, { href }, label) }
+                          : { displayLabel: displayLabelForName(item.name) }),
+                      value: item.count,
+                      valueText: formatCount(item.count)
+                  };
+              });
     const title = React.createElement("h3", { className: SECTION_HEADING_CLASS }, titleText);
     const chart = React.createElement(BarChart, {
         data,
@@ -1417,7 +1477,9 @@ function renderProviderHopMetrics(metrics: UsageMetricsData): React.JSX.Element 
         "Provider hops by the provider pair the agent moved between",
         "Provider hop route breakdown",
         CHART_PALETTE.series1,
-        unsupportedFilters
+        unsupportedFilters,
+        undefined,
+        providerHopRouteDisplayLabel
     );
     const byReason = providerHopBreakdownPanel(
         "Provider Hops by Reason",
@@ -1434,7 +1496,8 @@ function renderProviderHopMetrics(metrics: UsageMetricsData): React.JSX.Element 
         "Provider hops by the provider that now serves the agent",
         "Provider hop provider breakdown",
         CHART_PALETTE.series3,
-        unsupportedFilters
+        unsupportedFilters,
+        (name) => (name.length > 0 ? providerPath(name) : undefined)
     );
     const byWorkspace = providerHopBreakdownPanel(
         "Provider Hops by Workspace",
@@ -1442,7 +1505,8 @@ function renderProviderHopMetrics(metrics: UsageMetricsData): React.JSX.Element 
         "Provider hops by workspace",
         "Provider hop workspace breakdown",
         CHART_PALETTE.series4,
-        unsupportedFilters
+        unsupportedFilters,
+        (name) => (isWorkspaceId(name) ? workspacePath(name) : undefined)
     );
     const byRole = providerHopBreakdownPanel(
         "Provider Hops by Agent Role",
@@ -1450,7 +1514,8 @@ function renderProviderHopMetrics(metrics: UsageMetricsData): React.JSX.Element 
         "Provider hops by agent role",
         "Provider hop agent-role breakdown",
         CHART_PALETTE.series5,
-        unsupportedFilters
+        unsupportedFilters,
+        (name) => (name.length > 0 ? agentDetailHref(name) : undefined)
     );
     const dimensionBreakdowns = React.createElement("div", { className: gridRowClass(3, "gap-6") }, byProvider, byWorkspace, byRole);
     const content = React.createElement(
@@ -1507,7 +1572,9 @@ interface UsageMcpServerRow {
     null when the durable source did not answer for this server.
     */
     readonly rangeToolCalls: number | null;
-    /** True when a displayed historical count is a lower bound. */
+    /**
+    True when a displayed historical count is a lower bound.
+    */
     readonly rangeToolCallsPartial: boolean;
     /**
     The calls the live gateway ledger accumulated since it started, or
@@ -1788,7 +1855,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
                     NavigationLink,
                     {
                         className: MONO_ID_LINK_CLASS,
-                        href: `/mcps/${encodeURIComponent(server.name)}`,
+                        href: mcpDetailHref(server.name),
                         title: server.name
                     },
                     server.name
@@ -1802,7 +1869,16 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
                 chipList({
                     items: server.roles,
                     emptyLabel: server.configured ? "No roles assigned" : "Not in catalog",
-                    testId: "usage-mcp-roles"
+                    testId: "usage-mcp-roles",
+                    renderItem: (role) =>
+                        React.createElement(
+                            Chip,
+                            {
+                                href: agentDetailHref(role),
+                                label: `Open agent role ${role} for MCP ${server.name}`
+                            },
+                            role
+                        )
                 }),
             meta: { align: "tokens", weight: 145 }
         },
@@ -1817,7 +1893,16 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
                           // The sources answered and no role's call was among
                           // them: an observed "none", not a missing reading.
                           emptyLabel: "None",
-                          testId: "usage-mcp-used-by-roles"
+                          testId: "usage-mcp-used-by-roles",
+                          renderItem: (role) =>
+                              React.createElement(
+                                  Chip,
+                                  {
+                                      href: agentDetailHref(role),
+                                      label: `Open agent role ${role} for MCP ${server.name}`
+                                  },
+                                  role
+                              )
                       }),
             meta: { align: "tokens", weight: 140 }
         },
@@ -1918,14 +2003,22 @@ type UsageChartPalette = (typeof CHART_PALETTE)[keyof typeof CHART_PALETTE];
 
 function usageBreakdownData<Item extends Readonly<{ count: number }>>(
     rows: readonly Item[] | null | undefined,
-    getName: (item: Item) => string
+    getName: (item: Item) => string,
+    hrefForItem?: (item: Item) => string | undefined
 ): readonly UsageChartDatum[] | null {
     if (rows === null || rows === undefined) return null;
-    return rows.map((item) => ({
-        label: formatDimension(getName(item)),
-        value: item.count,
-        valueText: formatCount(item.count)
-    }));
+    return rows.map((item) => {
+        const label = formatDimension(getName(item));
+        const href = hrefForItem?.(item);
+        return {
+            label,
+            ...(href !== undefined && {
+                displayLabel: React.createElement(EntityLink, { href }, label)
+            }),
+            value: item.count,
+            valueText: formatCount(item.count)
+        };
+    });
 }
 
 function usageTimeBucketData(rows: readonly Readonly<{ bucket: string; count: number }>[] | null, label: string): readonly UsageChartDatum[] | null {
@@ -2005,11 +2098,30 @@ function usageAttemptLatencySummary(metrics: UsageMetricsData): React.JSX.Elemen
     return React.createElement("div", null, heading, cards);
 }
 
-function usageRequestBreakdownCharts(metrics: UsageMetricsData): React.JSX.Element {
-    const requestsByRole = usageBreakdownData(metrics.requestsByRole, (item) => item.role);
-    const attemptsByProvider = usageBreakdownData(metrics.attemptsByProvider, (item) => item.provider);
+function selectedProviderForServedModelLinks(selection?: UsageFilterSelection): string | undefined {
+    const providers = selection?.values.provider;
+    return providers?.length === 1 && providers[0] ? providers[0] : undefined;
+}
+
+function usageRequestBreakdownCharts(metrics: UsageMetricsData, selection?: UsageFilterSelection): React.JSX.Element {
+    const selectedProvider = selectedProviderForServedModelLinks(selection);
+    const servedModelHref = (model: string) => (selectedProvider !== undefined && model.length > 0 ? modelPath(selectedProvider, model) : undefined);
+    const requestsByRole = usageBreakdownData(
+        metrics.requestsByRole,
+        (item) => item.role,
+        (item) => (item.role.length > 0 ? agentDetailHref(item.role) : undefined)
+    );
+    const attemptsByProvider = usageBreakdownData(
+        metrics.attemptsByProvider,
+        (item) => item.provider,
+        (item) => (item.provider.length > 0 ? providerPath(item.provider) : undefined)
+    );
     const requestsByModel = usageBreakdownData(metrics.requestsByModel, (item) => item.model);
-    const attemptsByModel = usageBreakdownData(metrics.attemptsByModel, (item) => item.model);
+    const attemptsByModel = usageBreakdownData(
+        metrics.attemptsByModel,
+        (item) => item.model,
+        (item) => servedModelHref(item.model)
+    );
     const roleChart = usageBarChartPanel(
         "Requests by Agent Role",
         requestsByRole,
@@ -2120,10 +2232,22 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         CONTEXT_COMPACTION_EMPTY_MESSAGE,
         CHART_PALETTE.series3
     );
-    const workspaceData = usageBreakdownData(metrics.contextCompactionsByWorkspace, (item) => item.name);
+    const workspaceData = usageBreakdownData(
+        metrics.contextCompactionsByWorkspace,
+        (item) => item.name,
+        (item) => (isWorkspaceId(item.name) ? workspacePath(item.name) : undefined)
+    );
     const modelData = usageBreakdownData(metrics.contextCompactionsByModel, (item) => item.name);
-    const agentData = usageBreakdownData(metrics.contextCompactionsByAgent, (item) => item.name);
-    const providerData = usageBreakdownData(metrics.contextCompactionsByProvider, (item) => item.name);
+    const agentData = usageBreakdownData(
+        metrics.contextCompactionsByAgent,
+        (item) => item.name,
+        (item) => (item.name.length > 0 ? agentDetailHref(item.name) : undefined)
+    );
+    const providerData = usageBreakdownData(
+        metrics.contextCompactionsByProvider,
+        (item) => item.name,
+        (item) => (item.name.length > 0 ? providerPath(item.name) : undefined)
+    );
     const workspaceChart = usageBarChartPanel(
         "Context Compactions by Workspace",
         workspaceData,
@@ -2157,7 +2281,11 @@ function contextCompactionCharts(metrics: UsageMetricsData): React.JSX.Element {
         CHART_PALETTE.series5
     );
     const breakdownRow = React.createElement("div", { className: gridRowClass(2, "gap-6") }, workspaceChart, modelChart, agentChart, providerChart);
-    const attemptErrorsData = usageBreakdownData(metrics.attemptErrorsByProvider, (item) => item.provider);
+    const attemptErrorsData = usageBreakdownData(
+        metrics.attemptErrorsByProvider,
+        (item) => item.provider,
+        (item) => (item.provider.length > 0 ? providerPath(item.provider) : undefined)
+    );
     const failedAttemptsChart = usageBarChartPanel(
         "Failed attempts by provider",
         attemptErrorsData,
@@ -2209,8 +2337,7 @@ function mcpToolActivityRows(metrics: UsageMetricsData): readonly UsageMcpToolAc
         pairs.set(key, { server: row.server, tool: row.tool });
     }
 
-    return [...pairs.entries()]
-        .map(([key, pair]) => {
+    return Array.from(pairs, ([key, pair]) => {
             const callRow = callsByPair.get(key);
             const errorRow = errorsByPair.get(key);
             const callCount = calls === null ? null : (callRow?.calls ?? (metrics.mcpToolCallsByServerAndToolPartial ? null : 0));
@@ -2241,19 +2368,35 @@ function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
     const rows = mcpToolActivityRows(metrics);
     const callsPartial = metrics.mcpToolCallsByServerAndToolPartial;
     const errorsPartial = metrics.mcpToolErrorsByServerAndToolPartial;
-    const callsObserved = callRows !== null;
-    const errorsObserved = errorRows !== null;
+    const isCallsObserved = callRows !== null;
+    const isErrorsObserved = errorRows !== null;
     const columns: ColumnDef<DataTableFeatures, UsageMcpToolActivityRow>[] = [
         {
             id: "server",
             header: "Server",
-            cell: ({ row: { original } }) => React.createElement("span", { className: "font-mono" }, original.server),
+            cell: ({ row: { original } }) =>
+                React.createElement(
+                    EntityLink,
+                    {
+                        href: original.server.length > 0 ? mcpDetailHref(original.server) : undefined,
+                        className: "font-mono"
+                    },
+                    original.server
+                ),
             meta: { weight: 120 }
         },
         {
             id: "tool",
             header: "Backend tool",
-            cell: ({ row: { original } }) => React.createElement("span", { className: "font-mono" }, original.tool),
+            cell: ({ row: { original } }) =>
+                React.createElement(
+                    EntityLink,
+                    {
+                        href: original.server.length > 0 ? mcpToolPath(original.server, original.tool) : undefined,
+                        className: "font-mono"
+                    },
+                    original.tool
+                ),
             meta: { weight: 170 }
         },
         {
@@ -2280,26 +2423,26 @@ function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
         columns,
         keyExtractor: (row) => JSON.stringify([row.server, row.tool]),
         emptyMessage:
-            !callsObserved && !errorsObserved
-                ? "Per-tool telemetry was not observed."
-                : callsPartial || errorsPartial
+            isCallsObserved || isErrorsObserved
+                ? callsPartial || errorsPartial
                   ? "No verified server/tool rows are available; the source remains partial."
-                  : "No MCP tool calls were observed in this range.",
+                  : "No MCP tool calls were observed in this range."
+                : "Per-tool telemetry was not observed.",
         label: "MCP calls, errors, and P95 by server and backend tool"
     };
-    const callNote = !callsObserved
-        ? "The per-tool call breakdown was not observed."
-        : callsPartial
+    const callNote = isCallsObserved
+        ? callsPartial
           ? "Call counts marked ≥ are lower bounds; per-tool P95 is unobserved until call coverage is complete."
-          : "Calls use the exact admitted server/tool pair; P95 is gateway span round-trip duration.";
-    const errorNote = !errorsObserved
-        ? "The per-tool error breakdown was not observed."
-        : errorsPartial
+          : "Calls use the exact admitted server/tool pair; P95 is gateway span round-trip duration."
+        : "The per-tool call breakdown was not observed.";
+    const errorNote = isErrorsObserved
+        ? errorsPartial
           ? "Error counts marked ≥ are lower bounds."
-          : "Errors are grouped by the same admitted server/tool pair.";
+          : "Errors are grouped by the same admitted server/tool pair."
+        : "The per-tool error breakdown was not observed.";
     return React.createElement(
         "section",
-        { "data-mcp-tool-breakdown": callsObserved || errorsObserved ? (callsPartial || errorsPartial ? "partial" : "observed") : "not-observed" },
+        { "data-mcp-tool-breakdown": isCallsObserved || isErrorsObserved ? (callsPartial || errorsPartial ? "partial" : "observed") : "not-observed" },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Calls by server and backend tool"),
         React.createElement("p", { className: `${MUTED_META_CLASS} mb-3` }, `${callNote} ${errorNote}`),
         React.createElement(DataTable<UsageMcpToolActivityRow>, tableProperties)
@@ -2340,7 +2483,7 @@ function renderHistoricalMetrics(
 ): React.JSX.Element {
     const requestSummary = usageRequestSummary(metrics);
     const latencySummary = usageAttemptLatencySummary(metrics);
-    const requestCharts = usageRequestBreakdownCharts(metrics);
+    const requestCharts = usageRequestBreakdownCharts(metrics, selection);
     const reliability = renderReliabilityAndContextMetrics(metrics);
     const providerHops = renderProviderHopMetrics(metrics);
     const skillActivity = renderSkillActivity(metrics);

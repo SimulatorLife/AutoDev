@@ -210,7 +210,7 @@ test("SessionDiagnosticsView Changes tab renders ChangeAttributionPanel with tab
             spanHrefFor: (offset) => `/usage?sessionId=session-root-1&tab=spans&spanOffset=${offset}`
         })
     );
-    assert.match(markup, /data-change-attribution-panel="observed"/u);
+    assert.match(markup, /data-change-attribution-panel="partial"/u);
     assert.match(markup, /tab=changes/u);
     assert.match(markup, /changesOffset=100/u);
 });

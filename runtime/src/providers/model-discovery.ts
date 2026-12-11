@@ -26,6 +26,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { ExponentialBackoff, type IBackoff, noJitterGenerator } from "cockatiel";
 import { execa } from "execa";
 
 import type { ProviderRoute } from "../router/routing.ts";
@@ -842,7 +843,7 @@ export class ProviderModelDiscoveryService {
     private refreshTimer: ReturnType<typeof setInterval> | null = null;
     private readonly retryBaseMs: number;
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
-    private retryAttempt = 0;
+    private retryBackoff: IBackoff<unknown> | null = null;
     private refreshInFlight: Promise<void> | null = null;
     private abortController: AbortController | null = null;
     private stopped = false;
@@ -929,15 +930,21 @@ export class ProviderModelDiscoveryService {
         if (this.retryTimer !== null) clearTimeout(this.retryTimer);
         this.retryTimer = null;
         if (unconfirmed === 0 || this.stopped) {
-            this.retryAttempt = 0;
+            this.retryBackoff = null;
             return;
         }
-        const delay = Math.min(this.retryBaseMs * 2 ** this.retryAttempt, this.refreshIntervalMs);
-        this.retryAttempt += 1;
+        const backoff =
+            this.retryBackoff ??
+            new ExponentialBackoff({
+                initialDelay: this.retryBaseMs,
+                maxDelay: this.refreshIntervalMs,
+                generator: noJitterGenerator
+            }).next();
+        this.retryBackoff = backoff.next(undefined);
         this.retryTimer = setTimeout(() => {
             this.retryTimer = null;
             void this.refresh();
-        }, delay);
+        }, this.retryBackoff.duration);
         this.retryTimer.unref();
     }
 

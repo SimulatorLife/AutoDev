@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { Writable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -9,6 +11,12 @@ import { fileURLToPath } from "node:url";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import {
     CHATGPT_TUNNEL_CONTROL_PATH,
+    CONTROL_API_AGENTS_SCHEMA_ID,
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_HOOKS_SCHEMA_ID,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_TOOLS_OPERATION_NAME,
     controlApiAllocationSchema,
     controlApiModelsResponseSchema,
     type ControlApiProviderHealth,
@@ -26,14 +34,13 @@ import {
     CONTROL_API_PATHS,
     type ControlApiRequestOptions,
     didHandleControlApiRequest,
-    githubWorkflowsView,
     setControlApiProviderCheckSource,
-    setControlApiProviderHealthSource,
-    setControlApiProviderModelDiscoverySource,
-    setControlApiProviderQuotaAxiSource,
-    setGithubActionsAdapterForTests
+    setControlApiProviderQuotaAxiSource
 } from "@simulatorlife/autodev-runtime/control-api";
+import { setControlApiProviderHealthSource } from "@simulatorlife/autodev-runtime/control-api/provider-health";
+import { githubWorkflowsView, setGithubActionsAdapterForTests } from "@simulatorlife/autodev-runtime/control-api/github";
 import { setControlApiLiveAgentCountsSource } from "@simulatorlife/autodev-runtime/control-api/live-agent-source";
+import { readControlApiModelCatalog, setControlApiProviderModelDiscoverySource } from "../../runtime/src/control-api/model-catalog.ts";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { type RouterPersistence, setDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
@@ -51,6 +58,23 @@ import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 // the priority enum so a role cannot hold a priority and be disabled at once.
 const STRING_COLLATOR = new Intl.Collator("en");
 const DISABLE_SUBAGENT_BODY = { priority: "disabled", model: null } as const;
+const GITHUB_WORKFLOWS_CONTROL_PATH = `${CONTROL_API_PATHS.operations}/get-github-workflows`;
+const AGENTS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/get-agents`;
+const AGENT_ENABLEMENT_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
+const HOOKS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/get-hooks`;
+const EVALUATIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
+const TOOLS_CATALOG_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_TOOLS_OPERATION_NAME}`;
+const MCP_CATALOG_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`;
+
+interface GithubWorkflowRow {
+    readonly id: string;
+    readonly actionsState: string;
+    readonly actionsWorkflowId: number | null;
+    readonly recentRunsCount: number | null;
+    readonly lastRunStatus: string | null;
+    readonly lastRunConclusion: string | null;
+    readonly schedules: string[];
+}
 
 const ENV_KEYS = [
     "AUTODEV_CONTROL_API_TOKEN",
@@ -139,7 +163,7 @@ function makeRequest(
         headers["content-type"] = "application/json";
         body = Buffer.from(typeof options.body === "string" ? options.body : JSON.stringify(options.body));
     }
-    return {
+    return Object.assign(new EventEmitter(), {
         method,
         url,
         headers,
@@ -147,36 +171,40 @@ function makeRequest(
         async *[Symbol.asyncIterator]() {
             if (body.length > 0) yield body;
         }
-    };
+    });
 }
 
 function makeResponse() {
     const chunks: Buffer[] = [];
     const headers: Record<string, string> = {};
-    const response = {
-        statusCode: 0,
-        body: "",
-        headers,
-        headersSent: false,
-        writableEnded: false,
-        setHeader(name: string, value: string) {
-            headers[name.toLowerCase()] = value;
-        },
-        writeHead(status: number, values: Record<string, string>) {
-            response.statusCode = status;
-            Object.assign(headers, Object.fromEntries(Object.entries(values).map(([key, value]) => [key.toLowerCase(), value])));
-            response.headersSent = true;
-        },
-        write(chunk: string | Buffer) {
+    const response = new Writable({
+        write(chunk, _encoding, callback) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            return true;
-        },
-        end(chunk?: string | Buffer) {
-            if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            response.body = Buffer.concat(chunks).toString("utf8");
-            response.writableEnded = true;
+            callback();
         }
+    }) as Writable & {
+        statusCode: number;
+        body: string;
+        headers: Record<string, string>;
+        headersSent: boolean;
+        setHeader(name: string, value: string): void;
+        writeHead(status: number, values: Record<string, string>): void;
     };
+    response.statusCode = 0;
+    response.body = "";
+    response.headers = headers;
+    response.headersSent = false;
+    response.setHeader = (name, value) => {
+        headers[name.toLowerCase()] = value;
+    };
+    response.writeHead = (status, values) => {
+        response.statusCode = status;
+        Object.assign(headers, Object.fromEntries(Object.entries(values).map(([key, value]) => [key.toLowerCase(), value])));
+        response.headersSent = true;
+    };
+    response.once("finish", () => {
+        response.body = Buffer.concat(chunks).toString("utf8");
+    });
     return response;
 }
 
@@ -188,11 +216,29 @@ async function call(method: string, url: string, options: Parameters<typeof make
         new URL(url, "http://127.0.0.1").pathname,
         runtimeOptions
     );
+    if (response.writableEnded && !response.writableFinished) {
+        await new Promise<void>((resolve) => response.once("finish", resolve));
+    }
     return {
         handled,
         response,
         body: response.body ? JSON.parse(response.body) : null
     };
+}
+
+async function callToolsCatalog(options: Parameters<typeof makeRequest>[2] = {}, runtimeOptions: ControlApiRequestOptions = {}) {
+    const operation = await call("GET", TOOLS_CATALOG_OPERATION_PATH, options, runtimeOptions);
+    return { ...operation, body: operation.body?.data ?? null };
+}
+
+async function callMcpCatalog(options: Parameters<typeof makeRequest>[2] = {}, runtimeOptions: ControlApiRequestOptions = {}) {
+    const operation = await call("GET", MCP_CATALOG_OPERATION_PATH, options, runtimeOptions);
+    return { ...operation, body: operation.body?.data ?? null };
+}
+
+async function callAgentEnablementOperation(role: string, actor: string, body: Record<string, unknown>) {
+    const operation = await call("PATCH", AGENT_ENABLEMENT_OPERATION_PATH, { actor, body: { role, ...body } });
+    return { ...operation, body: operation.body?.data ?? operation.body };
 }
 
 async function captureAudit<T>(action: () => Promise<T>): Promise<{
@@ -232,7 +278,7 @@ test("Control API does not turn an unavailable evaluation store into empty histo
     try {
         configure();
         process.env.CLICKHOUSE_URL = "http://127.0.0.1:1";
-        const result = await call("GET", CONTROL_API_PATHS.evaluations, {
+        const result = await call("GET", EVALUATIONS_OPERATION_PATH, {
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 503);
@@ -455,7 +501,7 @@ test("viewer reads control resources; MCP and Skills views contain configuration
         assert.ok(opencliGemini, "the opencli Gemini provider is listed");
         assert.equal(opencliGemini.links.usage, "https://gemini.google.com/usage");
 
-        const mcps = await call("GET", CONTROL_API_PATHS.mcps, {
+        const mcps = await callMcpCatalog({
             actor: "viewer-a"
         });
         assert.equal(mcps.response.statusCode, 200);
@@ -514,24 +560,27 @@ test("viewer reads control resources; MCP and Skills views contain configuration
         assert.deepEqual(skills.body.unresolvedAssignments, []);
         assert.equal("bridgeUsage" in skills.body, false);
 
-        const runtime = await call("GET", CONTROL_API_PATHS.runtime, {
+        const runtime = await call("GET", CONTROL_API_PATHS.operations + "/get-runtime-status", {
             actor: "viewer-a"
         });
         assert.equal(runtime.response.statusCode, 200);
-        assert.equal("otelReceiver" in runtime.body, false);
-        assert.equal("subagents" in runtime.body, false);
+        assert.equal(runtime.body.ok, true);
+        const runtimeStatus = runtime.body.data as Record<string, unknown>;
+        assert.equal("otelReceiver" in runtimeStatus, false);
+        assert.equal("subagents" in runtimeStatus, false);
 
-        const workspaces = await call("GET", CONTROL_API_PATHS.workspaces, {
+        const workspaces = await call("GET", CONTROL_API_PATHS.operations + "/list-workspace-catalog", {
             actor: "viewer-a"
         });
         assert.equal(workspaces.response.statusCode, 200);
-        assert.equal(workspaces.body.schema, "autodev-control-workspaces-v3");
-        assert.equal(workspaces.body.source, "config/workspaces.json");
-        assert.equal(workspaces.body.catalogStatus, "valid");
-        assert.ok(Array.isArray(workspaces.body.workspaces));
-        assert.equal(workspaces.body.totalWorkspaces, 2);
-        assert.ok(workspaces.body.workspaces.some((workspace: { id: string }) => workspace.id === "SimulatorLife/AutoDev"));
-        assert.ok(workspaces.body.workspaces.some((workspace: { id: string }) => workspace.id === "acme-org/web-app"));
+        assert.equal(workspaces.body.ok, true);
+        assert.equal(workspaces.body.data.schema, "autodev-control-workspaces-v3");
+        assert.equal(workspaces.body.data.source, "config/workspaces.json");
+        assert.equal(workspaces.body.data.catalogStatus, "valid");
+        assert.ok(Array.isArray(workspaces.body.data.workspaces));
+        assert.equal(workspaces.body.data.totalWorkspaces, 2);
+        assert.ok(workspaces.body.data.workspaces.some((workspace: { id: string }) => workspace.id === "SimulatorLife/AutoDev"));
+        assert.ok(workspaces.body.data.workspaces.some((workspace: { id: string }) => workspace.id === "acme-org/web-app"));
     } finally {
         setControlApiProviderQuotaAxiSource(null);
         setExecutionContractForTests(priorContract);
@@ -558,11 +607,12 @@ test("Control API reports per-workspace configuration health and runtime availab
         // workspace, so every workspace reads as unobserved rather than as an
         // idle zero. The two are different claims.
         setControlApiLiveAgentCountsSource(null);
-        const unobserved = await call("GET", CONTROL_API_PATHS.workspaces, {
+        const unobserved = await call("GET", CONTROL_API_PATHS.operations + "/list-workspace-catalog", {
             actor: "viewer-a"
         });
         assert.equal(unobserved.response.statusCode, 200);
-        const unobservedWorkspaces = unobserved.body.workspaces as WorkspaceFact[];
+        assert.equal(unobserved.body.ok, true);
+        const unobservedWorkspaces = unobserved.body.data.workspaces as WorkspaceFact[];
         assert.ok(unobservedWorkspaces.length > 0);
         for (const workspace of unobservedWorkspaces) {
             assert.equal(workspace.configuration.status, "configured");
@@ -583,11 +633,12 @@ test("Control API reports per-workspace configuration health and runtime availab
             missingProvider: 0,
             missingModel: 0
         }));
-        const observed = await call("GET", CONTROL_API_PATHS.workspaces, {
+        const observed = await call("GET", CONTROL_API_PATHS.operations + "/list-workspace-catalog", {
             actor: "viewer-a"
         });
         assert.equal(observed.response.statusCode, 200);
-        const observedWorkspaces = observed.body.workspaces as WorkspaceFact[];
+        assert.equal(observed.body.ok, true);
+        const observedWorkspaces = observed.body.data.workspaces as WorkspaceFact[];
         const active = observedWorkspaces.find((workspace) => workspace.id === "SimulatorLife/AutoDev");
         assert.equal(active?.runtime.status, "observed");
         assert.equal(active?.runtime.liveAgents, 1);
@@ -1637,19 +1688,16 @@ test("models v2 lists each discovered provider and model pair with display names
         ROUTING_POLICY.setDiscoveredProviderModels("claude", [{ id: "sonnet", displayName: null, routeability: { status: "supported" } }]);
         ROUTING_POLICY.setDiscoveredProviderModels("codex", [{ id: codexSample.slug, displayName: null, routeability: { status: "supported" } }]);
 
-        const result = await call("GET", CONTROL_API_PATHS.models, {
-            actor: "viewer-a"
-        });
-        assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.schema, "autodev-control-models-v2");
-        assert.equal(result.body.source, "providers.jsonc");
-        const keys = result.body.models.map((model: { provider: string; id: string }) => `${model.provider}/${model.id}`);
+        const result = readControlApiModelCatalog();
+        assert.equal(result.schema, "autodev-control-models-v2");
+        assert.equal(result.source, "providers.jsonc");
+        const keys = result.models.map((model) => `${model.provider}/${model.id}`);
         assert.equal(new Set(keys).size, keys.length);
         assert.ok(keys.includes("claude/sonnet"));
         assert.ok(keys.includes(`codex/${codexSample.slug}`));
-        const sonnet = result.body.models.find((model: { id: string }) => model.id === "sonnet");
+        const sonnet = result.models.find((model) => model.id === "sonnet");
         assert.equal(sonnet?.displayName, "Claude Sonnet subscription");
-        const codexModel = result.body.models.find((model: { id: string }) => model.id === codexSample.slug);
+        const codexModel = result.models.find((model) => model.id === codexSample.slug);
         assert.equal(codexModel?.provider, "codex");
         assert.equal(codexModel?.displayName, codexSample.display_name);
     } finally {
@@ -1702,11 +1750,8 @@ test("model enablement becomes mutable only for an observed routeable provider m
             }
         ]);
 
-        const result = await call("GET", CONTROL_API_PATHS.models, {
-            actor: "viewer-a"
-        });
-        assert.equal(result.response.statusCode, 200);
-        const discovered = result.body.models.find((model: { id: string }) => model.id === entry.model);
+        const result = readControlApiModelCatalog();
+        const discovered = result.models.find((model) => model.id === entry.model);
         assert.equal(discovered?.enablement.mutable, true);
     } finally {
         setControlApiProviderModelDiscoverySource(null);
@@ -1915,10 +1960,8 @@ test("Copilot declared models support assignment and independent enablement for 
         assert.deepEqual(ROUTING_POLICY.runtimeState().disabledModels, [`copilot/${model}`]);
 
         isCodexStale = true;
-        const result = await call("GET", CONTROL_API_PATHS.models, {
-            actor: "viewer-a"
-        });
-        const { models } = controlApiModelsResponseSchema.parse(result.body);
+        const result = readControlApiModelCatalog();
+        const { models } = controlApiModelsResponseSchema.parse(result);
         const rows = models.filter((row) => row.id === model);
         assert.deepEqual(
             rows.map((row) => [
@@ -2124,16 +2167,22 @@ test("read-only collections reject mutations and the removed admin route stays a
     const saved = saveEnvironment();
     try {
         configure();
-        const readonly = await call("PATCH", CONTROL_API_PATHS.mcps, {
+        const retiredMcpMutation = await call("PATCH", CONTROL_API_PATHS.mcps, {
             actor: "operator-a",
             body: {}
         });
-        assert.equal(readonly.response.statusCode, 405);
-        const toolsReadOnly = await call("PATCH", CONTROL_API_PATHS.tools, {
+        assert.equal(retiredMcpMutation.response.statusCode, 404, "the retired MCP collection route has no mutation handler");
+        const retiredMcpCatalog = await call("GET", CONTROL_API_PATHS.mcps, { actor: "viewer-a" });
+        assert.equal(retiredMcpCatalog.response.statusCode, 404, "the old direct MCP catalog route has no compatibility handler");
+        const toolsReadOnly = await call("PATCH", TOOLS_CATALOG_OPERATION_PATH, {
             actor: "operator-a",
             body: {}
         });
         assert.equal(toolsReadOnly.response.statusCode, 405);
+        const retiredTools = await call("GET", "/control/tools", { actor: "viewer-a" });
+        assert.equal(retiredTools.response.statusCode, 404, "the old direct tools catalog route has no compatibility handler");
+        const retiredModels = await call("GET", CONTROL_API_PATHS.models, { actor: "viewer-a" });
+        assert.equal(retiredModels.response.statusCode, 404, "the old direct model catalog route has no compatibility handler");
 
         const legacy = await call("POST", "/v1/providers/claude", {
             actor: "operator-a",
@@ -2154,7 +2203,7 @@ test("Tools catalog stays authoritative when the role projection is empty but th
             roles: {},
             providers: {}
         } as ExecutionContract);
-        const tools = await call("GET", CONTROL_API_PATHS.tools, {
+        const tools = await callToolsCatalog({
             actor: "viewer-a"
         });
         assert.equal(tools.response.statusCode, 200);
@@ -2187,13 +2236,13 @@ test("Tools catalog reads the RuleSync MCP source from the request's repository 
         // The installed Runtime lives outside the repository, so a catalogue read
         // relative to the module's own location finds no RuleSync source and
         // reports the whole catalogue as not observed.
-        const absent = await call("GET", CONTROL_API_PATHS.tools, { actor: "viewer-a" }, { repositoryRoot });
+        const absent = await callToolsCatalog({ actor: "viewer-a" }, { repositoryRoot });
         assert.equal(absent.response.statusCode, 200);
         assert.equal(absent.body.validity, "not-observed");
 
         mkdirSync(join(repositoryRoot, ".rulesync"), { recursive: true });
         cpSync(join(process.cwd(), ".rulesync", "mcp.jsonc"), join(repositoryRoot, ".rulesync", "mcp.jsonc"));
-        const present = await call("GET", CONTROL_API_PATHS.tools, { actor: "viewer-a" }, { repositoryRoot });
+        const present = await callToolsCatalog({ actor: "viewer-a" }, { repositoryRoot });
         assert.equal(present.response.statusCode, 200);
         assert.equal(present.body.validity, "valid");
         assert.ok(present.body.tools.length > 0);
@@ -2216,7 +2265,7 @@ test("the tool catalogue's count is not observed when the execution contract was
         const unreadable = mkdtempSync(join(tmpdir(), "autodev-contract-"));
         process.env.CODEX_EXECUTION_CONTRACT_FILE = unreadable;
         setExecutionContractForTests(null);
-        const tools = await call("GET", CONTROL_API_PATHS.tools, {
+        const tools = await callToolsCatalog({
             actor: "viewer-a"
         });
         assert.equal(tools.response.statusCode, 200);
@@ -2235,12 +2284,12 @@ test("the tool catalogue's count is not observed when the execution contract was
         // The agents catalogue is the contract's roles, so the same read decides
         // whether its count is a count. It used to be `agents.length` -- a number
         // that said the contract declares no role, for a contract nobody read.
-        const agents = await call("GET", CONTROL_API_PATHS.agents, {
+        const agents = await call("GET", AGENTS_OPERATION_PATH, {
             actor: "viewer-a"
         });
         assert.equal(agents.response.statusCode, 200);
-        assert.equal(agents.body.executionContractObserved, false);
-        assert.equal(agents.body.totalAgents, null);
+        assert.equal(agents.body.data.executionContractObserved, false);
+        assert.equal(agents.body.data.totalAgents, null);
         rmSync(unreadable, { recursive: true, force: true });
     } finally {
         if (priorContractFile === undefined) {
@@ -2517,12 +2566,12 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
             }
         });
 
-        const collection = await call("GET", CONTROL_API_PATHS.agents, {
+        const collection = await call("GET", AGENTS_OPERATION_PATH, {
             actor: "viewer-a"
         });
         assert.equal(collection.response.statusCode, 200);
-        assert.equal(collection.body.readOnly, false);
-        const worker = collection.body.agents.find((agent: { role: string }) => agent.role === "worker");
+        assert.equal(collection.body.data.readOnly, false);
+        const worker = collection.body.data.agents.find((agent: { role: string }) => agent.role === "worker");
         assert.deepEqual(worker.enablement, {
             kind: "observed",
             enabled: true,
@@ -2546,33 +2595,40 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
         const path = `${CONTROL_API_PATHS.agents}/worker`;
         const initial = await call("GET", path, { actor: "viewer-a" });
         const initialRevision = initial.body.enablement.revision;
-        const denied = await call("PATCH", path, {
-            actor: "viewer-a",
+        const retiredPatch = await call("PATCH", path, {
+            actor: "operator-a",
             body: { enabled: false, expectedRevision: initialRevision }
         });
+        assert.equal(retiredPatch.response.statusCode, 405);
+        assert.equal(retiredPatch.response.headers.allow, "GET");
+
+        const { result: denied, lines: denialAudit } = await captureAudit(() =>
+            callAgentEnablementOperation("worker", "viewer-a", { enabled: false, expectedRevision: initialRevision })
+        );
+        assert.deepEqual(
+            denialAudit.map((line) => JSON.parse(line)).map(({ action, resource, outcome, reason }) => ({ action, resource, outcome, reason })),
+            [{ action: "patch_agent_enablement", resource: "/control/agents", outcome: "denied", reason: "operator_required" }]
+        );
         assert.equal(denied.response.statusCode, 403);
         assert.equal(ROUTING_POLICY.isAgentEnabled("worker"), true);
 
-        const missingRevision = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { enabled: false }
-        });
+        const missingRevision = await callAgentEnablementOperation("worker", "operator-a", { enabled: false });
         assert.equal(missingRevision.response.statusCode, 400);
-        const unknownAgent = await call("PATCH", `${CONTROL_API_PATHS.agents}/unknown-agent`, {
-            actor: "operator-a",
-            body: { enabled: false, expectedRevision: initialRevision }
+        const unknownAgent = await callAgentEnablementOperation("unknown-agent", "operator-a", {
+            enabled: false,
+            expectedRevision: initialRevision
         });
         assert.equal(unknownAgent.response.statusCode, 404);
-        const staleDynamicRole = await call("PATCH", `${CONTROL_API_PATHS.agents}/unrouted-agent`, {
-            actor: "operator-a",
-            body: { enabled: false, expectedRevision: "0".repeat(64) }
+        const staleDynamicRole = await callAgentEnablementOperation("unrouted-agent", "operator-a", {
+            enabled: false,
+            expectedRevision: "0".repeat(64)
         });
         assert.equal(staleDynamicRole.response.statusCode, 409);
         assert.equal(staleDynamicRole.body.error.code, "autodev_control_api_agent_enablement_conflict");
 
-        const changed = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { enabled: false, expectedRevision: initialRevision }
+        const changed = await callAgentEnablementOperation("worker", "operator-a", {
+            enabled: false,
+            expectedRevision: initialRevision
         });
         assert.equal(changed.response.statusCode, 200);
         assert.equal(changed.body.enabled, false);
@@ -2583,18 +2639,18 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
         assert.deepEqual(persistedDisabledAgentRoles, ["worker"]);
         assert.deepEqual(ROUTING_POLICY.assignmentFor("claude", "subagent") ?? null, previousAssignment ?? null);
 
-        const staleRevision = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { enabled: true, expectedRevision: initialRevision }
+        const staleRevision = await callAgentEnablementOperation("worker", "operator-a", {
+            enabled: true,
+            expectedRevision: initialRevision
         });
         assert.equal(staleRevision.response.statusCode, 409);
         assert.equal(staleRevision.body.error.code, "autodev_control_api_agent_enablement_conflict");
         assert.equal(persistCalls, 1);
         assert.equal(ROUTING_POLICY.isAgentEnabled("worker"), false);
 
-        const reenabled = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { enabled: true, expectedRevision: changed.body.revision }
+        const reenabled = await callAgentEnablementOperation("worker", "operator-a", {
+            enabled: true,
+            expectedRevision: changed.body.revision
         });
         assert.equal(reenabled.response.statusCode, 200);
         assert.equal(reenabled.body.enabled, true);
@@ -2602,9 +2658,9 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
         const reconciled = await call("GET", path, { actor: "viewer-a" });
         assert.equal(reconciled.body.convergence, "converged");
 
-        const staleAfterRoundTrip = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { enabled: false, expectedRevision: initialRevision }
+        const staleAfterRoundTrip = await callAgentEnablementOperation("worker", "operator-a", {
+            enabled: false,
+            expectedRevision: initialRevision
         });
         assert.equal(
             staleAfterRoundTrip.response.statusCode,
@@ -2613,9 +2669,9 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
         );
         assert.equal(persistCalls, 2);
 
-        const disabledAgain = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { enabled: false, expectedRevision: reenabled.body.revision }
+        const disabledAgain = await callAgentEnablementOperation("worker", "operator-a", {
+            enabled: false,
+            expectedRevision: reenabled.body.revision
         });
         assert.equal(disabledAgain.response.statusCode, 200);
         assert.equal(disabledAgain.body.enabled, false);
@@ -2627,12 +2683,9 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
 
         const disabled = await call("GET", path, { actor: "viewer-a" });
         isFailPersistence = true;
-        const failed = await call("PATCH", path, {
-            actor: "operator-a",
-            body: {
-                enabled: true,
-                expectedRevision: disabled.body.enablement.revision
-            }
+        const failed = await callAgentEnablementOperation("worker", "operator-a", {
+            enabled: true,
+            expectedRevision: disabled.body.enablement.revision
         });
         assert.equal(failed.response.statusCode, 500);
         assert.equal(ROUTING_POLICY.isAgentEnabled("worker"), false);
@@ -2661,12 +2714,9 @@ test("Agent detail and mutation paths canonicalize role aliases before applying 
         assert.equal(detail.response.statusCode, 200);
         assert.equal(detail.body.role, "worker");
 
-        const changed = await call("PATCH", path, {
-            actor: "operator-a",
-            body: {
-                enabled: false,
-                expectedRevision: detail.body.enablement.revision
-            }
+        const changed = await callAgentEnablementOperation("WORKER", "operator-a", {
+            enabled: false,
+            expectedRevision: detail.body.enablement.revision
         });
         assert.equal(changed.response.statusCode, 200);
         assert.equal(changed.body.role, "worker");
@@ -2701,12 +2751,9 @@ test("concurrent Agent enablement writes compare revisions after the prior persi
         ROUTING_POLICY.setAgentEnabled("worker", true);
         const path = `${CONTROL_API_PATHS.agents}/worker`;
         const initial = await call("GET", path, { actor: "viewer-a" });
-        firstPatch = call("PATCH", path, {
-            actor: "operator-a",
-            body: {
-                enabled: false,
-                expectedRevision: initial.body.enablement.revision
-            }
+        firstPatch = callAgentEnablementOperation("worker", "operator-a", {
+            enabled: false,
+            expectedRevision: initial.body.enablement.revision
         });
         await firstPersistStarted;
 
@@ -2714,12 +2761,9 @@ test("concurrent Agent enablement writes compare revisions after the prior persi
         // this role must wait until that value has either persisted or rolled back.
         const inFlight = await call("GET", path, { actor: "viewer-a" });
         assert.equal(inFlight.body.enablement.enabled, false);
-        secondPatch = call("PATCH", path, {
-            actor: "operator-a",
-            body: {
-                enabled: true,
-                expectedRevision: inFlight.body.enablement.revision
-            }
+        secondPatch = callAgentEnablementOperation("worker", "operator-a", {
+            enabled: true,
+            expectedRevision: inFlight.body.enablement.revision
         });
         const nextTurn = Promise.withResolvers<void>();
         setImmediate(nextTurn.resolve);
@@ -2746,17 +2790,21 @@ test("Control API surfaces all 13 typed resource families", async () => {
     try {
         configure();
 
-        // 1. Agents collection and detail
-        const agents = await call("GET", CONTROL_API_PATHS.agents, {
-            actor: "viewer-a"
-        });
-        assert.equal(agents.response.statusCode, 200);
-        assert.equal(agents.body.schema, "autodev-control-agents-v2");
-        assert.ok(agents.body.totalAgents > 0);
+        // 1. Agents collection is served through the canonical operation; the direct collection route is retired.
+        const retiredAgents = await call("GET", CONTROL_API_PATHS.agents, { actor: "viewer-a" });
+        assert.equal(retiredAgents.response.statusCode, 404, "the direct agents collection route has no compatibility handler");
+
+        const agentsOperation = await call("GET", AGENTS_OPERATION_PATH, { actor: "viewer-a" });
+        assert.equal(agentsOperation.response.statusCode, 200, "an authenticated viewer may read agents");
+        assert.equal(agentsOperation.body.data.schema, CONTROL_API_AGENTS_SCHEMA_ID);
+        const invalidAgentsInput = await call("GET", `${AGENTS_OPERATION_PATH}?unexpected=true`, { actor: "viewer-a" });
+        assert.equal(invalidAgentsInput.response.statusCode, 400, "the authenticated gateway rejects unknown operation input");
+        const agents = agentsOperation.body.data;
+        assert.ok(agents.totalAgents > 0);
         // The contract was read, so the count over its roles is a count.
-        assert.equal(agents.body.executionContractObserved, true);
-        assert.ok(Array.isArray(agents.body.agents));
-        const configuredAgent = agents.body.agents.find((agent: { role: string }) => agent.role === "orchestrator");
+        assert.equal(agents.executionContractObserved, true);
+        assert.ok(Array.isArray(agents.agents));
+        const configuredAgent = agents.agents.find((agent: { role: string }) => agent.role === "orchestrator");
         assert.ok(configuredAgent);
         assert.equal(configuredAgent.status, "configured", "configuration without successful provider health evidence is not ready");
         assert.equal(configuredAgent.valid, true);
@@ -2780,7 +2828,7 @@ test("Control API surfaces all 13 typed resource families", async () => {
             actor: "operator-a",
             body: {}
         });
-        assert.equal(agentPost.response.statusCode, 405);
+        assert.equal(agentPost.response.statusCode, 404);
 
         // 2. Providers
         const providers = await call("GET", CONTROL_API_PATHS.providers, {
@@ -2789,49 +2837,16 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.equal(providers.response.statusCode, 200);
         assert.equal(providers.body.schema, "autodev-control-providers-v5");
 
-        // 3. Models — unobserved discovery starts empty (zero static models);
-        // observed discovery populates the collection dynamically.
-        const unobservedModels = await call("GET", CONTROL_API_PATHS.models, {
-            actor: "viewer-a"
-        });
-        assert.equal(unobservedModels.response.statusCode, 200);
-        assert.equal(unobservedModels.body.schema, "autodev-control-models-v2");
-        assert.deepEqual(unobservedModels.body.models, []);
+        // 3. Contract metadata is exposed through the canonical Incur operation; the former direct route is retired.
+        const retiredContract = await call("GET", "/control/contracts", { actor: "viewer-a" });
+        assert.equal(retiredContract.response.statusCode, 404);
 
-        const seededAt = "2026-10-16T12:00:00.000Z";
-        ROUTING_POLICY.setDiscoveredProviderModels("claude", [{ id: "sonnet", displayName: "Sonnet", routeability: { status: "supported" } }], {
-            status: "observed"
-        });
-        setControlApiProviderModelDiscoverySource(() => ({
-            schema: "autodev-control-provider-model-discovery-v2",
-            source: "runtime-provider-discovery",
-            providers: [
-                {
-                    provider: "claude",
-                    discovery: {
-                        status: "observed",
-                        source: "fixture",
-                        observedAt: seededAt,
-                        lastAttemptAt: seededAt,
-                        models: [{ id: "sonnet", displayName: "Sonnet", routeability: { status: "supported" } }]
-                    }
-                }
-            ]
-        }));
-        try {
-            const models = await call("GET", CONTROL_API_PATHS.models, {
-                actor: "viewer-a"
-            });
-            assert.equal(models.response.statusCode, 200);
-            assert.equal(models.body.schema, "autodev-control-models-v2");
-            assert.ok(models.body.models.length > 0);
-        } finally {
-            setControlApiProviderModelDiscoverySource(null);
-            ROUTING_POLICY.setDiscoveredProviderModels("claude", [], { status: "unavailable" });
-        }
+        // 4. Models are exposed through the canonical Incur operation; the former direct route is retired.
+        const retiredModels = await call("GET", CONTROL_API_PATHS.models, { actor: "viewer-a" });
+        assert.equal(retiredModels.response.statusCode, 404);
 
-        // 4. MCPs
-        const mcps = await call("GET", CONTROL_API_PATHS.mcps, {
+        // 5. MCP declarations are exposed through the canonical Incur operation.
+        const mcps = await callMcpCatalog({
             actor: "viewer-a"
         });
         assert.equal(mcps.response.statusCode, 200);
@@ -2864,8 +2879,8 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.equal(exa.enabled, true);
         assert.equal(exa.url, "https://mcp.exa.ai/mcp");
         assert.deepEqual(exa.targetOverrides, expectedNonOrchestratorOverrides);
-        // The public /control/mcps summary omits authentication headers and env
-        // var names so no credential or auth reference leaks into the listing.
+        // The public MCP catalog omits authentication headers and env var names
+        // so no credential or auth reference leaks into the listing.
         assert.doesNotMatch(JSON.stringify(mcps.body), /CONTEXT7_API_KEY|GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY|MCP_TOKEN|bearer_token/u);
         // The canonical launch declaration carries the environment reference in
         // httpHeaders rather than a credential value.
@@ -2880,7 +2895,7 @@ test("Control API surfaces all 13 typed resource families", async () => {
         // 5. Tools: composite read model joining RuleSync MCP declarations with
         // the execution-contract role projection; per-tool historical use/error
         // evidence lives on the dedicated Usage path and is not synthesized here.
-        const tools = await call("GET", CONTROL_API_PATHS.tools, {
+        const tools = await callToolsCatalog({
             actor: "viewer-a"
         });
         assert.equal(tools.response.statusCode, 200);
@@ -2960,20 +2975,24 @@ test("Control API surfaces all 13 typed resource families", async () => {
         );
         assert.deepEqual(skills.body.unresolvedAssignments, []);
 
-        // 7. Hooks
-        const hooks = await call("GET", CONTROL_API_PATHS.hooks, {
-            actor: "viewer-a"
-        });
-        assert.equal(hooks.response.statusCode, 200);
-        assert.equal(hooks.body.schema, "autodev-control-hooks-v2");
-        assert.equal(hooks.body.readOnly, true);
-        assert.equal(hooks.body.valid, true);
-        assert.equal(hooks.body.target, "codexcli");
+        // 7. Hooks declaration is served through the canonical operation; the direct collection route is retired.
+        const retiredHooks = await call("GET", "/control/hooks", { actor: "viewer-a" });
+        assert.equal(retiredHooks.response.statusCode, 404, "the direct hooks collection route has no compatibility handler");
+
+        const hooksOperation = await call("GET", HOOKS_OPERATION_PATH, { actor: "viewer-a" });
+        assert.equal(hooksOperation.response.statusCode, 200, "an authenticated viewer may read hooks");
+        assert.equal(hooksOperation.body.data.schema, CONTROL_API_HOOKS_SCHEMA_ID);
+        const invalidHooksInput = await call("GET", `${HOOKS_OPERATION_PATH}?unexpected=true`, { actor: "viewer-a" });
+        assert.equal(invalidHooksInput.response.statusCode, 400, "the authenticated gateway rejects unknown operation input");
+        const hooks = hooksOperation.body.data;
+        assert.equal(hooks.readOnly, true);
+        assert.equal(hooks.valid, true);
+        assert.equal(hooks.target, "codexcli");
         assert.ok(
-            typeof hooks.body.revision === "string" && hooks.body.revision.length > 0,
+            typeof hooks.revision === "string" && hooks.revision.length > 0,
             "the hook declaration publishes the revision a write compares against"
         );
-        assert.ok(Array.isArray(hooks.body.events) && hooks.body.events.length > 0, "the hook declaration publishes the events the target receives");
+        assert.ok(Array.isArray(hooks.events) && hooks.events.length > 0, "the hook declaration publishes the events the target receives");
 
         // 8. Permissions
         const permissions = await call("GET", CONTROL_API_PATHS.permissions, {
@@ -3027,10 +3046,10 @@ test("Control API surfaces all 13 typed resource families", async () => {
         }
         assert.equal(permissions.body.rolePermissions.orchestrator?.readOnly, false);
         assert.equal(permissions.body.rolePermissions.explorer?.readOnly, true);
-        const agentsForComparison = await call("GET", CONTROL_API_PATHS.agents, {
+        const agentsForComparison = await call("GET", AGENTS_OPERATION_PATH, {
             actor: "viewer-a"
         });
-        for (const agent of agentsForComparison.body.agents) {
+        for (const agent of agentsForComparison.body.data.agents) {
             const entry = permissions.body.rolePermissions[agent.role];
             assert.ok(entry, `agent ${agent.role} must have a permissions matrix entry`);
             assert.deepEqual(entry.skills, agent.skills, `role ${agent.role} skills must match its agent record`);
@@ -3058,11 +3077,12 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.equal(unknownPrompt.response.statusCode, 404);
 
         // 10. Workspaces
-        const workspaces = await call("GET", CONTROL_API_PATHS.workspaces, {
+        const workspaces = await call("GET", CONTROL_API_PATHS.operations + "/list-workspace-catalog", {
             actor: "viewer-a"
         });
         assert.equal(workspaces.response.statusCode, 200);
-        assert.equal(workspaces.body.schema, "autodev-control-workspaces-v3");
+        assert.equal(workspaces.body.ok, true);
+        assert.equal(workspaces.body.data.schema, "autodev-control-workspaces-v3");
 
         // 11. Routing
         const routing = await call("GET", CONTROL_API_PATHS.routing, {
@@ -3092,33 +3112,44 @@ test("Control API surfaces all 13 typed resource families", async () => {
         }
 
         // 12. Runtime
-        const runtime = await call("GET", CONTROL_API_PATHS.runtime, {
+        const runtime = await call("GET", CONTROL_API_PATHS.operations + "/get-runtime-status", {
             actor: "viewer-a"
         });
         assert.equal(runtime.response.statusCode, 200);
-        assert.equal(runtime.body.schema, "autodev-control-runtime-v3");
+        assert.equal(runtime.body.ok, true);
+        const runtimeStatus = runtime.body.data as Record<string, unknown>;
+        assert.equal(runtimeStatus.schema, "autodev-control-runtime-v3");
 
         // 13. GitHub: parsed workflow definitions/triggers only; never live
         // Actions API facts.
-        const github = await call("GET", CONTROL_API_PATHS.github, {
+        const github = await call("GET", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "viewer-a"
         });
         assert.equal(github.response.statusCode, 200);
-        assert.equal(github.body.schema, "autodev-control-github-v2");
-        assert.equal(github.body.source, ".github/workflows");
-        assert.equal(github.body.readOnly, false);
-        assert.equal(github.body.capabilities.workflowEnablement.available, false);
-        assert.equal(github.body.capabilities.managedJobEnablement.available, false);
-        assert.equal(github.body.scheduling.status, "valid");
-        assert.equal(github.body.catalogStatus, "valid");
-        assert.equal(github.body.runtimeFactsAvailable, false);
-        assert.ok(Array.isArray(github.body.workflows));
-        const scheduler = github.body.workflows.find((workflow: { id: string }) => workflow.id === "_scheduler.yml");
+        const githubData = github.body.data as Record<string, unknown>;
+        assert.equal(githubData.schema, "autodev-control-github-v2");
+        assert.equal(githubData.source, ".github/workflows");
+        assert.equal(githubData.readOnly, false);
+        assert.equal((githubData.capabilities as { workflowEnablement: { available: boolean } }).workflowEnablement.available, false);
+        assert.equal((githubData.capabilities as { managedJobEnablement: { available: boolean } }).managedJobEnablement.available, false);
+        assert.equal((githubData.scheduling as { status: string }).status, "valid");
+        assert.equal(githubData.catalogStatus, "valid");
+        assert.equal(githubData.runtimeFactsAvailable, false);
+        assert.ok(Array.isArray(githubData.workflows));
+        const scheduler = (githubData.workflows as { id: string; schedules: string[]; events: string[] }[]).find(
+            (workflow: { id: string }) => workflow.id === "_scheduler.yml"
+        );
         assert.ok(scheduler);
         assert.deepEqual(scheduler.schedules, ["*/15 * * * *"]);
         assert.ok(scheduler.events.includes("workflow_dispatch"));
 
-        const githubMutation = await call("PATCH", CONTROL_API_PATHS.github, {
+        // The retired Control API route is gone: the canonical operation owns it.
+        const retiredGithub = await call("GET", "/control/github", {
+            actor: "viewer-a"
+        });
+        assert.equal(retiredGithub.response.statusCode, 404);
+        assert.equal(retiredGithub.body.error.code, "autodev_control_api_unknown_path");
+        const githubMutation = await call("PATCH", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "operator-a",
             body: {}
         });
@@ -3659,21 +3690,22 @@ test("Control API /control/github surfaces authoritative read-only GitHub Action
 
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
 
-        const result = await call("GET", CONTROL_API_PATHS.github, {
+        const result = await call("GET", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.schema, "autodev-control-github-v2");
-        assert.equal(result.body.readOnly, false);
-        assert.equal(result.body.capabilities.workflowEnablement.available, false);
-        assert.equal(result.body.scheduling.status, "valid");
-        assert.equal(result.body.catalogStatus, "valid");
-        assert.equal(result.body.runtimeFactsAvailable, true);
-        assert.equal(result.body.runtimeStatus, "available");
-        assert.equal(result.body.repository, "SimulatorLife/AutoDev");
+        const githubView = result.body.data as Record<string, unknown>;
+        assert.equal(githubView.schema, "autodev-control-github-v2");
+        assert.equal(githubView.readOnly, false);
+        assert.equal((githubView.capabilities as { workflowEnablement: { available: boolean } }).workflowEnablement.available, false);
+        assert.equal((githubView.scheduling as { status: string }).status, "valid");
+        assert.equal(githubView.catalogStatus, "valid");
+        assert.equal(githubView.runtimeFactsAvailable, true);
+        assert.equal(githubView.runtimeStatus, "available");
+        assert.equal(githubView.repository, "SimulatorLife/AutoDev");
 
         // Scoped statistics
-        assert.deepEqual(result.body.stats, {
+        assert.deepEqual(githubView.stats, {
             totalRuns: 3,
             successfulRuns: 1,
             failedRuns: 1,
@@ -3682,11 +3714,12 @@ test("Control API /control/github surfaces authoritative read-only GitHub Action
             successRate: 0.5
         });
 
-        assert.equal(result.body.recentRuns.length, 3);
-        assert.equal(result.body.recentRuns[0].id, 5001);
+        const recentRuns = githubView.recentRuns as { id: number }[];
+        assert.equal(recentRuns.length, 3);
+        assert.equal(recentRuns[0]?.id, 5001);
 
         // Correlated workflow definitions
-        const scheduler = result.body.workflows.find((w: { id: string }) => w.id === "_scheduler.yml");
+        const scheduler = (githubView.workflows as GithubWorkflowRow[]).find((w: { id: string }) => w.id === "_scheduler.yml");
         assert.ok(scheduler);
         assert.equal(scheduler.actionsState, "active");
         assert.equal(scheduler.actionsWorkflowId, 101);
@@ -3695,7 +3728,7 @@ test("Control API /control/github surfaces authoritative read-only GitHub Action
         assert.equal(scheduler.lastRunConclusion, "success");
         assert.deepEqual(scheduler.schedules, ["*/15 * * * *"]);
 
-        const agentInvoke = result.body.workflows.find((w: { id: string }) => w.id === "agent-invoke.yml");
+        const agentInvoke = (githubView.workflows as GithubWorkflowRow[]).find((w: { id: string }) => w.id === "agent-invoke.yml");
         assert.ok(agentInvoke);
         assert.equal(agentInvoke.actionsState, "disabled_manually");
         assert.equal(agentInvoke.actionsWorkflowId, 102);
@@ -3784,20 +3817,21 @@ test("Control API /control/github rejects unconfigured workspace repositories", 
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_mock_token_123";
         process.env.AUTODEV_GITHUB_REPOSITORY = "UnconfiguredOrg/UntrustedRepo";
 
-        const result = await call("GET", CONTROL_API_PATHS.github, {
+        const result = await call("GET", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.runtimeFactsAvailable, false);
-        assert.equal(result.body.runtimeStatus, "invalid");
-        assert.equal(result.body.repository, "UnconfiguredOrg/UntrustedRepo");
-        assert.equal(result.body.stats, null);
+        const githubView = result.body.data as Record<string, unknown>;
+        assert.equal(githubView.runtimeFactsAvailable, false);
+        assert.equal(githubView.runtimeStatus, "invalid");
+        assert.equal(githubView.repository, "UnconfiguredOrg/UntrustedRepo");
+        assert.equal(githubView.stats, null);
         // The Actions read did not happen, so the runs were never asked for.
         // An empty list here would claim the workflows had never run.
-        assert.equal(result.body.recentRuns, null);
-        assert.ok(result.body.runtimeMessage.includes("not a recognized workspace in config/workspaces.json"));
+        assert.equal(githubView.recentRuns, null);
+        assert.ok(String(githubView.runtimeMessage).includes("not a recognized workspace in config/workspaces.json"));
         // All workflows default to unavailable
-        for (const workflow of result.body.workflows) {
+        for (const workflow of githubView.workflows as { actionsState: string }[]) {
             assert.equal(workflow.actionsState, "unavailable");
         }
     } finally {
@@ -3907,18 +3941,21 @@ test("Control API /control/github reads public repository Actions data without a
 
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
 
-        const result = await call("GET", CONTROL_API_PATHS.github, {
+        const result = await call("GET", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.runtimeFactsAvailable, true);
-        assert.equal(result.body.runtimeStatus, "available");
-        assert.equal(result.body.repository, "SimulatorLife/AutoDev");
-        assert.equal(result.body.stats.totalRuns, 1);
-        assert.equal(result.body.stats.successfulRuns, 1);
-        assert.equal(result.body.recentRuns.length, 1);
+        const githubView = result.body.data as Record<string, unknown>;
+        assert.equal(githubView.runtimeFactsAvailable, true);
+        assert.equal(githubView.runtimeStatus, "available");
+        assert.equal(githubView.repository, "SimulatorLife/AutoDev");
+        const stats = githubView.stats as { totalRuns: number; successfulRuns: number };
+        assert.equal(stats.totalRuns, 1);
+        assert.equal(stats.successfulRuns, 1);
+        const recentRuns = githubView.recentRuns as { id: number }[];
+        assert.equal(recentRuns.length, 1);
         assert.deepEqual(authorizationHeaders, [null, null]);
-        const scheduler = result.body.workflows.find((workflow: { id: string }) => workflow.id === "_scheduler.yml");
+        const scheduler = (githubView.workflows as GithubWorkflowRow[]).find((workflow: { id: string }) => workflow.id === "_scheduler.yml");
         assert.ok(scheduler);
         assert.equal(scheduler.actionsState, "active");
         assert.equal(scheduler.recentRunsCount, 1);
@@ -3947,14 +3984,15 @@ test("Control API /control/github remains unavailable when no repository is boun
             })
         );
 
-        const result = await call("GET", CONTROL_API_PATHS.github, {
+        const result = await call("GET", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.runtimeFactsAvailable, false);
-        assert.equal(result.body.runtimeStatus, "unavailable");
-        assert.equal(result.body.repository, null);
-        assert.match(String(result.body.runtimeMessage), /no repository is bound/u);
+        const githubView = result.body.data as Record<string, unknown>;
+        assert.equal(githubView.runtimeFactsAvailable, false);
+        assert.equal(githubView.runtimeStatus, "unavailable");
+        assert.equal(githubView.repository, null);
+        assert.match(String(githubView.runtimeMessage), /no repository is bound/u);
         assert.equal(fetchCalls, 0);
     } finally {
         setGithubActionsAdapterForTests(null);
@@ -3976,13 +4014,14 @@ test("Control API /control/github treats a GitHub 403 as unavailable, not invali
             })
         );
 
-        const result = await call("GET", CONTROL_API_PATHS.github, {
+        const result = await call("GET", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.runtimeFactsAvailable, false);
-        assert.equal(result.body.runtimeStatus, "unavailable");
-        assert.match(String(result.body.runtimeMessage), /403 Forbidden/u);
+        const githubView = result.body.data as Record<string, unknown>;
+        assert.equal(githubView.runtimeFactsAvailable, false);
+        assert.equal(githubView.runtimeStatus, "unavailable");
+        assert.match(String(githubView.runtimeMessage), /403 Forbidden/u);
     } finally {
         setGithubActionsAdapterForTests(null);
         restoreEnvironment(saved);
@@ -4010,15 +4049,16 @@ test("Control API /control/github handles API failure without leaking token", as
 
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
 
-        const result = await call("GET", CONTROL_API_PATHS.github, {
+        const result = await call("GET", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "viewer-a"
         });
         assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.runtimeFactsAvailable, false);
-        assert.equal(result.body.runtimeStatus, "invalid");
-        assert.equal(result.body.stats, null);
-        assert.equal(result.body.runtimeMessage.includes(SECRET_TOKEN), false);
-        assert.ok(result.body.runtimeMessage.includes("[REDACTED]"));
+        const githubView = result.body.data as Record<string, unknown>;
+        assert.equal(githubView.runtimeFactsAvailable, false);
+        assert.equal(githubView.runtimeStatus, "invalid");
+        assert.equal(githubView.stats, null);
+        assert.equal(String(githubView.runtimeMessage).includes(SECRET_TOKEN), false);
+        assert.ok(String(githubView.runtimeMessage).includes("[REDACTED]"));
     } finally {
         setGithubActionsAdapterForTests(null);
         restoreEnvironment(saved);

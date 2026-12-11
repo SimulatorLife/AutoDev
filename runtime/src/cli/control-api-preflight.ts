@@ -3,6 +3,8 @@ import path from "node:path";
 
 import {
     CONTROL_API_CONTRACT,
+    CONTROL_API_CONTRACT_OPERATION_NAME,
+    CONTROL_API_EVALUATIONS_OPERATION_NAME,
     controlApiContractResponseSchema,
     controlApiEvaluationsResponseSchema,
     controlApiPlaytestingCapabilitiesPreflightSchema,
@@ -14,7 +16,10 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { CONTROL_API_OPERATIONS_PATH } from "../control-api/operations-path.ts";
 
+const CONTROL_API_CONTRACT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
+const CONTROL_API_EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 const CONTROL_API_PROBE_TIMEOUT_MS = 10_000;
 const DEV_PROBE_WORKSPACE_ID = "autodev-dev-probe/not-configured";
 const DEFAULT_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
@@ -224,7 +229,7 @@ async function verifyControlApiCompatibilityOnce(
 
     let contract: Awaited<ReturnType<typeof request>>;
     try {
-        contract = await request(CONTROL_API_CONTRACT.path);
+        contract = await request(CONTROL_API_CONTRACT_OPERATION_PATH);
     } catch {
         throw unavailableError("the Control API contract endpoint did not respond");
     }
@@ -239,7 +244,8 @@ async function verifyControlApiCompatibilityOnce(
             `the Control API contract endpoint returned HTTP 404; expected ${CONTROL_API_CONTRACT.schema} version ${String(CONTROL_API_CONTRACT.version)}`
         );
     }
-    if (!contract.response.ok || !isControlApiContractResponse(contract.body)) {
+    const contractData = isRecord(contract.body) ? contract.body.data : undefined;
+    if (!contract.response.ok || !isControlApiContractResponse(contractData)) {
         throw startupError("the current Control API contract revision is missing or stale");
     }
 
@@ -272,17 +278,18 @@ async function verifyControlApiCompatibilityOnce(
 async function verifyEvaluationsRoute(request: ControlApiProbe): Promise<void> {
     let evaluations: Awaited<ReturnType<typeof request>>;
     try {
-        evaluations = await request("/control/evaluations");
+        evaluations = await request(CONTROL_API_EVALUATIONS_OPERATION_PATH);
     } catch {
-        throw unavailableError("the Evaluations endpoint did not respond");
+        throw unavailableError("the Evaluations operation did not respond");
     }
     if (evaluations.response.status === 401 || evaluations.response.status === 403) {
         throw authorizationError();
     }
     if (evaluations.response.status >= 500) {
-        throw unavailableError(`the Evaluations endpoint returned HTTP ${evaluations.response.status}`);
+        throw unavailableError(`the Evaluations operation returned HTTP ${evaluations.response.status}`);
     }
-    if (!evaluations.response.ok || !controlApiEvaluationsResponseSchema.safeParse(evaluations.body).success) {
+    const data = isRecord(evaluations.body) ? evaluations.body.data : undefined;
+    if (!evaluations.response.ok || !controlApiEvaluationsResponseSchema.safeParse(data).success) {
         throw startupError("the current Evaluations v1 response contract is missing");
     }
 }

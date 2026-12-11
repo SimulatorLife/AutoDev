@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { type IncomingMessage, type ServerResponse } from "node:http";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import test from "node:test";
 
 import {
@@ -16,15 +14,16 @@ import {
 } from "@simulatorlife/autodev-core";
 import { GithubActionsAdapter } from "@simulatorlife/autodev-data";
 
-import { didHandleControlApiRequest, setGithubActionsAdapterForTests } from "../src/control-api/request-handler.ts";
+import { GITHUB_CONTROL_AUDIT_RESOURCE, setGithubActionsAdapterForTests } from "../src/control-api/github.ts";
+import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "test-control-service-token";
-
-interface FakeResponse {
-    statusCode: number;
-    headers: Record<string, string>;
-    bodyText: string;
-}
+const GITHUB_WORKFLOWS_PATH = "/control/operations/get-github-workflows";
+const GITHUB_WORKFLOW_ENABLEMENT_PATH = "/control/operations/update-github-workflow-enablement";
+const GITHUB_MANAGED_JOB_PATH = "/control/operations/update-github-managed-job-enablement";
 
 async function invokeControlApi(
     method: string,
@@ -34,54 +33,33 @@ async function invokeControlApi(
         readonly body?: unknown;
         readonly repositoryRoot: string;
     }
-): Promise<{ readonly statusCode: number; readonly headers: Record<string, string>; readonly body: Record<string, unknown> }> {
-    const rawBody = options.body === undefined ? "" : JSON.stringify(options.body);
-    const stream = Readable.from(rawBody ? [Buffer.from(rawBody, "utf8")] : []);
-    const request = Object.assign(stream, {
-        method,
-        url: pathname,
-        headers: {
-            authorization: `Bearer ${SERVICE_TOKEN}`,
-            "x-autodev-actor": options.role === "viewer" ? "viewer-a" : "operator-a",
-            "x-autodev-actor-role": options.role ?? "operator",
-            ...(rawBody && { "content-type": "application/json", "content-length": String(Buffer.byteLength(rawBody)) })
-        },
-        socket: { remoteAddress: "127.0.0.1" }
-    }) as unknown as IncomingMessage;
-
-    const captured: FakeResponse = { statusCode: 200, headers: {}, bodyText: "" };
-    const response = {
-        statusCode: 200,
-        headersSent: false,
-        setHeader(name: string, value: string | string[]) {
-            captured.headers[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value);
-        },
-        getHeader(name: string) {
-            return captured.headers[name.toLowerCase()];
-        },
-        writeHead(status: number, headers?: Record<string, string | string[]>) {
-            captured.statusCode = status;
-            if (headers) {
-                for (const [key, value] of Object.entries(headers)) {
-                    captured.headers[key.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value);
-                }
-            }
-            return response;
-        },
-        end(chunk?: string | Buffer) {
-            if (chunk !== undefined) {
-                captured.bodyText += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
-            }
-            return response;
-        }
-    } as unknown as ServerResponse;
-
+): Promise<{
+    readonly statusCode: number;
+    readonly headers: Record<string, string | number>;
+    readonly body: Record<string, unknown>;
+}> {
+    const request = makeRequest(method, pathname, options.body as Record<string, unknown> | undefined);
+    Object.assign(request.headers, {
+        authorization: `Bearer ${SERVICE_TOKEN}`,
+        "x-autodev-actor": options.role === "viewer" ? "viewer-a" : "operator-a",
+        "x-autodev-actor-role": options.role ?? "operator"
+    });
+    const response = responseRecorder();
     const handled = await didHandleControlApiRequest(request, response, pathname, {
         repositoryRoot: options.repositoryRoot
     });
     assert.equal(handled, true);
-    const body = captured.bodyText ? (JSON.parse(captured.bodyText) as Record<string, unknown>) : {};
-    return { statusCode: captured.statusCode, headers: captured.headers, body };
+    return { statusCode: response.statusCode, headers: response.headers, body: responseBody(response) ?? {} };
+}
+
+/**
+The payload of a successful canonical operation. The Control API answers an
+operation with Incur's envelope, so the contract body is its `data`.
+*/
+function operationData(body: Record<string, unknown>): Record<string, unknown> {
+    const data = body.data;
+    assert.ok(typeof data === "object" && data !== null, "the operation envelope carries the contract body");
+    return data as Record<string, unknown>;
 }
 
 function createFixtureRepository(): string {
@@ -133,6 +111,109 @@ function createFixtureRepository(): string {
         )
     );
     return root;
+}
+
+function operationEnvironment(root: string, coordinatorSession: string): NodeJS.ProcessEnv {
+    return {
+        ...process.env,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: root,
+        AUTODEV_INTERNAL_REPO_ROOT: root,
+        AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
+    };
+}
+
+function createGithubActionsAdapter(): GithubActionsAdapter {
+    const workflow = {
+        id: 101,
+        name: "scheduler",
+        path: ".github/workflows/_scheduler.yml",
+        state: "active",
+        html_url: "https://github.com/SimulatorLife/AutoDev/actions/workflows/_scheduler.yml",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-02T00:00:00Z"
+    };
+    const mockFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+
+        if (method === "GET" && url.endsWith("/actions/workflows/101")) return Response.json(workflow);
+        if (method === "GET" && (url.includes("/actions/workflows?") || url.endsWith("/actions/workflows"))) {
+            return Response.json({ total_count: 1, workflows: [workflow] });
+        }
+        if (method === "GET" && url.includes("/actions/runs")) return Response.json({ total_count: 0, workflow_runs: [] });
+        return new Response("Not Found", { status: 404 });
+    };
+    return new GithubActionsAdapter({ fetchFn: mockFetch });
+}
+
+type OperationCli = ReturnType<typeof createAutoDevelopmentCli>;
+
+async function cliOperationData(cli: OperationCli, operation: string, arguments_: readonly string[] = []): Promise<unknown> {
+    const chunks: string[] = [];
+    let status = 0;
+    await cli.serve([operation, ...arguments_], {
+        exit: (code) => {
+            status = code;
+        },
+        stdout: (chunk) => {
+            chunks.push(chunk);
+        }
+    });
+    assert.equal(status, 0, `${operation} CLI succeeds`);
+    const envelope = JSON.parse(chunks.join("")) as { readonly ok?: boolean; readonly data?: unknown };
+    return envelope.ok === true ? envelope.data : envelope;
+}
+
+async function mcpOperationData(cli: OperationCli, operation: string, arguments_: Record<string, unknown>): Promise<unknown> {
+    const response = await cli.fetch(
+        new Request("http://autodev.test/mcp", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name: operation, arguments: arguments_ }
+            })
+        })
+    );
+    assert.equal(response.status, 200);
+    const envelope = (await response.json()) as {
+        readonly result?: {
+            readonly isError?: boolean;
+            readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+        };
+    };
+    assert.notEqual(envelope.result?.isError, true, `${operation} MCP call succeeds`);
+    const text = envelope.result?.content?.find((content) => content.type === "text")?.text;
+    assert.ok(text);
+    return JSON.parse(text) as unknown;
+}
+
+async function mcpToolNames(cli: OperationCli): Promise<readonly string[]> {
+    const response = await cli.fetch(
+        new Request("http://autodev.test/mcp", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })
+        })
+    );
+    assert.equal(response.status, 200);
+    const envelope = (await response.json()) as {
+        readonly result?: { readonly tools?: readonly { readonly name: string }[] };
+    };
+    assert.ok(envelope.result?.tools);
+    return envelope.result.tools.map((tool) => tool.name);
+}
+
+function isManagedJobEnabled(root: string): boolean {
+    const policy = JSON.parse(readFileSync(path.join(root, ".github", "workflows", "weights.json"), "utf8")) as {
+        readonly jobs?: readonly { readonly id: string; readonly enabled: boolean }[];
+    };
+    const job = policy.jobs?.find((candidate) => candidate.id === "scheduler:plan-and-dispatch");
+    assert.ok(job);
+    return job.enabled;
 }
 
 test("Control API GitHub workflow and managed job enablement enforces auth, CAS, and post-write re-read", async () => {
@@ -200,11 +281,13 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
         setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
+        resetOperationHistoryForTests();
 
-        // 1. GET /control/github returns v2 schema with scheduling & operator capabilities
-        const readResponse = await invokeControlApi("GET", "/control/github", { role: "operator", repositoryRoot: root });
+        // 1. The canonical read returns the v2 schema with scheduling & operator capabilities
+        const readResponse = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "operator", repositoryRoot: root });
         assert.equal(readResponse.statusCode, 200);
-        const parsedRead = controlApiGithubResponseSchema.parse(readResponse.body);
+        assert.equal(readResponse.headers["cache-control"], "no-store");
+        const parsedRead = controlApiGithubResponseSchema.parse(operationData(readResponse.body));
         assert.equal(parsedRead.schema, CONTROL_API_GITHUB_SCHEMA_ID);
         assert.equal(parsedRead.capabilities.workflowEnablement.available, true);
         assert.equal(parsedRead.capabilities.managedJobEnablement.available, true);
@@ -212,124 +295,367 @@ test("Control API GitHub workflow and managed job enablement enforces auth, CAS,
         assert.equal(parsedRead.scheduling.repositories.length, 3);
         const initialRevision = parsedRead.scheduling.revision!;
 
-        // 2. Viewer is forbidden from mutating workflows or jobs
-        const viewerWf = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        // 2. A viewer reads the catalog without write capabilities and cannot mutate
+        const viewerRead = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "viewer", repositoryRoot: root });
+        assert.equal(viewerRead.statusCode, 200);
+        const parsedViewerRead = controlApiGithubResponseSchema.parse(operationData(viewerRead.body));
+        assert.equal(parsedViewerRead.capabilities.workflowEnablement.available, false);
+        assert.equal(parsedViewerRead.capabilities.workflowEnablement.reason, "Operator role is required to change GitHub workflow enablement.");
+        assert.equal(parsedViewerRead.capabilities.managedJobEnablement.available, false);
+
+        const viewerWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "viewer",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(viewerWf.statusCode, 403);
 
-        const viewerJob = await invokeControlApi("PATCH", "/control/github/jobs/scheduler%3Aplan-and-dispatch", {
+        const viewerJob = await invokeControlApi("PATCH", GITHUB_MANAGED_JOB_PATH, {
             role: "viewer",
-            body: { enabled: false, expectedRevision: initialRevision },
+            body: { jobId: "scheduler:plan-and-dispatch", enabled: false, expectedRevision: initialRevision },
             repositoryRoot: root
         });
         assert.equal(viewerJob.statusCode, 403);
 
-        // 3. Operator disables workflow -> succeeds and confirms via independent getWorkflow re-read
-        const disableWf = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        for (const action of ["patch_github_workflow_enablement", "patch_github_managed_job_enablement"]) {
+            const viewerAudit = getOperationHistory(GITHUB_CONTROL_AUDIT_RESOURCE).find(
+                (entry) => entry.action === action && entry.actor === "viewer-a" && entry.outcome === "denied"
+            );
+            assert.ok(viewerAudit, `${action} viewer denial is audited`);
+            assert.equal(viewerAudit.resource, GITHUB_CONTROL_AUDIT_RESOURCE);
+            assert.equal(viewerAudit.reason, "operator_required");
+        }
+
+        const oversizedWorkflowBody = {
+            workflowId: "_scheduler.yml",
+            enabled: false,
+            expectedState: "active",
+            padding: "x".repeat(4096)
+        };
+        assert.ok(Buffer.byteLength(JSON.stringify(oversizedWorkflowBody), "utf8") > 4096);
+        const oversizedWorkflow = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: oversizedWorkflowBody,
+            repositoryRoot: root
+        });
+        assert.equal(oversizedWorkflow.statusCode, 413);
+        assert.equal((oversizedWorkflow.body.error as { readonly code: string }).code, "autodev_control_api_payload_too_large");
+        const oversizedWorkflowAudit = getOperationHistory().find(
+            (entry) =>
+                entry.action === "patch_github_workflow_enablement" &&
+                entry.actor === "operator-a" &&
+                entry.outcome === "error" &&
+                entry.reason === "autodev_control_api_payload_too_large"
+        );
+        assert.ok(oversizedWorkflowAudit, "an oversized GitHub mutation records its bounded-body rejection");
+        assert.equal(oversizedWorkflowAudit.resource, GITHUB_CONTROL_AUDIT_RESOURCE);
+
+        // 3. Operator disables workflow -> succeeds and confirms via independent getWorkflow re-read
+        const disableWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
+            role: "operator",
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(disableWf.statusCode, 200);
-        const parsedWfPatch = controlApiGithubWorkflowEnablementPatchResponseSchema.parse(disableWf.body);
+        const parsedWfPatch = controlApiGithubWorkflowEnablementPatchResponseSchema.parse(operationData(disableWf.body));
         assert.equal(parsedWfPatch.schema, CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID);
         assert.equal(parsedWfPatch.observedState, "disabled_manually");
         assert.equal(parsedWfPatch.confirmed, true);
 
         // 4. Stale expectedState returns 409 Conflict
-        const staleWf = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const staleWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(staleWf.statusCode, 409);
+        assert.equal((staleWf.body.error as { readonly code: string }).code, "autodev_control_github_state_conflict");
 
         // 5. Re-enable and then simulate unconfirmed write -> 502 (never false success)
-        const enableWf = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const enableWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: true, expectedState: "disabled_manually" },
+            body: { workflowId: "_scheduler.yml", enabled: true, expectedState: "disabled_manually" },
             repositoryRoot: root
         });
         assert.equal(enableWf.statusCode, 200);
 
         isIgnoreNextDisable = true;
-        const unconfirmedWf = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const unconfirmedWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(unconfirmedWf.statusCode, 502);
         isIgnoreNextDisable = false;
 
         // 6. Unknown workflow ID and extra fields are rejected
-        const unknownWf = await invokeControlApi("PATCH", "/control/github/workflows/not-a-workflow.yml", {
+        const unknownWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "not-a-workflow.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(unknownWf.statusCode, 404);
+        assert.equal((unknownWf.body.error as { readonly code: string }).code, "autodev_control_github_unknown_workflow");
 
-        const extraFieldsWf = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const extraFieldsWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active", ref: "main" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active", ref: "main" },
             repositoryRoot: root
         });
         assert.equal(extraFieldsWf.statusCode, 400);
 
         // 7. Missing server token refuses workflow write with 403
         delete process.env.AUTODEV_GITHUB_TOKEN;
-        const noTokenWf = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const noTokenWf = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(noTokenWf.statusCode, 403);
+        assert.equal((noTokenWf.body.error as { readonly code: string }).code, "autodev_control_github_token_required");
+        process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
 
         // 8. Managed job enablement writes weights.json with CAS and rejects stale revision
-        const disableJob = await invokeControlApi("PATCH", "/control/github/jobs/scheduler%3Aplan-and-dispatch", {
+        const disableJob = await invokeControlApi("PATCH", GITHUB_MANAGED_JOB_PATH, {
             role: "operator",
-            body: { enabled: false, expectedRevision: initialRevision },
+            body: { jobId: "scheduler:plan-and-dispatch", enabled: false, expectedRevision: initialRevision },
             repositoryRoot: root
         });
         assert.equal(disableJob.statusCode, 200);
-        const parsedJobPatch = controlApiGithubManagedJobPatchResponseSchema.parse(disableJob.body);
+        const parsedJobPatch = controlApiGithubManagedJobPatchResponseSchema.parse(operationData(disableJob.body));
         assert.equal(parsedJobPatch.schema, CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID);
         assert.equal(parsedJobPatch.observedEnabled, false);
         assert.equal(parsedJobPatch.confirmed, true);
         assert.equal(parsedJobPatch.policyScope, "local_checkout");
         assert.equal(parsedJobPatch.remoteApplied, false);
 
-        const staleJob = await invokeControlApi("PATCH", "/control/github/jobs/scheduler%3Aplan-and-dispatch", {
+        const staleJob = await invokeControlApi("PATCH", GITHUB_MANAGED_JOB_PATH, {
             role: "operator",
-            body: { enabled: true, expectedRevision: initialRevision },
+            body: { jobId: "scheduler:plan-and-dispatch", enabled: true, expectedRevision: initialRevision },
             repositoryRoot: root
         });
         assert.equal(staleJob.statusCode, 409);
+        assert.equal((staleJob.body.error as { readonly code: string }).code, "autodev_control_github_job_revision_conflict");
 
-        // 9. Unsupported dispatch/method routes are rejected
-        const badMethod = await invokeControlApi("POST", "/control/github/workflows/_scheduler.yml", {
+        // 9. Unsupported methods and the retired Control API routes are rejected
+        const badMethod = await invokeControlApi("POST", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
             body: {},
             repositoryRoot: root
         });
         assert.equal(badMethod.statusCode, 405);
 
-        const dispatchRoute = await invokeControlApi("POST", "/control/github/workflows/_scheduler.yml/dispatch", {
+        const retiredCollection = await invokeControlApi("GET", "/control/github", { role: "operator", repositoryRoot: root });
+        assert.equal(retiredCollection.statusCode, 404);
+        assert.equal((retiredCollection.body.error as { readonly code: string }).code, "autodev_control_api_unknown_path");
+
+        const retiredMutation = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
             role: "operator",
-            body: {},
+            body: { enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
-        assert.equal(dispatchRoute.statusCode, 404);
+        assert.equal(retiredMutation.statusCode, 404);
+
+        // 10. The mutations keep their audit identity and record the confirmed state
+        const workflowAudit = getOperationHistory("/control/github/workflows/_scheduler.yml");
+        assert.ok(workflowAudit.length > 0, "a GitHub workflow mutation records its audit history");
+        const successfulWorkflowAudit = workflowAudit.find(
+            (entry) =>
+                entry.action === "patch_github_workflow_enablement" &&
+                entry.outcome === "ok" &&
+                (entry.changes as { readonly enabled?: unknown } | null)?.enabled === false
+        );
+        assert.ok(successfulWorkflowAudit, "the successful workflow mutation keeps its audit action");
+        assert.equal(successfulWorkflowAudit.actor, "operator-a");
+        assert.deepEqual(successfulWorkflowAudit.changes, {
+            workflowId: "_scheduler.yml",
+            enabled: false,
+            observedState: "disabled_manually"
+        });
+        const conflictAudit = workflowAudit.find((entry) => entry.action === "patch_github_workflow_enablement" && entry.outcome === "denied");
+        assert.ok(conflictAudit, "a compare-and-swap conflict is audited as a denial");
+        assert.equal(conflictAudit.reason, "autodev_control_github_state_conflict");
+
+        const jobAudit = getOperationHistory("/control/github/jobs/scheduler:plan-and-dispatch");
+        const successfulJobAudit = jobAudit.find((entry) => entry.action === "patch_github_managed_job_enablement" && entry.outcome === "ok");
+        assert.ok(successfulJobAudit, "the successful managed job mutation keeps its audit action");
+        assert.deepEqual(successfulJobAudit.changes, {
+            jobId: "scheduler:plan-and-dispatch",
+            enabled: false,
+            revision: parsedJobPatch.revision
+        });
     } finally {
         setGithubActionsAdapterForTests(null);
+        resetOperationHistoryForTests();
         for (const [key, value] of Object.entries(savedEnvironment)) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
         rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("GitHub workflow catalog operation has the same CLI, MCP, and HTTP result", async () => {
+    const savedEnvironment = {
+        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
+        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
+        AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
+        AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
+        AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
+    };
+    const root = createFixtureRepository();
+
+    try {
+        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
+        process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
+        process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
+        process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
+        process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
+        setGithubActionsAdapterForTests(createGithubActionsAdapter());
+        resetOperationHistoryForTests();
+
+        const environment = operationEnvironment(root, "github-operation-parity-test");
+        const cli = createAutoDevelopmentCli({ environment, operatorActor: "operator-a" });
+
+        const cliData = await cliOperationData(cli, "get-github-workflows", ["--json"]);
+        const mcpData = await mcpOperationData(cli, "get-github-workflows", {});
+
+        const httpResponse = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "operator", repositoryRoot: root });
+        assert.equal(httpResponse.statusCode, 200);
+        const httpData = controlApiGithubResponseSchema.parse(operationData(httpResponse.body));
+        assert.deepEqual(controlApiGithubResponseSchema.parse(cliData), httpData);
+        assert.deepEqual(controlApiGithubResponseSchema.parse(mcpData), httpData);
+    } finally {
+        setGithubActionsAdapterForTests(null);
+        resetOperationHistoryForTests();
+        for (const [key, value] of Object.entries(savedEnvironment)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("GitHub managed-job enablement has the same CLI, MCP, and HTTP mutation result", async () => {
+    const savedEnvironment = {
+        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
+        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
+        AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
+        AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
+        AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
+    };
+    const [cliRoot, mcpRoot, httpRoot, viewerMcpRoot] = [
+        createFixtureRepository(),
+        createFixtureRepository(),
+        createFixtureRepository(),
+        createFixtureRepository()
+    ];
+
+    try {
+        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
+        process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
+        process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
+        process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
+        process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
+        setGithubActionsAdapterForTests(createGithubActionsAdapter());
+        resetOperationHistoryForTests();
+
+        const operation = "update-github-managed-job-enablement";
+        const jobId = "scheduler:plan-and-dispatch";
+        const cli = createAutoDevelopmentCli({
+            environment: operationEnvironment(cliRoot, "github-managed-job-cli"),
+            operatorActor: "operator-a"
+        });
+        const mcp = createAutoDevelopmentCli({
+            environment: operationEnvironment(mcpRoot, "github-managed-job-mcp"),
+            operatorActor: "operator-a"
+        });
+        const viewerCli = createAutoDevelopmentCli({
+            environment: operationEnvironment(cliRoot, "github-managed-job-viewer-cli"),
+            operatorActor: null
+        });
+        const viewerMcp = createAutoDevelopmentCli({
+            environment: operationEnvironment(viewerMcpRoot, "github-managed-job-viewer-mcp"),
+            operatorActor: null
+        });
+
+        const cliCatalog = controlApiGithubResponseSchema.parse(await cliOperationData(cli, "get-github-workflows", ["--json"]));
+        const mcpCatalog = controlApiGithubResponseSchema.parse(await mcpOperationData(mcp, "get-github-workflows", {}));
+        const httpCatalogResponse = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, {
+            role: "operator",
+            repositoryRoot: httpRoot
+        });
+        assert.equal(httpCatalogResponse.statusCode, 200);
+        const httpCatalog = controlApiGithubResponseSchema.parse(operationData(httpCatalogResponse.body));
+
+        const cliRevision = cliCatalog.scheduling.revision;
+        assert.ok(cliRevision);
+        assert.equal(mcpCatalog.scheduling.revision, cliRevision);
+        assert.equal(httpCatalog.scheduling.revision, cliRevision);
+
+        const viewerCliOutput: string[] = [];
+        let viewerCliStatus = 0;
+        await viewerCli.serve([operation, "--job-id", jobId, "--enabled", "false", "--expected-revision", cliRevision, "--json"], {
+            exit: (code) => {
+                viewerCliStatus = code;
+            },
+            stdout: (chunk) => {
+                viewerCliOutput.push(chunk);
+            }
+        });
+        assert.notEqual(viewerCliStatus, 0, "a CLI without an operator identity cannot mutate a managed job");
+        assert.equal(isManagedJobEnabled(cliRoot), true);
+
+        const viewerTools = await mcpToolNames(viewerMcp);
+        assert.ok(!viewerTools.includes(operation), "the MCP server does not expose operator mutations to a viewer");
+        const viewerHttp = await invokeControlApi("PATCH", GITHUB_MANAGED_JOB_PATH, {
+            role: "viewer",
+            body: { jobId, enabled: false, expectedRevision: httpCatalog.scheduling.revision },
+            repositoryRoot: httpRoot
+        });
+        assert.equal(viewerHttp.statusCode, 403);
+        assert.equal((viewerHttp.body.error as { readonly code: string }).code, "autodev_control_api_forbidden");
+        assert.equal(isManagedJobEnabled(httpRoot), true);
+
+        const cliResult = controlApiGithubManagedJobPatchResponseSchema.parse(
+            await cliOperationData(cli, operation, ["--job-id", jobId, "--enabled", "false", "--expected-revision", cliRevision, "--json"])
+        );
+        const mcpResult = controlApiGithubManagedJobPatchResponseSchema.parse(
+            await mcpOperationData(mcp, operation, {
+                jobId,
+                enabled: false,
+                expectedRevision: mcpCatalog.scheduling.revision
+            })
+        );
+        const httpResponse = await invokeControlApi("PATCH", GITHUB_MANAGED_JOB_PATH, {
+            role: "operator",
+            body: { jobId, enabled: false, expectedRevision: httpCatalog.scheduling.revision },
+            repositoryRoot: httpRoot
+        });
+        assert.equal(httpResponse.statusCode, 200);
+        const httpResult = controlApiGithubManagedJobPatchResponseSchema.parse(operationData(httpResponse.body));
+
+        assert.deepEqual(mcpResult, cliResult);
+        assert.deepEqual(httpResult, cliResult);
+        assert.equal(cliResult.jobId, jobId);
+        assert.equal(cliResult.enabled, false);
+        assert.equal(cliResult.previous, true);
+        assert.equal(cliResult.observedEnabled, false);
+        assert.equal(cliResult.confirmed, true);
+        assert.equal(cliResult.actor, "operator-a");
+        assert.equal(isManagedJobEnabled(cliRoot), false);
+        assert.equal(isManagedJobEnabled(mcpRoot), false);
+        assert.equal(isManagedJobEnabled(httpRoot), false);
+    } finally {
+        setGithubActionsAdapterForTests(null);
+        resetOperationHistoryForTests();
+        for (const [key, value] of Object.entries(savedEnvironment)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+        for (const root of [cliRoot, mcpRoot, httpRoot, viewerMcpRoot]) {
+            rmSync(root, { recursive: true, force: true });
+        }
     }
 });
 
@@ -439,41 +765,44 @@ test("Workflow enablement rejects basename-only matches, rejects ambiguous paths
 
         // 1. Basename-only path match must be rejected (404), never mutated.
         mode = "basename_only";
-        const basenameResponse = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const basenameResponse = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(basenameResponse.statusCode, 404);
+        assert.equal((basenameResponse.body.error as { readonly code: string }).code, "autodev_control_github_workflow_not_observed");
 
         // 2. Duplicate canonical path must be rejected as ambiguous (409).
         mode = "ambiguous";
-        const ambiguousResponse = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const ambiguousResponse = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(ambiguousResponse.statusCode, 409);
+        assert.equal((ambiguousResponse.body.error as { readonly code: string }).code, "autodev_control_github_ambiguous_workflow");
 
         // 3. Post-write re-read identity mismatch must fail unconfirmed (502).
         mode = "reobserved_mismatch";
-        const mismatchResponse = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const mismatchResponse = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(mismatchResponse.statusCode, 502);
+        assert.equal((mismatchResponse.body.error as { readonly code: string }).code, "autodev_control_github_unconfirmed");
 
         // 4. Failed PUT still invalidates cache so next GET performs fresh read.
         mode = "put_failure";
         const beforeCalls = listCalls;
-        const failResponse = await invokeControlApi("PATCH", "/control/github/workflows/_scheduler.yml", {
+        const failResponse = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
             role: "operator",
-            body: { enabled: false, expectedState: "active" },
+            body: { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" },
             repositoryRoot: root
         });
         assert.equal(failResponse.statusCode, 502);
-        const afterGet = await invokeControlApi("GET", "/control/github", { role: "operator", repositoryRoot: root });
+        const afterGet = await invokeControlApi("GET", GITHUB_WORKFLOWS_PATH, { role: "operator", repositoryRoot: root });
         assert.equal(afterGet.statusCode, 200);
         assert.ok(listCalls >= beforeCalls + 2, "failed write must not leave stale cached snapshot for subsequent GET");
     } finally {

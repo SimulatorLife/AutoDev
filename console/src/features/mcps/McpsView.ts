@@ -10,9 +10,10 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
 import { NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge } from "../../components/status/StatusBadge.ts";
-import { chipList, StatusChip } from "../../components/tables/Chips.ts";
+import { Chip, chipList, StatusChip } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { MONO_ID_LINK_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, mcpDetailHref } from "../../lib/routes.ts";
 import {
     isMcpGatewayLedgerLive,
     McpCommandSchedulerEvidence,
@@ -70,7 +71,7 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
                     NavigationLink,
                     {
                         className: MONO_ID_LINK_CLASS,
-                        href: `/mcps/${encodeURIComponent(server.name)}`,
+                        href: mcpDetailHref(server.name),
                         title: server.name
                     },
                     server.name
@@ -108,7 +109,17 @@ export function McpsView({ servers, runtime, validationIssues, sourceValidity }:
                 chipList({
                     items: server.roles,
                     emptyLabel: "No roles assigned",
-                    testId: "mcp-roles"
+                    testId: "mcp-roles",
+                    // A configured role is a named agent with its own page.
+                    renderItem: (role) =>
+                        React.createElement(
+                            Chip,
+                            {
+                                href: agentDetailHref(role),
+                                label: `Open agent role ${role} for server ${server.name}`
+                            },
+                            role
+                        )
                 }),
             meta: {
                 align: "tokens",

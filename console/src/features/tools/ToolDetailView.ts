@@ -11,9 +11,8 @@ import { EmptyState } from "../../components/status/EmptyState.ts";
 import { NOT_OBSERVED_STATUS, StatusBadge } from "../../components/status/StatusBadge.ts";
 import { Chip } from "../../components/tables/Chips.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref, mcpDetailHref } from "../../lib/routes.ts";
 import { qualifiedToolName } from "./tool-identity.ts";
-import type { ToolsListFilters } from "./tools-list-filters.ts";
-import { toolsRoleHref } from "./tools-list-url.ts";
 
 /**
 Tools catalog detail view.
@@ -53,17 +52,6 @@ export interface ToolDetailViewProperties {
   panel renders the evidence, or says that it has not arrived yet.
   */
     readonly usagePanel: React.ReactNode;
-    /**
-  The list state the operator arrived with.
-  
-  The detail route is a path, so the list's narrowing travels beside it as a
-  query. Without it the breadcrumb returned the operator to the whole
-  catalogue, and a search they had just run had to be typed a second time.
-  
-  Optional, because a detail page opened directly has no list behind it: the
-  breadcrumb then points at the whole catalogue, which is the honest answer.
-  */
-    readonly listFilters?: ToolsListFilters | undefined;
 }
 
 const UNCONFIGURED_LABEL = "Not configured";
@@ -127,7 +115,7 @@ function EditSurfaceLink({ tool }: { readonly tool: ToolCatalogItem }): React.JS
         surface === undefined || surface === null
             ? React.createElement("span", { className: MUTED_META_CLASS }, "No canonical edit surface")
             : surface.section === "mcps" && tool.server
-              ? link(`/mcps/${encodeURIComponent(tool.server)}`, surface.label ?? `MCP ${tool.server}`)
+              ? link(mcpDetailHref(tool.server), surface.label ?? `MCP ${tool.server}`)
               : surface.section === "agents"
                 ? link("/agents", surface.label ?? "Provider role exposure")
                 : link("/prompts", surface.label ?? "Prompt catalog");
@@ -159,7 +147,7 @@ function coverageBanner(coverage: ToolCatalogCoverage, validity: ToolCatalogVali
     );
 }
 
-function roleExposure(tool: ToolCatalogItem, listFilters: ToolsListFilters): React.JSX.Element {
+function roleExposure(tool: ToolCatalogItem): React.JSX.Element {
     if (tool.exposedRoles.length === 0) {
         return React.createElement(
             "div",
@@ -187,10 +175,8 @@ function roleExposure(tool: ToolCatalogItem, listFilters: ToolsListFilters): Rea
             // which covers the same truncation the old explicit `title` did.
             React.createElement(Chip, {
                 key: role,
-                // The role the operator clicks here replaces the one already chosen
-                // and keeps the rest of the narrowing, so the list they land on is
-                // still the list they were reading.
-                href: toolsRoleHref(listFilters, role),
+                href: agentDetailHref(role),
+                label: `Open agent role ${role}`,
                 children: role
             })
         )
@@ -202,16 +188,8 @@ export function ToolDetailView({
     coverage,
     validity,
     executionContractObserved,
-    usagePanel,
-    listFilters
+    usagePanel
 }: ToolDetailViewProperties): React.JSX.Element {
-    // The list state the operator arrived with. A detail page opened directly
-    // has no list behind it, so the breadcrumb points at the whole catalogue.
-    const listState: ToolsListFilters = listFilters ?? {
-        source: "all",
-        role: "",
-        query: ""
-    };
     // The detail page is the one place the wire name is the whole subject: it is
     // the page's identity and the thing the URL addresses, so it is shown in full
     // rather than elided the way the list cell does beside its Source column.
@@ -248,7 +226,7 @@ export function ToolDetailView({
         "section",
         { className: DETAIL_PANEL_CLASS, "data-section": "tool-role-exposure" },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Role exposure"),
-        roleExposure(tool, listState)
+        roleExposure(tool)
     );
     return React.createElement(
         PageBody,

@@ -51,7 +51,7 @@ test("GitHub Control API read allows a cold bounded Actions snapshot to finish",
                 const signal = init?.signal;
                 const timer = setTimeout(() => {
                     signal?.removeEventListener("abort", abort);
-                    resolve(Response.json(RESPONSE));
+                    resolve(Response.json({ ok: true, data: RESPONSE, meta: { operation: "get-github-workflows" } }));
                 }, 6000);
                 const abort = () => {
                     clearTimeout(timer);

@@ -13,7 +13,7 @@ import {
     fetchWorkspaces,
     fetchWorkspaceVisualPlaytestTargets
 } from "../../../../src/lib/server/control-api.ts";
-import { isWorkspaceId } from "../../../../src/lib/workspace-paths.ts";
+import { isWorkspaceId } from "../../../../src/lib/routes.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
 
 export const dynamic = "force-dynamic";

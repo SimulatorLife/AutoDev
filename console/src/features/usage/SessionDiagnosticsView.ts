@@ -50,6 +50,7 @@ import { CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/lay
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { Pagination } from "../../components/navigation/Pagination.ts";
 import { DetailGrid, DetailValue, StatGrid } from "../../components/panels/DetailGrid.ts";
@@ -62,7 +63,18 @@ import { InlineDisplayToggle } from "../../components/ui/InlineDisplayToggle.ts"
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { measureRepresentations, type MeasureUnit } from "../../components/ui/measure.ts";
 import { ACTION_LINK_CLASS, MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import { type UsageDetailScope, usageScopeHref } from "../../lib/routes.ts";
+import {
+    agentDetailHref,
+    isWorkspaceId,
+    mcpDetailHref,
+    mcpToolPath,
+    modelPath,
+    providerPath,
+    skillDetailHref,
+    type UsageDetailScope,
+    usageScopeHref,
+    workspacePath
+} from "../../lib/routes.ts";
 import { ChangeAttributionPanel } from "./ChangeAttributionPanel.ts";
 import { spanTotals } from "./task-window.ts";
 
@@ -242,6 +254,18 @@ function skillReadLabel(read: ThreadSkillRead): string {
     return read.reads === null ? read.skill : read.skill + " ×" + read.reads;
 }
 
+function skillReadList(reads: readonly ThreadSkillRead[]): React.ReactNode {
+    if (reads.length === 0) return NOT_OBSERVED_VALUE;
+    return React.createElement(
+        "span",
+        { className: "flex flex-wrap gap-x-1" },
+        ...reads.flatMap((read, index) => [
+            index === 0 ? null : React.createElement("span", { key: `separator-${read.skill}` }, ", "),
+            skillReadCell(read.skill, skillReadLabel(read), read.skill)
+        ])
+    );
+}
+
 const SKILL_NAME_COLLATOR = new Intl.Collator("en-US");
 
 /**
@@ -274,7 +298,7 @@ function skillUsageColumns(state: SessionDiagnosticsViewState): readonly ColumnD
         {
             id: "skill",
             header: "Skill",
-            cell: ({ row: { original: usage } }) => usage.skill,
+            cell: ({ row: { original: usage } }) => React.createElement(EntityLink, { href: skillDetailHref(usage.skill) }, usage.skill),
             meta: { weight: 220, align: "tokens" }
         },
         {
@@ -471,7 +495,7 @@ function renderContextHeader(report: SessionDiagnosticsReport, now: number): Rea
         DetailGrid,
         { columns: 3 },
         React.createElement(DetailValue, { label: "Session" }, report.rootSessionId ?? report.requestedId),
-        React.createElement(DetailValue, { label: "Workspace" }, workspace ?? NOT_OBSERVED_VALUE),
+        React.createElement(DetailValue, { label: "Workspace" }, workspaceCell(workspace)),
         React.createElement(DetailValue, { label: "Threads" }, isNativeWithoutThreads ? NOT_APPLICABLE_LABEL : String(report.aggregates.threadCount)),
         React.createElement(
             DetailValue,
@@ -649,7 +673,7 @@ function threadColumns(
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: thread } }) => thread.role ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: thread } }) => roleCell(thread.role),
             meta: { weight: 90, align: "tokens" }
         },
         {
@@ -662,7 +686,7 @@ function threadColumns(
             id: "model",
             header: "Model",
             cell: ({ row: { original: thread } }) =>
-                threadModelLabel(
+                threadModelCell(
                     thread,
                     routerSummaries.find((summary) => summary.thread === thread.id)
                 ),
@@ -707,7 +731,7 @@ function threadColumns(
                     "span",
                     { className: "flex flex-col gap-0.5" },
                     React.createElement("span", null, `${thread.efficiency?.prompt.skillsLoaded ?? 0} loaded / ${reads.length} read`),
-                    reads.length > 0 ? React.createElement("span", { className: MUTED_META_CLASS }, reads.map(skillReadLabel).join(", ")) : null
+                    reads.length > 0 ? React.createElement("span", { className: MUTED_META_CLASS }, skillReadList(reads)) : null
                 );
             },
             meta: { weight: 220, align: "tokens" }
@@ -715,12 +739,17 @@ function threadColumns(
     ];
 }
 
-function routerProviderLabel(summary: SessionRouterSummary | undefined): string {
+function routerProviderLabel(summary: SessionRouterSummary | undefined): React.ReactNode {
     if (!summary) return NOT_OBSERVED_LABEL;
-    const providers = summary.providerSequence.map((provider) => (provider === "?" ? "Unknown provider" : provider));
-    if (providers.length === 0) return NOT_OBSERVED_LABEL;
+    if (summary.providerSequence.length === 0) return NOT_OBSERVED_LABEL;
+    const providers = summary.providerSequence.flatMap((provider, index) => [
+        index === 0 ? null : React.createElement("span", { key: `separator-${index}` }, " → "),
+        provider === "?"
+            ? React.createElement("span", { key: `unknown-${index}` }, "Unknown provider")
+            : React.createElement(EntityLink, { key: `${index}-${provider}`, href: providerPath(provider) }, provider)
+    ]);
     const matchNote = summary.matchedBy === "model-window" ? " (matched by model/time window)" : "";
-    return `${providers.join(" → ")}${matchNote}`;
+    return React.createElement(React.Fragment, null, ...providers, matchNote);
 }
 
 /**
@@ -731,6 +760,14 @@ one, so it is used whenever the router saw the thread.
 function threadModelLabel(thread: SessionThreadTrace, summary: SessionRouterSummary | undefined): string {
     if (summary && summary.modelSequence.length > 0) return summary.modelSequence.join(" → ");
     return thread.model ?? NOT_OBSERVED_LABEL;
+}
+
+function threadModelCell(thread: SessionThreadTrace, summary: SessionRouterSummary | undefined): React.ReactNode {
+    if (summary?.modelSequence.length === 1) {
+        const provider = summary.providerSequence.length === 1 && summary.providerSequence[0] !== "?" ? summary.providerSequence[0] : undefined;
+        return modelCell(summary.modelSequence[0], provider);
+    }
+    return threadModelLabel(thread, summary);
 }
 
 /**
@@ -934,18 +971,52 @@ function mcpServerLabel(server: string | null): string {
     return server ?? "Unattributed server";
 }
 
+function providerCell(provider: string | null | undefined): React.ReactNode {
+    return provider ? React.createElement(EntityLink, { href: providerPath(provider) }, provider) : NOT_OBSERVED_VALUE;
+}
+
+function modelCell(model: string | null | undefined, provider: string | null | undefined): React.ReactNode {
+    if (!model) return NOT_OBSERVED_VALUE;
+    return React.createElement(EntityLink, { href: provider ? modelPath(provider, model) : undefined }, model);
+}
+
+function roleCell(role: string | null | undefined): React.ReactNode {
+    return role ? React.createElement(EntityLink, { href: agentDetailHref(role) }, role) : NOT_OBSERVED_VALUE;
+}
+
+function workspaceCell(workspace: string | null | undefined): React.ReactNode {
+    if (!workspace) return NOT_OBSERVED_VALUE;
+    const href = isWorkspaceId(workspace) ? workspacePath(workspace) : undefined;
+    return React.createElement(EntityLink, { href }, workspace);
+}
+
+function mcpServerCell(server: string | null): React.ReactNode {
+    if (server === null || server.trim().length === 0) return mcpServerLabel(server);
+    return React.createElement(EntityLink, { href: mcpDetailHref(server) }, server);
+}
+
+function skillReadCell(skill: string, label = skill, key?: string): React.ReactNode {
+    if (skill.trim().length === 0) return label;
+    return React.createElement(EntityLink, { key, href: skillDetailHref(skill) }, label);
+}
+
+function mcpToolCell(server: string | null, tool: string): React.ReactNode {
+    const href = server && server.trim().length > 0 ? mcpToolPath(server, tool) : undefined;
+    return React.createElement(EntityLink, { href }, tool);
+}
+
 function toolCallColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionToolCallRow, unknown>[] {
     return [
         {
             id: "server",
             header: "MCP server",
-            cell: ({ row: { original: row } }) => mcpServerLabel(row.server),
+            cell: ({ row: { original: row } }) => mcpServerCell(row.server),
             meta: { weight: 160, align: "tokens" }
         },
         {
             id: "tool",
             header: "Tool",
-            cell: ({ row: { original: row } }) => row.tool,
+            cell: ({ row: { original: row } }) => mcpToolCell(row.server, row.tool),
             meta: { weight: 240, align: "tokens" }
         },
         {
@@ -968,7 +1039,7 @@ function skillReadColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionS
         {
             id: "skill",
             header: "Skill",
-            cell: ({ row: { original: row } }) => row.skill,
+            cell: ({ row: { original: row } }) => skillReadCell(row.skill),
             meta: { weight: 260, align: "tokens" }
         },
         {
@@ -1052,7 +1123,13 @@ function renderMcpActivityPanel(
     const serverChart =
         serverCount > 0
             ? React.createElement(BarChart, {
-                  data: chartData(callsByServer),
+                  data: chartData(callsByServer).map((datum) => ({
+                      ...datum,
+                      displayLabel:
+                          datum.label === "Unattributed server"
+                              ? datum.label
+                              : React.createElement(EntityLink, { href: mcpDetailHref(datum.label) }, datum.label)
+                  })),
                   label: "MCP tool calls by server",
                   notObservedMessage: "No MCP tool call was observed.",
                   emptyMessage: "No MCP tool call was observed.",
@@ -1231,7 +1308,7 @@ function renderOverview(
                           {
                               id: "role",
                               header: "Role",
-                              cell: ({ row: { original: task } }) => task.role,
+                              cell: ({ row: { original: task } }) => roleCell(task.role),
                               meta: { weight: 100, align: "tokens" }
                           },
                           {
@@ -1253,7 +1330,7 @@ function renderOverview(
                           {
                               id: "workspace",
                               header: "Workspace",
-                              cell: ({ row: { original: task } }) => task.workspace ?? NOT_OBSERVED_VALUE,
+                              cell: ({ row: { original: task } }) => workspaceCell(task.workspace),
                               meta: { weight: 120, align: "tokens" }
                           },
                           {
@@ -1426,7 +1503,7 @@ function renderOverview(
                                     {
                                         id: "workspace",
                                         header: "Workspace",
-                                        cell: ({ row: { original: goal } }) => goal.workspace ?? NOT_OBSERVED_VALUE,
+                                        cell: ({ row: { original: goal } }) => workspaceCell(goal.workspace),
                                         meta: { weight: 150, align: "tokens" }
                                     },
                                     {
@@ -1600,25 +1677,26 @@ function renderOverview(
                               {
                                   id: "role",
                                   header: "Role",
-                                  cell: ({ row: { original: pin } }) => pin.role,
+                                  cell: ({ row: { original: pin } }) => roleCell(pin.role),
                                   meta: { weight: 110, align: "tokens" }
                               },
                               {
                                   id: "provider",
                                   header: "Provider",
-                                  cell: ({ row: { original: pin } }) => pin.provider,
+                                  cell: ({ row: { original: pin } }) => providerCell(pin.provider),
                                   meta: { weight: 140, align: "tokens" }
                               },
                               {
                                   id: "model",
                                   header: "Allocated model",
-                                  cell: ({ row: { original: pin } }) => pin.model,
+                                  cell: ({ row: { original: pin } }) => modelCell(pin.model, pin.provider),
                                   meta: { weight: 180, align: "tokens" }
                               },
                               {
                                   id: "servedModel",
                                   header: "Provider-confirmed model",
-                                  cell: ({ row: { original: pin } }) => pinServedModel(pin),
+                                  cell: ({ row: { original: pin } }) =>
+                                      pin.servedModel ? modelCell(pin.servedModel, pin.provider) : pinServedModel(pin),
                                   meta: { weight: 180, align: "tokens" }
                               },
                               {
@@ -1888,7 +1966,7 @@ function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRo
     return React.createElement(
         DetailGrid,
         { columns: 3 },
-        React.createElement(DetailValue, { label: "Model" }, threadModelLabel(thread, routerSummary)),
+        React.createElement(DetailValue, { label: "Model" }, threadModelCell(thread, routerSummary)),
         React.createElement(DetailValue, { label: "Routed provider(s)" }, routerProviderLabel(routerSummary)),
         React.createElement(
             DetailValue,
@@ -1904,7 +1982,7 @@ function renderThreadDetail(thread: SessionThreadTrace, routerSummary: SessionRo
             { label: "Skill catalog" },
             `${count(efficiency?.prompt.skillsCatalogBytes ?? 0)} bytes across ${count(efficiency?.prompt.skillsLoaded ?? 0)} skills`
         ),
-        React.createElement(DetailValue, { label: "SKILL.md reads" }, threadSkillReads(thread).map(skillReadLabel).join(", ") || NOT_OBSERVED_VALUE),
+        React.createElement(DetailValue, { label: "SKILL.md reads" }, skillReadList(threadSkillReads(thread))),
         React.createElement(
             DetailValue,
             { label: "Skills loaded by root" },
@@ -2248,7 +2326,7 @@ function routerFailureColumns(): readonly ColumnDef<DataTableFeatures, RouterFai
         {
             id: "provider",
             header: "Provider",
-            cell: ({ row: { original: row } }) => row.provider,
+            cell: ({ row: { original: row } }) => providerCell(row.provider),
             meta: { weight: 120, align: "tokens" }
         },
         {
@@ -2354,7 +2432,7 @@ function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvi
                           {
                               id: "role",
                               header: "Role",
-                              cell: ({ row: { original: span } }) => span.role ?? NOT_OBSERVED_VALUE,
+                              cell: ({ row: { original: span } }) => roleCell(span.role),
                               meta: { weight: 100, align: "tokens" }
                           },
                           {
@@ -2393,7 +2471,7 @@ function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvi
                           {
                               id: "role",
                               header: "Role",
-                              cell: ({ row: { original: task } }) => task.role,
+                              cell: ({ row: { original: task } }) => roleCell(task.role),
                               meta: { weight: 100, align: "tokens" }
                           },
                           {
@@ -2458,13 +2536,13 @@ function renderRequests(report: SessionDiagnosticsReport, state: SessionDiagnost
                     {
                         id: "provider",
                         header: "Provider",
-                        cell: ({ row: { original: event } }) => event.provider ?? NOT_OBSERVED_VALUE,
+                        cell: ({ row: { original: event } }) => providerCell(event.provider),
                         meta: { weight: 120, align: "tokens" }
                     },
                     {
                         id: "model",
                         header: "Model",
-                        cell: ({ row: { original: event } }) => event.model ?? NOT_OBSERVED_VALUE,
+                        cell: ({ row: { original: event } }) => modelCell(event.model, event.provider),
                         meta: { weight: 140, align: "tokens" }
                     },
                     {
@@ -2612,13 +2690,13 @@ function spanColumns(): readonly ColumnDef<DataTableFeatures, UsageSessionSpanSu
         {
             id: "provider",
             header: "Provider",
-            cell: ({ row: { original: span } }) => span.provider ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: span } }) => providerCell(span.provider),
             meta: { weight: 110, align: "tokens" }
         },
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: span } }) => span.role ?? NOT_OBSERVED_VALUE,
+            cell: ({ row: { original: span } }) => roleCell(span.role),
             meta: { weight: 100, align: "tokens" }
         },
         {

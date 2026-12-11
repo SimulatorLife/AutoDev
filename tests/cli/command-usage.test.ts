@@ -115,7 +115,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
     // the owning subsystem migration", which is not something a caller can do.
     for (const [command, label, expected] of [
         ["config", "config subcommand", "show, init, set, validate, or import"],
-        ["workspaces", "workspaces subcommand", "list, discover, add, remove, enable, or disable"],
+        ["workspaces", "workspaces subcommand", "discover, add, or remove"],
         ["render", "render target", "contract or mcp"],
         ["router", "router command", "run, ensure, or rollback"],
         ["provider", "provider", "claude, mcode, copilot, or antigravity"],
@@ -123,7 +123,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
         ["repo", "repo subcommand", "bootstrap"],
         ["playtest", "playtest subcommand", "init, check, or conformance"],
         ["lease", "lease subcommand", "list or release"],
-        ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, goals, or goal-tabs"],
+        ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, or goal-tabs"],
         ["xacpx", "xacpx recovery command", "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"]
     ] as const) {
         assert.throws(
@@ -176,7 +176,7 @@ function acceptedList(command: string): string {
             return "show, init, set, validate, or import";
         }
         case "workspaces": {
-            return "list, discover, add, remove, enable, or disable";
+            return "discover, add, or remove";
         }
         case "render": {
             return "contract or mcp";
@@ -200,7 +200,7 @@ function acceptedList(command: string): string {
             return "list or release";
         }
         case "gateway": {
-            return "check-tasks, check-tools, check-xacpx, goals, or goal-tabs";
+            return "check-tasks, check-tools, check-xacpx, or goal-tabs";
         }
         case "xacpx": {
             return "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline";
@@ -230,7 +230,10 @@ test("help advertises exactly what each command accepts", async () => {
     // be listed here while the catch-all called it unimplemented. This asserts
     // the link through the real dispatch path: a value the help shows must not be
     // rejected as unsupported, and a value it does not show must be.
-    const rows = advertisedCommands(await capture(["--", "--help"]));
+    const help = await capture(["--", "--help"]);
+    assert.match(help, /Read the canonical catalog with `operations list-workspace-catalog`/u);
+    assert.match(help, /Update an entry with `operations update-workspace-catalog-entry`/u);
+    const rows = advertisedCommands(help);
     assert.deepEqual(rows.keys().toArray(), [
         "check",
         "operations",
@@ -266,7 +269,7 @@ test("help advertises exactly what each command accepts", async () => {
             // never an unsupported value, and it is never ignored in favour of the
             // family's own list of values.
             //
-            // A nested command such as `gateway goals` may ask for a further choice.
+            // A nested command such as `gateway goal-tabs` may ask for a further choice.
             // That rejection names the family it belongs to, not the value reached
             // through it, and it is not a rejection of the value the help advertised.
             assert.doesNotMatch(message, /unsupported /u, `--help advertises '${command} ${choice}' but dispatch rejects it as unsupported`);
@@ -306,62 +309,21 @@ test("help discloses the provider and hook vocabularies", async () => {
     assert.doesNotMatch(help, / {2}hook <name>/u);
 });
 
-test("the retired gateway external family is absent from help and dispatch", async () => {
+test("retired workspace catalog leaves are absent from help and dispatch", async () => {
+    const help = await capture(["--", "--help"]);
+    assert.doesNotMatch(help, /workspaces (?:list|enable|disable)/u);
+    for (const command of ["list", "enable", "disable"]) {
+        assert.throws(() => runMain(["workspaces", command, "owner/repository"], STUBS), /unsupported workspaces subcommand/u);
+    }
+});
+
+test("retired gateway subcommands are absent from help and dispatch", async () => {
     const help = await capture(["--", "--help"]);
     assert.doesNotMatch(help, /gateway[^\n]*external/u);
+    assert.doesNotMatch(help, /gateway[^\n]*goals/u);
     assert.doesNotMatch(help, /external (?:list|admit|revoke)/u);
     assert.throws(() => runMain(["gateway", "external", "list"], STUBS), /unsupported gateway command: external/u);
-});
-
-test("goal recovery CLI requires a settlement note and reads the exact archived clear", async (t) => {
-    const key = "a".repeat(64);
-    assert.throws(() => runMain(["gateway", "goals", "clear", "--record", key, "--revision", "4"], STUBS), /requires a settlement note/u);
-    const output: string[] = [];
-    t.mock.method(process.stdout, "write", (chunk: string | Uint8Array) => {
-        output.push(String(chunk));
-        return true;
-    });
-    const result = await runMain(["gateway", "goals", "last-clear", "--record", key], {
-        gateway: {
-            ...STUBS.gateway,
-            goalLastClear(recordKey) {
-                assert.equal(recordKey, key);
-                return null;
-            }
-        }
-    });
-    assert.equal(result, 0);
-    assert.deepEqual(JSON.parse(output.join("")), { ok: true, receipt: null });
-});
-
-test("goal probe CLI reads only the operator's receipt projection", async (t) => {
-    const help = await capture(["--", "--help"]);
-    assert.match(help, /goals probes/u);
-    assert.throws(() => runMain(["gateway", "goals", "probes", "unexpected"], STUBS), /goals probes does not accept arguments/u);
-    const probes = [
-        {
-            role: "orchestrator",
-            probeId: "5fa375e6-06a6-4d2a-9d24-13d7de70ed1f",
-            issuedAt: "2026-12-03T12:00:00.000Z",
-            expiresAt: "2026-12-03T12:01:00.000Z",
-            claimedAt: "2026-12-03T12:00:01.000Z",
-            widgetBridgeOutcome: "acknowledged" as const,
-            widgetReportedAt: "2026-12-03T12:00:02.000Z",
-            hostDelivery: "not_observed" as const
-        }
-    ];
-    const output: string[] = [];
-    t.mock.method(process.stdout, "write", (chunk: string | Uint8Array) => {
-        output.push(String(chunk));
-        return true;
-    });
-    assert.equal(
-        await runMain(["gateway", "goals", "probes"], {
-            gateway: { ...STUBS.gateway, goalProbes: () => probes }
-        }),
-        0
-    );
-    assert.deepEqual(JSON.parse(output.join("")), { ok: true, probes });
+    assert.throws(() => runMain(["gateway", "goals", "status"], STUBS), /unsupported gateway command: goals/u);
 });
 
 test("gateway task check fails for absent or unqualified surfaces", async () => {

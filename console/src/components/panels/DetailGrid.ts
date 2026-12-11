@@ -133,7 +133,7 @@ export function DetailGrid({ columns, label, className, children }: DetailGridPr
 }
 
 export interface DetailValueProperties {
-    readonly label: string;
+    readonly label: React.ReactNode;
     readonly children?: React.ReactNode;
     readonly dataAttributes?: Readonly<Record<string, string>> | undefined;
     /**
@@ -199,7 +199,7 @@ shape all three sites had already agreed on.
 export const FIELD_BOX_CLASS = "rounded border border-border bg-background/50 p-3";
 
 export interface FieldBoxProperties {
-    readonly label: string;
+    readonly label: React.ReactNode;
     readonly children?: React.ReactNode;
     /**
   Replaces the value's treatment outright, on `DetailValue`'s terms: pass

@@ -20,9 +20,11 @@ const workspacesCliPath = path.join(repositoryRoot, "runtime", "src", "cli", "wo
 function runSubcommandCli(
     cliFile: string,
     arguments_: readonly string[],
-    environment: Record<string, string | undefined>
+    environment: Record<string, string | undefined>,
+    cwd?: string
 ): { status: number; stdout: string; stderr: string } {
     const result = spawnSync(process.execPath, [cliFile, ...arguments_], {
+        ...(cwd && { cwd }),
         env: { ...process.env, ...environment },
         encoding: "utf8"
     });
@@ -36,12 +38,13 @@ function runSubcommandCli(
 
 function runAutodevCli(
     arguments_: readonly string[],
-    environment: Record<string, string | undefined>
+    environment: Record<string, string | undefined>,
+    cwd?: string
 ): { status: number; stdout: string; stderr: string } {
     const [family, ...rest] = arguments_;
-    if (family === "config") return runSubcommandCli(configCliPath, rest, environment);
-    if (family === "workspaces") return runSubcommandCli(workspacesCliPath, rest, environment);
-    return runSubcommandCli(path.join(repositoryRoot, "runtime", "src", "cli", "autodev.ts"), arguments_, environment);
+    if (family === "config") return runSubcommandCli(configCliPath, rest, environment, cwd);
+    if (family === "workspaces") return runSubcommandCli(workspacesCliPath, rest, environment, cwd);
+    return runSubcommandCli(path.join(repositoryRoot, "runtime", "src", "cli", "autodev.ts"), arguments_, environment, cwd);
 }
 
 function initGitProject(directory: string, remoteUrl?: string): void {
@@ -116,9 +119,11 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
         const discover = runAutodevCli(["workspaces", "discover", "--register", "--root", projectsRoot, "--json"], cliEnvironment);
         assert.equal(discover.status, 0, discover.stderr);
 
-        const listed = runAutodevCli(["workspaces", "list", "--json"], cliEnvironment);
-        assert.equal(listed.status, 0, listed.stderr);
+        const listed = runAutodevCli(["operations", "list-workspace-catalog", "--json"], cliEnvironment, repositoryRoot);
+        assert.equal(listed.status, 0, `${listed.stdout}\n${listed.stderr}`);
         const parsedList = JSON.parse(listed.stdout) as {
+            catalogStatus: string;
+            revision: string | null;
             workspaces: Array<{
                 id: string;
                 kind?: string;
@@ -127,6 +132,9 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
                 enabled: boolean;
             }>;
         };
+        assert.equal(parsedList.catalogStatus, "valid");
+        const expectedRevision = parsedList.revision;
+        assert.ok(expectedRevision, "canonical catalog read provides the revision for writes");
         assert.deepEqual(
             parsedList.workspaces.map((entry) => entry.id),
             ["acme-org/app", "alice/app", "local/scratch"]
@@ -135,8 +143,25 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
         assert.equal(parsedList.workspaces.find((w) => w.id === "alice/app")?.commandProfile, "npm-node");
         assert.equal(parsedList.workspaces.find((w) => w.id === "local/scratch")?.kind, "local");
 
-        // Disable one workspace and validate config cleanly.
-        assert.equal(runAutodevCli(["workspaces", "disable", "alice/app"], cliEnvironment).status, 0);
+        // Update one workspace through Incur using the revision returned by the canonical read.
+        const disabled = runAutodevCli(
+            [
+                "operations",
+                "update-workspace-catalog-entry",
+                "--workspace-id",
+                "alice/app",
+                "--expected-revision",
+                expectedRevision,
+                "--enabled",
+                "false",
+                "--json"
+            ],
+            cliEnvironment,
+            repositoryRoot
+        );
+        assert.equal(disabled.status, 0, `${disabled.stdout}\n${disabled.stderr}`);
+        const disabledResponse = JSON.parse(disabled.stdout) as { workspace: { enabled: boolean } };
+        assert.equal(disabledResponse.workspace.enabled, false);
         const validated = runAutodevCli(["config", "validate", "--json"], cliEnvironment);
         assert.equal(validated.status, 0, validated.stderr);
         assert.equal((JSON.parse(validated.stdout) as { ok: boolean }).ok, true);

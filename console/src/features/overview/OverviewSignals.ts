@@ -9,9 +9,10 @@ import React from "react";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { SessionIdentityLink } from "../../components/navigation/SessionIdentityLink.ts";
 import { NOT_OBSERVED_LABEL, presentValue } from "../../components/status/StatusBadge.ts";
 import { DataTable } from "../../components/tables/DataTable.ts";
-import { liveSessionColumns, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
+import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
 import type { OverviewData, OverviewFailures, OverviewLiveActivity, OverviewProviderVerdicts, OverviewRead } from "./overview-types.ts";
@@ -170,7 +171,7 @@ function failuresBody(data: OverviewFailures): React.JSX.Element {
                       h(
                           "li",
                           { key: row.id, className: "flex flex-wrap gap-x-3 text-sm" },
-                          h("span", { className: MONO_META_CLASS }, row.id),
+                          h(SessionIdentityLink, { sessionId: row.id, label: redactedSessionLabel(row.id) }),
                           h("span", { className: NUMERIC_VALUE_CLASS }, `${row.toolFailures} tool, ${row.routerFailures} router`),
                           h(InstantDisplay, { value: row.lastWrite, label: "Last written" })
                       )

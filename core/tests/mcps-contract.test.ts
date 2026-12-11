@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
     CHATGPT_TUNNEL_SCHEMA_ID,
+    chatgptTunnelMutationSchema,
     chatgptTunnelStatusSchema,
     CONTROL_API_MCP_APPLIED_SCHEMA_ID,
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
@@ -285,6 +286,29 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
         }).success,
         false
     );
+    const tunnelRevision = "a".repeat(64);
+    for (const action of ["disable", "enable", "forget"] as const) {
+        assert.equal(chatgptTunnelMutationSchema.safeParse({ action, expectedRevision: tunnelRevision }).success, true);
+    }
+    assert.equal(
+        chatgptTunnelMutationSchema.safeParse({
+            action: "rotate",
+            expectedRevision: tunnelRevision,
+            runtimeKey: "runtime-key"
+        }).success,
+        true
+    );
+    assert.equal(chatgptTunnelMutationSchema.safeParse({ action: "disable", expectedRevision: "invalid" }).success, false);
+    assert.equal(
+        chatgptTunnelMutationSchema.safeParse({ action: "disable", expectedRevision: tunnelRevision, runtimeKey: "unexpected" }).success,
+        false
+    );
+    assert.equal(chatgptTunnelMutationSchema.safeParse({ action: "rotate", expectedRevision: tunnelRevision, runtimeKey: "" }).success, false);
+    assert.equal(
+        chatgptTunnelMutationSchema.safeParse({ action: "rotate", expectedRevision: tunnelRevision, runtimeKey: "x".repeat(4097) }).success,
+        false
+    );
+
     assert.equal(
         controlApiMcpServerPatchRequestSchema.safeParse({
             expectedRevision: "a".repeat(64),

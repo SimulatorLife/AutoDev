@@ -1,11 +1,8 @@
 import type {
     ChatgptGoalBrowserRecoveryView,
     ChatgptGoalBrowserTabView,
-    ChatgptGoalCheckpointView,
-    ChatgptGoalDispatchAttemptView,
     ChatgptGoalEvidenceView,
     ChatgptGoalObservationReferenceView,
-    ChatgptGoalObservedCheckView,
     ChatgptGoalOperatorView,
     ChatgptGoalProbeEvidence,
     ChatgptGoalsStatus,
@@ -17,6 +14,7 @@ import { Button } from "../../components/forms/Button.ts";
 import { TextField } from "../../components/forms/TextField.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
+import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import {
@@ -28,6 +26,8 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { agentDetailHref } from "../../lib/routes.ts";
+import { ChatgptGoalHistory } from "./ChatgptGoalHistory.ts";
 
 export interface ChatgptGoalsPanelProperties {
     readonly goals: ChatgptGoalsStatus | null;
@@ -238,11 +238,12 @@ function delegatedWorkDetails(work: ChatgptGoalOperatorView["delegatedWork"]): R
         { className: "space-y-1 break-words" },
         unobserved,
         ...work.tasks.map((task) => {
-            const agent = task.agent === task.role ? task.agent : `${task.agent} (${task.role})`;
+            const role = React.createElement(EntityLink, { href: agentDetailHref(task.role) }, task.role);
             return React.createElement(
                 "li",
                 { key: task.taskId, title: task.updatedAt },
-                `${agent} · ${task.status.replaceAll("_", " ")} · `,
+                task.agent === task.role ? role : React.createElement(React.Fragment, null, task.agent, " (", role, ")"),
+                ` · ${task.status.replaceAll("_", " ")} · `,
                 React.createElement(
                     NavigationLink,
                     { href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`, className: ACTION_LINK_CLASS },
@@ -318,7 +319,8 @@ function formatProviderWait(wait: NonNullable<ChatgptGoalOperatorView["providerW
     return React.createElement(
         React.Fragment,
         null,
-        `${wait.role} · ${label}`,
+        React.createElement(EntityLink, { href: agentDetailHref(wait.role) }, wait.role),
+        ` · ${label}`,
         " · requested ",
         React.createElement(InstantDisplay, { value: wait.requestedAt, label: "Resource wait requested" }),
         wait.lastCheckedAt
@@ -369,7 +371,11 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(DetailValue, { label: "Conversation" }, conversationSpan),
         React.createElement(DetailValue, { label: "Workspace" }, workspaceSpan),
         goal.objective && goal.objective !== goal.title ? React.createElement(DetailValue, { label: "Original objective" }, goal.objective) : null,
-        React.createElement(DetailValue, { label: "Role" }, goal.role ?? NOT_OBSERVED_VALUE),
+        React.createElement(
+            DetailValue,
+            { label: "Role" },
+            goal.role ? React.createElement(EntityLink, { href: agentDetailHref(goal.role) }, goal.role) : NOT_OBSERVED_VALUE
+        ),
         React.createElement(DetailValue, { label: "Reported progress" }, progressText),
         React.createElement(DetailValue, { label: "Continuation budget" }, budgetText),
         goal.liveness === undefined ? null : React.createElement(DetailValue, { label: "Continuation liveness" }, formatLiveness(goal)),
@@ -387,149 +393,6 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
             goal.commandsRecovery ? COMMANDS_RECOVERY_LABELS[goal.commandsRecovery] : NOT_OBSERVED_VALUE
         ),
         React.createElement(DetailValue, { label: "Workspace session delegation" }, delegatedWorkDetails(goal.delegatedWork))
-    );
-}
-
-function historyRow(key: string, label: string, metadata: React.ReactNode, detail?: string | null): React.ReactElement {
-    return React.createElement(
-        "li",
-        { key, className: "space-y-1 rounded border border-border p-2" },
-        React.createElement("div", { className: "font-medium" }, label),
-        React.createElement("div", { className: MUTED_BODY_CLASS }, metadata),
-        detail ? React.createElement("p", { className: "break-words" }, detail) : null
-    );
-}
-
-function checkpointRow(checkpoint: ChatgptGoalCheckpointView): React.ReactElement {
-    const status = checkpoint.status.replaceAll("_", " ");
-    return historyRow(
-        `${checkpoint.revision}:${checkpoint.recordedAt}`,
-        `Revision ${String(checkpoint.revision)} · ${status} · ${String(checkpoint.progressPercent)}% reported`,
-        // A moment is shown through the Console's one toggle: the reader hears
-        // "2 hours ago" and can open the full date in their own zone.
-        React.createElement(
-            React.Fragment,
-            null,
-            React.createElement(InstantDisplay, { value: checkpoint.recordedAt, label: "Checkpoint recorded" }),
-            ` · Remaining items ${String(checkpoint.remainingWorkCount)} · Passing checks ${String(checkpoint.passedCheckCount)}`
-        ),
-        checkpoint.progressSummary
-    );
-}
-
-const deliveryEvidenceLabel = {
-    acknowledgment: "acknowledged, delivery not observed",
-    observed_turn: "delivery observed in enrolled tab",
-    authenticated_lookup: "delivery confirmed by authenticated conversation lookup",
-    operator: "operator-reconciled"
-} as const satisfies Record<NonNullable<ChatgptGoalDispatchAttemptView["deliveryEvidence"]>, string>;
-
-function dispatchRow(attempt: ChatgptGoalDispatchAttemptView): React.ReactElement {
-    const mode = attempt.mode === "automatic" ? "Automatic" : "User-confirmed";
-    // Every moment is shown through the Console's one toggle, so the reader
-    // hears "2 hours ago" and can open the full date in their own zone.
-    const times: React.ReactNode[] = ["Requested ", React.createElement(InstantDisplay, { value: attempt.requestedAt, label: "Dispatch requested" })];
-    if (attempt.claimedAt) {
-        times.push(" · Claimed ", React.createElement(InstantDisplay, { value: attempt.claimedAt, label: "Dispatch claimed" }));
-    }
-    if (attempt.settledAt) {
-        times.push(" · Settled ", React.createElement(InstantDisplay, { value: attempt.settledAt, label: "Dispatch settled" }));
-    }
-    times.push(" · ", attempt.dispatchId);
-    const evidence = attempt.deliveryEvidence ? ` · ${deliveryEvidenceLabel[attempt.deliveryEvidence]}` : "";
-    return historyRow(attempt.dispatchId, `${mode} · ${attempt.status}${evidence} · revision ${String(attempt.revision)}`, times, attempt.reason);
-}
-
-function checkRow(check: ChatgptGoalObservedCheckView): React.ReactElement {
-    const source = check.source === "gateway_command" ? "Commands" : "XACPX validator";
-    const metadata = React.createElement(
-        React.Fragment,
-        null,
-        "Observed ",
-        React.createElement(InstantDisplay, { value: check.observedAt, label: "Check observed" }),
-        check.invalidatedAt
-            ? React.createElement(
-                  React.Fragment,
-                  null,
-                  " · Invalidated ",
-                  React.createElement(InstantDisplay, { value: check.invalidatedAt, label: "Check invalidated" })
-              )
-            : null,
-        // The Commands task names the one run every observation of it updated.
-        check.executionId ? ` · Task ${check.executionId}` : null
-    );
-    const stale = check.stale ? " · stale" : "";
-    const scope = check.scope ? ` (${check.scope})` : "";
-    return historyRow(check.id, `${check.name}${scope} · ${source} · ${check.outcome}${stale}`, metadata, check.detail);
-}
-
-/**
-The completion record keeps the agent's assessment apart from what the
-gateway observed: each criterion says whether observations back it.
-*/
-function completionRows(completion: NonNullable<ChatgptGoalOperatorView["completion"]>): React.ReactElement[] {
-    const criteria = completion.criteria.map((entry, index) => {
-        const origin = entry.origin === "user" ? "User requirement" : "Acceptance criterion";
-        const basis = entry.basis === "observed" ? `backed by ${entry.observations.map(observationLabel).join(", ")}` : "agent assertion";
-        return historyRow(
-            `criterion:${String(index)}`,
-            `${origin} · ${entry.status.replaceAll("_", " ")} · ${basis}`,
-            entry.criterion,
-            entry.evidence
-        );
-    });
-    const failures = completion.failures.map((entry) =>
-        historyRow(
-            `failure:${entry.observation.id}`,
-            `Explained ${entry.observation.outcome} · ${observationLabel(entry.observation)}`,
-            "Outstanding at completion",
-            entry.explanation
-        )
-    );
-    const limitations = completion.limitations.map((text) => historyRow(`limitation:${text}`, "Limitation", "Reported by the agent", text));
-    return [
-        historyRow(
-            "summary",
-            "Summary",
-            React.createElement(InstantDisplay, { value: completion.recordedAt, label: "Completion recorded" }),
-            completion.summary
-        ),
-        ...criteria,
-        ...failures,
-        ...limitations
-    ];
-}
-
-function historySection(title: string, rows: readonly React.ReactElement[]): React.ReactElement | null {
-    if (rows.length === 0) return null;
-    return React.createElement(
-        "section",
-        { className: "space-y-2" },
-        // The panel's own heading is an `h2`, so these sections are one level
-        // below it: a skip from `h2` to `h4` leaves the document's outline
-        // broken for anyone reading it by heading.
-        React.createElement("h3", { className: "font-medium" }, title),
-        React.createElement("ul", { className: "space-y-2 break-words" }, rows)
-    );
-}
-
-function goalHistory(goal: ChatgptGoalOperatorView): React.ReactElement | null {
-    const dispatches = goal.recentDispatches.toReversed();
-    if (goal.inFlightDispatch) dispatches.unshift(goal.inFlightDispatch);
-    const reported = Array.from(new Set(goal.reportedEvidence), (text) => React.createElement("li", { key: text }, text));
-    const sections = [
-        historySection("Continuation attempts", dispatches.map(dispatchRow)),
-        historySection("Checkpoint history", goal.checkpoints.toReversed().map(checkpointRow)),
-        goal.completion ? historySection("Completion report", completionRows(goal.completion)) : null,
-        historySection("Gateway check results", goal.observedChecks.toReversed().map(checkRow)),
-        historySection("Reported evidence", reported)
-    ];
-    if (sections.every((section) => section === null)) return null;
-    return React.createElement(
-        "details",
-        { className: "text-sm" },
-        React.createElement("summary", { className: "cursor-pointer font-medium" }, "Goal history"),
-        React.createElement("div", { className: "mt-2 space-y-4" }, ...sections)
     );
 }
 
@@ -558,7 +421,17 @@ function goalCard(goal: ChatgptGoalOperatorView, isReadOnly = false): React.Reac
         goalDetailGrid(goal),
         stopNotice,
         goal.clearBlockedReason ? React.createElement("p", { className: MUTED_BODY_CLASS }, goal.clearBlockedReason) : null,
-        goalHistory(goal),
+        React.createElement(ChatgptGoalHistory, {
+            history: {
+                recordKey: goal.recordKey,
+                recentDispatches: goal.recentDispatches,
+                inFlightDispatch: goal.inFlightDispatch,
+                reportedEvidence: goal.reportedEvidence,
+                checkpoints: goal.checkpoints,
+                completion: goal.completion,
+                observedChecks: goal.observedChecks
+            }
+        }),
         actionRow
     );
 }
@@ -594,7 +467,7 @@ function diagnosticProbeCard(probe: ChatgptGoalProbeEvidence): React.ReactElemen
     const details = React.createElement(
         DetailGrid,
         { columns: 2 },
-        React.createElement(DetailValue, { label: "Role" }, probe.role),
+        React.createElement(DetailValue, { label: "Role" }, React.createElement(EntityLink, { href: agentDetailHref(probe.role) }, probe.role)),
         React.createElement(DetailValue, { label: "Issued" }, probeTimestamp(probe.issuedAt)),
         React.createElement(DetailValue, { label: "Widget claim" }, probeTimestamp(probe.claimedAt)),
         React.createElement(DetailValue, { label: probe.claimedAt ? "Report deadline" : "Permit expiry" }, probeTimestamp(deadline)),
@@ -678,7 +551,11 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
                 { label: "Goal activation" },
                 tab.activation.outcome ? `${tab.activation.state}: ${tab.activation.outcome}` : tab.activation.state
             ),
-        React.createElement(DetailValue, { label: "Role" }, tab.role ?? PROBE_NOT_RECORDED),
+        React.createElement(
+            DetailValue,
+            { label: "Role" },
+            tab.role ? React.createElement(EntityLink, { href: agentDetailHref(tab.role) }, tab.role) : PROBE_NOT_RECORDED
+        ),
         React.createElement(DetailValue, { label: "Conversation digest" }, tab.conversationKey ?? "Unverified"),
         React.createElement(DetailValue, { label: "Verified" }, probeTimestamp(tab.verifiedAt)),
         React.createElement(DetailValue, { label: "Turn lifecycle" }, turnLifecycleLabel(decision)),

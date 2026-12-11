@@ -2,7 +2,7 @@
 Deterministic, explicitly synthetic Usage telemetry fixture for browser
 acceptance tests.
 
-It serves the fixed read-only `autodev-openlit-usage-v6` contract that
+It serves the fixed read-only `autodev-openlit-usage-v7` contract that
 Data and the Console already speak, so the Console can render a Usage
 surface without a live OpenLIT deployment. Only the widgets the acceptance
 assertions depend on are observed; the rest answer as unobserved rather
@@ -13,6 +13,7 @@ Four scopes answer with a failure instead of a snapshot, one for each way
 the Usage contract says a read can fail, so the page's failure paths can
 be reached at all rather than only described.
 */
+import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 import { createServer, type ServerResponse } from "node:http";
 
 const PORT = Number(process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT ?? 4312);
@@ -65,61 +66,6 @@ The Control fixture's evaluation rows point at it, so the trace lookup has
 a span whose absence is the source's own answer rather than a broken read.
 */
 const UNOBSERVED_SPAN_ID = "ffffffffffffffff";
-
-/**
-The widget set the v6 contract requires, in the contract's own order.
-*/
-const USAGE_WIDGET_IDS = [
-    "logical-requests",
-    "requests-by-agent",
-    "requests-by-model",
-    "requests-by-workspace",
-    "input-tokens",
-    "output-tokens",
-    "cache-rate",
-    "p95-latency",
-    "p95-provider-queue",
-    "p95-provider-site",
-    "attempts-by-provider",
-    "attempts-by-model",
-    "mcp-calls",
-    "mcp-duration",
-    "mcp-errors",
-    "mcp-by-tool",
-    "mcp-by-server",
-    "attempt-errors-by-provider",
-    "context-compactions",
-    "context-compactions-over-time",
-    "context-compactions-by-workspace",
-    "context-compactions-by-model",
-    "context-compactions-by-agent",
-    "context-compactions-by-provider",
-    "git-commits",
-    "git-files-changed",
-    "git-files-added",
-    "git-files-deleted",
-    "git-lines-added",
-    "git-lines-removed",
-    "git-partial-commits",
-    "git-commits-by-workspace",
-    "git-commits-by-provider",
-    "git-commits-by-agent",
-    "provider-hops",
-    "provider-hops-over-time",
-    "provider-hops-by-route",
-    "provider-hops-by-provider",
-    "provider-hops-by-role",
-    "provider-hops-by-workspace",
-    "provider-hops-by-reason",
-    "agent-launches-root-stages",
-    "agent-launches-child-stages",
-    "agent-launches-root-rejections",
-    "agent-launches-child-rejections",
-    "agent-launches-failed-before-start-by-provider",
-    "agent-launches-by-role",
-    "skill-events-by-event",
-    "estimated-cost"
-] as const;
 
 interface UsageWidget {
     readonly key: string;
@@ -440,7 +386,7 @@ function observedWidgets(): readonly UsageWidget[] {
 function usageResponse(): unknown {
     const observed = new Map(observedWidgets().map((widget) => [widget.key, widget]));
     return {
-        schema: "autodev-openlit-usage-v6",
+        schema: "autodev-openlit-usage-v7",
         widgets: USAGE_WIDGET_IDS.map((key) => observed.get(key) ?? unobserved(key)),
         filterOptions: {
             workspace: { supported: true, values: [WORKSPACE_ID] },

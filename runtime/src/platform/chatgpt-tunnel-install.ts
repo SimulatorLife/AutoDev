@@ -17,7 +17,7 @@ import satisfies from "semver/functions/satisfies.js";
 import { z } from "zod";
 
 import { parseCliVersion } from "../shared/cli-version.ts";
-import type { ChatgptTunnelStatus } from "../shared/core-contract.ts";
+import { type ChatgptTunnelMutation, chatgptTunnelMutationSchema, type ChatgptTunnelStatus } from "../shared/core-contract.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { resolveCommandOnPath } from "../shared/executables.ts";
 import { didDeleteKeychainSecret, readKeychainSecret, writeKeychainSecret } from "../shared/runtime-secrets.ts";
@@ -98,21 +98,6 @@ const stateSchema = z.discriminatedUnion("enabled", [
 ]);
 type TunnelState = z.infer<typeof stateSchema>;
 type InstalledState = z.infer<typeof installedStateSchema>;
-const revision = z.string().regex(/^[a-f0-9]{64}$/u);
-export const tunnelMutationSchema = z.discriminatedUnion("action", [
-    z.object({ action: z.literal("disable"), expectedRevision: revision }).strict(),
-    z.object({ action: z.literal("enable"), expectedRevision: revision }).strict(),
-    z.object({ action: z.literal("forget"), expectedRevision: revision }).strict(),
-    z
-        .object({
-            action: z.literal("rotate"),
-            expectedRevision: revision,
-            runtimeKey: z.string().min(1).max(4096)
-        })
-        .strict()
-]);
-type TunnelMutation = z.infer<typeof tunnelMutationSchema>;
-
 function installedState(state: TunnelState | undefined): InstalledState | undefined {
     if (!state) return undefined;
     if (!state.enabled) return state.prior;
@@ -480,7 +465,7 @@ export async function ensureChatgptTunnel(
     paths: ServicePaths,
     mode: ChatgptTunnelMode,
     environment = process.env,
-    mutation?: TunnelMutation,
+    mutation?: ChatgptTunnelMutation,
     dependencies: ChatgptTunnelDependencies = defaultTunnelDependencies()
 ): Promise<void> {
     const directory = tunnelDirectory(paths.codexHome);
@@ -521,7 +506,7 @@ async function reconcile(
     stateFile: string,
     mode: ChatgptTunnelMode,
     environment: NodeJS.ProcessEnv,
-    mutation: TunnelMutation | undefined,
+    mutation: ChatgptTunnelMutation | undefined,
     dependencies: ChatgptTunnelDependencies
 ): Promise<void> {
     const state = stateAt(stateFile);
@@ -825,7 +810,7 @@ if (isEntryPoint(import.meta.url)) {
     if (mode === "control") {
         // The authorized Control API passes mutations via stdin, never argv or logs.
         try {
-            const mutation = tunnelMutationSchema.parse(JSON.parse(readFileSync(0, "utf8")));
+            const mutation = chatgptTunnelMutationSchema.parse(JSON.parse(readFileSync(0, "utf8")));
             await ensureChatgptTunnel(
                 paths,
                 mutation.action === "disable" || mutation.action === "forget" ? "disable" : "enable",

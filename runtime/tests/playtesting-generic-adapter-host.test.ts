@@ -167,6 +167,56 @@ test("host shutdown awaits game entry cleanup exactly once", async () => {
     client.close();
 });
 
+test("the host serializes concurrent requests in input order", async (t) => {
+    const order: string[] = [];
+    const { promise: firstStarted, resolve: resolveFirstStarted } = Promise.withResolvers<void>();
+    const { promise: releaseFirst, resolve: finishFirst } = Promise.withResolvers<void>();
+    const { client } = await connect(
+        {},
+        {
+            ...game(),
+            observe: async ({ episodeId }: { episodeId: string }) => {
+                order.push("observe:start");
+                resolveFirstStarted();
+                await releaseFirst;
+                order.push("observe:end");
+                return {
+                    episodeId,
+                    revision: 0,
+                    observation: { room: "atrium" },
+                    turnContext: null,
+                    frame: null
+                };
+            },
+            legalActions: ({ episodeId }: { episodeId: string }) => {
+                order.push("legalActions");
+                return {
+                    episodeId,
+                    revision: 0,
+                    actions: [{ actionId: "north", description: "Go north.", features: {} }]
+                };
+            }
+        }
+    );
+    t.after(() => {
+        finishFirst();
+        client.close();
+    });
+
+    await client.negotiateCapabilities();
+    const observation = client.call("game.observe", EPISODE);
+    await firstStarted;
+    const actions = client.call("game.legalActions", EPISODE);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(order, ["observe:start"]);
+    finishFirst();
+    const results = await Promise.all([observation, actions]);
+
+    assert.ok(results.every((result) => result.ok));
+    assert.deepEqual(order, ["observe:start", "observe:end", "legalActions"]);
+});
+
 test("a bound method is callable through the real client", async () => {
     const { client } = await connect();
     await client.negotiateCapabilities();

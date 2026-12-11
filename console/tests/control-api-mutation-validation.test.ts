@@ -3,12 +3,10 @@ import test from "node:test";
 
 import {
     checkProvider,
-    patchAgentModel,
     patchMcpServer,
     patchModel,
-    patchProviderEnabled,
     patchProviderLimits,
-    patchProviderRole,
+    updateProviderRouting,
     postWorkspacePlaytestApproval,
     postWorkspacePlaytestRevocation,
     resetProviderSettings
@@ -61,15 +59,20 @@ test("Control API mutation fetchers fail closed when Runtime responses drift fro
     };
 
     const cases = await Promise.all([
-        patchProviderRole("codex", "orchestrator", { priority: 1, model: "gpt-6" }, CONFIG, { fetchImpl: stubFetch(missingReconciliation) }),
-        patchAgentModel("codex", "worker", null, CONFIG, {
+        updateProviderRouting({ provider: "codex", scope: "orchestrator", priority: 1, model: "gpt-6" }, CONFIG, {
+            fetchImpl: stubFetch({ ok: true, data: missingReconciliation })
+        }),
+        updateProviderRouting({ provider: "codex", agentRole: "worker", model: null }, CONFIG, {
             fetchImpl: stubFetch({
-                schema: "autodev-control-provider-agent-model-v1",
-                provider: "codex",
-                role: "worker",
-                model: null,
-                previous: null,
-                actor: "autodev-local"
+                ok: true,
+                data: {
+                    schema: "autodev-control-provider-agent-model-v1",
+                    provider: "codex",
+                    role: "worker",
+                    model: null,
+                    previous: null,
+                    actor: "autodev-local"
+                }
             })
         }),
         resetProviderSettings(CONFIG, {
@@ -87,13 +90,16 @@ test("Control API mutation fetchers fail closed when Runtime responses drift fro
                 actor: "autodev-local"
             })
         }),
-        patchProviderEnabled("claude", true, CONFIG, {
+        updateProviderRouting({ provider: "claude", enabled: false }, CONFIG, {
             fetchImpl: stubFetch({
-                schema: "autodev-control-provider-enabled-v1",
-                provider: "claude",
-                disabled: true,
-                previous: false,
-                actor: "autodev-local"
+                ok: true,
+                data: {
+                    schema: "autodev-control-provider-enabled-v1",
+                    provider: "claude",
+                    disabled: true,
+                    previous: false,
+                    actor: "autodev-local"
+                }
             })
         }),
         checkProvider("claude", CONFIG, {

@@ -197,11 +197,56 @@ removed. Recovery, delegated-task lookup, verified ChatGPT conversation
 lookup, change attribution, and session diagnostics are exposed through
 Incur-generated first-party operations, whose CLI, MCP, HTTP routes and
 schemas come from their canonical operation definitions.
+v52: Runtime lifecycle, concurrency, live activity and telemetry observation
+status move from `GET /control/runtime` to the canonical Incur
+`get-runtime-status` operation. The Console reads the generated operation
+path, and the direct route is removed.
+v53: The last recorded qualification report moves from
+`GET /control/qualification` to the canonical Incur
+`get-qualification-status` operation. The Console reads its generated path,
+and the direct route is removed.
+v54: The GitHub workflow catalog and its operator-only enablement writes move
+from `GET /control/github`, `PATCH /control/github/workflows/{workflowId}` and
+`PATCH /control/github/jobs/{jobId}` to the canonical Incur
+`get-github-workflows`, `update-github-workflow-enablement` and
+`update-github-managed-job-enablement` operations. The workflow and managed
+job identities travel in the operation body, the Console reads the generated
+operation paths, and the direct routes are removed.
+v55: `GET /control/mcp-tool-inventory/{server}` lists native MCP `tools/list`
+metadata per configured role through the installed role-scoped gateway,
+separate from the canonical grant catalog and observed call telemetry. The
+Core schema bounds metadata and reports complete, partial or unavailable
+coverage; the Console fetches the inventory when its MCP Tools tab opens.
+v56: Control API contract metadata moves from `GET /control/contracts` to the
+canonical Incur `get-control-api-contract` operation. The direct route and
+its duplicate path declaration are removed. The startup compatibility probe
+uses the authenticated Incur gateway path and unwraps its result envelope.
+v57: the composite Tools catalog moves from `GET /control/tools` to the
+canonical Incur `get-tools-catalog` operation. The direct route and its
+duplicate path declaration are removed; the Console uses the generated
+operation client path.
+v58: provider role, named-agent-model and provider enablement writes move
+from their direct `PATCH /control/providers/*` routes to the canonical
+Incur `update-provider-routing` operation. The Console uses the generated
+operation client path, and the direct write routes are removed.
+v59: the agents, hooks and MCP declaration collection reads move from
+`GET /control/agents`, `GET /control/hooks` and `GET /control/mcps` to the
+canonical Incur `get-agents`, `get-hooks` and `get-mcp-catalog` operations.
+The operator-only `PATCH /control/mcps/{name}` mutation moves to the canonical
+`update-mcp-server` operation. The Console uses the generated operation
+client paths. Agent detail and enablement, MCP declaration detail, and the
+hook applied-state read remain separate resources.
+v60: operator agent enablement moves from
+`PATCH /control/agents/{role}` to the canonical
+`update-agent-enablement` operation. The Console uses the generated
+operation path. Agent detail remains a read-only resource, and enablement
+retains revision fencing, serialized persistence, rollback and audit.
 */
+export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
+
 export const CONTROL_API_CONTRACT = {
-    path: "/control/contracts",
     schema: "autodev-control-api-contract-v1",
-    version: 51
+    version: 60
 } as const;
 
 export const controlApiContractResponseSchema = z

@@ -4,6 +4,8 @@ import type { AgentStatus } from "../agents/types.ts";
 import { controlApiRevisionSchema, convergenceStatusSchema, reconciliationViewSchema } from "./shared.ts";
 
 export const CONTROL_API_AGENTS_SCHEMA_ID = "autodev-control-agents-v2" as const;
+export const CONTROL_API_AGENTS_OPERATION_NAME = "get-agents" as const;
+export const CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME = "update-agent-enablement" as const;
 export const CONTROL_API_AGENT_DETAIL_SCHEMA_ID = "autodev-control-agent-detail-v3" as const;
 export const CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID = "autodev-control-agent-enablement-v1" as const;
 
@@ -87,13 +89,21 @@ An agent's enablement is a compare-and-swap on the agent record, so the body
 names the revision it was decided on alongside the flag it sets, and nothing
 else.
 */
-export const controlApiAgentEnablementPatchRequestSchema = z
+export const controlApiAgentEnablementUpdateRoleSchema = z.string().min(1).max(128);
+
+const controlApiAgentEnablementPatchRequestFields = {
+    enabled: z.boolean(),
+    expectedRevision: controlApiRevisionSchema
+};
+
+export const controlApiAgentEnablementPatchRequestSchema = z.object(controlApiAgentEnablementPatchRequestFields).strict().readonly();
+
+export const controlApiAgentEnablementUpdateOptionsSchema = z
     .object({
-        enabled: z.boolean(),
-        expectedRevision: controlApiRevisionSchema
+        role: controlApiAgentEnablementUpdateRoleSchema,
+        ...controlApiAgentEnablementPatchRequestFields
     })
-    .strict()
-    .readonly();
+    .strict();
 
 export const controlApiAgentEnablementPatchResponseSchema = z
     .object({
@@ -111,4 +121,5 @@ export type ControlApiAgentRecord = z.infer<typeof controlApiAgentRecordSchema>;
 export type ControlApiAgentsResponse = z.infer<typeof controlApiAgentsResponseSchema>;
 export type ControlApiAgentDetailResponse = z.infer<typeof controlApiAgentDetailResponseSchema>;
 export type ControlApiAgentEnablementPatchRequest = z.infer<typeof controlApiAgentEnablementPatchRequestSchema>;
+export type ControlApiAgentEnablementUpdateOptions = z.infer<typeof controlApiAgentEnablementUpdateOptionsSchema>;
 export type ControlApiAgentEnablementPatchResponse = z.infer<typeof controlApiAgentEnablementPatchResponseSchema>;

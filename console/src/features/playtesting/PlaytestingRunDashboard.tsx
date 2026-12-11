@@ -25,7 +25,7 @@ import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { NOT_OBSERVED_LABEL } from "../../components/status/StatusBadge.ts";
 import { SELECT_CONTROL_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS, SECTION_LABEL_CLASS } from "../../components/ui/text-classes.ts";
-import { workspacePath } from "../../lib/workspace-paths.ts";
+import { workspacePath } from "../../lib/routes.ts";
 import { cancellationAvailability, isTerminal, usePlaytestingActiveRuns } from "./active-runs/index.ts";
 import { policyLabel } from "./playtesting-labels.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";

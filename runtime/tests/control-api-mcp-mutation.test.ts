@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
@@ -8,11 +9,21 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
+import { getOperationHistory } from "../src/control-api/operation-audit.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import {
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    controlApiMcpServerPatchResponseSchema,
+    type ControlApiMcpServerPatchResponse
+} from "@simulatorlife/autodev-core";
+import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "m".repeat(64);
 const OPERATOR_ACTOR = "mcp-mutation-operator";
+const VIEWER_ACTOR = "mcp-mutation-viewer";
 
 /**
 The canonical declaration the write starts from.
@@ -24,7 +35,7 @@ comment to preserve.
 */
 const DECLARATION = readFileSync(path.join(REPOSITORY_ROOT, ".rulesync", "mcp.jsonc"), "utf8").replace(/^\{/u, "{\n  // The shared declaration.");
 
-function request(method: string, url: string, body?: unknown): IncomingMessage {
+function request(method: string, url: string, body?: unknown, actor = OPERATOR_ACTOR): IncomingMessage {
     const payload = body === undefined ? "" : JSON.stringify(body);
     return Object.assign(Readable.from([payload]), {
         method,
@@ -32,7 +43,7 @@ function request(method: string, url: string, body?: unknown): IncomingMessage {
         headers: {
             host: "127.0.0.1",
             authorization: `Bearer ${SERVICE_TOKEN}`,
-            "x-autodev-actor": OPERATOR_ACTOR,
+            "x-autodev-actor": actor,
             "content-type": "application/json",
             "content-length": String(Buffer.byteLength(payload))
         }
@@ -86,8 +97,10 @@ request and removed again afterwards.
 async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
     process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
+    process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
     try {
         return await run();
     } finally {
@@ -95,6 +108,8 @@ async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
         if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
         else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
+        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
     }
 }
 
@@ -102,21 +117,72 @@ async function call(
     method: string,
     url: string,
     options: { readonly repositoryRoot: string; readonly codexHome: string },
-    body?: unknown
+    body?: unknown,
+    actor = OPERATOR_ACTOR
 ): Promise<{ statusCode: number; body: Record<string, unknown> | null }> {
     const response = responseRecorder();
     await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(request(method, url, body), response, url, options);
+        await didHandleControlApiRequest(request(method, url, body, actor), response, url, options);
     });
     return {
         statusCode: response.statusCode,
-        body: responseBody(response) as Record<string, unknown> | null
+        body: (() => {
+            const payload = responseBody(response) as Record<string, unknown> | null;
+            return payload?.ok === true && typeof payload.data === "object" && payload.data !== null
+                ? (payload.data as Record<string, unknown>)
+                : payload;
+        })()
+    };
+}
+
+function operationEnvironment(options: { readonly repositoryRoot: string; readonly codexHome: string }): NodeJS.ProcessEnv {
+    return {
+        ...process.env,
+        HOME: path.dirname(options.codexHome),
+        CODEX_HOME: options.codexHome,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: options.repositoryRoot,
+        AUTODEV_INTERNAL_REPO_ROOT: options.repositoryRoot,
+        AUTODEV_XACPX_COORDINATOR_SESSION: "mcp-mutation-parity"
+    };
+}
+
+async function cliResult(
+    cli: ReturnType<typeof createAutoDevelopmentCli>,
+    argv: string[]
+): Promise<{ readonly output: string; readonly status: number }> {
+    const chunks: string[] = [];
+    let status = 0;
+    await cli.serve(argv, {
+        exit: (code) => {
+            status = code;
+        },
+        stdout: (chunk) => {
+            chunks.push(chunk);
+        }
+    });
+    return { output: chunks.join(""), status };
+}
+
+function comparableMutationResult(result: ControlApiMcpServerPatchResponse): ControlApiMcpServerPatchResponse {
+    return {
+        ...result,
+        reconciliation: {
+            ...result.reconciliation,
+            status: {
+                ...result.reconciliation.status,
+                // Each isolated fixture writes its projection at a different
+                // wall-clock instant; the resulting policy and generations
+                // remain the same.
+                lastObservationAt: null
+            }
+        }
     };
 }
 
 test("the MCP catalog carries the revision a write is compared against", async () => {
     const options = fixture();
-    const result = await call("GET", "/control/mcps", options);
+    const result = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
     assert.equal(result.statusCode, 200);
     assert.equal(result.body?.schema, "autodev-control-mcps-v3");
     // The revision is the handle the write compares against, so it is present
@@ -124,14 +190,96 @@ test("the MCP catalog carries the revision a write is compared against", async (
     assert.match(String(result.body?.revision), /^[a-f0-9]{64}$/u);
 });
 
-test("a canonical MCP write changes the gateway backend and the applied configuration", async () => {
+test("retired MCP collection and PATCH routes return 404", async () => {
     const options = fixture();
     const catalog = await call("GET", "/control/mcps", options);
+    assert.equal(catalog.statusCode, 404);
+    assert.equal((catalog.body?.error as { code?: string } | undefined)?.code, "autodev_control_api_unknown_path");
+
+    const mutation = await call("PATCH", "/control/mcps/lsp", options, {
+        expectedRevision: "a".repeat(64),
+        launch: { url: "https://unused.example.test/mcp" }
+    });
+    assert.equal(mutation.statusCode, 404);
+    assert.equal((mutation.body?.error as { code?: string } | undefined)?.code, "autodev_control_api_unknown_path");
+});
+
+test("MCP server mutation returns the same canonical result through CLI, MCP tools/call, and the authenticated HTTP gateway", async () => {
+    const name = "openaiDeveloperDocs";
+    const expectedRevision = createHash("sha256").update(DECLARATION, "utf8").digest("hex");
+    const launch = { url: "https://parity.example.test/mcp" };
+    const input = { name, expectedRevision, launch };
+
+    const cliFixture = fixture();
+    const cli = createAutoDevelopmentCli({
+        environment: operationEnvironment(cliFixture),
+        operatorActor: OPERATOR_ACTOR
+    });
+    const cliOutput = await cliResult(cli, [
+        CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+        "--name",
+        name,
+        "--expected-revision",
+        expectedRevision,
+        "--launch",
+        JSON.stringify(launch),
+        "--json"
+    ]);
+    assert.equal(cliOutput.status, 0, cliOutput.output);
+    const cliEnvelope = JSON.parse(cliOutput.output) as { readonly ok?: boolean; readonly data?: unknown };
+    const cliData = controlApiMcpServerPatchResponseSchema.parse(cliEnvelope.ok === true ? cliEnvelope.data : cliEnvelope);
+
+    const mcpFixture = fixture();
+    const mcpCli = createAutoDevelopmentCli({
+        environment: operationEnvironment(mcpFixture),
+        operatorActor: OPERATOR_ACTOR
+    });
+    const mcpResponse = await mcpCli.fetch(
+        new Request("http://autodev.test/mcp", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name: CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME, arguments: input }
+            })
+        })
+    );
+    assert.equal(mcpResponse.status, 200);
+    const mcpEnvelope = (await mcpResponse.json()) as {
+        readonly result?: {
+            readonly isError?: boolean;
+            readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+        };
+    };
+    assert.notEqual(mcpEnvelope.result?.isError, true);
+    const mcpText = mcpEnvelope.result?.content?.find((content) => content.type === "text")?.text;
+    assert.ok(mcpText);
+    const mcpData = controlApiMcpServerPatchResponseSchema.parse(JSON.parse(mcpText));
+
+    const gatewayFixture = fixture();
+    const gatewayResult = await call("PATCH", `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, gatewayFixture, input);
+    assert.equal(gatewayResult.statusCode, 200);
+    const gatewayData = controlApiMcpServerPatchResponseSchema.parse(gatewayResult.body);
+
+    assert.deepEqual(comparableMutationResult(cliData), comparableMutationResult(gatewayData));
+    assert.deepEqual(comparableMutationResult(mcpData), comparableMutationResult(gatewayData));
+    assert.equal(gatewayData.name, name);
+    assert.equal(gatewayData.target, "codexcli");
+    assert.equal(gatewayData.changed, true);
+    assert.equal(gatewayData.launch.url, launch.url);
+});
+
+test("a canonical MCP write changes the gateway backend and the applied configuration", async () => {
+    const options = fixture();
+    const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
     const revision = String(catalog.body?.revision);
 
     // The gateway owns the backends it serves, so a write names a remote
     // backend rather than a process a client could launch itself.
-    const result = await call("PATCH", "/control/mcps/openaiDeveloperDocs", options, {
+    const result = await call("PATCH", `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
+        name: "openaiDeveloperDocs",
         expectedRevision: revision,
         launch: { url: "https://other.test/mcp" }
     });
@@ -170,8 +318,9 @@ test("a canonical MCP write changes the gateway backend and the applied configur
 
 test("a canonical MCP write cannot give a client a process of its own", async () => {
     const options = fixture();
-    const catalog = await call("GET", "/control/mcps", options);
-    const result = await call("PATCH", "/control/mcps/lsp", options, {
+    const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
+    const result = await call("PATCH", `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
+        name: "lsp",
         expectedRevision: String(catalog.body?.revision),
         launch: { command: "node", args: ["server.js"] }
     });
@@ -185,14 +334,15 @@ test("a canonical MCP write cannot give a client a process of its own", async ()
 
 test("a canonical MCP write is refused when the declaration changed since it was read", async () => {
     const options = fixture();
-    const catalog = await call("GET", "/control/mcps", options);
+    const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
     const revision = String(catalog.body?.revision);
 
     // Another writer changes the declaration first.
     const declarationPath = path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc");
     writeFileSync(declarationPath, `${DECLARATION}\n`, "utf8");
 
-    const result = await call("PATCH", "/control/mcps/lsp", options, {
+    const result = await call("PATCH", `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
+        name: "lsp",
         expectedRevision: revision,
         launch: { command: "node" }
     });
@@ -206,30 +356,68 @@ test("a canonical MCP write is refused when the declaration changed since it was
 
 test("a canonical MCP write is refused for a body that is not a launch configuration", async () => {
     const options = fixture();
-    const catalog = await call("GET", "/control/mcps", options);
-    const result = await call("PATCH", "/control/mcps/lsp", options, {
+    const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
+    const result = await call("PATCH", `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
+        name: "lsp",
         expectedRevision: String(catalog.body?.revision),
         launch: { command: 42 }
     });
     assert.equal(result.statusCode, 400);
-    assert.equal((result.body?.error as { code?: string } | undefined)?.code, "autodev_control_api_invalid_body");
+    assert.equal((result.body?.error as { code?: string } | undefined)?.code, "VALIDATION_ERROR");
 });
 
-test("a canonical MCP write is refused without the operator credential", async () => {
+test("MCP server updates remain operator-only and viewer denial audits the family resource", async () => {
     const options = fixture();
-    const catalog = await call("GET", "/control/mcps", options);
-    const response = responseRecorder();
-    await didHandleControlApiRequest(makeRequest("PATCH", "/control/mcps/lsp"), response, "/control/mcps/lsp", options);
-    assert.notEqual(response.statusCode, 200);
-    // The declaration is unchanged, because the request was never authorized.
+    const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
+    const result = await call(
+        "PATCH",
+        `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`,
+        options,
+        {
+            name: "lsp",
+            expectedRevision: String(catalog.body?.revision),
+            launch: { url: "https://viewer-must-not-write.example.test/mcp" }
+        },
+        VIEWER_ACTOR
+    );
+    assert.equal(result.statusCode, 403);
+    assert.equal((result.body?.error as { code?: string } | undefined)?.code, "autodev_control_api_forbidden");
+
+    const audit = getOperationHistory("/control/mcps").find(
+        (entry) => entry.actor === VIEWER_ACTOR && entry.action === "update_rule_sync_mcp_declaration" && entry.outcome === "denied"
+    );
+    assert.ok(audit);
+    assert.equal(audit.resource, "/control/mcps");
+    assert.equal(audit.reason, "operator_required");
+    assert.equal(audit.actorRole, "viewer");
+    // The declaration is unchanged, because the request was denied before execution.
     assert.match(readFileSync(path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"), "utf8"), /"command": "bash"/u);
-    assert.ok(catalog.body);
+});
+
+test("MCP server operation bodies keep the 4 KiB cap and audit rejected bodies at the family resource", async () => {
+    const options = fixture();
+    const result = await call("PATCH", `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
+        name: "lsp",
+        expectedRevision: "a".repeat(64),
+        launch: { url: "https://too-large.example.test/" + "x".repeat(5000) }
+    });
+    assert.equal(result.statusCode, 413);
+    const errorCode = (result.body?.error as { code?: string } | undefined)?.code;
+    assert.equal(errorCode, "autodev_control_api_payload_too_large");
+
+    const audit = getOperationHistory("/control/mcps").find(
+        (entry) => entry.actor === OPERATOR_ACTOR && entry.action === "update_rule_sync_mcp_declaration" && entry.reason === errorCode
+    );
+    assert.ok(audit);
+    assert.equal(audit.resource, "/control/mcps");
+    assert.equal(audit.outcome, "error");
 });
 
 test("the MCP declaration a write targets is the one the runtime applies", async () => {
     const options = fixture();
-    const catalog = await call("GET", "/control/mcps", options);
-    const result = await call("PATCH", "/control/mcps/openaiDeveloperDocs", options, {
+    const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
+    const result = await call("PATCH", `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
+        name: "openaiDeveloperDocs",
         expectedRevision: String(catalog.body?.revision),
         launch: { url: "https://other.test/mcp" }
     });
@@ -271,8 +459,9 @@ test("a canonical MCP write preserves header values and publishes only header na
         (opening: string) => opening + backend(" ".repeat(4)) + "\n"
     );
     const options = fixture(declaration);
-    const catalog = await call("GET", "/control/mcps", options);
-    const result = await call("PATCH", "/control/mcps/headerProbe", options, {
+    const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
+    const result = await call("PATCH", `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
+        name: "headerProbe",
         expectedRevision: String(catalog.body?.revision),
         launch: { url: "https://probe.example.test/changed" }
     });

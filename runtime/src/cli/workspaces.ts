@@ -8,7 +8,6 @@ import {
     loadEffectiveConsumerConfig,
     readRepositoryWorkspaceId,
     removeWorkspaceCatalogEntry,
-    updateWorkspaceCatalogEntry,
     upsertWorkspaceCatalogEntry,
     type WorkspaceCatalogEntry,
     type WorkspaceCatalogKind,
@@ -26,7 +25,7 @@ import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
 import { detectWorkspaceCommandProfile } from "../mcp/commands-main.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 
-export const WORKSPACE_SUBCOMMANDS = ["list", "discover", "add", "remove", "enable", "disable"] as const;
+export const WORKSPACE_SUBCOMMANDS = ["discover", "add", "remove"] as const;
 
 const DEFAULT_SCAN_SUBDIRS = ["Desktop", "Developer", "Documents", "Projects", "Code", "GitHub", "src", "workspace", "Workspace"] as const;
 const IGNORED_DIRECTORY_NAMES = new Set(["node_modules", "dist", "build", ".next", "target", ".git", "vendor", "Library"]);
@@ -118,30 +117,6 @@ function slugFromDirectoryName(name: string): string {
         .replaceAll(/[^a-z0-9._-]+/gu, "-")
         .replaceAll(/^-+|-+$/gu, "");
     return cleaned || "workspace";
-}
-
-function listWorkspaces(arguments_: readonly string[]): number {
-    const isAsJson = arguments_.includes("--json");
-    const repository = new ConfigRepository(repositoryRoot);
-    const catalogPath = repository.workspaceCatalogPath();
-    const read = repository.readWorkspaceCatalog();
-    if (isAsJson) {
-        writeLine(JSON.stringify({ path: catalogPath, status: read.status, workspaces: read.workspaces }, null, 2));
-        return read.status === "invalid" ? 1 : 0;
-    }
-    writeLine(`Workspace catalog (${read.status}): ${catalogPath}`);
-    if (read.workspaces.length === 0) {
-        writeLine("No workspaces registered. Run `pnpm autodev -- workspaces discover --register` or `autodev workspaces add <owner/repo>`.");
-        return read.status === "invalid" ? 1 : 0;
-    }
-    for (const workspace of read.workspaces) {
-        const kind = workspace.kind ?? "github";
-        const state = workspace.enabled ? "enabled" : "disabled";
-        const profile = workspace.commandProfile ? ` profile=${workspace.commandProfile}` : "";
-        const local = workspace.localPath ? ` path=${workspace.localPath}` : "";
-        writeLine(`  ${workspace.id} [${kind}, ${state}, branch=${workspace.baseBranch}${profile}${local}]`);
-    }
-    return 0;
 }
 
 interface DiscoverOptions {
@@ -344,26 +319,8 @@ function removeWorkspace(arguments_: readonly string[]): number {
     return result.removed ? 0 : 1;
 }
 
-function toggleWorkspace(workspaceId: string | undefined, extra: readonly string[], isEnabled: boolean): number {
-    if (!workspaceId || extra.length > 0) {
-        throw new ConfigError(`Usage: autodev workspaces ${isEnabled ? "enable" : "disable"} <owner/repo|local/slug>`);
-    }
-    const repository = new ConfigRepository(repositoryRoot);
-    const catalogPath = repository.workspaceCatalogPath();
-    const read = repository.readWorkspaceCatalog();
-    if (read.status !== "valid" || !read.revision) {
-        throw new ConfigError(`Workspace catalog is ${read.status}: ${catalogPath}`);
-    }
-    updateWorkspaceCatalogEntry(catalogPath, workspaceId, read.revision, { enabled: isEnabled });
-    writeLine(`${isEnabled ? "Enabled" : "Disabled"} workspace ${workspaceId} in ${catalogPath}`);
-    return 0;
-}
-
 export function dispatchWorkspacesCommand(subcommand: string, arguments_: readonly string[] = []): number {
     switch (subcommand) {
-        case "list": {
-            return listWorkspaces(arguments_);
-        }
         case "discover": {
             return discoverWorkspaces(arguments_);
         }
@@ -372,12 +329,6 @@ export function dispatchWorkspacesCommand(subcommand: string, arguments_: readon
         }
         case "remove": {
             return removeWorkspace(arguments_);
-        }
-        case "enable": {
-            return toggleWorkspace(arguments_[0], arguments_.slice(1), true);
-        }
-        case "disable": {
-            return toggleWorkspace(arguments_[0], arguments_.slice(1), false);
         }
         default: {
             throw unsupportedChoice("workspaces subcommand", subcommand, WORKSPACE_SUBCOMMANDS);

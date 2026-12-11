@@ -1,4 +1,4 @@
-import type { AgentRole } from "../agents/types.ts";
+import { z } from "zod";
 
 /**
 Composite Tools catalog surface.
@@ -11,51 +11,69 @@ originating MCP/plugin/runtime owner and the catalog only links to the
 canonical edit surface.
 */
 
-export type ToolSource = "native" | "mcp" | "plugin";
+export const toolSourceSchema = z.enum(["native", "mcp", "plugin"]);
+export type ToolSource = z.infer<typeof toolSourceSchema>;
 
 /**
 Authoritative source that produced this tool entry. The Tools catalog
 never claims a tool is ready without an authoritative source.
 */
-export type ToolSourceAuthority = "rulesync-mcp" | "rulesync-plugin" | "execution-contract" | "codex-native";
+export const toolSourceAuthoritySchema = z.enum(["rulesync-mcp", "rulesync-plugin", "execution-contract", "codex-native"]);
+export type ToolSourceAuthority = z.infer<typeof toolSourceAuthoritySchema>;
 
 /**
 Availability states for a Tools catalog entry. The catalog never fabricates
 ready/healthy values; missing or invalid authority remains explicit.
 */
-export type ToolAvailability = "configured" | "not-observed" | "invalid";
+export const toolAvailabilitySchema = z.enum(["configured", "not-observed", "invalid"]);
+export type ToolAvailability = z.infer<typeof toolAvailabilitySchema>;
 
-export interface ToolCatalogItem {
-    readonly name: string;
-    readonly source: ToolSource;
-    readonly sourceAuthority: ToolSourceAuthority;
-    readonly server?: string;
-    readonly description?: string;
-    readonly exposedRoles: readonly AgentRole[];
-    readonly availability: ToolAvailability;
-    readonly canonicalEditSurface?: ToolCanonicalEditSurface;
-    readonly usage?: ToolUsageEvidence;
-}
+export const toolCanonicalEditSurfaceSchema = z
+    .object({
+        section: z.enum(["mcps", "agents", "prompts"]),
+        identifier: z.string(),
+        label: z.string().optional()
+    })
+    .strict()
+    .readonly();
 
-export interface ToolCanonicalEditSurface {
-    readonly section: "mcps" | "agents" | "prompts";
-    readonly identifier: string;
-    readonly label?: string;
-}
+export type ToolCanonicalEditSurface = z.infer<typeof toolCanonicalEditSurfaceSchema>;
 
 /**
 Historical call, failure, and latency evidence for one tool. Null values
 mean the source cannot establish a measurement; partial count flags mark known
 lower bounds.
 */
-export interface ToolUsageEvidence {
-    readonly calls: number | null;
-    readonly errors: number | null;
-    readonly p95DurationMs: number | null;
-    readonly callsPartial: boolean;
-    readonly errorsPartial: boolean;
-    readonly observed: boolean;
-}
+export const toolUsageEvidenceSchema = z
+    .object({
+        calls: z.number().nullable(),
+        errors: z.number().nullable(),
+        p95DurationMs: z.number().nullable(),
+        callsPartial: z.boolean(),
+        errorsPartial: z.boolean(),
+        observed: z.boolean()
+    })
+    .strict()
+    .readonly();
+
+export type ToolUsageEvidence = z.infer<typeof toolUsageEvidenceSchema>;
+
+export const toolCatalogItemSchema = z
+    .object({
+        name: z.string(),
+        source: toolSourceSchema,
+        sourceAuthority: toolSourceAuthoritySchema,
+        server: z.string().optional(),
+        description: z.string().optional(),
+        exposedRoles: z.array(z.string()).readonly(),
+        availability: toolAvailabilitySchema,
+        canonicalEditSurface: toolCanonicalEditSurfaceSchema.optional(),
+        usage: toolUsageEvidenceSchema.optional()
+    })
+    .strict()
+    .readonly();
+
+export type ToolCatalogItem = z.infer<typeof toolCatalogItemSchema>;
 
 /**
 How complete the catalogue's content is.
@@ -71,6 +89,8 @@ source behind them was read: `coverage` says what the catalogue holds, and
 - `unknown`: the RuleSync source was not observed, so the catalogue's
   content is not known.
 */
-export type ToolCatalogCoverage = "complete" | "partial" | "unavailable" | "unknown";
+export const toolCatalogCoverageSchema = z.enum(["complete", "partial", "unavailable", "unknown"]);
+export type ToolCatalogCoverage = z.infer<typeof toolCatalogCoverageSchema>;
 
-export type ToolCatalogValidity = "valid" | "invalid" | "not-observed";
+export const toolCatalogValiditySchema = z.enum(["valid", "invalid", "not-observed"]);
+export type ToolCatalogValidity = z.infer<typeof toolCatalogValiditySchema>;

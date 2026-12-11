@@ -5,6 +5,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { SessionIdentityLink } from "../src/components/navigation/SessionIdentityLink.ts";
 import { Chip } from "../src/components/tables/Chips.ts";
 import { STATE_PILL_BUTTON_CLASS } from "../src/components/ui/state-pill.ts";
 import { MONO_ID_CLASS, MONO_ID_LINK_CLASS } from "../src/components/ui/text-classes.ts";
@@ -32,6 +33,14 @@ test("a link chip is a block box with a 24px minimum", () => {
     assert.match(markup, /<a /u, "an href chip must render a real link");
     assert.match(markup, /min-h-6/u, "the target-size floor must be on the link");
     assert.match(markup, /class="[^"]*\bblock\b[^"]*"/u, "min-height is inert on an inline box, so the link must be block");
+});
+
+test("session identity links keep their redacted label and meet the 24px target floor", () => {
+    const markup = renderToStaticMarkup(React.createElement(SessionIdentityLink, { sessionId: "sess-1", label: "ses…1" }));
+    assert.match(markup, /href="\/usage\?range=24H&amp;sessionId=sess-1"/u);
+    assert.match(markup, /aria-label="Open Usage for session ses…1"/u);
+    assert.match(markup, />ses…1<\/a>/u);
+    assert.match(markup, /class="[^"]*\binline-flex\b[^"]*\bmin-h-6\b/u);
 });
 
 test("a chip that is not a link does not carry the target-size floor", () => {

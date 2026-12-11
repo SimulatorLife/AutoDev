@@ -6,6 +6,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { GOALS_FIXTURE as STATUS } from "../e2e/execution-lookup-fixture.ts";
+import { ChatgptGoalHistoryContent } from "../src/features/mcps/ChatgptGoalHistory.ts";
 import { ChatgptGoalDetail, ChatgptGoalsPanel } from "../src/features/mcps/ChatgptGoalsPanel.ts";
 import { fetchChatgptGoals } from "../src/lib/server/control-api.ts";
 
@@ -38,6 +39,11 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, 
     assert.match(html, /Cancel/u);
     assert.doesNotMatch(html, /name="action" value="clear"/u);
     assert.match(html, /<summary[^>]*>Goal history<\/summary>/u);
+});
+
+test("ChatgptGoalHistory renders all retained history when opened", () => {
+    const goal = STATUS.goals[0]!;
+    const html = renderToStaticMarkup(React.createElement(ChatgptGoalHistoryContent, { history: goal }));
     assert.match(html, /Continuation attempts/u);
     assert.match(html, /Message acknowledgment timed out/u);
     // The moment is shown through the Console's one toggle, and the
@@ -52,6 +58,20 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, 
     assert.doesNotMatch(html, /Completion report/u);
     assert.match(html, /Reported evidence/u);
     assert.match(html, /Edited chatgpt-goals\.ts/u);
+});
+
+test("ChatGPT goal history stays out of initial markup across a full goal list", () => {
+    const goal = STATUS.goals[0]!;
+    const goals = Array.from({ length: 33 }, (_, index) => ({
+        ...goal,
+        recordKey: index.toString(16).padStart(64, "0")
+    }));
+    const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals } }));
+    assert.equal(html.match(/data-chatgpt-goal-history=/gu)?.length, 33);
+    assert.doesNotMatch(
+        html,
+        /data-chatgpt-goal-history-content|Continuation attempts|Message acknowledgment timed out|Checkpoint history|Gateway check results/u
+    );
 });
 
 test("ChatgptGoalsPanel exposes the observed provider wait and retry deadline", () => {
@@ -204,7 +224,7 @@ test("ChatgptGoalsPanel separates observed and asserted completion criteria", ()
             observations: base.evidence
         }
     };
-    const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [goal] } }));
+    const html = renderToStaticMarkup(React.createElement(ChatgptGoalHistoryContent, { history: goal }));
     assert.match(html, /Completion report/u);
     assert.match(html, /Acceptance criterion · met · backed by typecheck \(workspaces=runtime\)/u);
     assert.match(html, /User requirement · met · agent assertion/u);
