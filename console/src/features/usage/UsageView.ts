@@ -21,7 +21,7 @@ import {
     type UsageTraceList,
     type UsageTraceSpan
 } from "@simulatorlife/autodev-core";
-import { type ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
 import { StatCard } from "../../components/cards/StatCard.ts";
