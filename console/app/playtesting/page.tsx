@@ -31,6 +31,7 @@ import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } fr
 import {
     fetchPlaytestingFinding,
     fetchPlaytestingHumanValidation,
+    fetchPlaytestingEpisodesPage,
     fetchPlaytestingPage,
     fetchPlaytestingReadiness,
     fetchPlaytestingReviews,
@@ -138,7 +139,7 @@ async function loadOverview(scope: PlaytestingScope, config: ControlApiConfig): 
     if (readiness !== null) return readiness;
     const [batches, episodes, findings, reviews, capabilities] = await Promise.all([
         fetchPlaytestingPage("batches", pageRequest(scope, "batches", 5), config),
-        fetchPlaytestingPage("episodes", pageRequest(scope, "episodes", 5), config),
+        fetchPlaytestingEpisodesPage(pageRequest(scope, "episodes", 5), config),
         fetchPlaytestingPage("findings", pageRequest(scope, "findings", 1), config),
         fetchPlaytestingReviews(scope.workspaceId!, config, {}, OVERVIEW_REVIEW_LIMIT),
         fetchPlaytestingRunCapabilities(scope.workspaceId!, config)
@@ -234,7 +235,7 @@ async function loadList(scope: PlaytestingScope, config: ControlApiConfig): Prom
     if (readiness !== null) return readiness;
     if (scope.view === "sessions") {
         const [result, reviews, capabilities] = await Promise.all([
-            fetchPlaytestingPage("episodes", pageRequest(scope, "episodes"), config),
+            fetchPlaytestingEpisodesPage(pageRequest(scope, "episodes"), config),
             fetchPlaytestingReviews(scope.workspaceId!, config),
             fetchPlaytestingRunCapabilities(scope.workspaceId!, config)
         ]);

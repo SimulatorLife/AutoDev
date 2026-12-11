@@ -19,6 +19,11 @@ import nodePath from "node:path";
 
 import {
     CHATGPT_TUNNEL_CONTROL_PATH,
+    CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+    type ControlApiPlaytestingEntityMap,
+    type ControlApiPlaytestingPageResponse,
+    controlApiPlaytestingPageResponseSchema,
+    PLAYTEST_WORKSPACE_ID_PATTERN,
     type ChatgptConversationLookup,
     type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
@@ -702,6 +707,11 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
 }
 
 type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
+type PlaytestingListEpisodesOperation = AutoDevelopmentOperations["getPlaytestingListEpisodes"];
+export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+type PlaytestingEpisodesResponse = PlaytestingListEpisodesOperation["responses"][200]["content"]["application/json"]["data"];
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
 type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgentEnablement"];
 export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
@@ -766,6 +776,29 @@ function fetchIncurOperation<T = unknown>(
         options,
         options.maxRetries ?? 2
     );
+}
+
+export async function fetchPlaytestingEpisodes(
+    request: PlaytestingEpisodesQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["episodes"]>>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
+        return invalidResponse("Playtesting episodes", CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID);
+    }
+
+    const result = await fetchIncurOperation<PlaytestingEpisodesResponse>(
+        (client, signal) => client.GET("/playtesting/listEpisodes", { params: { query: request }, signal }),
+        config,
+        options
+    );
+    if (result.kind !== "ok") return result;
+
+    const parsed = controlApiPlaytestingPageResponseSchema("episodes").safeParse(result.data);
+    if (parsed.success && parsed.data.workspaceId === request.workspaceId) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse("Playtesting episodes", CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
 }
 
 export function controlApiFailureCode(result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>): string {

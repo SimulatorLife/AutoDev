@@ -780,10 +780,4283 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playtesting/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Inspect playtesting capabilities, budget limits, allowed scenarios and policies for an approved workspace.
+        */
+        post: operations["postPlaytestingCapabilities"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Start one versioned PlaytestLaunchRequest with a capabilityRevision from playtest.capabilities and a unique client requestId that remains stable across uncertain retries. mode=adapter-accelerated with operation.kind=batch runs an ordered approved assignment set; mode=autonomous-visual requires a Workspaces-approved target and policyId=smart-direct; mode=scripted-regression requires an approved replay recipe. Runtime refuses unavailable modes and never substitutes another mode.
+        */
+        post: operations["postPlaytestingRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/activeRuns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        List active run identifiers in the caller's authorized workspace.
+        */
+        post: operations["postPlaytestingActiveRuns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/lookupRequest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Recover a launch with its original requestId after an uncertain POST; lookup is scoped to the trusted actor and workspace and never starts a new run.
+        */
+        post: operations["postPlaytestingLookupRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/wait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Read run status immediately or wait a bounded duration for its result.
+        */
+        post: operations["postPlaytestingWait"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Cancel one active batch by its server-generated immutable batch id; every in-flight assignment stops.
+        */
+        post: operations["postPlaytestingCancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listEpisodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List indexed playtest episodes with validated filtering and keyset pagination.
+        */
+        get: operations["getPlaytestingListEpisodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/readEpisode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read an indexed playtest episode record and its latest review.
+        */
+        get: operations["getPlaytestingReadEpisode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/readWindow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read a bounded step window from an episode artifact, filtered to the requested step range.
+        */
+        get: operations["getPlaytestingReadWindow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Calculate or retrieve deterministic playtest metrics for an episode or batch.
+        */
+        post: operations["postPlaytestingMetrics"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Return the latest code-owned PlaytestComparison stored for a benchmark/experiment pair. Never computes or fabricates a comparison inline.
+        */
+        post: operations["postPlaytestingCompare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/decideComparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Append a root/operator-authored promote-or-hold decision to the exact current stored comparison revision. Promotion records eligibility only; this tool never deploys, merges, or changes a workspace approval.
+        */
+        post: operations["postPlaytestingDecideComparison"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/prepareReview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Return the frozen, prebuilt and bounded evidence packet for one preselected completed session. The packet's omitted-window reasons and artifact hashes are authoritative; do not substitute ad hoc trace reads.
+        */
+        post: operations["postPlaytestingPrepareReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/prepareCrossSessionReview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Prepare bounded evidence packets for an explicit selection of persisted sessions. Runtime owns eligibility, the per-batch critique cap, and a named receipt for every selected session that contributed no packet. This tool does not invoke a model. Each packet belongs to exactly one session, so later cross-session synthesis must cite each contributing session's own packet and be reported as cross-session.
+        */
+        post: operations["postPlaytestingPrepareCrossSessionReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/submitDiscoveryReview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Persist one unscored, evidence-cited hypothesis review for an autonomous visual discovery packet. This tool cannot score a session, assert a verified bug, or produce a finding.
+        */
+        post: operations["postPlaytestingSubmitDiscoveryReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/submitReview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Submit an immutable playtest review for an episode with evidence locator validation against the real stored evidence index.
+        */
+        post: operations["postPlaytestingSubmitReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/submitCrossSessionSynthesis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Persist one hypothesis-only batch synthesis. Every cited locator must belong to the exact Runtime-selected packet for that episode; this artifact is distinct from all per-session reviews.
+        */
+        post: operations["postPlaytestingSubmitCrossSessionSynthesis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        List verified or hypothesized playtest findings with filter and pagination.
+        */
+        post: operations["postPlaytestingFindings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/issueDrafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Propose review-gated issue drafts for a workspace's findings. AutoDev never publishes: drafts are returned for an operator to read, and every draft carries requiresOperatorAction.
+        */
+        post: operations["postPlaytestingIssueDrafts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/policyValidity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Derive PlayerPolicyValidity for the policies a batch actually ran, per measurement contract §6. Reports a validity record plus the sentence a caller must carry when a policy may not stand in for a human player. This tool takes no human-evidence input: the held-out decision states and acceptance bounds are the project's preregistration, so with none registered every record is unvalidated-synthetic.
+        */
+        post: operations["postPlaytestingPolicyValidity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/triageFindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Rank a workspace's findings by the measurement contract §9 triage order and say why each one landed where it did. Findings whose exposure was never measured are reported as unmeasured rather than as zero exposure. Operator overrides are supplied per call, are carried with their author and reason, and are never persisted here.
+        */
+        post: operations["postPlaytestingTriageFindings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/cohortMixShift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Standardize per-cohort observation counts across runs against the approved benchmark's frozen cohort weights (§10/§11 mix-shift gate). This is a comparison, so it takes a reference and a candidate batch: a cohort mix can only have shifted between two builds. Refuses rather than padding: if the benchmark weights a cohort any supplied build never observed, or a build observed a cohort the benchmark does not weight, it names those cohorts and returns no result, because a zero-filled cohort would claim the run looked and observed nothing.
+        */
+        post: operations["postPlaytestingCohortMixShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/branch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Accept `{launchRequest}` using the same Core PlaytestLaunchRequest schema as playtest.run, including its current capabilityRevision and unique client requestId, with mode=adapter-accelerated and operation.kind=branch. Runtime requires a complete source episode, verified full-state/RNG checkpoint, an alternate legal action, and exact approved build/config provenance.
+        */
+        post: operations["postPlaytestingBranch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: never;
+    schemas: {
+        IncurOutput_postPlaytestingPrepareReview: {
+            /**
+            @enum {string}
+            */
+            analysisKind: "confirmatory" | "discovery";
+            packet:
+                | (
+                      | {
+                            packetId: string;
+                            workspaceId: string;
+                            batchId: string;
+                            episodeId: string;
+                            episodeRevision: number;
+                            assignmentId: string;
+                            buildSha: string;
+                            gameBuild: string;
+                            scenarioId: string;
+                            scenarioFamily: string;
+                            policyId: string;
+                            policyVersion: string;
+                            cohort: string;
+                            /**
+                @enum {string}
+                */
+                            outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                            outcomeMetrics: {
+                                [key: string]: number | null;
+                            };
+                            /**
+                @enum {string}
+                */
+                            observationMode: "headless" | "browser" | "native-visual";
+                            sourceStepCount: number;
+                            rubricHash: string;
+                            rubricVersion: string;
+                            audience: string;
+                            readonly dimensionRubrics: {
+                                dimensionId: string;
+                                version: number;
+                                /**
+                    @enum {string}
+                    */
+                                unit: "decision" | "episode" | "cohort";
+                                indicator: string;
+                                /**
+                    @enum {string}
+                    */
+                                modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                minExposure: number;
+                                minIndependentUnits: number;
+                                readonly scoreBands: {
+                                    score: number;
+                                    equals?: number;
+                                    greaterThan?: number;
+                                    atMost?: number;
+                                    atLeast?: number;
+                                    lessThan?: number;
+                                }[];
+                                counterexample: string;
+                                readonly evidenceChecklist: string[];
+                                /**
+                    @constant
+                    */
+                                insufficient: "null";
+                                humanOutcomeMapping: string | null;
+                            }[];
+                            readonly metrics: {
+                                metricId: string;
+                                metricVersion: string | number;
+                                phaseId: string | null;
+                                numerator: number;
+                                denominator: number;
+                                opportunityCount: number | null;
+                                coverage: number;
+                                unit: string;
+                                estimate: number | null;
+                                missing: number;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                independentUnits: number;
+                                provenance: {
+                                    workspaceId: string;
+                                    buildSha?: string;
+                                    evaluatorHash?: string;
+                                    rubricHash?: string;
+                                    measurementVersion: string;
+                                    instrumentVersion?: string;
+                                    generatedAt: string;
+                                };
+                                notes: string;
+                            }[];
+                            readonly coverageCells: {
+                                coverageMetricId: string;
+                                metricVersion: number;
+                                mechanicKey: string;
+                                phaseId: string | null;
+                                scenarioFamily: string;
+                                cohort: string;
+                                policy: string;
+                                /**
+                    @enum {string}
+                    */
+                                modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                /**
+                    @enum {string}
+                    */
+                                analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                requiredOpportunities: number;
+                                requiredIndependentUnits: number;
+                                unsupportedReason: string | null;
+                                assignedEpisodes: number;
+                                observedEpisodes: number;
+                                missingAssignments: number;
+                                unresolvedCohortAssignments: number;
+                                missingMetricResults: number;
+                                observedOpportunities: number;
+                                eligibleOpportunities: number;
+                                missingOpportunities: number;
+                                observedIndependentUnits: number | null;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                /**
+                    @enum {string}
+                    */
+                                status: "unsupported" | "unsupported-modality" | "not-assigned" | "partial" | "covered" | "insufficient";
+                            }[];
+                            coverageManifestHash: string;
+                            chronologicalSummary: string;
+                            traceArtifactId: string;
+                            readonly selectedWindows: {
+                                startStep: number;
+                                endStep: number;
+                                readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                                readonly steps: {
+                                    step: number;
+                                    phaseId: string | null;
+                                    revisionBefore: number;
+                                    revisionAfter: number | null;
+                                    /**
+                        @enum {string}
+                        */
+                                    observationVisibility: "structured" | "visual-only";
+                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                                    readonly legalActionIds: string[];
+                                    selectedActionId: string | null;
+                                    preActionPrediction:
+                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    authoritativeOutcome:
+                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    readonly events: {
+                                        eventId: string;
+                                        type: string;
+                                        phaseId: string | null;
+                                        revision: number;
+                                    }[];
+                                    readonly frameRefs: {
+                                        /**
+                            @enum {string}
+                            */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                }[];
+                            }[];
+                            readonly omittedWindows: {
+                                startStep: number;
+                                endStep: number;
+                                /**
+                    @enum {string}
+                    */
+                                reason: "ordinary-sampling" | "packet-budget";
+                            }[];
+                            readonly omittedArtifacts: {
+                                /**
+                    @constant
+                    */
+                                kind: "frame";
+                                artifactId: string;
+                                step: number;
+                                /**
+                    @enum {string}
+                    */
+                                reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                            }[];
+                            readonly suppliedArtifacts: {
+                                /**
+                    @enum {string}
+                    */
+                                kind: "trace" | "frame";
+                                artifactId: string;
+                                sha256: string;
+                            }[];
+                            /**
+                @constant
+                */
+                            visibleEvidenceOnly: true;
+                            /**
+                @constant
+                */
+                            criticRole: "playtest-analyst";
+                            modelId: string | null;
+                            modelRevision: string | null;
+                            promptHash: string | null;
+                            measurementVersion: string;
+                            tokenBudget: number;
+                            generatedAt: string;
+                            /**
+                @constant
+                */
+                            schema: "autodev-playtest-evidence-packet-v1";
+                            readonly metricIntent: {
+                                metricId: string;
+                                version: number;
+                                mechanicKey: string;
+                                audience: string;
+                                numerator: string;
+                                denominator: string;
+                                unit: string;
+                                polarity: string;
+                                targetBand: [number | null, number | null];
+                                exposurePredicate: string;
+                                readonly eventFields: string[];
+                            }[];
+                        }
+                      | {
+                            packetId: string;
+                            workspaceId: string;
+                            batchId: string;
+                            episodeId: string;
+                            episodeRevision: number;
+                            assignmentId: string;
+                            buildSha: string;
+                            gameBuild: string;
+                            scenarioId: string;
+                            scenarioFamily: string;
+                            policyId: string;
+                            policyVersion: string;
+                            cohort: string;
+                            /**
+                @enum {string}
+                */
+                            outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                            outcomeMetrics: {
+                                [key: string]: number | null;
+                            };
+                            /**
+                @enum {string}
+                */
+                            observationMode: "headless" | "browser" | "native-visual";
+                            sourceStepCount: number;
+                            rubricHash: string;
+                            rubricVersion: string;
+                            audience: string;
+                            readonly dimensionRubrics: {
+                                dimensionId: string;
+                                version: number;
+                                /**
+                    @enum {string}
+                    */
+                                unit: "decision" | "episode" | "cohort";
+                                indicator: string;
+                                /**
+                    @enum {string}
+                    */
+                                modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                minExposure: number;
+                                minIndependentUnits: number;
+                                readonly scoreBands: {
+                                    score: number;
+                                    equals?: number;
+                                    greaterThan?: number;
+                                    atMost?: number;
+                                    atLeast?: number;
+                                    lessThan?: number;
+                                }[];
+                                counterexample: string;
+                                readonly evidenceChecklist: string[];
+                                /**
+                    @constant
+                    */
+                                insufficient: "null";
+                                humanOutcomeMapping: string | null;
+                            }[];
+                            readonly metrics: {
+                                metricId: string;
+                                metricVersion: string | number;
+                                phaseId: string | null;
+                                numerator: number;
+                                denominator: number;
+                                opportunityCount: number | null;
+                                coverage: number;
+                                unit: string;
+                                estimate: number | null;
+                                missing: number;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                independentUnits: number;
+                                provenance: {
+                                    workspaceId: string;
+                                    buildSha?: string;
+                                    evaluatorHash?: string;
+                                    rubricHash?: string;
+                                    measurementVersion: string;
+                                    instrumentVersion?: string;
+                                    generatedAt: string;
+                                };
+                                notes: string;
+                            }[];
+                            readonly coverageCells: {
+                                coverageMetricId: string;
+                                metricVersion: number;
+                                mechanicKey: string;
+                                phaseId: string | null;
+                                scenarioFamily: string;
+                                cohort: string;
+                                policy: string;
+                                /**
+                    @enum {string}
+                    */
+                                modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                /**
+                    @enum {string}
+                    */
+                                analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                requiredOpportunities: number;
+                                requiredIndependentUnits: number;
+                                unsupportedReason: string | null;
+                                assignedEpisodes: number;
+                                observedEpisodes: number;
+                                missingAssignments: number;
+                                unresolvedCohortAssignments: number;
+                                missingMetricResults: number;
+                                observedOpportunities: number;
+                                eligibleOpportunities: number;
+                                missingOpportunities: number;
+                                observedIndependentUnits: number | null;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                /**
+                    @enum {string}
+                    */
+                                status: "unsupported" | "unsupported-modality" | "not-assigned" | "partial" | "covered" | "insufficient";
+                            }[];
+                            coverageManifestHash: string;
+                            chronologicalSummary: string;
+                            traceArtifactId: string;
+                            readonly selectedWindows: {
+                                startStep: number;
+                                endStep: number;
+                                readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                                readonly steps: {
+                                    step: number;
+                                    phaseId: string | null;
+                                    revisionBefore: number;
+                                    revisionAfter: number | null;
+                                    /**
+                        @enum {string}
+                        */
+                                    observationVisibility: "structured" | "visual-only";
+                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                                    readonly legalActionIds: string[];
+                                    selectedActionId: string | null;
+                                    preActionPrediction:
+                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    authoritativeOutcome:
+                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    readonly events: {
+                                        eventId: string;
+                                        type: string;
+                                        phaseId: string | null;
+                                        revision: number;
+                                    }[];
+                                    readonly frameRefs: {
+                                        /**
+                            @enum {string}
+                            */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                }[];
+                            }[];
+                            readonly omittedWindows: {
+                                startStep: number;
+                                endStep: number;
+                                /**
+                    @enum {string}
+                    */
+                                reason: "ordinary-sampling" | "packet-budget";
+                            }[];
+                            readonly omittedArtifacts: {
+                                /**
+                    @constant
+                    */
+                                kind: "frame";
+                                artifactId: string;
+                                step: number;
+                                /**
+                    @enum {string}
+                    */
+                                reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                            }[];
+                            readonly suppliedArtifacts: {
+                                /**
+                    @enum {string}
+                    */
+                                kind: "trace" | "frame";
+                                artifactId: string;
+                                sha256: string;
+                            }[];
+                            /**
+                @constant
+                */
+                            visibleEvidenceOnly: true;
+                            /**
+                @constant
+                */
+                            criticRole: "playtest-analyst";
+                            modelId: string | null;
+                            modelRevision: string | null;
+                            promptHash: string | null;
+                            measurementVersion: string;
+                            tokenBudget: number;
+                            generatedAt: string;
+                            /**
+                @constant
+                */
+                            schema: "autodev-playtest-evidence-packet-v2";
+                            readonly metricIntent: {
+                                metricId: string;
+                                version: number;
+                                mechanicKey: string;
+                                audience: string;
+                                numerator: string;
+                                denominator: string;
+                                unit: string;
+                                polarity: string;
+                                targetBand: [number | null, number | null];
+                                exposurePredicate: string;
+                                readonly eventFields: string[];
+                            }[];
+                            crossSessionContext:
+                                | {
+                                      /**
+                    @constant
+                    */
+                                      status: "included";
+                                      inventoryHash: string;
+                                      selectionSeed: string;
+                                      eligibleSessions: number;
+                                      inclusionProbability: number;
+                                      /**
+                    @constant
+                    */
+                                      selectionMethod: "seeded-uniform-within-batch-v1";
+                                      readonly sessions: {
+                                          workspaceId: string;
+                                          batchId: string;
+                                          buildSha: string;
+                                          rubricHash: string;
+                                          episodeId: string;
+                                          episodeRevision: number;
+                                          assignmentId: string;
+                                          scenarioId: string;
+                                          scenarioFamily: string;
+                                          policyId: string;
+                                          policyVersion: string;
+                                          cohort: string;
+                                          /**
+                        @enum {string}
+                        */
+                                          outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                          outcomeMetrics: {
+                                              [key: string]: number | null;
+                                          };
+                                          readonly metrics: {
+                                              metricId: string;
+                                              metricVersion: string | number;
+                                              phaseId: string | null;
+                                              estimate: number | null;
+                                              opportunityCount: number | null;
+                                              coverage: number;
+                                              missing: number;
+                                              readonly missingReasons: (
+                                                  | "no-consent"
+                                                  | "withdrawn"
+                                                  | "missing-ENJ"
+                                                  | "missing-before-action-probe"
+                                                  | "missing-feedback"
+                                                  | "missing-action-or-revision-events"
+                                                  | "stochastic-outcome-without-probability-target"
+                                                  | "fork-unsupported"
+                                                  | "partial-alternatives"
+                                                  | "reward-or-continuation-contract-mismatch"
+                                                  | "unsupported-evaluator"
+                                                  | "unsupported-modality"
+                                                  | "wrong-instrument"
+                                                  | "outside-window"
+                                                  | "unobserved"
+                                                  | "infrastructure-failed"
+                                                  | "budget-truncated"
+                                                  | "cancelled"
+                                                  | "revoked"
+                                              )[];
+                                              independentUnits: number;
+                                              unit: string;
+                                          }[];
+                                      }[];
+                                  }
+                                | {
+                                      /**
+                    @constant
+                    */
+                                      status: "unavailable";
+                                      reason: string;
+                                      inventoryHash: string;
+                                      /**
+                    @constant
+                    */
+                                      eligibleSessions: 0;
+                                  };
+                        }
+                      | {
+                            packetId: string;
+                            workspaceId: string;
+                            batchId: string;
+                            episodeId: string;
+                            episodeRevision: number;
+                            assignmentId: string;
+                            buildSha: string;
+                            gameBuild: string;
+                            scenarioId: string;
+                            scenarioFamily: string;
+                            policyId: string;
+                            policyVersion: string;
+                            cohort: string;
+                            /**
+                @enum {string}
+                */
+                            outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                            outcomeMetrics: {
+                                [key: string]: number | null;
+                            };
+                            /**
+                @enum {string}
+                */
+                            observationMode: "headless" | "browser" | "native-visual";
+                            sourceStepCount: number;
+                            rubricHash: string;
+                            rubricVersion: string;
+                            audience: string;
+                            readonly dimensionRubrics: {
+                                dimensionId: string;
+                                version: number;
+                                /**
+                    @enum {string}
+                    */
+                                unit: "decision" | "episode" | "cohort";
+                                indicator: string;
+                                /**
+                    @enum {string}
+                    */
+                                modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                minExposure: number;
+                                minIndependentUnits: number;
+                                readonly scoreBands: {
+                                    score: number;
+                                    equals?: number;
+                                    greaterThan?: number;
+                                    atMost?: number;
+                                    atLeast?: number;
+                                    lessThan?: number;
+                                }[];
+                                counterexample: string;
+                                readonly evidenceChecklist: string[];
+                                /**
+                    @constant
+                    */
+                                insufficient: "null";
+                                humanOutcomeMapping: string | null;
+                            }[];
+                            readonly metrics: {
+                                metricId: string;
+                                metricVersion: string | number;
+                                phaseId: string | null;
+                                numerator: number;
+                                denominator: number;
+                                opportunityCount: number | null;
+                                coverage: number;
+                                unit: string;
+                                estimate: number | null;
+                                missing: number;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                independentUnits: number;
+                                provenance: {
+                                    workspaceId: string;
+                                    buildSha?: string;
+                                    evaluatorHash?: string;
+                                    rubricHash?: string;
+                                    measurementVersion: string;
+                                    instrumentVersion?: string;
+                                    generatedAt: string;
+                                };
+                                notes: string;
+                            }[];
+                            readonly coverageCells: {
+                                coverageMetricId: string;
+                                metricVersion: number;
+                                mechanicKey: string;
+                                phaseId: string | null;
+                                scenarioFamily: string;
+                                cohort: string;
+                                policy: string;
+                                /**
+                    @enum {string}
+                    */
+                                modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                /**
+                    @enum {string}
+                    */
+                                analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                requiredOpportunities: number;
+                                requiredIndependentUnits: number;
+                                unsupportedReason: string | null;
+                                assignedEpisodes: number;
+                                observedEpisodes: number;
+                                missingAssignments: number;
+                                unresolvedCohortAssignments: number;
+                                missingMetricResults: number;
+                                observedOpportunities: number;
+                                eligibleOpportunities: number;
+                                missingOpportunities: number;
+                                observedIndependentUnits: number | null;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                /**
+                    @enum {string}
+                    */
+                                status: "unsupported" | "unsupported-modality" | "not-assigned" | "partial" | "covered" | "insufficient";
+                            }[];
+                            coverageManifestHash: string;
+                            chronologicalSummary: string;
+                            traceArtifactId: string;
+                            readonly selectedWindows: {
+                                startStep: number;
+                                endStep: number;
+                                readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                                readonly steps: {
+                                    step: number;
+                                    phaseId: string | null;
+                                    revisionBefore: number;
+                                    revisionAfter: number | null;
+                                    /**
+                        @enum {string}
+                        */
+                                    observationVisibility: "structured" | "visual-only";
+                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                                    readonly legalActionIds: string[];
+                                    selectedActionId: string | null;
+                                    preActionPrediction:
+                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    authoritativeOutcome:
+                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    readonly events: {
+                                        eventId: string;
+                                        type: string;
+                                        phaseId: string | null;
+                                        revision: number;
+                                    }[];
+                                    readonly frameRefs: {
+                                        /**
+                            @enum {string}
+                            */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                }[];
+                            }[];
+                            readonly omittedWindows: {
+                                startStep: number;
+                                endStep: number;
+                                /**
+                    @enum {string}
+                    */
+                                reason: "ordinary-sampling" | "packet-budget";
+                            }[];
+                            readonly omittedArtifacts: {
+                                /**
+                    @constant
+                    */
+                                kind: "frame";
+                                artifactId: string;
+                                step: number;
+                                /**
+                    @enum {string}
+                    */
+                                reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                            }[];
+                            readonly suppliedArtifacts: {
+                                /**
+                    @enum {string}
+                    */
+                                kind: "trace" | "frame";
+                                artifactId: string;
+                                sha256: string;
+                            }[];
+                            /**
+                @constant
+                */
+                            visibleEvidenceOnly: true;
+                            /**
+                @constant
+                */
+                            criticRole: "playtest-analyst";
+                            modelId: string | null;
+                            modelRevision: string | null;
+                            promptHash: string | null;
+                            measurementVersion: string;
+                            tokenBudget: number;
+                            generatedAt: string;
+                            /**
+                @constant
+                */
+                            schema: "autodev-playtest-evidence-packet-v3";
+                            readonly metricIntent: {
+                                metricId: string;
+                                version: number;
+                                mechanicKey: string;
+                                audience: string;
+                                numerator: string;
+                                denominator: string;
+                                unit: string;
+                                polarity: string;
+                                targetBand: [number | null, number | null];
+                                exposurePredicate: string;
+                                readonly eventFields: string[];
+                                /**
+                    @enum {string}
+                    */
+                                analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                /**
+                    @enum {string}
+                    */
+                                aggregationWindow: "whole-episode" | "phase" | "session" | "response";
+                                /**
+                    @enum {string}
+                    */
+                                aggregation: "ratio-of-sums-within-scenario" | "native-item-mean-and-category-distribution" | "descriptive";
+                            }[];
+                            crossSessionContext:
+                                | {
+                                      /**
+                    @constant
+                    */
+                                      status: "included";
+                                      inventoryHash: string;
+                                      selectionSeed: string;
+                                      eligibleSessions: number;
+                                      inclusionProbability: number;
+                                      /**
+                    @constant
+                    */
+                                      selectionMethod: "seeded-uniform-within-batch-v1";
+                                      readonly sessions: {
+                                          workspaceId: string;
+                                          batchId: string;
+                                          buildSha: string;
+                                          rubricHash: string;
+                                          episodeId: string;
+                                          episodeRevision: number;
+                                          assignmentId: string;
+                                          scenarioId: string;
+                                          scenarioFamily: string;
+                                          policyId: string;
+                                          policyVersion: string;
+                                          cohort: string;
+                                          /**
+                        @enum {string}
+                        */
+                                          outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                          outcomeMetrics: {
+                                              [key: string]: number | null;
+                                          };
+                                          readonly metrics: {
+                                              metricId: string;
+                                              metricVersion: string | number;
+                                              phaseId: string | null;
+                                              estimate: number | null;
+                                              opportunityCount: number | null;
+                                              coverage: number;
+                                              missing: number;
+                                              readonly missingReasons: (
+                                                  | "no-consent"
+                                                  | "withdrawn"
+                                                  | "missing-ENJ"
+                                                  | "missing-before-action-probe"
+                                                  | "missing-feedback"
+                                                  | "missing-action-or-revision-events"
+                                                  | "stochastic-outcome-without-probability-target"
+                                                  | "fork-unsupported"
+                                                  | "partial-alternatives"
+                                                  | "reward-or-continuation-contract-mismatch"
+                                                  | "unsupported-evaluator"
+                                                  | "unsupported-modality"
+                                                  | "wrong-instrument"
+                                                  | "outside-window"
+                                                  | "unobserved"
+                                                  | "infrastructure-failed"
+                                                  | "budget-truncated"
+                                                  | "cancelled"
+                                                  | "revoked"
+                                              )[];
+                                              independentUnits: number;
+                                              unit: string;
+                                          }[];
+                                      }[];
+                                  }
+                                | {
+                                      /**
+                    @constant
+                    */
+                                      status: "unavailable";
+                                      reason: string;
+                                      inventoryHash: string;
+                                      /**
+                    @constant
+                    */
+                                      eligibleSessions: 0;
+                                  };
+                        }
+                      | {
+                            packetId: string;
+                            workspaceId: string;
+                            batchId: string;
+                            episodeId: string;
+                            episodeRevision: number;
+                            assignmentId: string;
+                            buildSha: string;
+                            gameBuild: string;
+                            scenarioId: string;
+                            scenarioFamily: string;
+                            policyId: string;
+                            policyVersion: string;
+                            cohort: string;
+                            /**
+                @enum {string}
+                */
+                            outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                            outcomeMetrics: {
+                                [key: string]: number | null;
+                            };
+                            /**
+                @enum {string}
+                */
+                            observationMode: "headless" | "browser" | "native-visual";
+                            sourceStepCount: number;
+                            rubricHash: string;
+                            rubricVersion: string;
+                            audience: string;
+                            readonly dimensionRubrics: {
+                                dimensionId: string;
+                                version: number;
+                                /**
+                    @enum {string}
+                    */
+                                unit: "decision" | "episode" | "cohort";
+                                indicator: string;
+                                /**
+                    @enum {string}
+                    */
+                                modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                minExposure: number;
+                                minIndependentUnits: number;
+                                readonly scoreBands: {
+                                    score: number;
+                                    equals?: number;
+                                    greaterThan?: number;
+                                    atMost?: number;
+                                    atLeast?: number;
+                                    lessThan?: number;
+                                }[];
+                                counterexample: string;
+                                readonly evidenceChecklist: string[];
+                                /**
+                    @constant
+                    */
+                                insufficient: "null";
+                                humanOutcomeMapping: string | null;
+                            }[];
+                            readonly metrics: {
+                                metricId: string;
+                                metricVersion: string | number;
+                                phaseId: string | null;
+                                numerator: number;
+                                denominator: number;
+                                opportunityCount: number | null;
+                                coverage: number;
+                                unit: string;
+                                estimate: number | null;
+                                missing: number;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                independentUnits: number;
+                                provenance: {
+                                    workspaceId: string;
+                                    buildSha?: string;
+                                    evaluatorHash?: string;
+                                    rubricHash?: string;
+                                    measurementVersion: string;
+                                    instrumentVersion?: string;
+                                    generatedAt: string;
+                                };
+                                notes: string;
+                            }[];
+                            readonly coverageCells: {
+                                coverageMetricId: string;
+                                metricVersion: number;
+                                mechanicKey: string;
+                                phaseId: string | null;
+                                scenarioFamily: string;
+                                cohort: string;
+                                policy: string;
+                                /**
+                    @enum {string}
+                    */
+                                modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                /**
+                    @enum {string}
+                    */
+                                analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                requiredOpportunities: number;
+                                requiredIndependentUnits: number;
+                                unsupportedReason: string | null;
+                                assignedEpisodes: number;
+                                observedEpisodes: number;
+                                missingAssignments: number;
+                                unresolvedCohortAssignments: number;
+                                missingMetricResults: number;
+                                observedOpportunities: number;
+                                eligibleOpportunities: number;
+                                missingOpportunities: number;
+                                observedIndependentUnits: number | null;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                /**
+                    @enum {string}
+                    */
+                                status: "unsupported" | "unsupported-modality" | "not-assigned" | "partial" | "covered" | "insufficient";
+                            }[];
+                            coverageManifestHash: string;
+                            chronologicalSummary: string;
+                            traceArtifactId: string;
+                            readonly selectedWindows: {
+                                startStep: number;
+                                endStep: number;
+                                readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                                readonly steps: {
+                                    step: number;
+                                    phaseId: string | null;
+                                    revisionBefore: number;
+                                    revisionAfter: number | null;
+                                    /**
+                        @enum {string}
+                        */
+                                    observationVisibility: "structured" | "visual-only";
+                                    visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                                    readonly legalActionIds: string[];
+                                    selectedActionId: string | null;
+                                    preActionPrediction:
+                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    authoritativeOutcome:
+                                        components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"] | null;
+                                    readonly events: {
+                                        eventId: string;
+                                        type: string;
+                                        phaseId: string | null;
+                                        revision: number;
+                                    }[];
+                                    readonly frameRefs: {
+                                        /**
+                            @enum {string}
+                            */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                }[];
+                            }[];
+                            readonly omittedWindows: {
+                                startStep: number;
+                                endStep: number;
+                                /**
+                    @enum {string}
+                    */
+                                reason: "ordinary-sampling" | "packet-budget";
+                            }[];
+                            readonly omittedArtifacts: {
+                                /**
+                    @constant
+                    */
+                                kind: "frame";
+                                artifactId: string;
+                                step: number;
+                                /**
+                    @enum {string}
+                    */
+                                reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                            }[];
+                            readonly suppliedArtifacts: {
+                                /**
+                    @enum {string}
+                    */
+                                kind: "trace" | "frame";
+                                artifactId: string;
+                                sha256: string;
+                            }[];
+                            /**
+                @constant
+                */
+                            visibleEvidenceOnly: true;
+                            /**
+                @constant
+                */
+                            criticRole: "playtest-analyst";
+                            modelId: string | null;
+                            modelRevision: string | null;
+                            promptHash: string | null;
+                            measurementVersion: string;
+                            tokenBudget: number;
+                            generatedAt: string;
+                            /**
+                @constant
+                */
+                            schema: "autodev-playtest-evidence-packet-v4";
+                            readonly metricIntent: {
+                                metricId: string;
+                                version: number;
+                                mechanicKey: string;
+                                audience: string;
+                                numerator: string;
+                                denominator: string;
+                                unit: string;
+                                polarity: string;
+                                targetBand: [number | null, number | null];
+                                exposurePredicate: string;
+                                readonly eventFields: string[];
+                                /**
+                    @enum {string}
+                    */
+                                analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                /**
+                    @enum {string}
+                    */
+                                aggregationWindow: "whole-episode" | "phase" | "session" | "response";
+                                /**
+                    @enum {string}
+                    */
+                                aggregation: "ratio-of-sums-within-scenario" | "native-item-mean-and-category-distribution" | "descriptive";
+                            }[];
+                            crossSessionContext:
+                                | {
+                                      /**
+                    @constant
+                    */
+                                      status: "included";
+                                      inventoryHash: string;
+                                      selectionSeed: string;
+                                      eligibleSessions: number;
+                                      inclusionProbability: number;
+                                      /**
+                    @constant
+                    */
+                                      selectionMethod: "seeded-uniform-within-batch-v1";
+                                      readonly sessions: {
+                                          workspaceId: string;
+                                          batchId: string;
+                                          buildSha: string;
+                                          rubricHash: string;
+                                          episodeId: string;
+                                          episodeRevision: number;
+                                          assignmentId: string;
+                                          scenarioId: string;
+                                          scenarioFamily: string;
+                                          policyId: string;
+                                          policyVersion: string;
+                                          cohort: string;
+                                          /**
+                        @enum {string}
+                        */
+                                          outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                          outcomeMetrics: {
+                                              [key: string]: number | null;
+                                          };
+                                          readonly metrics: {
+                                              metricId: string;
+                                              metricVersion: string | number;
+                                              phaseId: string | null;
+                                              estimate: number | null;
+                                              opportunityCount: number | null;
+                                              coverage: number;
+                                              missing: number;
+                                              readonly missingReasons: (
+                                                  | "no-consent"
+                                                  | "withdrawn"
+                                                  | "missing-ENJ"
+                                                  | "missing-before-action-probe"
+                                                  | "missing-feedback"
+                                                  | "missing-action-or-revision-events"
+                                                  | "stochastic-outcome-without-probability-target"
+                                                  | "fork-unsupported"
+                                                  | "partial-alternatives"
+                                                  | "reward-or-continuation-contract-mismatch"
+                                                  | "unsupported-evaluator"
+                                                  | "unsupported-modality"
+                                                  | "wrong-instrument"
+                                                  | "outside-window"
+                                                  | "unobserved"
+                                                  | "infrastructure-failed"
+                                                  | "budget-truncated"
+                                                  | "cancelled"
+                                                  | "revoked"
+                                              )[];
+                                              independentUnits: number;
+                                              unit: string;
+                                          }[];
+                                      }[];
+                                  }
+                                | {
+                                      /**
+                    @constant
+                    */
+                                      status: "unavailable";
+                                      reason: string;
+                                      inventoryHash: string;
+                                      /**
+                    @constant
+                    */
+                                      eligibleSessions: 0;
+                                  };
+                            executionProvenance: {
+                                /**
+                    @enum {string}
+                    */
+                                mode: "autonomous-visual" | "adapter-accelerated" | "scripted-regression" | "legacy-unknown";
+                                source: {
+                                    /**
+                        @enum {string}
+                        */
+                                    kind: "repo-checkout" | "deployed-build" | "URL-only" | "native-install" | "unknown";
+                                    repository: string | null;
+                                    revision: string | null;
+                                    /**
+                        @enum {string}
+                        */
+                                    revisionConfidence: "verified" | "unknown" | "not-applicable";
+                                    /**
+                        @enum {string}
+                        */
+                                    checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
+                                    artifactFingerprint: string | null;
+                                    targetId: string | null;
+                                    targetOrigin: string | null;
+                                };
+                                /**
+                    @enum {string}
+                    */
+                                observationSource: "engine-adapter" | "browser-ui" | "recorded-trace" | "unknown";
+                                /**
+                    @enum {string}
+                    */
+                                actionSource: "engine-policy" | "browser-input" | "scripted-control" | "unknown";
+                                derivedFrom: {
+                                    episodeId: string;
+                                    stepId: number;
+                                    stateDigest: string | null;
+                                } | null;
+                            };
+                        }
+                  )
+                | {
+                      /**
+                @constant
+                */
+                      schema: "autodev-playtest-discovery-evidence-packet-v3";
+                      packetId: string;
+                      packetHash: string;
+                      /**
+                @constant
+                */
+                      analysisKind: "discovery";
+                      workspaceId: string;
+                      batchId: string;
+                      episodeId: string;
+                      episodeRevision: number;
+                      assignmentId: string;
+                      areasOfFocus: string | null;
+                      target: {
+                          targetId: string;
+                          targetApprovalId: string;
+                          targetRevision: number;
+                          targetOrigin: string;
+                      };
+                      policy: {
+                          /**
+                    @enum {string}
+                    */
+                          policyId: "smart-direct" | "onejev-local";
+                          policyVersion: string;
+                          cohortId: string | null;
+                      };
+                      model: {
+                          modelId: string | null;
+                          modelRevision: string | null;
+                          promptHash: string | null;
+                      };
+                      /**
+                @constant
+                */
+                      observationMode: "browser";
+                      executionProvenance: {
+                          /**
+                    @enum {string}
+                    */
+                          mode: "autonomous-visual" | "adapter-accelerated" | "scripted-regression" | "legacy-unknown";
+                          source: {
+                              /**
+                        @enum {string}
+                        */
+                              kind: "repo-checkout" | "deployed-build" | "URL-only" | "native-install" | "unknown";
+                              repository: string | null;
+                              revision: string | null;
+                              /**
+                        @enum {string}
+                        */
+                              revisionConfidence: "verified" | "unknown" | "not-applicable";
+                              /**
+                        @enum {string}
+                        */
+                              checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
+                              artifactFingerprint: string | null;
+                              targetId: string | null;
+                              targetOrigin: string | null;
+                          };
+                          /**
+                    @enum {string}
+                    */
+                          observationSource: "engine-adapter" | "browser-ui" | "recorded-trace" | "unknown";
+                          /**
+                    @enum {string}
+                    */
+                          actionSource: "engine-policy" | "browser-input" | "scripted-control" | "unknown";
+                          derivedFrom: {
+                              episodeId: string;
+                              stepId: number;
+                              stateDigest: string | null;
+                          } | null;
+                      };
+                      /**
+                @enum {string}
+                */
+                      outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                      /**
+                @enum {string}
+                */
+                      episodeStatus: "assigned" | "started" | "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
+                      termination: {
+                          /**
+                    @enum {string}
+                    */
+                          reason:
+                              | "game-terminal"
+                              | "step-limit"
+                              | "usage-budget"
+                              | "loop-guard"
+                              | "cancelled"
+                              | "approval-revoked"
+                              | "action-refused"
+                              | "no-progress"
+                              | "runtime-failure"
+                              | "unknown";
+                          step: number | null;
+                      };
+                      /**
+                @enum {string}
+                */
+                      completeness: "complete" | "partial" | "unknown";
+                      readonly missingReasons: (
+                          | "no-consent"
+                          | "withdrawn"
+                          | "missing-ENJ"
+                          | "missing-before-action-probe"
+                          | "missing-feedback"
+                          | "missing-action-or-revision-events"
+                          | "stochastic-outcome-without-probability-target"
+                          | "fork-unsupported"
+                          | "partial-alternatives"
+                          | "reward-or-continuation-contract-mismatch"
+                          | "unsupported-evaluator"
+                          | "unsupported-modality"
+                          | "wrong-instrument"
+                          | "outside-window"
+                          | "unobserved"
+                          | "infrastructure-failed"
+                          | "budget-truncated"
+                          | "cancelled"
+                          | "revoked"
+                      )[];
+                      sourceStepCount: number;
+                      sessionContext: {
+                          /**
+                    @constant
+                    */
+                          status: "visual-discovery-session-level";
+                          /**
+                    @constant
+                    */
+                          reason: "visual-discovery-session-level";
+                          batchId: string;
+                          reviewSelection: {
+                              /**
+                        @constant
+                        */
+                              status: "unavailable";
+                              /**
+                        @constant
+                        */
+                              reason: "visual-discovery-session-level";
+                          };
+                      };
+                      chronologicalSummary: string;
+                      traceArtifactId: string;
+                      readonly stepEvidence: {
+                          step: number;
+                          phaseId: string | null;
+                          /**
+                    @enum {string}
+                    */
+                          observationVisibility: "structured" | "visual-only";
+                          visibleObservation: {
+                              capturedAt: string;
+                              viewport: {
+                                  width: number;
+                                  height: number;
+                                  deviceScaleFactor: number;
+                              } | null;
+                              /**
+                        @enum {string}
+                        */
+                              privacyState: "clear" | "redacted";
+                              phase: string | null;
+                              progress: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                              readonly warnings: string[];
+                              readonly controls: {
+                                  controlId: string;
+                                  role: string;
+                                  name: string;
+                                  enabled: boolean;
+                              }[];
+                              observedControlCount: number;
+                              omittedControlCount: number;
+                              truncatedNameCount: number;
+                          };
+                          selectedActionId: string | null;
+                          readonly legalActionIds: string[];
+                          preActionPrediction: {
+                              intention: string;
+                              predictedVisibleEffect: string;
+                          } | null;
+                          authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                          actionReceipt: {
+                              receiptId: string;
+                              step: number;
+                              observationId: string;
+                              /**
+                        @enum {string}
+                        */
+                              status: "dispatched" | "refused";
+                              refusalReason: string | null;
+                              selectedActionId: string | null;
+                              /**
+                        @enum {string}
+                        */
+                              inputKind: "semantic-control" | "screenshot-coordinate" | "safe-key" | "no-input";
+                              controlId: string | null;
+                              safeKey: string | null;
+                              coordinates: {
+                                  x: number;
+                                  y: number;
+                              } | null;
+                              intention: string;
+                              predictedVisibleEffect: string;
+                              visibleConsequence: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                              receivedAt: string;
+                          } | null;
+                          readonly observationNotes: {
+                              noteId: string;
+                              step: number;
+                              label: string;
+                              detail: string;
+                          }[];
+                          readonly frameIds: string[];
+                      }[];
+                      readonly frames: {
+                          frameId: string;
+                          step: number;
+                          frameIndex: number;
+                          sha256: string;
+                          capturedAt: string;
+                          captureWidthPx: number;
+                          captureHeightPx: number;
+                          visibleStateRef: string | null;
+                          /**
+                    @enum {string}
+                    */
+                          reason: "captured" | "redacted" | "expired";
+                          readonly redactedSurfaces: string[];
+                      }[];
+                      readonly omittedFrames: {
+                          frameId: string;
+                          step: number;
+                          /**
+                    @enum {string}
+                    */
+                          reason:
+                              | "missing"
+                              | "expired"
+                              | "invalid-reference"
+                              | "unsupported-media"
+                              | "redacted"
+                              | "capture-budget-exhausted"
+                              | "step-not-selected";
+                      }[];
+                      readonly selectedWindows: {
+                          startStep: number;
+                          endStep: number;
+                          readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                          readonly steps: {
+                              step: number;
+                              phaseId: string | null;
+                              readonly events: {
+                                  eventId: string;
+                                  type: string;
+                                  phaseId: string | null;
+                                  revision: number;
+                              }[];
+                              readonly frameRefs: {
+                                  /**
+                            @enum {string}
+                            */
+                                  kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                  id: string;
+                                  step?: number;
+                                  revision?: number;
+                                  frameIndex?: number;
+                                  phaseId?: string;
+                              }[];
+                          }[];
+                      }[];
+                      readonly omittedWindows: {
+                          startStep: number;
+                          endStep: number;
+                          /**
+                    @enum {string}
+                    */
+                          reason: "ordinary-sampling" | "packet-budget";
+                      }[];
+                      readonly omittedArtifacts: {
+                          /**
+                    @constant
+                    */
+                          kind: "frame";
+                          artifactId: string;
+                          step: number;
+                          /**
+                    @enum {string}
+                    */
+                          reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                      }[];
+                      readonly suppliedArtifacts: {
+                          /**
+                    @enum {string}
+                    */
+                          kind: "trace" | "frame";
+                          artifactId: string;
+                          sha256: string;
+                      }[];
+                      playerSelfReport:
+                          | {
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-player-debrief-v1";
+                                /**
+                    @constant
+                    */
+                                status: "absent";
+                                /**
+                    @constant
+                    */
+                                reason: "legacy-no-report";
+                            }
+                          | {
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-player-debrief-v1";
+                                /**
+                    @constant
+                    */
+                                status: "pending";
+                                /**
+                    @constant
+                    */
+                                reason: "episode-in-progress";
+                            }
+                          | {
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-player-debrief-v1";
+                                /**
+                    @constant
+                    */
+                                status: "not-applicable";
+                                /**
+                    @constant
+                    */
+                                reason: "non-reflective-policy";
+                            }
+                          | {
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-player-debrief-v1";
+                                /**
+                    @constant
+                    */
+                                status: "unavailable";
+                                /**
+                    @enum {string}
+                    */
+                                reason: "player-report-not-authored" | "model-response-invalid" | "interrupted-before-checkpoint";
+                            }
+                          | {
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-player-debrief-v1";
+                                /**
+                    @constant
+                    */
+                                status: "partial";
+                                /**
+                    @enum {string}
+                    */
+                                reason: "checkpoint-only" | "episode-interrupted" | "budget-truncated" | "action-refused";
+                                source: {
+                                    /**
+                        @enum {string}
+                        */
+                                    authorRole: "player" | "supervising-director";
+                                    /**
+                        @constant
+                        */
+                                    policyId: "smart-direct";
+                                    policyVersion: string;
+                                    modelId: string;
+                                    modelVersion: string | null;
+                                };
+                                checkpoint: {
+                                    /**
+                        @constant
+                        */
+                                    schema: "autodev-playtest-player-checkpoint-v1";
+                                    intention: string;
+                                    predictedVisibleEffect: string;
+                                    evidence: {
+                                        /**
+                            @constant
+                            */
+                                        kind: "frame";
+                                        id: string;
+                                        step: number;
+                                        frameIndex: number;
+                                    };
+                                };
+                            }
+                          | {
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-player-debrief-v1";
+                                /**
+                    @constant
+                    */
+                                status: "complete";
+                                source: {
+                                    /**
+                        @enum {string}
+                        */
+                                    authorRole: "player" | "supervising-director";
+                                    /**
+                        @constant
+                        */
+                                    policyId: "smart-direct";
+                                    policyVersion: string;
+                                    modelId: string;
+                                    modelVersion: string | null;
+                                };
+                                focusInterpretation: {
+                                    /**
+                        @constant
+                        */
+                                    schema: "autodev-playtest-focus-interpretation-v1";
+                                    requestedFocus: string | null;
+                                    objective: string | null;
+                                    readonly inScope: string[];
+                                    readonly forbiddenScope: string[];
+                                    readonly stopCriteria: string[];
+                                    /**
+                        @enum {string}
+                        */
+                                    outcome: "achieved" | "partial" | "blocked" | "unattempted" | "unknown";
+                                    /**
+                        @constant
+                        */
+                                    assessmentSource: "smart-direct-self-report";
+                                    readonly evidence: {
+                                        /**
+                            @constant
+                            */
+                                        kind: "frame";
+                                        id: string;
+                                        step: number;
+                                        frameIndex: number;
+                                    }[];
+                                };
+                                summary: string;
+                            };
+                      /**
+                @constant
+                */
+                      visibleEvidenceOnly: true;
+                      measurementVersion: string;
+                      tokenBudget: number;
+                      generatedAt: string;
+                  };
+            packetArtifact: {
+                artifactId: string;
+                sha256: string;
+                bytes: number;
+                mediaType: string;
+                revision?: number;
+            };
+            $defs: {
+                __schema0:
+                    | null
+                    | boolean
+                    | number
+                    | string
+                    | components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"][]
+                    | {
+                          [key: string]: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"]["$defs"]["__schema0"];
+                      };
+            };
+        };
+        IncurOutput_postPlaytestingPrepareCrossSessionReview: {
+            /**
+            @constant
+            */
+            schema: "autodev-playtest-cross-session-v1";
+            requested: number;
+            readonly packets: {
+                episodeId: string;
+                batchId: string;
+                packet:
+                    | (
+                          | {
+                                packetId: string;
+                                workspaceId: string;
+                                batchId: string;
+                                episodeId: string;
+                                episodeRevision: number;
+                                assignmentId: string;
+                                buildSha: string;
+                                gameBuild: string;
+                                scenarioId: string;
+                                scenarioFamily: string;
+                                policyId: string;
+                                policyVersion: string;
+                                cohort: string;
+                                /**
+                    @enum {string}
+                    */
+                                outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                outcomeMetrics: {
+                                    [key: string]: number | null;
+                                };
+                                /**
+                    @enum {string}
+                    */
+                                observationMode: "headless" | "browser" | "native-visual";
+                                sourceStepCount: number;
+                                rubricHash: string;
+                                rubricVersion: string;
+                                audience: string;
+                                readonly dimensionRubrics: {
+                                    dimensionId: string;
+                                    version: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    unit: "decision" | "episode" | "cohort";
+                                    indicator: string;
+                                    /**
+                        @enum {string}
+                        */
+                                    modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                    minExposure: number;
+                                    minIndependentUnits: number;
+                                    readonly scoreBands: {
+                                        score: number;
+                                        equals?: number;
+                                        greaterThan?: number;
+                                        atMost?: number;
+                                        atLeast?: number;
+                                        lessThan?: number;
+                                    }[];
+                                    counterexample: string;
+                                    readonly evidenceChecklist: string[];
+                                    /**
+                        @constant
+                        */
+                                    insufficient: "null";
+                                    humanOutcomeMapping: string | null;
+                                }[];
+                                readonly metrics: {
+                                    metricId: string;
+                                    metricVersion: string | number;
+                                    phaseId: string | null;
+                                    numerator: number;
+                                    denominator: number;
+                                    opportunityCount: number | null;
+                                    coverage: number;
+                                    unit: string;
+                                    estimate: number | null;
+                                    missing: number;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    independentUnits: number;
+                                    provenance: {
+                                        workspaceId: string;
+                                        buildSha?: string;
+                                        evaluatorHash?: string;
+                                        rubricHash?: string;
+                                        measurementVersion: string;
+                                        instrumentVersion?: string;
+                                        generatedAt: string;
+                                    };
+                                    notes: string;
+                                }[];
+                                readonly coverageCells: {
+                                    coverageMetricId: string;
+                                    metricVersion: number;
+                                    mechanicKey: string;
+                                    phaseId: string | null;
+                                    scenarioFamily: string;
+                                    cohort: string;
+                                    policy: string;
+                                    /**
+                        @enum {string}
+                        */
+                                    modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                    /**
+                        @enum {string}
+                        */
+                                    analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                    requiredOpportunities: number;
+                                    requiredIndependentUnits: number;
+                                    unsupportedReason: string | null;
+                                    assignedEpisodes: number;
+                                    observedEpisodes: number;
+                                    missingAssignments: number;
+                                    unresolvedCohortAssignments: number;
+                                    missingMetricResults: number;
+                                    observedOpportunities: number;
+                                    eligibleOpportunities: number;
+                                    missingOpportunities: number;
+                                    observedIndependentUnits: number | null;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    /**
+                        @enum {string}
+                        */
+                                    status: "unsupported" | "unsupported-modality" | "not-assigned" | "partial" | "covered" | "insufficient";
+                                }[];
+                                coverageManifestHash: string;
+                                chronologicalSummary: string;
+                                traceArtifactId: string;
+                                readonly selectedWindows: {
+                                    startStep: number;
+                                    endStep: number;
+                                    readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                                    readonly steps: {
+                                        step: number;
+                                        phaseId: string | null;
+                                        revisionBefore: number;
+                                        revisionAfter: number | null;
+                                        /**
+                            @enum {string}
+                            */
+                                        observationVisibility: "structured" | "visual-only";
+                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                        readonly legalActionIds: string[];
+                                        selectedActionId: string | null;
+                                        preActionPrediction:
+                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
+                                            | null;
+                                        authoritativeOutcome:
+                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
+                                            | null;
+                                        readonly events: {
+                                            eventId: string;
+                                            type: string;
+                                            phaseId: string | null;
+                                            revision: number;
+                                        }[];
+                                        readonly frameRefs: {
+                                            /**
+                                @enum {string}
+                                */
+                                            kind:
+                                                | "episode"
+                                                | "event"
+                                                | "frame"
+                                                | "replay-segment"
+                                                | "review"
+                                                | "finding"
+                                                | "comparison"
+                                                | "policy-validity";
+                                            id: string;
+                                            step?: number;
+                                            revision?: number;
+                                            frameIndex?: number;
+                                            phaseId?: string;
+                                        }[];
+                                    }[];
+                                }[];
+                                readonly omittedWindows: {
+                                    startStep: number;
+                                    endStep: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "ordinary-sampling" | "packet-budget";
+                                }[];
+                                readonly omittedArtifacts: {
+                                    /**
+                        @constant
+                        */
+                                    kind: "frame";
+                                    artifactId: string;
+                                    step: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                                }[];
+                                readonly suppliedArtifacts: {
+                                    /**
+                        @enum {string}
+                        */
+                                    kind: "trace" | "frame";
+                                    artifactId: string;
+                                    sha256: string;
+                                }[];
+                                /**
+                    @constant
+                    */
+                                visibleEvidenceOnly: true;
+                                /**
+                    @constant
+                    */
+                                criticRole: "playtest-analyst";
+                                modelId: string | null;
+                                modelRevision: string | null;
+                                promptHash: string | null;
+                                measurementVersion: string;
+                                tokenBudget: number;
+                                generatedAt: string;
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-evidence-packet-v1";
+                                readonly metricIntent: {
+                                    metricId: string;
+                                    version: number;
+                                    mechanicKey: string;
+                                    audience: string;
+                                    numerator: string;
+                                    denominator: string;
+                                    unit: string;
+                                    polarity: string;
+                                    targetBand: [number | null, number | null];
+                                    exposurePredicate: string;
+                                    readonly eventFields: string[];
+                                }[];
+                            }
+                          | {
+                                packetId: string;
+                                workspaceId: string;
+                                batchId: string;
+                                episodeId: string;
+                                episodeRevision: number;
+                                assignmentId: string;
+                                buildSha: string;
+                                gameBuild: string;
+                                scenarioId: string;
+                                scenarioFamily: string;
+                                policyId: string;
+                                policyVersion: string;
+                                cohort: string;
+                                /**
+                    @enum {string}
+                    */
+                                outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                outcomeMetrics: {
+                                    [key: string]: number | null;
+                                };
+                                /**
+                    @enum {string}
+                    */
+                                observationMode: "headless" | "browser" | "native-visual";
+                                sourceStepCount: number;
+                                rubricHash: string;
+                                rubricVersion: string;
+                                audience: string;
+                                readonly dimensionRubrics: {
+                                    dimensionId: string;
+                                    version: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    unit: "decision" | "episode" | "cohort";
+                                    indicator: string;
+                                    /**
+                        @enum {string}
+                        */
+                                    modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                    minExposure: number;
+                                    minIndependentUnits: number;
+                                    readonly scoreBands: {
+                                        score: number;
+                                        equals?: number;
+                                        greaterThan?: number;
+                                        atMost?: number;
+                                        atLeast?: number;
+                                        lessThan?: number;
+                                    }[];
+                                    counterexample: string;
+                                    readonly evidenceChecklist: string[];
+                                    /**
+                        @constant
+                        */
+                                    insufficient: "null";
+                                    humanOutcomeMapping: string | null;
+                                }[];
+                                readonly metrics: {
+                                    metricId: string;
+                                    metricVersion: string | number;
+                                    phaseId: string | null;
+                                    numerator: number;
+                                    denominator: number;
+                                    opportunityCount: number | null;
+                                    coverage: number;
+                                    unit: string;
+                                    estimate: number | null;
+                                    missing: number;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    independentUnits: number;
+                                    provenance: {
+                                        workspaceId: string;
+                                        buildSha?: string;
+                                        evaluatorHash?: string;
+                                        rubricHash?: string;
+                                        measurementVersion: string;
+                                        instrumentVersion?: string;
+                                        generatedAt: string;
+                                    };
+                                    notes: string;
+                                }[];
+                                readonly coverageCells: {
+                                    coverageMetricId: string;
+                                    metricVersion: number;
+                                    mechanicKey: string;
+                                    phaseId: string | null;
+                                    scenarioFamily: string;
+                                    cohort: string;
+                                    policy: string;
+                                    /**
+                        @enum {string}
+                        */
+                                    modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                    /**
+                        @enum {string}
+                        */
+                                    analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                    requiredOpportunities: number;
+                                    requiredIndependentUnits: number;
+                                    unsupportedReason: string | null;
+                                    assignedEpisodes: number;
+                                    observedEpisodes: number;
+                                    missingAssignments: number;
+                                    unresolvedCohortAssignments: number;
+                                    missingMetricResults: number;
+                                    observedOpportunities: number;
+                                    eligibleOpportunities: number;
+                                    missingOpportunities: number;
+                                    observedIndependentUnits: number | null;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    /**
+                        @enum {string}
+                        */
+                                    status: "unsupported" | "unsupported-modality" | "not-assigned" | "partial" | "covered" | "insufficient";
+                                }[];
+                                coverageManifestHash: string;
+                                chronologicalSummary: string;
+                                traceArtifactId: string;
+                                readonly selectedWindows: {
+                                    startStep: number;
+                                    endStep: number;
+                                    readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                                    readonly steps: {
+                                        step: number;
+                                        phaseId: string | null;
+                                        revisionBefore: number;
+                                        revisionAfter: number | null;
+                                        /**
+                            @enum {string}
+                            */
+                                        observationVisibility: "structured" | "visual-only";
+                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                        readonly legalActionIds: string[];
+                                        selectedActionId: string | null;
+                                        preActionPrediction:
+                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
+                                            | null;
+                                        authoritativeOutcome:
+                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
+                                            | null;
+                                        readonly events: {
+                                            eventId: string;
+                                            type: string;
+                                            phaseId: string | null;
+                                            revision: number;
+                                        }[];
+                                        readonly frameRefs: {
+                                            /**
+                                @enum {string}
+                                */
+                                            kind:
+                                                | "episode"
+                                                | "event"
+                                                | "frame"
+                                                | "replay-segment"
+                                                | "review"
+                                                | "finding"
+                                                | "comparison"
+                                                | "policy-validity";
+                                            id: string;
+                                            step?: number;
+                                            revision?: number;
+                                            frameIndex?: number;
+                                            phaseId?: string;
+                                        }[];
+                                    }[];
+                                }[];
+                                readonly omittedWindows: {
+                                    startStep: number;
+                                    endStep: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "ordinary-sampling" | "packet-budget";
+                                }[];
+                                readonly omittedArtifacts: {
+                                    /**
+                        @constant
+                        */
+                                    kind: "frame";
+                                    artifactId: string;
+                                    step: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                                }[];
+                                readonly suppliedArtifacts: {
+                                    /**
+                        @enum {string}
+                        */
+                                    kind: "trace" | "frame";
+                                    artifactId: string;
+                                    sha256: string;
+                                }[];
+                                /**
+                    @constant
+                    */
+                                visibleEvidenceOnly: true;
+                                /**
+                    @constant
+                    */
+                                criticRole: "playtest-analyst";
+                                modelId: string | null;
+                                modelRevision: string | null;
+                                promptHash: string | null;
+                                measurementVersion: string;
+                                tokenBudget: number;
+                                generatedAt: string;
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-evidence-packet-v2";
+                                readonly metricIntent: {
+                                    metricId: string;
+                                    version: number;
+                                    mechanicKey: string;
+                                    audience: string;
+                                    numerator: string;
+                                    denominator: string;
+                                    unit: string;
+                                    polarity: string;
+                                    targetBand: [number | null, number | null];
+                                    exposurePredicate: string;
+                                    readonly eventFields: string[];
+                                }[];
+                                crossSessionContext:
+                                    | {
+                                          /**
+                        @constant
+                        */
+                                          status: "included";
+                                          inventoryHash: string;
+                                          selectionSeed: string;
+                                          eligibleSessions: number;
+                                          inclusionProbability: number;
+                                          /**
+                        @constant
+                        */
+                                          selectionMethod: "seeded-uniform-within-batch-v1";
+                                          readonly sessions: {
+                                              workspaceId: string;
+                                              batchId: string;
+                                              buildSha: string;
+                                              rubricHash: string;
+                                              episodeId: string;
+                                              episodeRevision: number;
+                                              assignmentId: string;
+                                              scenarioId: string;
+                                              scenarioFamily: string;
+                                              policyId: string;
+                                              policyVersion: string;
+                                              cohort: string;
+                                              /**
+                            @enum {string}
+                            */
+                                              outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                              outcomeMetrics: {
+                                                  [key: string]: number | null;
+                                              };
+                                              readonly metrics: {
+                                                  metricId: string;
+                                                  metricVersion: string | number;
+                                                  phaseId: string | null;
+                                                  estimate: number | null;
+                                                  opportunityCount: number | null;
+                                                  coverage: number;
+                                                  missing: number;
+                                                  readonly missingReasons: (
+                                                      | "no-consent"
+                                                      | "withdrawn"
+                                                      | "missing-ENJ"
+                                                      | "missing-before-action-probe"
+                                                      | "missing-feedback"
+                                                      | "missing-action-or-revision-events"
+                                                      | "stochastic-outcome-without-probability-target"
+                                                      | "fork-unsupported"
+                                                      | "partial-alternatives"
+                                                      | "reward-or-continuation-contract-mismatch"
+                                                      | "unsupported-evaluator"
+                                                      | "unsupported-modality"
+                                                      | "wrong-instrument"
+                                                      | "outside-window"
+                                                      | "unobserved"
+                                                      | "infrastructure-failed"
+                                                      | "budget-truncated"
+                                                      | "cancelled"
+                                                      | "revoked"
+                                                  )[];
+                                                  independentUnits: number;
+                                                  unit: string;
+                                              }[];
+                                          }[];
+                                      }
+                                    | {
+                                          /**
+                        @constant
+                        */
+                                          status: "unavailable";
+                                          reason: string;
+                                          inventoryHash: string;
+                                          /**
+                        @constant
+                        */
+                                          eligibleSessions: 0;
+                                      };
+                            }
+                          | {
+                                packetId: string;
+                                workspaceId: string;
+                                batchId: string;
+                                episodeId: string;
+                                episodeRevision: number;
+                                assignmentId: string;
+                                buildSha: string;
+                                gameBuild: string;
+                                scenarioId: string;
+                                scenarioFamily: string;
+                                policyId: string;
+                                policyVersion: string;
+                                cohort: string;
+                                /**
+                    @enum {string}
+                    */
+                                outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                outcomeMetrics: {
+                                    [key: string]: number | null;
+                                };
+                                /**
+                    @enum {string}
+                    */
+                                observationMode: "headless" | "browser" | "native-visual";
+                                sourceStepCount: number;
+                                rubricHash: string;
+                                rubricVersion: string;
+                                audience: string;
+                                readonly dimensionRubrics: {
+                                    dimensionId: string;
+                                    version: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    unit: "decision" | "episode" | "cohort";
+                                    indicator: string;
+                                    /**
+                        @enum {string}
+                        */
+                                    modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                    minExposure: number;
+                                    minIndependentUnits: number;
+                                    readonly scoreBands: {
+                                        score: number;
+                                        equals?: number;
+                                        greaterThan?: number;
+                                        atMost?: number;
+                                        atLeast?: number;
+                                        lessThan?: number;
+                                    }[];
+                                    counterexample: string;
+                                    readonly evidenceChecklist: string[];
+                                    /**
+                        @constant
+                        */
+                                    insufficient: "null";
+                                    humanOutcomeMapping: string | null;
+                                }[];
+                                readonly metrics: {
+                                    metricId: string;
+                                    metricVersion: string | number;
+                                    phaseId: string | null;
+                                    numerator: number;
+                                    denominator: number;
+                                    opportunityCount: number | null;
+                                    coverage: number;
+                                    unit: string;
+                                    estimate: number | null;
+                                    missing: number;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    independentUnits: number;
+                                    provenance: {
+                                        workspaceId: string;
+                                        buildSha?: string;
+                                        evaluatorHash?: string;
+                                        rubricHash?: string;
+                                        measurementVersion: string;
+                                        instrumentVersion?: string;
+                                        generatedAt: string;
+                                    };
+                                    notes: string;
+                                }[];
+                                readonly coverageCells: {
+                                    coverageMetricId: string;
+                                    metricVersion: number;
+                                    mechanicKey: string;
+                                    phaseId: string | null;
+                                    scenarioFamily: string;
+                                    cohort: string;
+                                    policy: string;
+                                    /**
+                        @enum {string}
+                        */
+                                    modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                    /**
+                        @enum {string}
+                        */
+                                    analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                    requiredOpportunities: number;
+                                    requiredIndependentUnits: number;
+                                    unsupportedReason: string | null;
+                                    assignedEpisodes: number;
+                                    observedEpisodes: number;
+                                    missingAssignments: number;
+                                    unresolvedCohortAssignments: number;
+                                    missingMetricResults: number;
+                                    observedOpportunities: number;
+                                    eligibleOpportunities: number;
+                                    missingOpportunities: number;
+                                    observedIndependentUnits: number | null;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    /**
+                        @enum {string}
+                        */
+                                    status: "unsupported" | "unsupported-modality" | "not-assigned" | "partial" | "covered" | "insufficient";
+                                }[];
+                                coverageManifestHash: string;
+                                chronologicalSummary: string;
+                                traceArtifactId: string;
+                                readonly selectedWindows: {
+                                    startStep: number;
+                                    endStep: number;
+                                    readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                                    readonly steps: {
+                                        step: number;
+                                        phaseId: string | null;
+                                        revisionBefore: number;
+                                        revisionAfter: number | null;
+                                        /**
+                            @enum {string}
+                            */
+                                        observationVisibility: "structured" | "visual-only";
+                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                        readonly legalActionIds: string[];
+                                        selectedActionId: string | null;
+                                        preActionPrediction:
+                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
+                                            | null;
+                                        authoritativeOutcome:
+                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
+                                            | null;
+                                        readonly events: {
+                                            eventId: string;
+                                            type: string;
+                                            phaseId: string | null;
+                                            revision: number;
+                                        }[];
+                                        readonly frameRefs: {
+                                            /**
+                                @enum {string}
+                                */
+                                            kind:
+                                                | "episode"
+                                                | "event"
+                                                | "frame"
+                                                | "replay-segment"
+                                                | "review"
+                                                | "finding"
+                                                | "comparison"
+                                                | "policy-validity";
+                                            id: string;
+                                            step?: number;
+                                            revision?: number;
+                                            frameIndex?: number;
+                                            phaseId?: string;
+                                        }[];
+                                    }[];
+                                }[];
+                                readonly omittedWindows: {
+                                    startStep: number;
+                                    endStep: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "ordinary-sampling" | "packet-budget";
+                                }[];
+                                readonly omittedArtifacts: {
+                                    /**
+                        @constant
+                        */
+                                    kind: "frame";
+                                    artifactId: string;
+                                    step: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                                }[];
+                                readonly suppliedArtifacts: {
+                                    /**
+                        @enum {string}
+                        */
+                                    kind: "trace" | "frame";
+                                    artifactId: string;
+                                    sha256: string;
+                                }[];
+                                /**
+                    @constant
+                    */
+                                visibleEvidenceOnly: true;
+                                /**
+                    @constant
+                    */
+                                criticRole: "playtest-analyst";
+                                modelId: string | null;
+                                modelRevision: string | null;
+                                promptHash: string | null;
+                                measurementVersion: string;
+                                tokenBudget: number;
+                                generatedAt: string;
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-evidence-packet-v3";
+                                readonly metricIntent: {
+                                    metricId: string;
+                                    version: number;
+                                    mechanicKey: string;
+                                    audience: string;
+                                    numerator: string;
+                                    denominator: string;
+                                    unit: string;
+                                    polarity: string;
+                                    targetBand: [number | null, number | null];
+                                    exposurePredicate: string;
+                                    readonly eventFields: string[];
+                                    /**
+                        @enum {string}
+                        */
+                                    analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                    /**
+                        @enum {string}
+                        */
+                                    aggregationWindow: "whole-episode" | "phase" | "session" | "response";
+                                    /**
+                        @enum {string}
+                        */
+                                    aggregation: "ratio-of-sums-within-scenario" | "native-item-mean-and-category-distribution" | "descriptive";
+                                }[];
+                                crossSessionContext:
+                                    | {
+                                          /**
+                        @constant
+                        */
+                                          status: "included";
+                                          inventoryHash: string;
+                                          selectionSeed: string;
+                                          eligibleSessions: number;
+                                          inclusionProbability: number;
+                                          /**
+                        @constant
+                        */
+                                          selectionMethod: "seeded-uniform-within-batch-v1";
+                                          readonly sessions: {
+                                              workspaceId: string;
+                                              batchId: string;
+                                              buildSha: string;
+                                              rubricHash: string;
+                                              episodeId: string;
+                                              episodeRevision: number;
+                                              assignmentId: string;
+                                              scenarioId: string;
+                                              scenarioFamily: string;
+                                              policyId: string;
+                                              policyVersion: string;
+                                              cohort: string;
+                                              /**
+                            @enum {string}
+                            */
+                                              outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                              outcomeMetrics: {
+                                                  [key: string]: number | null;
+                                              };
+                                              readonly metrics: {
+                                                  metricId: string;
+                                                  metricVersion: string | number;
+                                                  phaseId: string | null;
+                                                  estimate: number | null;
+                                                  opportunityCount: number | null;
+                                                  coverage: number;
+                                                  missing: number;
+                                                  readonly missingReasons: (
+                                                      | "no-consent"
+                                                      | "withdrawn"
+                                                      | "missing-ENJ"
+                                                      | "missing-before-action-probe"
+                                                      | "missing-feedback"
+                                                      | "missing-action-or-revision-events"
+                                                      | "stochastic-outcome-without-probability-target"
+                                                      | "fork-unsupported"
+                                                      | "partial-alternatives"
+                                                      | "reward-or-continuation-contract-mismatch"
+                                                      | "unsupported-evaluator"
+                                                      | "unsupported-modality"
+                                                      | "wrong-instrument"
+                                                      | "outside-window"
+                                                      | "unobserved"
+                                                      | "infrastructure-failed"
+                                                      | "budget-truncated"
+                                                      | "cancelled"
+                                                      | "revoked"
+                                                  )[];
+                                                  independentUnits: number;
+                                                  unit: string;
+                                              }[];
+                                          }[];
+                                      }
+                                    | {
+                                          /**
+                        @constant
+                        */
+                                          status: "unavailable";
+                                          reason: string;
+                                          inventoryHash: string;
+                                          /**
+                        @constant
+                        */
+                                          eligibleSessions: 0;
+                                      };
+                            }
+                          | {
+                                packetId: string;
+                                workspaceId: string;
+                                batchId: string;
+                                episodeId: string;
+                                episodeRevision: number;
+                                assignmentId: string;
+                                buildSha: string;
+                                gameBuild: string;
+                                scenarioId: string;
+                                scenarioFamily: string;
+                                policyId: string;
+                                policyVersion: string;
+                                cohort: string;
+                                /**
+                    @enum {string}
+                    */
+                                outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                outcomeMetrics: {
+                                    [key: string]: number | null;
+                                };
+                                /**
+                    @enum {string}
+                    */
+                                observationMode: "headless" | "browser" | "native-visual";
+                                sourceStepCount: number;
+                                rubricHash: string;
+                                rubricVersion: string;
+                                audience: string;
+                                readonly dimensionRubrics: {
+                                    dimensionId: string;
+                                    version: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    unit: "decision" | "episode" | "cohort";
+                                    indicator: string;
+                                    /**
+                        @enum {string}
+                        */
+                                    modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                    minExposure: number;
+                                    minIndependentUnits: number;
+                                    readonly scoreBands: {
+                                        score: number;
+                                        equals?: number;
+                                        greaterThan?: number;
+                                        atMost?: number;
+                                        atLeast?: number;
+                                        lessThan?: number;
+                                    }[];
+                                    counterexample: string;
+                                    readonly evidenceChecklist: string[];
+                                    /**
+                        @constant
+                        */
+                                    insufficient: "null";
+                                    humanOutcomeMapping: string | null;
+                                }[];
+                                readonly metrics: {
+                                    metricId: string;
+                                    metricVersion: string | number;
+                                    phaseId: string | null;
+                                    numerator: number;
+                                    denominator: number;
+                                    opportunityCount: number | null;
+                                    coverage: number;
+                                    unit: string;
+                                    estimate: number | null;
+                                    missing: number;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    independentUnits: number;
+                                    provenance: {
+                                        workspaceId: string;
+                                        buildSha?: string;
+                                        evaluatorHash?: string;
+                                        rubricHash?: string;
+                                        measurementVersion: string;
+                                        instrumentVersion?: string;
+                                        generatedAt: string;
+                                    };
+                                    notes: string;
+                                }[];
+                                readonly coverageCells: {
+                                    coverageMetricId: string;
+                                    metricVersion: number;
+                                    mechanicKey: string;
+                                    phaseId: string | null;
+                                    scenarioFamily: string;
+                                    cohort: string;
+                                    policy: string;
+                                    /**
+                        @enum {string}
+                        */
+                                    modality: "headless" | "browser" | "native-visual" | "human-post-play";
+                                    /**
+                        @enum {string}
+                        */
+                                    analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                    requiredOpportunities: number;
+                                    requiredIndependentUnits: number;
+                                    unsupportedReason: string | null;
+                                    assignedEpisodes: number;
+                                    observedEpisodes: number;
+                                    missingAssignments: number;
+                                    unresolvedCohortAssignments: number;
+                                    missingMetricResults: number;
+                                    observedOpportunities: number;
+                                    eligibleOpportunities: number;
+                                    missingOpportunities: number;
+                                    observedIndependentUnits: number | null;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    /**
+                        @enum {string}
+                        */
+                                    status: "unsupported" | "unsupported-modality" | "not-assigned" | "partial" | "covered" | "insufficient";
+                                }[];
+                                coverageManifestHash: string;
+                                chronologicalSummary: string;
+                                traceArtifactId: string;
+                                readonly selectedWindows: {
+                                    startStep: number;
+                                    endStep: number;
+                                    readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                                    readonly steps: {
+                                        step: number;
+                                        phaseId: string | null;
+                                        revisionBefore: number;
+                                        revisionAfter: number | null;
+                                        /**
+                            @enum {string}
+                            */
+                                        observationVisibility: "structured" | "visual-only";
+                                        visibleObservation: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                        readonly legalActionIds: string[];
+                                        selectedActionId: string | null;
+                                        preActionPrediction:
+                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
+                                            | null;
+                                        authoritativeOutcome:
+                                            | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"]
+                                            | null;
+                                        readonly events: {
+                                            eventId: string;
+                                            type: string;
+                                            phaseId: string | null;
+                                            revision: number;
+                                        }[];
+                                        readonly frameRefs: {
+                                            /**
+                                @enum {string}
+                                */
+                                            kind:
+                                                | "episode"
+                                                | "event"
+                                                | "frame"
+                                                | "replay-segment"
+                                                | "review"
+                                                | "finding"
+                                                | "comparison"
+                                                | "policy-validity";
+                                            id: string;
+                                            step?: number;
+                                            revision?: number;
+                                            frameIndex?: number;
+                                            phaseId?: string;
+                                        }[];
+                                    }[];
+                                }[];
+                                readonly omittedWindows: {
+                                    startStep: number;
+                                    endStep: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "ordinary-sampling" | "packet-budget";
+                                }[];
+                                readonly omittedArtifacts: {
+                                    /**
+                        @constant
+                        */
+                                    kind: "frame";
+                                    artifactId: string;
+                                    step: number;
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                                }[];
+                                readonly suppliedArtifacts: {
+                                    /**
+                        @enum {string}
+                        */
+                                    kind: "trace" | "frame";
+                                    artifactId: string;
+                                    sha256: string;
+                                }[];
+                                /**
+                    @constant
+                    */
+                                visibleEvidenceOnly: true;
+                                /**
+                    @constant
+                    */
+                                criticRole: "playtest-analyst";
+                                modelId: string | null;
+                                modelRevision: string | null;
+                                promptHash: string | null;
+                                measurementVersion: string;
+                                tokenBudget: number;
+                                generatedAt: string;
+                                /**
+                    @constant
+                    */
+                                schema: "autodev-playtest-evidence-packet-v4";
+                                readonly metricIntent: {
+                                    metricId: string;
+                                    version: number;
+                                    mechanicKey: string;
+                                    audience: string;
+                                    numerator: string;
+                                    denominator: string;
+                                    unit: string;
+                                    polarity: string;
+                                    targetBand: [number | null, number | null];
+                                    exposurePredicate: string;
+                                    readonly eventFields: string[];
+                                    /**
+                        @enum {string}
+                        */
+                                    analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                    /**
+                        @enum {string}
+                        */
+                                    aggregationWindow: "whole-episode" | "phase" | "session" | "response";
+                                    /**
+                        @enum {string}
+                        */
+                                    aggregation: "ratio-of-sums-within-scenario" | "native-item-mean-and-category-distribution" | "descriptive";
+                                }[];
+                                crossSessionContext:
+                                    | {
+                                          /**
+                        @constant
+                        */
+                                          status: "included";
+                                          inventoryHash: string;
+                                          selectionSeed: string;
+                                          eligibleSessions: number;
+                                          inclusionProbability: number;
+                                          /**
+                        @constant
+                        */
+                                          selectionMethod: "seeded-uniform-within-batch-v1";
+                                          readonly sessions: {
+                                              workspaceId: string;
+                                              batchId: string;
+                                              buildSha: string;
+                                              rubricHash: string;
+                                              episodeId: string;
+                                              episodeRevision: number;
+                                              assignmentId: string;
+                                              scenarioId: string;
+                                              scenarioFamily: string;
+                                              policyId: string;
+                                              policyVersion: string;
+                                              cohort: string;
+                                              /**
+                            @enum {string}
+                            */
+                                              outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                              outcomeMetrics: {
+                                                  [key: string]: number | null;
+                                              };
+                                              readonly metrics: {
+                                                  metricId: string;
+                                                  metricVersion: string | number;
+                                                  phaseId: string | null;
+                                                  estimate: number | null;
+                                                  opportunityCount: number | null;
+                                                  coverage: number;
+                                                  missing: number;
+                                                  readonly missingReasons: (
+                                                      | "no-consent"
+                                                      | "withdrawn"
+                                                      | "missing-ENJ"
+                                                      | "missing-before-action-probe"
+                                                      | "missing-feedback"
+                                                      | "missing-action-or-revision-events"
+                                                      | "stochastic-outcome-without-probability-target"
+                                                      | "fork-unsupported"
+                                                      | "partial-alternatives"
+                                                      | "reward-or-continuation-contract-mismatch"
+                                                      | "unsupported-evaluator"
+                                                      | "unsupported-modality"
+                                                      | "wrong-instrument"
+                                                      | "outside-window"
+                                                      | "unobserved"
+                                                      | "infrastructure-failed"
+                                                      | "budget-truncated"
+                                                      | "cancelled"
+                                                      | "revoked"
+                                                  )[];
+                                                  independentUnits: number;
+                                                  unit: string;
+                                              }[];
+                                          }[];
+                                      }
+                                    | {
+                                          /**
+                        @constant
+                        */
+                                          status: "unavailable";
+                                          reason: string;
+                                          inventoryHash: string;
+                                          /**
+                        @constant
+                        */
+                                          eligibleSessions: 0;
+                                      };
+                                executionProvenance: {
+                                    /**
+                        @enum {string}
+                        */
+                                    mode: "autonomous-visual" | "adapter-accelerated" | "scripted-regression" | "legacy-unknown";
+                                    source: {
+                                        /**
+                            @enum {string}
+                            */
+                                        kind: "repo-checkout" | "deployed-build" | "URL-only" | "native-install" | "unknown";
+                                        repository: string | null;
+                                        revision: string | null;
+                                        /**
+                            @enum {string}
+                            */
+                                        revisionConfidence: "verified" | "unknown" | "not-applicable";
+                                        /**
+                            @enum {string}
+                            */
+                                        checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
+                                        artifactFingerprint: string | null;
+                                        targetId: string | null;
+                                        targetOrigin: string | null;
+                                    };
+                                    /**
+                        @enum {string}
+                        */
+                                    observationSource: "engine-adapter" | "browser-ui" | "recorded-trace" | "unknown";
+                                    /**
+                        @enum {string}
+                        */
+                                    actionSource: "engine-policy" | "browser-input" | "scripted-control" | "unknown";
+                                    derivedFrom: {
+                                        episodeId: string;
+                                        stepId: number;
+                                        stateDigest: string | null;
+                                    } | null;
+                                };
+                            }
+                      )
+                    | {
+                          /**
+                    @constant
+                    */
+                          schema: "autodev-playtest-discovery-evidence-packet-v3";
+                          packetId: string;
+                          packetHash: string;
+                          /**
+                    @constant
+                    */
+                          analysisKind: "discovery";
+                          workspaceId: string;
+                          batchId: string;
+                          episodeId: string;
+                          episodeRevision: number;
+                          assignmentId: string;
+                          areasOfFocus: string | null;
+                          target: {
+                              targetId: string;
+                              targetApprovalId: string;
+                              targetRevision: number;
+                              targetOrigin: string;
+                          };
+                          policy: {
+                              /**
+                        @enum {string}
+                        */
+                              policyId: "smart-direct" | "onejev-local";
+                              policyVersion: string;
+                              cohortId: string | null;
+                          };
+                          model: {
+                              modelId: string | null;
+                              modelRevision: string | null;
+                              promptHash: string | null;
+                          };
+                          /**
+                    @constant
+                    */
+                          observationMode: "browser";
+                          executionProvenance: {
+                              /**
+                        @enum {string}
+                        */
+                              mode: "autonomous-visual" | "adapter-accelerated" | "scripted-regression" | "legacy-unknown";
+                              source: {
+                                  /**
+                            @enum {string}
+                            */
+                                  kind: "repo-checkout" | "deployed-build" | "URL-only" | "native-install" | "unknown";
+                                  repository: string | null;
+                                  revision: string | null;
+                                  /**
+                            @enum {string}
+                            */
+                                  revisionConfidence: "verified" | "unknown" | "not-applicable";
+                                  /**
+                            @enum {string}
+                            */
+                                  checkoutState: "clean" | "dirty" | "untracked" | "mixed" | "unknown" | "not-applicable";
+                                  artifactFingerprint: string | null;
+                                  targetId: string | null;
+                                  targetOrigin: string | null;
+                              };
+                              /**
+                        @enum {string}
+                        */
+                              observationSource: "engine-adapter" | "browser-ui" | "recorded-trace" | "unknown";
+                              /**
+                        @enum {string}
+                        */
+                              actionSource: "engine-policy" | "browser-input" | "scripted-control" | "unknown";
+                              derivedFrom: {
+                                  episodeId: string;
+                                  stepId: number;
+                                  stateDigest: string | null;
+                              } | null;
+                          };
+                          /**
+                    @enum {string}
+                    */
+                          outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                          /**
+                    @enum {string}
+                    */
+                          episodeStatus:
+                              "assigned" | "started" | "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
+                          termination: {
+                              /**
+                        @enum {string}
+                        */
+                              reason:
+                                  | "game-terminal"
+                                  | "step-limit"
+                                  | "usage-budget"
+                                  | "loop-guard"
+                                  | "cancelled"
+                                  | "approval-revoked"
+                                  | "action-refused"
+                                  | "no-progress"
+                                  | "runtime-failure"
+                                  | "unknown";
+                              step: number | null;
+                          };
+                          /**
+                    @enum {string}
+                    */
+                          completeness: "complete" | "partial" | "unknown";
+                          readonly missingReasons: (
+                              | "no-consent"
+                              | "withdrawn"
+                              | "missing-ENJ"
+                              | "missing-before-action-probe"
+                              | "missing-feedback"
+                              | "missing-action-or-revision-events"
+                              | "stochastic-outcome-without-probability-target"
+                              | "fork-unsupported"
+                              | "partial-alternatives"
+                              | "reward-or-continuation-contract-mismatch"
+                              | "unsupported-evaluator"
+                              | "unsupported-modality"
+                              | "wrong-instrument"
+                              | "outside-window"
+                              | "unobserved"
+                              | "infrastructure-failed"
+                              | "budget-truncated"
+                              | "cancelled"
+                              | "revoked"
+                          )[];
+                          sourceStepCount: number;
+                          sessionContext: {
+                              /**
+                        @constant
+                        */
+                              status: "visual-discovery-session-level";
+                              /**
+                        @constant
+                        */
+                              reason: "visual-discovery-session-level";
+                              batchId: string;
+                              reviewSelection: {
+                                  /**
+                            @constant
+                            */
+                                  status: "unavailable";
+                                  /**
+                            @constant
+                            */
+                                  reason: "visual-discovery-session-level";
+                              };
+                          };
+                          chronologicalSummary: string;
+                          traceArtifactId: string;
+                          readonly stepEvidence: {
+                              step: number;
+                              phaseId: string | null;
+                              /**
+                        @enum {string}
+                        */
+                              observationVisibility: "structured" | "visual-only";
+                              visibleObservation: {
+                                  capturedAt: string;
+                                  viewport: {
+                                      width: number;
+                                      height: number;
+                                      deviceScaleFactor: number;
+                                  } | null;
+                                  /**
+                            @enum {string}
+                            */
+                                  privacyState: "clear" | "redacted";
+                                  phase: string | null;
+                                  progress: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                  readonly warnings: string[];
+                                  readonly controls: {
+                                      controlId: string;
+                                      role: string;
+                                      name: string;
+                                      enabled: boolean;
+                                  }[];
+                                  observedControlCount: number;
+                                  omittedControlCount: number;
+                                  truncatedNameCount: number;
+                              };
+                              selectedActionId: string | null;
+                              readonly legalActionIds: string[];
+                              preActionPrediction: {
+                                  intention: string;
+                                  predictedVisibleEffect: string;
+                              } | null;
+                              authoritativeOutcome: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                              actionReceipt: {
+                                  receiptId: string;
+                                  step: number;
+                                  observationId: string;
+                                  /**
+                            @enum {string}
+                            */
+                                  status: "dispatched" | "refused";
+                                  refusalReason: string | null;
+                                  selectedActionId: string | null;
+                                  /**
+                            @enum {string}
+                            */
+                                  inputKind: "semantic-control" | "screenshot-coordinate" | "safe-key" | "no-input";
+                                  controlId: string | null;
+                                  safeKey: string | null;
+                                  coordinates: {
+                                      x: number;
+                                      y: number;
+                                  } | null;
+                                  intention: string;
+                                  predictedVisibleEffect: string;
+                                  visibleConsequence: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                                  receivedAt: string;
+                              } | null;
+                              readonly observationNotes: {
+                                  noteId: string;
+                                  step: number;
+                                  label: string;
+                                  detail: string;
+                              }[];
+                              readonly frameIds: string[];
+                          }[];
+                          readonly frames: {
+                              frameId: string;
+                              step: number;
+                              frameIndex: number;
+                              sha256: string;
+                              capturedAt: string;
+                              captureWidthPx: number;
+                              captureHeightPx: number;
+                              visibleStateRef: string | null;
+                              /**
+                        @enum {string}
+                        */
+                              reason: "captured" | "redacted" | "expired";
+                              readonly redactedSurfaces: string[];
+                          }[];
+                          readonly omittedFrames: {
+                              frameId: string;
+                              step: number;
+                              /**
+                        @enum {string}
+                        */
+                              reason:
+                                  | "missing"
+                                  | "expired"
+                                  | "invalid-reference"
+                                  | "unsupported-media"
+                                  | "redacted"
+                                  | "capture-budget-exhausted"
+                                  | "step-not-selected";
+                          }[];
+                          readonly selectedWindows: {
+                              startStep: number;
+                              endStep: number;
+                              readonly selectionReasons: ("event-bearing-step" | "terminal" | "ordinary-sample")[];
+                              readonly steps: {
+                                  step: number;
+                                  phaseId: string | null;
+                                  readonly events: {
+                                      eventId: string;
+                                      type: string;
+                                      phaseId: string | null;
+                                      revision: number;
+                                  }[];
+                                  readonly frameRefs: {
+                                      /**
+                                @enum {string}
+                                */
+                                      kind:
+                                          "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                      id: string;
+                                      step?: number;
+                                      revision?: number;
+                                      frameIndex?: number;
+                                      phaseId?: string;
+                                  }[];
+                              }[];
+                          }[];
+                          readonly omittedWindows: {
+                              startStep: number;
+                              endStep: number;
+                              /**
+                        @enum {string}
+                        */
+                              reason: "ordinary-sampling" | "packet-budget";
+                          }[];
+                          readonly omittedArtifacts: {
+                              /**
+                        @constant
+                        */
+                              kind: "frame";
+                              artifactId: string;
+                              step: number;
+                              /**
+                        @enum {string}
+                        */
+                              reason: "missing" | "expired" | "invalid-reference" | "unsupported-media" | "step-not-selected";
+                          }[];
+                          readonly suppliedArtifacts: {
+                              /**
+                        @enum {string}
+                        */
+                              kind: "trace" | "frame";
+                              artifactId: string;
+                              sha256: string;
+                          }[];
+                          playerSelfReport:
+                              | {
+                                    /**
+                        @constant
+                        */
+                                    schema: "autodev-playtest-player-debrief-v1";
+                                    /**
+                        @constant
+                        */
+                                    status: "absent";
+                                    /**
+                        @constant
+                        */
+                                    reason: "legacy-no-report";
+                                }
+                              | {
+                                    /**
+                        @constant
+                        */
+                                    schema: "autodev-playtest-player-debrief-v1";
+                                    /**
+                        @constant
+                        */
+                                    status: "pending";
+                                    /**
+                        @constant
+                        */
+                                    reason: "episode-in-progress";
+                                }
+                              | {
+                                    /**
+                        @constant
+                        */
+                                    schema: "autodev-playtest-player-debrief-v1";
+                                    /**
+                        @constant
+                        */
+                                    status: "not-applicable";
+                                    /**
+                        @constant
+                        */
+                                    reason: "non-reflective-policy";
+                                }
+                              | {
+                                    /**
+                        @constant
+                        */
+                                    schema: "autodev-playtest-player-debrief-v1";
+                                    /**
+                        @constant
+                        */
+                                    status: "unavailable";
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "player-report-not-authored" | "model-response-invalid" | "interrupted-before-checkpoint";
+                                }
+                              | {
+                                    /**
+                        @constant
+                        */
+                                    schema: "autodev-playtest-player-debrief-v1";
+                                    /**
+                        @constant
+                        */
+                                    status: "partial";
+                                    /**
+                        @enum {string}
+                        */
+                                    reason: "checkpoint-only" | "episode-interrupted" | "budget-truncated" | "action-refused";
+                                    source: {
+                                        /**
+                            @enum {string}
+                            */
+                                        authorRole: "player" | "supervising-director";
+                                        /**
+                            @constant
+                            */
+                                        policyId: "smart-direct";
+                                        policyVersion: string;
+                                        modelId: string;
+                                        modelVersion: string | null;
+                                    };
+                                    checkpoint: {
+                                        /**
+                            @constant
+                            */
+                                        schema: "autodev-playtest-player-checkpoint-v1";
+                                        intention: string;
+                                        predictedVisibleEffect: string;
+                                        evidence: {
+                                            /**
+                                @constant
+                                */
+                                            kind: "frame";
+                                            id: string;
+                                            step: number;
+                                            frameIndex: number;
+                                        };
+                                    };
+                                }
+                              | {
+                                    /**
+                        @constant
+                        */
+                                    schema: "autodev-playtest-player-debrief-v1";
+                                    /**
+                        @constant
+                        */
+                                    status: "complete";
+                                    source: {
+                                        /**
+                            @enum {string}
+                            */
+                                        authorRole: "player" | "supervising-director";
+                                        /**
+                            @constant
+                            */
+                                        policyId: "smart-direct";
+                                        policyVersion: string;
+                                        modelId: string;
+                                        modelVersion: string | null;
+                                    };
+                                    focusInterpretation: {
+                                        /**
+                            @constant
+                            */
+                                        schema: "autodev-playtest-focus-interpretation-v1";
+                                        requestedFocus: string | null;
+                                        objective: string | null;
+                                        readonly inScope: string[];
+                                        readonly forbiddenScope: string[];
+                                        readonly stopCriteria: string[];
+                                        /**
+                            @enum {string}
+                            */
+                                        outcome: "achieved" | "partial" | "blocked" | "unattempted" | "unknown";
+                                        /**
+                            @constant
+                            */
+                                        assessmentSource: "smart-direct-self-report";
+                                        readonly evidence: {
+                                            /**
+                                @constant
+                                */
+                                            kind: "frame";
+                                            id: string;
+                                            step: number;
+                                            frameIndex: number;
+                                        }[];
+                                    };
+                                    summary: string;
+                                };
+                          /**
+                    @constant
+                    */
+                          visibleEvidenceOnly: true;
+                          measurementVersion: string;
+                          tokenBudget: number;
+                          generatedAt: string;
+                      };
+                artifact: {
+                    artifactId: string;
+                    sha256: string;
+                    bytes: number;
+                    mediaType: string;
+                    revision?: number;
+                };
+            }[];
+            readonly receipts: {
+                episodeId: string;
+                batchId: string | null;
+                /**
+                @enum {string}
+                */
+                reason:
+                    | "unknown-session"
+                    | "excluded-ineligible-session"
+                    | "batch-not-completed"
+                    | "not-selected-for-review"
+                    | "critique-budget-exhausted"
+                    | "packet-unavailable"
+                    | "not-authorized"
+                    | "review-already-running"
+                    | "review-already-submitted";
+                detail: string;
+            }[];
+            readonly budget: {
+                batchId: string;
+                reviewCap: number;
+                actualCritiques: number;
+                reserved: number;
+                requested: number;
+                remaining: number;
+            }[];
+            $defs: {
+                __schema0:
+                    | null
+                    | boolean
+                    | number
+                    | string
+                    | components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"][]
+                    | {
+                          [key: string]: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"]["$defs"]["__schema0"];
+                      };
+            };
+        };
+        IncurOutput_postPlaytestingSubmitDiscoveryReview: {
+            /**
+            @constant
+            */
+            schema: "autodev-playtest-discovery-session-review-v1";
+            /**
+            @constant
+            */
+            analysisKind: "discovery";
+            reviewId: string;
+            version: number;
+            workspaceId: string;
+            batchId: string;
+            episodeId: string;
+            supersedes: string | null;
+            evidencePacket: {
+                packetId: string;
+                artifact: {
+                    artifactId: string;
+                    sha256: string;
+                    bytes: number;
+                    mediaType: string;
+                    revision?: number;
+                };
+            };
+            /**
+            @constant
+            */
+            authorRole: "playtest-analyst";
+            authorId: string;
+            measurementVersion: string;
+            chronologicalSummary: string;
+            readonly observations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][];
+            readonly interpretations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][];
+            readonly alternativeExplanations: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][];
+            readonly experiments: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][];
+            readonly evidenceRefs: {
+                /**
+                @enum {string}
+                */
+                kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                id: string;
+                step?: number;
+                revision?: number;
+                frameIndex?: number;
+                phaseId?: string;
+            }[];
+            createdAt: string;
+            /**
+            @enum {string}
+            */
+            status: "hypothesis" | "not observed";
+            $defs: {
+                __schema0:
+                    | null
+                    | boolean
+                    | number
+                    | string
+                    | components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"][]
+                    | {
+                          [key: string]: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"]["$defs"]["__schema0"];
+                      };
+            };
+        };
+    };
     responses: never;
     parameters: never;
     requestBodies: never;
@@ -1363,7 +5636,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 59;
+                            version: 60;
                         };
                         meta: {
                             command: string;
@@ -10376,6 +14649,4940 @@ export interface operations {
                                 createdAt: string;
                                 updatedAt: string;
                             }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            workspaceId: string;
+                            capabilityRevision?: string;
+                            workspaceEnabled: boolean;
+                            /**
+                            @enum {string}
+                            */
+                            workspaceCatalog: "valid" | "invalid" | "unavailable";
+                            approved: boolean;
+                            approvalRevision: number | null;
+                            buildSha: string | null;
+                            gameBuild: string | null;
+                            readonly allowedScenarios: string[];
+                            readonly approvedPolicies: string[];
+                            readonly supportedPolicies: string[];
+                            readonly runnablePolicies: string[];
+                            readonly unsupportedApprovedPolicies: string[];
+                            /**
+                            @enum {string}
+                            */
+                            configurationStatus: "validated" | "invalid" | "not-checked";
+                            maxBatchAssignments: number;
+                            readonly runnableAssignments: {
+                                scenarioId: string;
+                                scenarioFamily: string;
+                                policyId: string;
+                                policyVersion: string;
+                                cohort: string;
+                                strategy: string;
+                                maxStepsPerEpisode: number;
+                            }[];
+                            admissibleSeeds:
+                                | {
+                                      seed: string;
+                                      /**
+                                @enum {string}
+                                */
+                                      purpose: "discovery" | "confirmation" | "regression";
+                                  }[]
+                                | null;
+                            readonly policyProfiles: {
+                                policyId: string;
+                                version: string;
+                                cohort: string;
+                                strategy: string;
+                            }[];
+                            limits: {
+                                workerCount: number;
+                                episodeCount: number;
+                                maxStepsPerEpisode: number;
+                                wallTimeMs: number;
+                                cpuCores: number;
+                                memoryBytes: number;
+                                processCount: number;
+                                artifactBytes: number;
+                                critiqueCount: number;
+                            } | null;
+                            /**
+                            @enum {string}
+                            */
+                            issueReporting: "disabled" | "review";
+                            humanStudyAllowed: boolean;
+                            revokedAt: string | null;
+                            /**
+                            @constant
+                            */
+                            runPreflight: "required-at-start";
+                            /**
+                            @enum {string}
+                            */
+                            configuredIssueReporting: "disabled" | "review";
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    launchRequest:
+                        | {
+                              /**
+                        @constant
+                        */
+                              schema: "autodev-playtest-launch-v1";
+                              /**
+                        @constant
+                        */
+                              mode: "adapter-accelerated";
+                              workspaceId: string;
+                              requestId: string;
+                              capabilityRevision: string;
+                              operation:
+                                  | {
+                                        /**
+                            @constant
+                            */
+                                        kind: "batch";
+                                        assignments: {
+                                            scenario: string;
+                                            policy: string;
+                                            seed: string;
+                                            goal?: string;
+                                            maxSteps?: number;
+                                        }[];
+                                    }
+                                  | {
+                                        /**
+                            @constant
+                            */
+                                        kind: "branch";
+                                        parentEpisodeId: string;
+                                        branchStep: number;
+                                        alternativeActionId: string;
+                                        policy?: string;
+                                        maxSteps?: number;
+                                    };
+                          }
+                        | {
+                              /**
+                        @constant
+                        */
+                              schema: "autodev-playtest-launch-v1";
+                              /**
+                        @constant
+                        */
+                              mode: "autonomous-visual";
+                              workspaceId: string;
+                              requestId: string;
+                              capabilityRevision: string;
+                              targetId: string;
+                              /**
+                        @enum {string}
+                        */
+                              policyId: "smart-direct" | "onejev-local";
+                              areasOfFocus: string | null;
+                              limits: {
+                                  episodeCount: number;
+                                  maxStepsPerEpisode: number;
+                                  wallTimeMs: number;
+                                  smartRequestsPerEpisode: number;
+                                  smartTokensPerEpisode: number;
+                                  screenshotCountPerEpisode: number;
+                                  artifactBytesPerEpisode: number;
+                              };
+                          }
+                        | {
+                              /**
+                        @constant
+                        */
+                              schema: "autodev-playtest-launch-v1";
+                              /**
+                        @constant
+                        */
+                              mode: "scripted-regression";
+                              workspaceId: string;
+                              requestId: string;
+                              capabilityRevision: string;
+                              recipeId: string;
+                              maxSteps: number;
+                              wallTimeMs: number;
+                          };
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            batchId: string;
+                            assignmentCount: number;
+                            readonly assignmentIds: string[];
+                            readonly sessions: {
+                                assignmentId: string;
+                                episodeId: string;
+                            }[];
+                            createdAt: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingActiveRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            readonly runs: {
+                                batchId: string;
+                                assignmentCount: number;
+                                createdAt: string;
+                                readonly sessions: {
+                                    assignmentId: string;
+                                    episodeId: string;
+                                }[];
+                                readonly status: {
+                                    batchId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
+                                    cancellationReason: unknown | null;
+                                    result: unknown | null;
+                                    error: {
+                                        code: string;
+                                        category: string;
+                                        retryable: boolean;
+                                        message: string;
+                                    } | null;
+                                };
+                            }[];
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingLookupRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    requestId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            requestId: string;
+                            /**
+                            @enum {string}
+                            */
+                            state: "not-found" | "expired" | "pending" | "accepted";
+                            batchId: string | null;
+                            assignmentCount: number | null;
+                            readonly assignmentIds: string[];
+                            readonly sessions: {
+                                assignmentId: string;
+                                episodeId: string;
+                            }[];
+                            createdAt: string | null;
+                            status: ("running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated") | null;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingWait: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    batchId: string;
+                    /**
+                    @default 0
+                    */
+                    waitMs?: number;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            batchId: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
+                            cancellationReason: unknown | null;
+                            result: unknown | null;
+                            error: {
+                                code: string;
+                                category: string;
+                                retryable: boolean;
+                                message: string;
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingCancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    batchId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            batchId: string;
+                            cancellationRequested: boolean;
+                        } & {
+                            [key: string]: unknown;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListEpisodes: {
+        parameters: {
+            query?: {
+                workspaceId?: string;
+                q?: string;
+                batchId?: string;
+                buildSha?: string;
+                scenario?: string;
+                policy?: string;
+                cohort?: string;
+                status?: "assigned" | "started" | "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
+                gameOutcome?: "win" | "loss" | "dnf" | "other" | "unknown";
+                reviewStatus?: "reviewed" | "unreviewed";
+                startedAtFrom?: string;
+                startedAtTo?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "episodes";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingReadEpisode: {
+        parameters: {
+            query: {
+                episodeId: string;
+                workspaceId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            episode: {
+                                schema: string;
+                                episodeId: string;
+                                revision: number;
+                                batchId: string;
+                                assignmentId: string | null;
+                                branchLineage: {
+                                    parentEpisodeId: string;
+                                    parentEpisodeRevision: number;
+                                    parentBatchId: string;
+                                    branchStep: number;
+                                    parentTrace: {
+                                        artifactId: string;
+                                        sha256: string;
+                                        bytes: number;
+                                        mediaType: string;
+                                        revision?: number;
+                                    };
+                                    parentCheckpoint: {
+                                        stateHash: string;
+                                        rngCheckpoint: {
+                                            algorithm: string;
+                                            version: string;
+                                            stateHash: string | null;
+                                            reproducible: boolean;
+                                        };
+                                    };
+                                    alternativeActionId: string;
+                                    /**
+                                    @constant
+                                    */
+                                    rngPolicy: "same-stream";
+                                    rngPolicyVersion: string;
+                                    replayTransitionHash: string;
+                                    snapshotArtifact: {
+                                        artifactId: string;
+                                        sha256: string;
+                                        bytes: number;
+                                        mediaType: string;
+                                        revision?: number;
+                                    } | null;
+                                    snapshotIntegrityHash: string;
+                                    forkStateHash: string;
+                                    forkRngCheckpoint: {
+                                        algorithm: string;
+                                        version: string;
+                                        stateHash: string | null;
+                                        reproducible: boolean;
+                                    };
+                                    continuationPolicyId: string;
+                                    continuationPolicyVersion: string;
+                                } | null;
+                                executionProvenance: {
+                                    mode: string;
+                                };
+                                playerDebrief:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          schema: "autodev-playtest-player-debrief-v1";
+                                          /**
+                                    @constant
+                                    */
+                                          status: "absent";
+                                          /**
+                                    @constant
+                                    */
+                                          reason: "legacy-no-report";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          schema: "autodev-playtest-player-debrief-v1";
+                                          /**
+                                    @constant
+                                    */
+                                          status: "pending";
+                                          /**
+                                    @constant
+                                    */
+                                          reason: "episode-in-progress";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          schema: "autodev-playtest-player-debrief-v1";
+                                          /**
+                                    @constant
+                                    */
+                                          status: "not-applicable";
+                                          /**
+                                    @constant
+                                    */
+                                          reason: "non-reflective-policy";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          schema: "autodev-playtest-player-debrief-v1";
+                                          /**
+                                    @constant
+                                    */
+                                          status: "unavailable";
+                                          /**
+                                    @enum {string}
+                                    */
+                                          reason: "player-report-not-authored" | "model-response-invalid" | "interrupted-before-checkpoint";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          schema: "autodev-playtest-player-debrief-v1";
+                                          /**
+                                    @constant
+                                    */
+                                          status: "partial";
+                                          /**
+                                    @enum {string}
+                                    */
+                                          reason: "checkpoint-only" | "episode-interrupted" | "budget-truncated" | "action-refused";
+                                          source: {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              authorRole: "player" | "supervising-director";
+                                              /**
+                                        @constant
+                                        */
+                                              policyId: "smart-direct";
+                                              policyVersion: string;
+                                              modelId: string;
+                                              modelVersion: string | null;
+                                          };
+                                          checkpoint: {
+                                              /**
+                                        @constant
+                                        */
+                                              schema: "autodev-playtest-player-checkpoint-v1";
+                                              intention: string;
+                                              predictedVisibleEffect: string;
+                                              evidence: {
+                                                  /**
+                                            @constant
+                                            */
+                                                  kind: "frame";
+                                                  id: string;
+                                                  step: number;
+                                                  frameIndex: number;
+                                              };
+                                          };
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          schema: "autodev-playtest-player-debrief-v1";
+                                          /**
+                                    @constant
+                                    */
+                                          status: "complete";
+                                          source: {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              authorRole: "player" | "supervising-director";
+                                              /**
+                                        @constant
+                                        */
+                                              policyId: "smart-direct";
+                                              policyVersion: string;
+                                              modelId: string;
+                                              modelVersion: string | null;
+                                          };
+                                          focusInterpretation: {
+                                              /**
+                                        @constant
+                                        */
+                                              schema: "autodev-playtest-focus-interpretation-v1";
+                                              requestedFocus: string | null;
+                                              objective: string | null;
+                                              readonly inScope: string[];
+                                              readonly forbiddenScope: string[];
+                                              readonly stopCriteria: string[];
+                                              /**
+                                        @enum {string}
+                                        */
+                                              outcome: "achieved" | "partial" | "blocked" | "unattempted" | "unknown";
+                                              /**
+                                        @constant
+                                        */
+                                              assessmentSource: "smart-direct-self-report";
+                                              readonly evidence: {
+                                                  /**
+                                            @constant
+                                            */
+                                                  kind: "frame";
+                                                  id: string;
+                                                  step: number;
+                                                  frameIndex: number;
+                                              }[];
+                                          };
+                                          summary: string;
+                                      };
+                                identity: {
+                                    workspaceId: string;
+                                };
+                                scenarioFamily: string | null;
+                                policyCohort: string | null;
+                                strategy: string;
+                                /**
+                                @enum {string}
+                                */
+                                status: "assigned" | "started" | "completed" | "crashed" | "infrastructure-failed" | "cancelled" | "budget-truncated";
+                                termination: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    reason:
+                                        | "game-terminal"
+                                        | "step-limit"
+                                        | "usage-budget"
+                                        | "loop-guard"
+                                        | "cancelled"
+                                        | "approval-revoked"
+                                        | "action-refused"
+                                        | "no-progress"
+                                        | "runtime-failure"
+                                        | "unknown";
+                                    step: number | null;
+                                };
+                                /**
+                                @enum {string}
+                                */
+                                outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                outcomeMetrics: {
+                                    [key: string]: number | null;
+                                };
+                                completionCounts: {
+                                    assigned: number;
+                                    started: number;
+                                    completed: number;
+                                    crashed: number;
+                                    infrastructureFailed: number;
+                                    cancelled: number;
+                                    budgetTruncated: number;
+                                    reviewed: number;
+                                    eligible: number;
+                                };
+                                /**
+                                @enum {string}
+                                */
+                                replayStatus: "verified" | "trace-replayable" | "non-reproducible" | "unavailable" | "invalid";
+                                trace: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                } | null;
+                                readonly frames: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                                readonly highlightClips?: {
+                                    id: string;
+                                    /**
+                                    @constant
+                                    */
+                                    mediaType: "image/gif";
+                                    sha256: string;
+                                    bytes: number;
+                                    title: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    reason: "anomaly-or-termination" | "event-sequence" | "progress-milestone" | "session-summary";
+                                    startStep: number;
+                                    endStep: number;
+                                    frameCount: number;
+                                    durationMs: number;
+                                    readonly frameIds: string[];
+                                }[];
+                                stepCount: number;
+                                readonly metrics: {
+                                    metricId: string;
+                                    metricVersion: string | number;
+                                    phaseId: string | null;
+                                    numerator: number;
+                                    denominator: number;
+                                    opportunityCount: number | null;
+                                    coverage: number;
+                                    unit: string;
+                                    estimate: number | null;
+                                    missing: number;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    independentUnits: number;
+                                    provenance: {
+                                        workspaceId: string;
+                                        buildSha?: string;
+                                        evaluatorHash?: string;
+                                        rubricHash?: string;
+                                        measurementVersion: string;
+                                        instrumentVersion?: string;
+                                        generatedAt: string;
+                                    };
+                                    notes: string;
+                                }[];
+                                readonly findingIds: string[];
+                                assignedAt: string;
+                                startedAt: string | null;
+                                completedAt: string | null;
+                                simulationWallMs: number | null;
+                                logicalTicks: number | null;
+                                policyInferenceMs: number | null;
+                                nativeDurationMs: number | null;
+                                /**
+                                @enum {string}
+                                */
+                                completeness: "complete" | "partial" | "unknown";
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                            };
+                            review: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-playtest-session-review-v6";
+                                reviewId: string;
+                                version: number;
+                                episodeId: string;
+                                supersedes: string | null;
+                                evidencePacket: {
+                                    packetId: string;
+                                    artifact: {
+                                        artifactId: string;
+                                        sha256: string;
+                                        bytes: number;
+                                        mediaType: string;
+                                        revision?: number;
+                                    };
+                                } | null;
+                                /**
+                                @constant
+                                */
+                                authorRole: "playtest-analyst";
+                                authorId: string;
+                                rubricHash: string;
+                                measurementVersion: string;
+                                provenance: {
+                                    workspaceId: string;
+                                    buildSha?: string;
+                                    evaluatorHash?: string;
+                                    rubricHash?: string;
+                                    measurementVersion: string;
+                                    instrumentVersion?: string;
+                                    generatedAt: string;
+                                };
+                                chronologicalSummary: string;
+                                readonly authoritativeMetrics: {
+                                    metricId: string;
+                                    metricVersion: string | number;
+                                    phaseId: string | null;
+                                    numerator: number;
+                                    denominator: number;
+                                    opportunityCount: number | null;
+                                    coverage: number;
+                                    unit: string;
+                                    estimate: number | null;
+                                    missing: number;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    independentUnits: number;
+                                    provenance: {
+                                        workspaceId: string;
+                                        buildSha?: string;
+                                        evaluatorHash?: string;
+                                        rubricHash?: string;
+                                        measurementVersion: string;
+                                        instrumentVersion?: string;
+                                        generatedAt: string;
+                                    };
+                                    notes: string;
+                                }[];
+                                readonly observations: {
+                                    text: string;
+                                    readonly evidenceRefs: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                }[];
+                                readonly interpretations: {
+                                    text: string;
+                                    readonly evidenceRefs: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                }[];
+                                readonly anchors: {
+                                    dimensionId: string;
+                                    version: number;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    unit: "decision" | "episode" | "cohort";
+                                    score: 0 | 1 | 2 | 3 | 4 | null;
+                                    rationale: string;
+                                    counterexampleId?: string;
+                                    readonly evidenceChecklist: string[];
+                                    readonly evidenceRefs: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                    independentUnits: number | null;
+                                    eligibleOpportunities: number | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    insufficientReason?:
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked";
+                                }[];
+                                readonly alternativeExplanations: string[];
+                                reportCompleteness: {
+                                    crossSessionContext:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "available";
+                                              readonly evidenceRefs: {
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  kind:
+                                                      | "episode"
+                                                      | "event"
+                                                      | "frame"
+                                                      | "replay-segment"
+                                                      | "review"
+                                                      | "finding"
+                                                      | "comparison"
+                                                      | "policy-validity";
+                                                  id: string;
+                                                  step?: number;
+                                                  revision?: number;
+                                                  frameIndex?: number;
+                                                  phaseId?: string;
+                                              }[];
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "unavailable";
+                                              reason: string;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "not-recorded";
+                                              reason: string;
+                                          };
+                                    alternatives:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "provided";
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "none-identified";
+                                              reason: string;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "not-recorded";
+                                              reason: string;
+                                          };
+                                    experiments:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "proposed";
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "none-recommended";
+                                              reason: string;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "not-recorded";
+                                              reason: string;
+                                          };
+                                    followUp:
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "proposed";
+                                              text: string;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "none";
+                                              reason: string;
+                                          }
+                                        | {
+                                              /**
+                                        @constant
+                                        */
+                                              status: "not-recorded";
+                                              reason: string;
+                                          };
+                                };
+                                readonly experiments: {
+                                    hypothesis: string;
+                                    falsifier: string;
+                                    metricId: string;
+                                    readonly controls: string[];
+                                    budget: string;
+                                }[];
+                                /**
+                                @enum {string}
+                                */
+                                status: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                readonly findings: {
+                                    identity: {
+                                        /**
+                                        @constant
+                                        */
+                                        identitySchema: "autodev-playtest-finding-identity-v1";
+                                        workspaceId: string;
+                                        mechanicKey: string;
+                                        failureSignature: {
+                                            readonly events: string[];
+                                            action: string | null;
+                                            witness: string;
+                                        };
+                                        scope: {
+                                            scenarioFamily: string;
+                                            phase: string | null;
+                                            modality: ("headless" | "browser" | "native-visual" | "human-post-play") | null;
+                                        };
+                                    };
+                                    fingerprint: string;
+                                    findingId: string;
+                                    version: number;
+                                    title: string;
+                                    description: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    severity: "catastrophic" | "major" | "minor" | "informational";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    verificationStage:
+                                        | "not-yet-validated"
+                                        | "fixed-on-reproduced-case"
+                                        | "sustained-improvement"
+                                        | "regressed-elsewhere"
+                                        | "insufficient-evidence";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                    affectedEpisodes: number | null;
+                                    totalEligibleEpisodes: number | null;
+                                    affectedOpportunities: number | null;
+                                    totalEligibleOpportunities: number | null;
+                                    readonly affectedCohorts: string[];
+                                    readonly evidenceRefs: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                    readonly experimentIds: string[];
+                                    readonly issueRefs: string[];
+                                    lastVerifiedBuild: string | null;
+                                    nextReviewAt: string | null;
+                                }[];
+                                readonly evidenceRefs: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                                createdAt: string;
+                                notes: string;
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingReadWindow: {
+        parameters: {
+            query: {
+                episodeId: string;
+                artifactId: string;
+                fromStep: number;
+                toStep: number;
+                maxBytes?: number;
+                workspaceId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            artifactId: string;
+                            sourceSha256: string;
+                            contentSha256: string;
+                            bytes: number;
+                            fromStep: number;
+                            toStep: number;
+                            lineCount: number;
+                            bytesBase64: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    episodeId?: string;
+                    batchId?: string;
+                    cursor?: string;
+                    /**
+                    @default 50
+                    */
+                    limit?: number;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data:
+                            | {
+                                  episodeId: string;
+                                  /**
+                            @enum {string}
+                            */
+                                  outcome: "win" | "loss" | "dnf" | "other" | "unknown";
+                                  readonly numericResults: {
+                                      metricId: string;
+                                      metricVersion: string | number;
+                                      phaseId: string | null;
+                                      numerator: number;
+                                      denominator: number;
+                                      opportunityCount: number | null;
+                                      coverage: number;
+                                      unit: string;
+                                      estimate: number | null;
+                                      missing: number;
+                                      readonly missingReasons: (
+                                          | "no-consent"
+                                          | "withdrawn"
+                                          | "missing-ENJ"
+                                          | "missing-before-action-probe"
+                                          | "missing-feedback"
+                                          | "missing-action-or-revision-events"
+                                          | "stochastic-outcome-without-probability-target"
+                                          | "fork-unsupported"
+                                          | "partial-alternatives"
+                                          | "reward-or-continuation-contract-mismatch"
+                                          | "unsupported-evaluator"
+                                          | "unsupported-modality"
+                                          | "wrong-instrument"
+                                          | "outside-window"
+                                          | "unobserved"
+                                          | "infrastructure-failed"
+                                          | "budget-truncated"
+                                          | "cancelled"
+                                          | "revoked"
+                                      )[];
+                                      independentUnits: number;
+                                      provenance: {
+                                          workspaceId: string;
+                                          buildSha?: string;
+                                          evaluatorHash?: string;
+                                          rubricHash?: string;
+                                          measurementVersion: string;
+                                          instrumentVersion?: string;
+                                          generatedAt: string;
+                                      };
+                                      notes: string;
+                                  }[];
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  kind: "per-episode-metrics";
+                                  batchId: string;
+                                  readonly rows: {
+                                      episodeId: string;
+                                      readonly metrics: {
+                                          metricId: string;
+                                          metricVersion: string | number;
+                                          phaseId: string | null;
+                                          numerator: number;
+                                          denominator: number;
+                                          opportunityCount: number | null;
+                                          coverage: number;
+                                          unit: string;
+                                          estimate: number | null;
+                                          missing: number;
+                                          readonly missingReasons: (
+                                              | "no-consent"
+                                              | "withdrawn"
+                                              | "missing-ENJ"
+                                              | "missing-before-action-probe"
+                                              | "missing-feedback"
+                                              | "missing-action-or-revision-events"
+                                              | "stochastic-outcome-without-probability-target"
+                                              | "fork-unsupported"
+                                              | "partial-alternatives"
+                                              | "reward-or-continuation-contract-mismatch"
+                                              | "unsupported-evaluator"
+                                              | "unsupported-modality"
+                                              | "wrong-instrument"
+                                              | "outside-window"
+                                              | "unobserved"
+                                              | "infrastructure-failed"
+                                              | "budget-truncated"
+                                              | "cancelled"
+                                              | "revoked"
+                                          )[];
+                                          independentUnits: number;
+                                          provenance: {
+                                              workspaceId: string;
+                                              buildSha?: string;
+                                              evaluatorHash?: string;
+                                              rubricHash?: string;
+                                              measurementVersion: string;
+                                              instrumentVersion?: string;
+                                              generatedAt: string;
+                                          };
+                                          notes: string;
+                                      }[];
+                                  }[];
+                                  total: number;
+                                  nextCursor: string | null;
+                              };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingCompare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    benchmarkId: string;
+                    experimentId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-comparison-v2";
+                            comparisonId: string;
+                            version: number;
+                            benchmarkId: string;
+                            experimentId: string | null;
+                            baseline: {
+                                id: string;
+                                version: string | number;
+                            };
+                            candidate: {
+                                id: string;
+                                version: string | number;
+                            };
+                            /**
+                            @enum {string}
+                            */
+                            freezeStatus: "frozen" | "spent" | "not-comparable";
+                            pairing: {
+                                /**
+                                @enum {string}
+                                */
+                                mode:
+                                    | "distribution-matched"
+                                    | "not-comparable"
+                                    | "observational"
+                                    | "paired-counterfactual"
+                                    | "paired-initial-condition";
+                                pairMap: {
+                                    [key: string]: string;
+                                };
+                                allocationPlanHash: string | null;
+                                rngAlgorithm: string | null;
+                                rngStreamVersion: string | null;
+                                readonly couplingDiagnostics: string[];
+                                readonly exclusions: string[];
+                            };
+                            readonly sourceFindingIds: string[];
+                            readonly episodeRefs: {
+                                /**
+                                @enum {string}
+                                */
+                                kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                id: string;
+                                step?: number;
+                                revision?: number;
+                                frameIndex?: number;
+                                phaseId?: string;
+                            }[];
+                            measurementVersion: string;
+                            readonly metrics: {
+                                metricId: string;
+                                metricVersion: string | number;
+                                /**
+                                @enum {string}
+                                */
+                                compatibility:
+                                    | "paired-initial-condition"
+                                    | "paired-counterfactual"
+                                    | "distribution-matched"
+                                    | "observational"
+                                    | "not-comparable";
+                                meaningfulMargin: number | null;
+                                guardrailMargin: number | null;
+                                orientedBenefitDelta: number | null;
+                                /**
+                                @enum {string}
+                                */
+                                classification:
+                                    "improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable" | "breach" | "uncertain";
+                                baseline: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    arm: "baseline" | "candidate";
+                                    assigned: number;
+                                    eligible: number;
+                                    missing: number;
+                                    independentUnits: number;
+                                    exposure: number;
+                                    estimate: number | null;
+                                    rawDelta: number | null;
+                                    interval: {
+                                        lower: number;
+                                        upper: number;
+                                        method: string;
+                                        libraryVersion: string;
+                                        confidenceLevel: number;
+                                        resamples: number | null;
+                                        seed: string | null;
+                                    } | null;
+                                };
+                                candidate: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    arm: "baseline" | "candidate";
+                                    assigned: number;
+                                    eligible: number;
+                                    missing: number;
+                                    independentUnits: number;
+                                    exposure: number;
+                                    estimate: number | null;
+                                    rawDelta: number | null;
+                                    interval: {
+                                        lower: number;
+                                        upper: number;
+                                        method: string;
+                                        libraryVersion: string;
+                                        confidenceLevel: number;
+                                        resamples: number | null;
+                                        seed: string | null;
+                                    } | null;
+                                };
+                                interval: {
+                                    lower: number;
+                                    upper: number;
+                                    method: string;
+                                    libraryVersion: string;
+                                    confidenceLevel: number;
+                                    resamples: number | null;
+                                    seed: string | null;
+                                } | null;
+                                sourceSemantics: {
+                                    baseline: {
+                                        metricId: string;
+                                        metricVersion: string | number;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        source: "deterministic" | "critic" | "human";
+                                        quantityHash: string;
+                                        sourceHash: string;
+                                        modality: string;
+                                        independentUnit: string;
+                                    };
+                                    candidate: {
+                                        metricId: string;
+                                        metricVersion: string | number;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        source: "deterministic" | "critic" | "human";
+                                        quantityHash: string;
+                                        sourceHash: string;
+                                        modality: string;
+                                        independentUnit: string;
+                                    };
+                                } | null;
+                                /**
+                                @enum {string}
+                                */
+                                guardrailStatus: "passed" | "breached" | "uncertain" | "not-applicable";
+                                notes: string;
+                            }[];
+                            /**
+                            @enum {string}
+                            */
+                            decision:
+                                | "denied"
+                                | "eligible-for-owner-promotion"
+                                | "hold-inconclusive"
+                                | "hold-not-comparable"
+                                | "hold-regression"
+                                | "owner-decided";
+                            ownerDecisionAt: string | null;
+                            ownerDecisionReason: string | null;
+                            ownerDecisionBy: string | null;
+                            ownerDisposition: ("promote" | "hold" | "not-recorded") | null;
+                            humanPreference: {
+                                /**
+                                @enum {string}
+                                */
+                                answer: "A" | "B" | "tie" | "unable-to-judge" | "not-collected";
+                                interval: {
+                                    lower: number;
+                                    upper: number;
+                                    method: string;
+                                    libraryVersion: string;
+                                    confidenceLevel: number;
+                                    resamples: number | null;
+                                    seed: string | null;
+                                } | null;
+                            };
+                            provenance: {
+                                workspaceId: string;
+                                measurementVersion: string;
+                                generatedAt: string;
+                            };
+                            notes: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingDecideComparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    comparisonId: string;
+                    expectedVersion: number;
+                    /**
+                    @enum {string}
+                    */
+                    disposition: "promote" | "hold";
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-comparison-v2";
+                            comparisonId: string;
+                            version: number;
+                            benchmarkId: string;
+                            experimentId: string | null;
+                            baseline: {
+                                id: string;
+                                version: string | number;
+                            };
+                            candidate: {
+                                id: string;
+                                version: string | number;
+                            };
+                            /**
+                            @enum {string}
+                            */
+                            freezeStatus: "frozen" | "spent" | "not-comparable";
+                            pairing: {
+                                /**
+                                @enum {string}
+                                */
+                                mode:
+                                    | "distribution-matched"
+                                    | "not-comparable"
+                                    | "observational"
+                                    | "paired-counterfactual"
+                                    | "paired-initial-condition";
+                                pairMap: {
+                                    [key: string]: string;
+                                };
+                                allocationPlanHash: string | null;
+                                rngAlgorithm: string | null;
+                                rngStreamVersion: string | null;
+                                readonly couplingDiagnostics: string[];
+                                readonly exclusions: string[];
+                            };
+                            readonly sourceFindingIds: string[];
+                            readonly episodeRefs: {
+                                /**
+                                @enum {string}
+                                */
+                                kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                id: string;
+                                step?: number;
+                                revision?: number;
+                                frameIndex?: number;
+                                phaseId?: string;
+                            }[];
+                            measurementVersion: string;
+                            readonly metrics: {
+                                metricId: string;
+                                metricVersion: string | number;
+                                /**
+                                @enum {string}
+                                */
+                                compatibility:
+                                    | "paired-initial-condition"
+                                    | "paired-counterfactual"
+                                    | "distribution-matched"
+                                    | "observational"
+                                    | "not-comparable";
+                                meaningfulMargin: number | null;
+                                guardrailMargin: number | null;
+                                orientedBenefitDelta: number | null;
+                                /**
+                                @enum {string}
+                                */
+                                classification:
+                                    "improved" | "regressed" | "no-material-change" | "inconclusive" | "not-comparable" | "breach" | "uncertain";
+                                baseline: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    arm: "baseline" | "candidate";
+                                    assigned: number;
+                                    eligible: number;
+                                    missing: number;
+                                    independentUnits: number;
+                                    exposure: number;
+                                    estimate: number | null;
+                                    rawDelta: number | null;
+                                    interval: {
+                                        lower: number;
+                                        upper: number;
+                                        method: string;
+                                        libraryVersion: string;
+                                        confidenceLevel: number;
+                                        resamples: number | null;
+                                        seed: string | null;
+                                    } | null;
+                                };
+                                candidate: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    arm: "baseline" | "candidate";
+                                    assigned: number;
+                                    eligible: number;
+                                    missing: number;
+                                    independentUnits: number;
+                                    exposure: number;
+                                    estimate: number | null;
+                                    rawDelta: number | null;
+                                    interval: {
+                                        lower: number;
+                                        upper: number;
+                                        method: string;
+                                        libraryVersion: string;
+                                        confidenceLevel: number;
+                                        resamples: number | null;
+                                        seed: string | null;
+                                    } | null;
+                                };
+                                interval: {
+                                    lower: number;
+                                    upper: number;
+                                    method: string;
+                                    libraryVersion: string;
+                                    confidenceLevel: number;
+                                    resamples: number | null;
+                                    seed: string | null;
+                                } | null;
+                                sourceSemantics: {
+                                    baseline: {
+                                        metricId: string;
+                                        metricVersion: string | number;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        source: "deterministic" | "critic" | "human";
+                                        quantityHash: string;
+                                        sourceHash: string;
+                                        modality: string;
+                                        independentUnit: string;
+                                    };
+                                    candidate: {
+                                        metricId: string;
+                                        metricVersion: string | number;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        source: "deterministic" | "critic" | "human";
+                                        quantityHash: string;
+                                        sourceHash: string;
+                                        modality: string;
+                                        independentUnit: string;
+                                    };
+                                } | null;
+                                /**
+                                @enum {string}
+                                */
+                                guardrailStatus: "passed" | "breached" | "uncertain" | "not-applicable";
+                                notes: string;
+                            }[];
+                            /**
+                            @enum {string}
+                            */
+                            decision:
+                                | "denied"
+                                | "eligible-for-owner-promotion"
+                                | "hold-inconclusive"
+                                | "hold-not-comparable"
+                                | "hold-regression"
+                                | "owner-decided";
+                            ownerDecisionAt: string | null;
+                            ownerDecisionReason: string | null;
+                            ownerDecisionBy: string | null;
+                            ownerDisposition: ("promote" | "hold" | "not-recorded") | null;
+                            humanPreference: {
+                                /**
+                                @enum {string}
+                                */
+                                answer: "A" | "B" | "tie" | "unable-to-judge" | "not-collected";
+                                interval: {
+                                    lower: number;
+                                    upper: number;
+                                    method: string;
+                                    libraryVersion: string;
+                                    confidenceLevel: number;
+                                    resamples: number | null;
+                                    seed: string | null;
+                                } | null;
+                            };
+                            provenance: {
+                                workspaceId: string;
+                                measurementVersion: string;
+                                generatedAt: string;
+                            };
+                            notes: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingPrepareReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    episodeId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: components["schemas"]["IncurOutput_postPlaytestingPrepareReview"];
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingPrepareCrossSessionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    episodeIds: string[];
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: components["schemas"]["IncurOutput_postPlaytestingPrepareCrossSessionReview"];
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingSubmitDiscoveryReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    episodeId: string;
+                    packetId: string;
+                    packetArtifactId: string;
+                    packetSha256: string;
+                    chronologicalSummary: string;
+                    observations: {
+                        hypothesisId: string;
+                        /**
+                        @enum {string}
+                        */
+                        status: "hypothesis" | "not-observed";
+                        text: string;
+                        evidenceRefs: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                    }[];
+                    interpretations: {
+                        hypothesisId: string;
+                        /**
+                        @enum {string}
+                        */
+                        status: "hypothesis" | "not-observed";
+                        text: string;
+                        evidenceRefs: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                    }[];
+                    alternativeExplanations: {
+                        hypothesisId: string;
+                        /**
+                        @enum {string}
+                        */
+                        status: "hypothesis" | "not-observed";
+                        text: string;
+                        evidenceRefs: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                    }[];
+                    experiments: {
+                        hypothesis: string;
+                        falsifier: string;
+                        controls: string[];
+                        budget: string;
+                        evidenceRefs: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: components["schemas"]["IncurOutput_postPlaytestingSubmitDiscoveryReview"];
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingSubmitReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    episodeId: string;
+                    packetId: string;
+                    packetArtifactId: string;
+                    packetSha256: string;
+                    chronologicalSummary: string;
+                    /**
+                    @enum {string}
+                    */
+                    status: "hypothesis" | "not observed";
+                    evidenceRefs: {
+                        /**
+                        @enum {string}
+                        */
+                        kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                        id: string;
+                        step?: number;
+                        revision?: number;
+                        frameIndex?: number;
+                        phaseId?: string;
+                    }[];
+                    observations: {
+                        text: string;
+                        evidenceRefs: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                    }[];
+                    interpretations: {
+                        text: string;
+                        evidenceRefs: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                    }[];
+                    /**
+                    @default []
+                    */
+                    dimensionEvidence?: {
+                        dimensionId: string;
+                        rationale: string;
+                        /**
+                        @default []
+                        */
+                        evidenceRefs?: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                        counterexampleId?: string;
+                    }[];
+                    alternativeExplanations: string[];
+                    reportCompleteness: {
+                        crossSessionContext:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "available";
+                                  evidenceRefs: {
+                                      /**
+                                @enum {string}
+                                */
+                                      kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                                      id: string;
+                                      step?: number;
+                                      revision?: number;
+                                      frameIndex?: number;
+                                      phaseId?: string;
+                                  }[];
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "unavailable";
+                                  reason: string;
+                              };
+                        alternatives:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "provided";
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "none-identified";
+                                  reason: string;
+                              };
+                        experiments:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "proposed";
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "none-recommended";
+                                  reason: string;
+                              };
+                        followUp:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "proposed";
+                                  text: string;
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  status: "none";
+                                  reason: string;
+                              };
+                    };
+                    experiments: {
+                        hypothesis: string;
+                        falsifier: string;
+                        metricId: string;
+                        controls: string[];
+                        budget: string;
+                    }[];
+                    /**
+                    @default []
+                    */
+                    findings?: {
+                        identity: {
+                            mechanicKey: string;
+                            failureSignature: {
+                                action?: string | null;
+                                witness: string;
+                            };
+                        };
+                        title: string;
+                        description: string;
+                        /**
+                        @constant
+                        */
+                        evidenceStatus: "hypothesis";
+                        evidenceRefs: {
+                            /**
+                            @enum {string}
+                            */
+                            kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                            id: string;
+                            step?: number;
+                            revision?: number;
+                            frameIndex?: number;
+                            phaseId?: string;
+                        }[];
+                    }[];
+                    rubricHash: string;
+                    notes?: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-session-review-v6";
+                            reviewId: string;
+                            version: number;
+                            episodeId: string;
+                            supersedes: string | null;
+                            evidencePacket: {
+                                packetId: string;
+                                artifact: {
+                                    artifactId: string;
+                                    sha256: string;
+                                    bytes: number;
+                                    mediaType: string;
+                                    revision?: number;
+                                };
+                            } | null;
+                            /**
+                            @constant
+                            */
+                            authorRole: "playtest-analyst";
+                            authorId: string;
+                            rubricHash: string;
+                            measurementVersion: string;
+                            provenance: {
+                                workspaceId: string;
+                                buildSha?: string;
+                                evaluatorHash?: string;
+                                rubricHash?: string;
+                                measurementVersion: string;
+                                instrumentVersion?: string;
+                                generatedAt: string;
+                            };
+                            chronologicalSummary: string;
+                            readonly authoritativeMetrics: {
+                                metricId: string;
+                                metricVersion: string | number;
+                                phaseId: string | null;
+                                numerator: number;
+                                denominator: number;
+                                opportunityCount: number | null;
+                                coverage: number;
+                                unit: string;
+                                estimate: number | null;
+                                missing: number;
+                                readonly missingReasons: (
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked"
+                                )[];
+                                independentUnits: number;
+                                provenance: {
+                                    workspaceId: string;
+                                    buildSha?: string;
+                                    evaluatorHash?: string;
+                                    rubricHash?: string;
+                                    measurementVersion: string;
+                                    instrumentVersion?: string;
+                                    generatedAt: string;
+                                };
+                                notes: string;
+                            }[];
+                            readonly observations: {
+                                text: string;
+                                readonly evidenceRefs: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                            }[];
+                            readonly interpretations: {
+                                text: string;
+                                readonly evidenceRefs: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                            }[];
+                            readonly anchors: {
+                                dimensionId: string;
+                                version: number;
+                                /**
+                                @enum {string}
+                                */
+                                unit: "decision" | "episode" | "cohort";
+                                score: 0 | 1 | 2 | 3 | 4 | null;
+                                rationale: string;
+                                counterexampleId?: string;
+                                readonly evidenceChecklist: string[];
+                                readonly evidenceRefs: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                                independentUnits: number | null;
+                                eligibleOpportunities: number | null;
+                                /**
+                                @enum {string}
+                                */
+                                insufficientReason?:
+                                    | "no-consent"
+                                    | "withdrawn"
+                                    | "missing-ENJ"
+                                    | "missing-before-action-probe"
+                                    | "missing-feedback"
+                                    | "missing-action-or-revision-events"
+                                    | "stochastic-outcome-without-probability-target"
+                                    | "fork-unsupported"
+                                    | "partial-alternatives"
+                                    | "reward-or-continuation-contract-mismatch"
+                                    | "unsupported-evaluator"
+                                    | "unsupported-modality"
+                                    | "wrong-instrument"
+                                    | "outside-window"
+                                    | "unobserved"
+                                    | "infrastructure-failed"
+                                    | "budget-truncated"
+                                    | "cancelled"
+                                    | "revoked";
+                            }[];
+                            readonly alternativeExplanations: string[];
+                            reportCompleteness: {
+                                crossSessionContext:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "available";
+                                          readonly evidenceRefs: {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              kind:
+                                                  | "episode"
+                                                  | "event"
+                                                  | "frame"
+                                                  | "replay-segment"
+                                                  | "review"
+                                                  | "finding"
+                                                  | "comparison"
+                                                  | "policy-validity";
+                                              id: string;
+                                              step?: number;
+                                              revision?: number;
+                                              frameIndex?: number;
+                                              phaseId?: string;
+                                          }[];
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "unavailable";
+                                          reason: string;
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "not-recorded";
+                                          reason: string;
+                                      };
+                                alternatives:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "provided";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "none-identified";
+                                          reason: string;
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "not-recorded";
+                                          reason: string;
+                                      };
+                                experiments:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "proposed";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "none-recommended";
+                                          reason: string;
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "not-recorded";
+                                          reason: string;
+                                      };
+                                followUp:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "proposed";
+                                          text: string;
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "none";
+                                          reason: string;
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "not-recorded";
+                                          reason: string;
+                                      };
+                            };
+                            readonly experiments: {
+                                hypothesis: string;
+                                falsifier: string;
+                                metricId: string;
+                                readonly controls: string[];
+                                budget: string;
+                            }[];
+                            /**
+                            @enum {string}
+                            */
+                            status: "verified" | "corroborated" | "hypothesis" | "not observed";
+                            readonly findings: {
+                                identity: {
+                                    /**
+                                    @constant
+                                    */
+                                    identitySchema: "autodev-playtest-finding-identity-v1";
+                                    workspaceId: string;
+                                    mechanicKey: string;
+                                    failureSignature: {
+                                        readonly events: string[];
+                                        action: string | null;
+                                        witness: string;
+                                    };
+                                    scope: {
+                                        scenarioFamily: string;
+                                        phase: string | null;
+                                        modality: ("headless" | "browser" | "native-visual" | "human-post-play") | null;
+                                    };
+                                };
+                                fingerprint: string;
+                                findingId: string;
+                                version: number;
+                                title: string;
+                                description: string;
+                                /**
+                                @enum {string}
+                                */
+                                severity: "catastrophic" | "major" | "minor" | "informational";
+                                /**
+                                @enum {string}
+                                */
+                                status: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                                /**
+                                @enum {string}
+                                */
+                                verificationStage:
+                                    | "not-yet-validated"
+                                    | "fixed-on-reproduced-case"
+                                    | "sustained-improvement"
+                                    | "regressed-elsewhere"
+                                    | "insufficient-evidence";
+                                /**
+                                @enum {string}
+                                */
+                                evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                affectedEpisodes: number | null;
+                                totalEligibleEpisodes: number | null;
+                                affectedOpportunities: number | null;
+                                totalEligibleOpportunities: number | null;
+                                readonly affectedCohorts: string[];
+                                readonly evidenceRefs: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                                readonly experimentIds: string[];
+                                readonly issueRefs: string[];
+                                lastVerifiedBuild: string | null;
+                                nextReviewAt: string | null;
+                            }[];
+                            readonly evidenceRefs: {
+                                /**
+                                @enum {string}
+                                */
+                                kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                id: string;
+                                step?: number;
+                                revision?: number;
+                                frameIndex?: number;
+                                phaseId?: string;
+                            }[];
+                            createdAt: string;
+                            notes: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingSubmitCrossSessionSynthesis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    summary: string;
+                    claims: {
+                        /**
+                        @enum {string}
+                        */
+                        kind: "pattern" | "counterexample" | "confounder";
+                        text: string;
+                        evidenceRefs: {
+                            episodeId: string;
+                            packetId: string;
+                            locator: {
+                                /**
+                                @enum {string}
+                                */
+                                kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                                id: string;
+                                step?: number;
+                                revision?: number;
+                                frameIndex?: number;
+                                phaseId?: string;
+                            };
+                        }[];
+                    }[];
+                    experiments: {
+                        hypothesis: string;
+                        falsifier: string;
+                        metricId: string;
+                        controls: string[];
+                        budget: string;
+                        evidenceRefs: {
+                            episodeId: string;
+                            packetId: string;
+                            locator: {
+                                /**
+                                @enum {string}
+                                */
+                                kind: "episode" | "event" | "frame" | "review" | "finding" | "comparison" | "replay-segment";
+                                id: string;
+                                step?: number;
+                                revision?: number;
+                                frameIndex?: number;
+                                phaseId?: string;
+                            };
+                        }[];
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-playtest-cross-session-synthesis-v2";
+                            synthesisId: string;
+                            /**
+                            @constant
+                            */
+                            version: 1;
+                            analysisId: string;
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            authorRole: "playtest-analyst";
+                            authorId: string;
+                            modelId: string | null;
+                            modelRevision: string | null;
+                            promptHash: string | null;
+                            generatedAt: string;
+                            /**
+                            @constant
+                            */
+                            status: "hypothesis";
+                            summary: string;
+                            readonly contributors: {
+                                episodeId: string;
+                                batchId: string;
+                                packetId: string;
+                            }[];
+                            readonly packetEligibleEpisodeIds: string[];
+                            metricAggregation: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-playtest-cross-session-metric-aggregation-v1";
+                                workspaceId: string;
+                                analysisId: string;
+                                /**
+                                @enum {string}
+                                */
+                                status: "available" | "partial" | "no-applicable-metrics" | "insufficient-packets" | "unavailable" | "not-recorded";
+                                /**
+                                @constant
+                                */
+                                method: "ratio-of-sums-within-identical-stratum-v1";
+                                readonly sourcePackets: {
+                                    episodeId: string;
+                                    batchId: string;
+                                    packetId: string;
+                                }[];
+                                readonly rows: {
+                                    metricId: string;
+                                    metricVersion: string | number;
+                                    phaseId: string | null;
+                                    unit: string;
+                                    /**
+                                    @constant
+                                    */
+                                    aggregation: "ratio-of-sums-within-scenario";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    aggregationWindow: "whole-episode" | "phase" | "session" | "response";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    analysisUnit: "episode" | "decision" | "cohort" | "learner-identity" | "participant";
+                                    buildSha: string;
+                                    gameBuild: string;
+                                    rubricHash: string;
+                                    evaluatorHash: string;
+                                    measurementVersion: string;
+                                    scenarioId: string;
+                                    scenarioFamily: string;
+                                    policyId: string;
+                                    policyVersion: string;
+                                    cohort: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    observationMode: "headless" | "browser" | "native-visual";
+                                    readonly sourcePacketIndices: number[];
+                                    sessionCount: number;
+                                    numerator: number;
+                                    denominator: number;
+                                    opportunityCount: number | null;
+                                    missing: number;
+                                    readonly missingReasons: (
+                                        | "no-consent"
+                                        | "withdrawn"
+                                        | "missing-ENJ"
+                                        | "missing-before-action-probe"
+                                        | "missing-feedback"
+                                        | "missing-action-or-revision-events"
+                                        | "stochastic-outcome-without-probability-target"
+                                        | "fork-unsupported"
+                                        | "partial-alternatives"
+                                        | "reward-or-continuation-contract-mismatch"
+                                        | "unsupported-evaluator"
+                                        | "unsupported-modality"
+                                        | "wrong-instrument"
+                                        | "outside-window"
+                                        | "unobserved"
+                                        | "infrastructure-failed"
+                                        | "budget-truncated"
+                                        | "cancelled"
+                                        | "revoked"
+                                    )[];
+                                    estimate: number | null;
+                                    coverage: number | null;
+                                    independentUnits: number | null;
+                                }[];
+                                readonly omittedMetrics: {
+                                    metricId: string;
+                                    metricVersion: string | number;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    reason: "unsupported-aggregation" | "missing-frozen-semantics" | "not-recorded";
+                                }[];
+                                reason:
+                                    | (
+                                          | "fewer-than-two-packets"
+                                          | "no-applicable-metric-rows"
+                                          | "no-supported-aggregation"
+                                          | "aggregation-result-exceeds-budget"
+                                          | "historical-packet-predates-aggregation-semantics"
+                                          | "historical-synthesis-predates-aggregation"
+                                      )
+                                    | null;
+                            };
+                            readonly claims: {
+                                /**
+                                @enum {string}
+                                */
+                                kind: "pattern" | "counterexample" | "confounder";
+                                text: string;
+                                readonly evidenceRefs: {
+                                    episodeId: string;
+                                    packetId: string;
+                                    locator: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    };
+                                }[];
+                            }[];
+                            readonly experiments: {
+                                hypothesis: string;
+                                falsifier: string;
+                                metricId: string;
+                                readonly controls: string[];
+                                budget: string;
+                                readonly evidenceRefs: {
+                                    episodeId: string;
+                                    packetId: string;
+                                    locator: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    };
+                                }[];
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    /**
+                    @enum {string}
+                    */
+                    severity?: "catastrophic" | "major" | "minor" | "informational";
+                    /**
+                    @enum {string}
+                    */
+                    status?: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                    /**
+                    @enum {string}
+                    */
+                    verificationStage?:
+                        "not-yet-validated" | "fixed-on-reproduced-case" | "sustained-improvement" | "regressed-elsewhere" | "insufficient-evidence";
+                    cursor?: string;
+                    /**
+                    @default 50
+                    */
+                    limit?: number;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            readonly rows: {
+                                identity: {
+                                    /**
+                                    @constant
+                                    */
+                                    identitySchema: "autodev-playtest-finding-identity-v1";
+                                    workspaceId: string;
+                                    mechanicKey: string;
+                                    failureSignature: {
+                                        readonly events: string[];
+                                        action: string | null;
+                                        witness: string;
+                                    };
+                                    scope: {
+                                        scenarioFamily: string;
+                                        phase: string | null;
+                                        modality: ("headless" | "browser" | "native-visual" | "human-post-play") | null;
+                                    };
+                                };
+                                fingerprint: string;
+                                findingId: string;
+                                version: number;
+                                title: string;
+                                description: string;
+                                /**
+                                @enum {string}
+                                */
+                                severity: "catastrophic" | "major" | "minor" | "informational";
+                                /**
+                                @enum {string}
+                                */
+                                status: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                                /**
+                                @enum {string}
+                                */
+                                verificationStage:
+                                    | "not-yet-validated"
+                                    | "fixed-on-reproduced-case"
+                                    | "sustained-improvement"
+                                    | "regressed-elsewhere"
+                                    | "insufficient-evidence";
+                                /**
+                                @enum {string}
+                                */
+                                evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                affectedEpisodes: number | null;
+                                totalEligibleEpisodes: number | null;
+                                affectedOpportunities: number | null;
+                                totalEligibleOpportunities: number | null;
+                                readonly affectedCohorts: string[];
+                                readonly evidenceRefs: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                                readonly experimentIds: string[];
+                                readonly issueRefs: string[];
+                                lastVerifiedBuild: string | null;
+                                nextReviewAt: string | null;
+                            }[];
+                            total: number;
+                            nextCursor: string | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingIssueDrafts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    /**
+                    @enum {string}
+                    */
+                    severity?: "catastrophic" | "major" | "minor" | "informational";
+                    /**
+                    @enum {string}
+                    */
+                    status?: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                    /**
+                    @enum {string}
+                    */
+                    verificationStage?:
+                        "not-yet-validated" | "fixed-on-reproduced-case" | "sustained-improvement" | "regressed-elsewhere" | "insufficient-evidence";
+                    cursor?: string;
+                    /**
+                    @default 50
+                    */
+                    limit?: number;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            readonly drafts: {
+                                draftId: string;
+                                findingId: string;
+                                findingVersion: number;
+                                fingerprint: string;
+                                title: string;
+                                body: string;
+                                /**
+                                @enum {string}
+                                */
+                                severity: "catastrophic" | "major" | "minor" | "informational";
+                                /**
+                                @enum {string}
+                                */
+                                evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                /**
+                                @enum {string}
+                                */
+                                verificationStage:
+                                    | "not-yet-validated"
+                                    | "fixed-on-reproduced-case"
+                                    | "sustained-improvement"
+                                    | "regressed-elsewhere"
+                                    | "insufficient-evidence";
+                                /**
+                                @enum {string}
+                                */
+                                disposition: "ready-for-operator-review" | "hypothesis-not-a-confirmed-defect" | "no-issue-proposed";
+                                readonly evidenceRefs: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                                /**
+                                @constant
+                                */
+                                requiresOperatorAction: true;
+                            }[];
+                            refusal: string | null;
+                            examinedFindings: number;
+                            nextCursor: string | null;
+                            /**
+                            @constant
+                            */
+                            published: false;
+                            /**
+                            @constant
+                            */
+                            requiresOperatorAction: true;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingPolicyValidity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    batchId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            batchId: string;
+                            batchStatus: string;
+                            buildSha: string | null;
+                            coverageManifestHash: string | null;
+                            policyVersionsBasis: string | null;
+                            readonly records: {
+                                validity: {
+                                    workspaceId: string;
+                                    buildSha: string;
+                                    cohortId: string;
+                                    observationSchemaHash: string;
+                                    actionSchemaHash: string;
+                                    policyId: string;
+                                    policyVersion: string;
+                                    readonly heldOutHumanStateIds: string[];
+                                    /**
+                                    @enum {string}
+                                    */
+                                    competence: "passed" | "failed" | "insufficient" | "unvalidated-synthetic";
+                                    legalityRate: number | null;
+                                    repeatability: number | null;
+                                    actionAgreement: number | null;
+                                    distributionDivergence: number | null;
+                                    coverage: number;
+                                    readonly failureModes: string[];
+                                    interval: {
+                                        lower: number;
+                                        upper: number;
+                                        method: string;
+                                        libraryVersion: string;
+                                        confidenceLevel: number;
+                                        resamples: number | null;
+                                        seed: string | null;
+                                    } | null;
+                                    createdAt: string;
+                                };
+                                validityId: string;
+                                locator: {
+                                    /**
+                                    @constant
+                                    */
+                                    kind: "policy-validity";
+                                    id: string;
+                                };
+                                humanProxyRefusal: string | null;
+                                observedEpisodes: number;
+                                observedOpportunities: number;
+                                eligibleOpportunities: number;
+                            }[];
+                            readonly unmeasurable: {
+                                policyId: string;
+                                cohortId: string;
+                                policyVersion: string | null;
+                                /**
+                                @enum {string}
+                                */
+                                reason:
+                                    "no-eligible-opportunities" | "no-observed-episodes" | "policy-version-undeclared" | "schema-hashes-unavailable";
+                            }[];
+                            /**
+                            @constant
+                            */
+                            preregisteredHumanEvidence: false;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingTriageFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    /**
+                    @enum {string}
+                    */
+                    severity?: "catastrophic" | "major" | "minor" | "informational";
+                    /**
+                    @enum {string}
+                    */
+                    status?: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                    /**
+                    @enum {string}
+                    */
+                    verificationStage?:
+                        "not-yet-validated" | "fixed-on-reproduced-case" | "sustained-improvement" | "regressed-elsewhere" | "insufficient-evidence";
+                    overrides?: {
+                        findingId: string;
+                        author: string;
+                        reason: string;
+                        /**
+                        @enum {string}
+                        */
+                        forcedSeverity: "catastrophic" | "major" | "minor" | "informational";
+                    }[];
+                    cursor?: string;
+                    /**
+                    @default 50
+                    */
+                    limit?: number;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            readonly ranked: {
+                                rank: number;
+                                finding: {
+                                    identity: {
+                                        /**
+                                        @constant
+                                        */
+                                        identitySchema: "autodev-playtest-finding-identity-v1";
+                                        workspaceId: string;
+                                        mechanicKey: string;
+                                        failureSignature: {
+                                            readonly events: string[];
+                                            action: string | null;
+                                            witness: string;
+                                        };
+                                        scope: {
+                                            scenarioFamily: string;
+                                            phase: string | null;
+                                            modality: ("headless" | "browser" | "native-visual" | "human-post-play") | null;
+                                        };
+                                    };
+                                    fingerprint: string;
+                                    findingId: string;
+                                    version: number;
+                                    title: string;
+                                    description: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    severity: "catastrophic" | "major" | "minor" | "informational";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    verificationStage:
+                                        | "not-yet-validated"
+                                        | "fixed-on-reproduced-case"
+                                        | "sustained-improvement"
+                                        | "regressed-elsewhere"
+                                        | "insufficient-evidence";
+                                    /**
+                                    @enum {string}
+                                    */
+                                    evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                    affectedEpisodes: number | null;
+                                    totalEligibleEpisodes: number | null;
+                                    affectedOpportunities: number | null;
+                                    totalEligibleOpportunities: number | null;
+                                    readonly affectedCohorts: string[];
+                                    readonly evidenceRefs: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        kind:
+                                            | "episode"
+                                            | "event"
+                                            | "frame"
+                                            | "replay-segment"
+                                            | "review"
+                                            | "finding"
+                                            | "comparison"
+                                            | "policy-validity";
+                                        id: string;
+                                        step?: number;
+                                        revision?: number;
+                                        frameIndex?: number;
+                                        phaseId?: string;
+                                    }[];
+                                    readonly experimentIds: string[];
+                                    readonly issueRefs: string[];
+                                    lastVerifiedBuild: string | null;
+                                    nextReviewAt: string | null;
+                                };
+                                /**
+                                @enum {string}
+                                */
+                                effectiveSeverity: "catastrophic" | "major" | "minor" | "informational";
+                                priorityScoreKey: string;
+                                explanation: string;
+                                override: {
+                                    findingId: string;
+                                    author: string;
+                                    reason: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    forcedSeverity: "catastrophic" | "major" | "minor" | "informational";
+                                } | null;
+                            }[];
+                            examinedFindings: number;
+                            rankedFindings: number;
+                            nextCursor: string | null;
+                            readonly overridesNotInPage: string[];
+                            /**
+                            @constant
+                            */
+                            persisted: false;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingCohortMixShift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId?: string;
+                    referenceBatchId: string;
+                    candidateBatchId: string;
+                    metricId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            referenceBatchId: string;
+                            candidateBatchId: string;
+                            referenceBuildSha: string;
+                            candidateBuildSha: string;
+                            metricId: string;
+                            benchmarkId: string;
+                            benchmarkContentHash: string | null;
+                            standardized: boolean;
+                            result: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-playtest-cohort-standardization-v1";
+                                benchmarkId: string;
+                                benchmarkVersion: number;
+                                benchmarkContentHash: string;
+                                readonly builds: {
+                                    /**
+                                    @constant
+                                    */
+                                    schema: "autodev-playtest-cohort-standardization-v1";
+                                    benchmarkId: string;
+                                    benchmarkVersion: number;
+                                    buildId: string;
+                                    rawObservedRate: number | null;
+                                    rawObservedState: string;
+                                    standardizedRate: number | null;
+                                    standardizationState: string;
+                                    sourceCoverage: number | null;
+                                    totalObserved: number;
+                                    totalMissing: number;
+                                    totalEligible: number;
+                                    readonly cohorts: {
+                                        cohortKey: string;
+                                        benchmarkWeight: number;
+                                        numerator: number;
+                                        denominator: number;
+                                        missing: number;
+                                        eligible: number;
+                                        observedRate: number | null;
+                                        sampleProportion: number | null;
+                                        cohortCoverage: number | null;
+                                    }[];
+                                }[];
+                            } | null;
+                            buildObservations: {
+                                [key: string]: {
+                                    [key: string]: {
+                                        numerator: number;
+                                        denominator: number;
+                                        missing: number;
+                                    };
+                                };
+                            };
+                            contributingEpisodesByBuild: {
+                                [key: string]: number;
+                            };
+                            skippedRowsByBuild: {
+                                [key: string]: number;
+                            };
+                            readonly refusals: {
+                                buildId: string;
+                                /**
+                                @enum {string}
+                                */
+                                reason: "cohort-set-mismatch" | "insufficient-builds";
+                                readonly unobservedCohorts: string[];
+                                readonly unweightedCohorts: string[];
+                            }[];
+                            readonly examinedEpisodes: number[];
+                            readonly scoredEpisodes: number[];
+                            readonly nextCursor: (string | null)[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    launchRequest: {
+                        /**
+                        @constant
+                        */
+                        schema: "autodev-playtest-launch-v1";
+                        /**
+                        @constant
+                        */
+                        mode: "adapter-accelerated";
+                        workspaceId: string;
+                        requestId: string;
+                        capabilityRevision: string;
+                        operation: {
+                            /**
+                            @constant
+                            */
+                            kind: "branch";
+                            parentEpisodeId: string;
+                            branchStep: number;
+                            alternativeActionId: string;
+                            policy?: string;
+                            maxSteps?: number;
+                        };
+                    };
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            batchId: string;
+                            assignmentCount: number;
+                            readonly assignmentIds: string[];
+                            readonly sessions: {
+                                assignmentId: string;
+                                episodeId: string;
+                            }[];
+                            createdAt: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
+                        } & {
+                            [key: string]: unknown;
                         };
                         meta: {
                             command: string;

@@ -162,6 +162,7 @@ jobs:
           --test
           tests/autodev-mcp.test.ts
           tests/autodev-operations-cli.test.ts
+          tests/playtesting-operation-definitions.test.ts
           tests/control-api-operations.test.ts
           tests/control-api-preflight.test.ts
           tests/operation-transport.integration.test.ts
@@ -238,6 +239,7 @@ jobs:
           --test
           tests/autodev-mcp.test.ts
           tests/autodev-operations-cli.test.ts
+          tests/playtesting-operation-definitions.test.ts
           tests/control-api-operations.test.ts
           tests/control-api-preflight.test.ts
           tests/operation-transport.integration.test.ts
@@ -279,6 +281,7 @@ jobs:
           tests/autodev-mcp.test.ts
           tests/autodev-operations-cli.test.ts
           tests/autodev-diagnostics.test.ts
+          tests/playtesting-operation-definitions.test.ts
           tests/control-api-diagnostics.test.ts
           tests/control-api-operations.test.ts
           tests/control-api-preflight.test.ts

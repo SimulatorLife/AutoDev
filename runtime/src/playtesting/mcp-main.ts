@@ -248,14 +248,15 @@ export async function main(environment: NodeJS.ProcessEnv = process.env): Promis
     const catalog = configRepository.readWorkspaceCatalog();
     assertPlaytestStdioSessionBinding(config, catalog, new Set(configRepository.loadAgentRoles()));
 
+    const playtestRepository = new PlaytestRepository();
     const operationOptions = createPlaytestingOperationOptions(environment, {
         sessionProvider,
+        playtestRepository,
         readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog()
     });
     // Read once to fail closed on corrupt/unreadable approval storage, but an
     // absent or revoked approval is a capabilities state, not a server error.
     operationOptions.approvalRepository?.read(config.workspaceId);
-    const playtestRepository = operationOptions.playtestRepository!;
     const artifactStore = operationOptions.artifactStoreForWorkspace(config.workspaceId);
     await reconcilePendingPlaytestPackets({
         workspaceId: config.workspaceId,

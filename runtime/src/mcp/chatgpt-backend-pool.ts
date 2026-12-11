@@ -2493,11 +2493,13 @@ class PooledBackendController {
     }
 
     private filterAllowedTools(rawTools: readonly unknown[]): unknown[] {
+        // Review stores each approved name once; keep the live list in that same form.
         const collected: unknown[] = [];
+        const seen = new Set<string>();
         for (const tool of rawTools) {
-            if (isRecord(tool) && typeof tool.name === "string" && this.allowed.has(tool.name)) {
-                collected.push(tool);
-            }
+            if (!isRecord(tool) || typeof tool.name !== "string" || !this.allowed.has(tool.name) || seen.has(tool.name)) continue;
+            seen.add(tool.name);
+            collected.push(tool);
         }
         return collected;
     }

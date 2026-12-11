@@ -7,7 +7,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CHANGE_ATTRIBUTION_PAGE_DEFAULT, SESSION_EVENTS_PAGE_DEFAULT, SESSION_ITEMS_PAGE_DEFAULT } from "@simulatorlife/autodev-core";
+import { getControlApiProviderModelDiscoverySnapshot, setControlApiProviderModelDiscoverySource } from "../src/control-api/model-catalog.ts";
 import { createAutoDevelopmentCli, type AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
+import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
@@ -92,11 +95,47 @@ function operationNamesFromHelp(output: string): string[] {
     const commands = output.slice(markerIndex + marker.length).split(/\r?\n\r?\n/u, 1)[0] ?? "";
     const names = commands
         .split(/\r?\n/u)
-        .map((line) => /^ {2}([a-z][a-z0-9-]*)\s{2,}/u.exec(line)?.[1])
+        .map((line) => /^ {2}([A-Za-z][A-Za-z0-9-]*)\s{2,}/u.exec(line)?.[1])
         .filter((name): name is string => name !== undefined)
         .sort(TOOL_NAME_COLLATOR.compare);
     assert.ok(names.length > 0, "Incur CLI help exposes operation names");
     return names;
+}
+
+async function assertOperationInventory(
+    cli: ReturnType<typeof createAutoDevelopmentCli>,
+    paths: readonly string[],
+    mcpNames: readonly string[]
+): Promise<void> {
+    const groups = new Set(
+        paths
+            .map((path) => path.split("/").filter(Boolean))
+            .filter((segments) => segments.length > 1)
+            .map((segments) => segments[0]!)
+    );
+    const rootCommands = operationNamesFromHelp(await runIncurCli(cli, ["--help"]));
+    const cliPaths = rootCommands.filter((command) => !groups.has(command)).map((command) => `/${command}`);
+    for (const group of groups) {
+        assert.ok(rootCommands.includes(group), `CLI help exposes operation group ${group}`);
+        const childCommands = operationNamesFromHelp(await runIncurCli(cli, [group, "--help"]));
+        cliPaths.push(...childCommands.map((command) => `/${group}/${command}`));
+    }
+
+    const sortedPaths = [...paths].sort(TOOL_NAME_COLLATOR.compare);
+    assert.deepEqual(cliPaths.sort(TOOL_NAME_COLLATOR.compare), sortedPaths, "CLI command paths match generated OpenAPI paths");
+
+    const mappedMcpNames = paths.map((path) => {
+        const leaf = path.split("/").filter(Boolean).at(-1);
+        assert.ok(leaf, `OpenAPI operation path ${path} has a command name`);
+        const matches = mcpNames.filter((name) => name === leaf || name.endsWith(`.${leaf}`));
+        assert.equal(matches.length, 1, `OpenAPI path ${path} maps to one MCP operation name`);
+        return matches[0]!;
+    });
+    assert.deepEqual(
+        mappedMcpNames.sort(TOOL_NAME_COLLATOR.compare),
+        [...mcpNames].sort(TOOL_NAME_COLLATOR.compare),
+        "generated OpenAPI paths map one to one to canonical MCP names"
+    );
 }
 
 function comparableOperationResult(operation: string, result: unknown): unknown {
@@ -340,11 +379,48 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         repositoryRoot: REPOSITORY_ROOT,
         manager: createScriptedAcpManager(async () => "unused")
     });
+    const previousProviderDiscovery = getControlApiProviderModelDiscoverySnapshot();
+    const previousCodexAssignment = ROUTING_POLICY.assignmentFor("codex", "subagent");
+    const previousCodexModels = ROUTING_POLICY.discoveredModels()
+        .filter((entry) => entry.provider === "codex")
+        .map(({ id, displayName, routeability }) => ({ id, displayName, routeability }));
+    const discoveredCodexModel = {
+        id: "gpt-6-luna",
+        displayName: null,
+        routeability: { status: "supported" as const }
+    };
+    const originalPersistence = setDefaultPersistenceManager({
+        async persistNow() {
+            return true;
+        }
+    } as unknown as RouterPersistence);
     t.after(async () => {
         await orchestration.close();
+        setControlApiProviderModelDiscoverySource(previousProviderDiscovery ? () => previousProviderDiscovery : null);
+        ROUTING_POLICY.setDiscoveredProviderModels("codex", previousCodexModels);
+        if (previousCodexAssignment) ROUTING_POLICY.setProviderAssignment("codex", "subagent", previousCodexAssignment);
+        else ROUTING_POLICY.clearProviderAssignment("codex", "subagent");
+        setDefaultPersistenceManager(originalPersistence);
         rmSync(temporaryDirectory, { recursive: true, force: true });
         rmSync(codexHome, { recursive: true, force: true });
     });
+    setControlApiProviderModelDiscoverySource(() => ({
+        schema: "autodev-control-provider-model-discovery-v2",
+        source: "runtime-provider-discovery",
+        providers: [
+            {
+                provider: "codex",
+                discovery: {
+                    status: "observed",
+                    source: "fixture provider listing",
+                    observedAt: "2026-12-11T00:00:00.000Z",
+                    lastAttemptAt: "2026-12-11T00:00:00.000Z",
+                    models: [discoveredCodexModel]
+                }
+            }
+        ]
+    }));
+    ROUTING_POLICY.setDiscoveredProviderModels("codex", [discoveredCodexModel]);
 
     const diagnosticQueries: AutoDevelopmentDiagnosticsQuery[] = [];
     const cli = createAutoDevelopmentCli({
@@ -373,10 +449,8 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     const specification = (await specificationResponse.json()) as {
         readonly paths?: Record<string, Record<string, unknown>>;
     };
-    const httpOperationNames = Object.keys(specification.paths ?? {})
-        .map((route) => route.split("/").filter(Boolean).at(-1) ?? "")
-        .sort(TOOL_NAME_COLLATOR.compare);
-    assert.deepEqual(mcpOperationNames, httpOperationNames, "Incur publishes the same operation inventory over MCP and HTTP");
+    const httpOperationPaths = Object.keys(specification.paths ?? {});
+    await assertOperationInventory(cli, httpOperationPaths, mcpOperationNames);
     assert.ok(mcpOperationNames.length > 0, "the first-party MCP surface has an operation inventory");
     const modelCatalogTool = listedTools?.tools?.find((tool) => tool.name === "get-model-catalog");
     const controlApiContractTool = listedTools?.tools?.find((tool) => tool.name === "get-control-api-contract");
@@ -387,7 +461,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.deepEqual(modelCatalogTool?.inputSchema?.properties, {}, "the Core model catalog contract has no operation-specific inputs");
     assert.deepEqual(Object.keys(specification.paths?.["/get-model-catalog"] ?? {}), ["get"]);
     const cliHelp = await runIncurCli(cli, ["--help"]);
-    assert.deepEqual(operationNamesFromHelp(cliHelp), mcpOperationNames, "operator CLI help, MCP, and OpenAPI expose the same canonical inventory");
+    assert.match(cliHelp, /Commands:\n/u, "operator CLI help exposes the root command inventory");
     for (const operation of OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS) {
         assert.ok(mcpOperationNames.includes(operation), `operator MCP exposes ${operation}`);
     }
@@ -499,14 +573,12 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         reasoningEffort: "high"
     });
     assert.notEqual(updated?.isError, true, JSON.stringify(updated));
-    const updatedInventory = objectResult(updated);
-    const updatedCodex = (updatedInventory.providers as Array<Record<string, unknown>>).find((provider) => provider.id === "codex");
-    assert.ok(updatedCodex);
-    const subagentPriority = (updatedCodex.priorities as Record<string, { configured: number } | undefined>).subagent;
-    assert.ok(subagentPriority);
-    assert.equal(subagentPriority.configured, 1);
-    assert.equal((updatedCodex.assigned as Record<string, unknown>).model, "gpt-6-luna");
-    assert.equal((updatedCodex.assigned as Record<string, unknown>).reasoningEffort, "high");
+    const updatedRole = objectResult(updated);
+    assert.equal(updatedRole.provider, "codex");
+    assert.equal(updatedRole.role, "subagent");
+    assert.equal(updatedRole.priority, 1);
+    assert.equal(updatedRole.model, "gpt-6-luna");
+    assert.equal(updatedRole.reasoningEffort, "high");
 });
 
 test("canonical read operations have CLI, MCP, and HTTP execution and validation parity", async (t) => {
@@ -656,13 +728,10 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
     const client = await connectMcp(cli);
     const { result: toolInventory } = await client.request("tools/list");
     const mcpTools = toolInventory?.tools ?? [];
-    const httpOperationNames = Object.keys(specification.paths ?? {})
-        .map((route) => route.split("/").filter(Boolean).at(-1) ?? "")
-        .sort(TOOL_NAME_COLLATOR.compare);
-    assert.deepEqual(
-        httpOperationNames,
-        mcpTools.map((tool) => tool.name).sort(TOOL_NAME_COLLATOR.compare),
-        "OpenAPI and MCP inventories come from the same Incur definitions"
+    await assertOperationInventory(
+        cli,
+        Object.keys(specification.paths ?? {}),
+        mcpTools.map((tool) => tool.name)
     );
     const recentTool = mcpTools.find((tool) => tool.name === "list-recent-sessions");
     const mcpLimitDefault = recentTool?.inputSchema?.properties?.limit?.default;

@@ -18,10 +18,8 @@ import {
     type PlaytestJsonValue,
     PLAYTESTS_BATCH_STATES,
     PLAYTESTS_DECISION_STATUSES,
-    PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_EXPERIMENT_STATES,
     PLAYTESTS_FINDING_STATUSES,
-    PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_HUMAN_INSTRUMENTS,
     PLAYTESTS_SEVERITIES,
     PLAYTESTS_VERIFICATION_STAGES,
@@ -52,7 +50,6 @@ const CONTROL_PATH = "/control/playtesting/";
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 const ENTITY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const SHA_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
-const DATE_PATTERN = /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/u;
 const PAGE_LIMIT_PATTERN = /^[1-9]\d{0,2}$/u;
 const STEP_PATTERN = /^(0|[1-9]\d{0,5})$/u;
 const FILTER_VALUE_MAX_CHARS = 256;
@@ -62,7 +59,6 @@ const MAX_PAGE_LIMIT = 500;
 const COMMON_FILTERS = ["workspaceId", "limit", "cursor"] as const;
 const RESOURCE_FILTERS: Readonly<Record<PlaytestingReadResource, readonly string[]>> = {
     batches: ["buildSha", "status"],
-    episodes: ["q", "batchId", "buildSha", "scenario", "policy", "cohort", "status", "gameOutcome", "reviewStatus", "startedAtFrom", "startedAtTo"],
     findings: ["severity", "status", "verificationStage", "evidenceStatus", "findingId"],
     comparisons: ["benchmarkId", "experimentId", "decision"],
     benchmarks: ["referenceBuildSha", "measurementVersion"],
@@ -70,7 +66,6 @@ const RESOURCE_FILTERS: Readonly<Record<PlaytestingReadResource, readonly string
     "human-studies": ["benchmarkId", "instrument", "approved"],
     reviews: ["episodeId", "kind"]
 };
-const REVIEW_STATUSES = ["reviewed", "unreviewed"] as const;
 /**
 The two analyst review contracts; told apart by the schema they carry.
 */
@@ -136,6 +131,8 @@ function getDefaultPlaytestingRepository(): Promise<PlaytestRepository> {
     return warmupDefaultPlaytestingRepository();
 }
 
+type PlaytestingReadResource = Exclude<ControlApiPlaytestingResource, "episodes"> | "reviews";
+type PlaytestingPageResource = Exclude<ControlApiPlaytestingResource, "episodes">;
 type FilterName = (typeof RESOURCE_FILTERS)[PlaytestingReadResource][number];
 
 /**
@@ -145,12 +142,9 @@ The resources this Control API can read.
 an entity the Console selects and edits, it is the analyst's durable
 record about an episode. It has its own response envelope.
 */
-type PlaytestingReadResource = ControlApiPlaytestingResource | "reviews";
-
 export type PlaytestingReadRepository = Pick<
     PlaytestRepository,
     | "listBatches"
-    | "listEpisodes"
     | "listFindings"
     | "listComparisons"
     | "listBenchmarks"
@@ -228,6 +222,7 @@ function routeFor(pathname: string): ParsedRoute | null {
     const parts = pathname.slice(CONTROL_PATH.length).split("/");
     if (parts.length === 1 && parts[0]) {
         const resource = parts[0];
+        if (resource === "episodes") return null;
         if (resource === "reviews") {
             return {
                 resource: "reviews",
@@ -274,12 +269,9 @@ function oneValue(parameters: URLSearchParams, key: string, maximum = FILTER_VAL
 function allowedFilterValues(resource: PlaytestingReadResource, name: string): readonly string[] | undefined {
     if (name === "status") {
         if (resource === "batches") return PLAYTESTS_BATCH_STATES;
-        if (resource === "episodes") return PLAYTESTS_EPISODE_STATES;
         if (resource === "findings") return PLAYTESTS_FINDING_STATUSES;
     }
     const domains: Readonly<Record<string, readonly string[]>> = {
-        gameOutcome: PLAYTESTS_GAME_OUTCOMES,
-        reviewStatus: REVIEW_STATUSES,
         severity: PLAYTESTS_SEVERITIES,
         verificationStage: PLAYTESTS_VERIFICATION_STAGES,
         evidenceStatus: FINDING_EVIDENCE_STATUSES,
@@ -301,20 +293,12 @@ function validateFilters(resource: PlaytestingReadResource, filters: Readonly<Pa
         if ((name === "buildSha" || name === "referenceBuildSha") && !SHA_PATTERN.test(value)) {
             throw new TypeError(`Invalid '${name}' filter.`);
         }
-        if ((name === "startedAtFrom" || name === "startedAtTo") && (!DATE_PATTERN.test(value) || !Number.isFinite(Date.parse(value)))) {
-            throw new TypeError(`Invalid '${name}' filter.`);
-        }
         if (name === "approved" && value !== "true" && value !== "false") {
             throw new TypeError("Invalid 'approved' filter.");
         }
         if (name === "findingId" && !isPlaytestFindingId(value)) {
             throw new TypeError("Invalid 'findingId' filter.");
         }
-    }
-    const from = filters.startedAtFrom;
-    const to = filters.startedAtTo;
-    if (from !== undefined && to !== undefined && Date.parse(from) > Date.parse(to)) {
-        throw new TypeError("'startedAtFrom' must not be after 'startedAtTo'.");
     }
 }
 
@@ -431,33 +415,6 @@ function readBatchPage(repository: PlaytestingReadRepository, query: PageRequest
     );
 }
 
-function readEpisodePage(repository: PlaytestingReadRepository, query: PageRequest) {
-    const f = query.filters;
-    return repository.listEpisodes(
-        {
-            workspaceId: query.workspaceId,
-            ...(f.q !== undefined && { query: f.q }),
-            ...(f.batchId !== undefined && { batchId: f.batchId }),
-            ...(f.buildSha !== undefined && { buildSha: f.buildSha }),
-            ...(f.scenario !== undefined && { scenario: f.scenario }),
-            ...(f.policy !== undefined && { policy: f.policy }),
-            ...(f.cohort !== undefined && { cohort: f.cohort }),
-            ...(f.status !== undefined && {
-                status: f.status as (typeof PLAYTESTS_EPISODE_STATES)[number]
-            }),
-            ...(f.gameOutcome !== undefined && {
-                gameOutcome: f.gameOutcome as (typeof PLAYTESTS_GAME_OUTCOMES)[number]
-            }),
-            ...(f.reviewStatus !== undefined && {
-                reviewStatus: f.reviewStatus as "reviewed" | "unreviewed"
-            }),
-            ...(f.startedAtFrom !== undefined && { startedAtFrom: f.startedAtFrom }),
-            ...(f.startedAtTo !== undefined && { startedAtTo: f.startedAtTo })
-        },
-        pageOptions(query)
-    );
-}
-
 function readFindingPage(repository: PlaytestingReadRepository, query: PageRequest) {
     const f = query.filters;
     return repository.listFindings(
@@ -543,15 +500,12 @@ function readHumanStudyPage(repository: PlaytestingReadRepository, query: PageRe
 
 async function readPage(
     repository: PlaytestingReadRepository,
-    resource: ControlApiPlaytestingResource,
+    resource: PlaytestingPageResource,
     query: PageRequest
 ): Promise<ControlApiPlaytestingPageResponse<unknown>> {
     switch (resource) {
         case "batches": {
             return pageEnvelope(query.workspaceId, resource, await readBatchPage(repository, query));
-        }
-        case "episodes": {
-            return pageEnvelope(query.workspaceId, resource, await readEpisodePage(repository, query));
         }
         case "findings": {
             return pageEnvelope(query.workspaceId, resource, await readFindingPage(repository, query));
@@ -595,7 +549,12 @@ function parseQuery(route: ParsedRoute, parameters: URLSearchParams, response: S
                 filters: {}
             };
         }
-        if (route.id === null) return pageRequest(parameters, route.resource);
+        if (route.id === null) {
+            if (route.resource === "episodes") {
+                return null;
+            }
+            return pageRequest(parameters, route.resource);
+        }
         return {
             workspaceId: episodeDetailWorkspace(parameters),
             limit: 1,
@@ -885,6 +844,7 @@ function readDataResponse(
     if (route.id !== null && !("startStep" in query)) {
         return readEpisodeDetail(repository, query.workspaceId, route.id);
     }
+    if (route.resource === "episodes") return Promise.resolve(null);
     if ("limit" in query) return readPage(repository, route.resource, query);
     return Promise.resolve(null);
 }

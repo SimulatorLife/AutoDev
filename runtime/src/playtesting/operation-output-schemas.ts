@@ -1013,17 +1013,7 @@ export const playtestRunCancellationOutputSchema: z.ZodType<PlaytestRunCancellat
     .omit({ schema: true, workspaceId: true })
     .loose();
 
-export const playtestEpisodePageOutputSchema = z
-    .object({
-        rows: readonlyArray(playtestEpisodeOutputSchema),
-        total: nonNegativeIntegerSchema,
-        nextCursor: z.string().nullable()
-    })
-    .superRefine((page, context) => {
-        if (!corePageHasValidRows("episodes", page)) {
-            context.addIssue({ code: "custom", message: "Episode page rows must satisfy the Core Playtesting contract." });
-        }
-    });
+export const playtestEpisodePageOutputSchema = controlApiPlaytestingPageResponseSchema("episodes");
 
 export const playtestEpisodeReadOutputSchema = z
     .object({

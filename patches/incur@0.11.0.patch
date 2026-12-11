@@ -43,11 +43,129 @@ diff --git a/src/Openapi.ts b/src/Openapi.ts
 index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b353010f47e482 100644
 --- a/src/Openapi.ts
 +++ b/src/Openapi.ts
+@@ -80,10 +80,12 @@
+   if (!commands) throw new Error('No commands registered on this CLI instance')
+ 
+   const paths: NonNullable<Document['paths']> = {}
++  const schemas: Record<string, Record<string, unknown>> = {}
+   const globals = Cli.toGlobals.get(cli)?.schema
+   const root = Cli.toRootDefinition.get(cli as unknown as Cli.Root)
++  if (root) addCommand(paths, [], root, globals, schemas)
++  for (const [name, entry] of commands)
++    addEntry(paths, splitCommandName(name), entry, globals, schemas)
+-  if (root) addCommand(paths, [], root, globals)
+-  for (const [name, entry] of commands) addEntry(paths, splitCommandName(name), entry, globals)
+ 
+   return {
+     openapi: '3.2.0',
+@@ -95,6 +97,7 @@
+         : undefined),
+     },
+     ...(options.servers ? { servers: options.servers } : undefined),
++    ...(Object.keys(schemas).length ? { components: { schemas } } : undefined),
+     paths,
+   }
+ }
+@@ -181,16 +184,17 @@
+   segments: string[],
+   entry: any,
+   globals: z.ZodObject<any> | undefined,
++  schemas: Record<string, Record<string, unknown>>,
+ ) {
+   if ('_alias' in entry) return
+   if ('_fetch' in entry) return
+   if ('_group' in entry) {
++    if (entry.root) addCommand(paths, segments, entry.root, globals, schemas)
+-    if (entry.root) addCommand(paths, segments, entry.root, globals)
+     for (const [name, child] of entry.commands)
++      addEntry(paths, [...segments, ...splitCommandName(name)], child, globals, schemas)
+-      addEntry(paths, [...segments, ...splitCommandName(name)], child, globals)
+     return
+   }
++  addCommand(paths, segments, entry, globals, schemas)
+-  addCommand(paths, segments, entry, globals)
+ }
+ 
+ function splitCommandName(name: string) {
+@@ -202,6 +206,7 @@
+   segments: string[],
+   command: any,
+   globals: z.ZodObject<any> | undefined,
++  schemas: Record<string, Record<string, unknown>>,
+ ) {
+   // Globals are read from the same query or body as options and win over a same-named option.
+   const options = globals
 @@ -210,2 +210,2 @@
 -  const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined
 -  const optionsSchema = options ? Schema.toJsonSchema(options) : undefined
 +  const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined
 +  const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined
+@@ -230,12 +235,13 @@
+           schema,
+         })
+ 
++    const id = operationId(segments, method, variant.args)
+     const operation: OperationObject = {
++      operationId: id,
+-      operationId: operationId(segments, method, variant.args),
+       ...(command.description ? { summary: command.description } : undefined),
+       ...(parameters.length ? { parameters } : undefined),
+       ...requestBody(method, optionsSchema),
++      responses: responses(componentizeOutputSchema(outputSchema, id, schemas)),
+-      responses: responses(outputSchema),
+     }
+ 
+     const item = (paths[variant.path] ?? {}) as PathItemObject
+@@ -359,6 +365,49 @@
+   return (schema?.required ?? []) as string[]
+ }
+ 
++function componentizeOutputSchema(
++  schema: Record<string, unknown> | undefined,
++  operationId: string,
++  schemas: Record<string, Record<string, unknown>>,
++): Record<string, unknown> | undefined {
++  if (!schema || !hasRootSchemaReference(schema)) return schema
++
++  const componentName = `IncurOutput_${operationId}`
++  const componentSchema = structuredClone(schema)
++  rewriteRootSchemaReferences(componentSchema, componentName)
++  schemas[componentName] = componentSchema
++  return { $ref: `#/components/schemas/${componentName}` }
++}
++
++function hasRootSchemaReference(value: unknown): boolean {
++  if (Array.isArray(value)) return value.some(hasRootSchemaReference)
++  if (value === null || typeof value !== 'object') return false
++  const record = value as Record<string, unknown>
++  const reference = record.$ref
++  return (
++    (typeof reference === 'string' &&
++      (reference === '#' || reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/'))) ||
++    Object.values(record).some(hasRootSchemaReference)
++  )
++}
++
++function rewriteRootSchemaReferences(value: unknown, componentName: string): void {
++  if (Array.isArray(value)) {
++    for (const item of value) rewriteRootSchemaReferences(item, componentName)
++    return
++  }
++  if (value === null || typeof value !== 'object') return
++  const record = value as Record<string, unknown>
++  const reference = record.$ref
++  if (typeof reference === 'string') {
++    if (reference === '#') record.$ref = `#/components/schemas/${componentName}`
++    else if (reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/')) {
++      record.$ref = `#/components/schemas/${componentName}/${reference.slice(2)}`
++    }
++  }
++  for (const child of Object.values(record)) rewriteRootSchemaReferences(child, componentName)
++}
++
+ function operationId(segments: string[], method: HttpMethod, args: string[]) {
+   const raw = [...segments, ...(args.length ? [args.join(' ')] : [])].join(' ')
+   const pascal = raw.replace(/(?:^|[\s_-]+)(\w)/g, (_, char: string) => char.toUpperCase())
 diff --git a/src/Mcp.ts b/src/Mcp.ts
 index 2539c455f8d70ca55b927728a94bdbf2483b26b1..0199a0c0c23b7e1a01f8bdaf4cf0a7c72acd8bfa 100644
 --- a/src/Mcp.ts
@@ -160,11 +278,121 @@ diff --git a/dist/Openapi.js b/dist/Openapi.js
 index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d681ec2a8 100644
 --- a/dist/Openapi.js
 +++ b/dist/Openapi.js
+@@ -9,12 +9,13 @@
+     if (!commands)
+         throw new Error('No commands registered on this CLI instance');
+     const paths = {};
++    const schemas = {};
+     const globals = Cli.toGlobals.get(cli)?.schema;
+     const root = Cli.toRootDefinition.get(cli);
+     if (root)
++        addCommand(paths, [], root, globals, schemas);
+-        addCommand(paths, [], root, globals);
+     for (const [name, entry] of commands)
++        addEntry(paths, splitCommandName(name), entry, globals, schemas);
+-        addEntry(paths, splitCommandName(name), entry, globals);
+     return {
+         openapi: '3.2.0',
+         info: {
+@@ -25,27 +26,28 @@
+                 : undefined),
+         },
+         ...(options.servers ? { servers: options.servers } : undefined),
++        ...(Object.keys(schemas).length ? { components: { schemas } } : undefined),
+         paths,
+     };
+ }
++function addEntry(paths, segments, entry, globals, schemas) {
+-function addEntry(paths, segments, entry, globals) {
+     if ('_alias' in entry)
+         return;
+     if ('_fetch' in entry)
+         return;
+     if ('_group' in entry) {
+         if (entry.root)
++            addCommand(paths, segments, entry.root, globals, schemas);
+-            addCommand(paths, segments, entry.root, globals);
+         for (const [name, child] of entry.commands)
++            addEntry(paths, [...segments, ...splitCommandName(name)], child, globals, schemas);
+-            addEntry(paths, [...segments, ...splitCommandName(name)], child, globals);
+         return;
+     }
++    addCommand(paths, segments, entry, globals, schemas);
+-    addCommand(paths, segments, entry, globals);
+ }
+ function splitCommandName(name) {
+     return name.split(/\s+/).filter(Boolean);
+ }
++function addCommand(paths, segments, command, globals, schemas) {
+-function addCommand(paths, segments, command, globals) {
+     // Globals are read from the same query or body as options and win over a same-named option.
+     const options = globals
+         ? z.object({ ...command.options?.shape, ...globals.shape })
 @@ -53,2 +53,2 @@
 -    const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined;
 -    const optionsSchema = options ? Schema.toJsonSchema(options) : undefined;
 +    const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined;
 +    const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined;
+@@ -71,12 +73,13 @@
+                     ...(requiredProperties(optionsSchema).includes(name) ? { required: true } : undefined),
+                     schema,
+                 });
++        const id = operationId(segments, method, variant.args);
+         const operation = {
++            operationId: id,
+-            operationId: operationId(segments, method, variant.args),
+             ...(command.description ? { summary: command.description } : undefined),
+             ...(parameters.length ? { parameters } : undefined),
+             ...requestBody(method, optionsSchema),
++            responses: responses(componentizeOutputSchema(outputSchema, id, schemas)),
+-            responses: responses(outputSchema),
+         };
+         const item = (paths[variant.path] ?? {});
+         item[method] = operation;
+@@ -188,6 +191,43 @@
+ function requiredProperties(schema) {
+     return (schema?.required ?? []);
+ }
++function componentizeOutputSchema(schema, operationId, schemas) {
++    if (!schema || !hasRootSchemaReference(schema))
++        return schema;
++    const componentName = `IncurOutput_${operationId}`;
++    const componentSchema = structuredClone(schema);
++    rewriteRootSchemaReferences(componentSchema, componentName);
++    schemas[componentName] = componentSchema;
++    return { $ref: `#/components/schemas/${componentName}` };
++}
++function hasRootSchemaReference(value) {
++    if (Array.isArray(value))
++        return value.some(hasRootSchemaReference);
++    if (value === null || typeof value !== 'object')
++        return false;
++    const record = value;
++    const reference = record.$ref;
++    return ((typeof reference === 'string' && (reference === '#' || reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/'))) || Object.values(record).some(hasRootSchemaReference));
++}
++function rewriteRootSchemaReferences(value, componentName) {
++    if (Array.isArray(value)) {
++        for (const item of value)
++            rewriteRootSchemaReferences(item, componentName);
++        return;
++    }
++    if (value === null || typeof value !== 'object')
++        return;
++    const record = value;
++    const reference = record.$ref;
++    if (typeof reference === 'string') {
++        if (reference === '#')
++            record.$ref = `#/components/schemas/${componentName}`;
++        else if (reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/'))
++            record.$ref = `#/components/schemas/${componentName}/${reference.slice(2)}`;
++    }
++    for (const child of Object.values(record))
++        rewriteRootSchemaReferences(child, componentName);
++}
+ function operationId(segments, method, args) {
+     const raw = [...segments, ...(args.length ? [args.join(' ')] : [])].join(' ');
+     const pascal = raw.replace(/(?:^|[\s_-]+)(\w)/g, (_, char) => char.toUpperCase());
 
 diff --git a/src/Parser.ts b/src/Parser.ts
 --- a/src/Parser.ts

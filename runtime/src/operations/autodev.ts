@@ -677,7 +677,21 @@ export function createAutoDevelopmentCli({
     playtestingOptions
 }: AutoDevelopmentOperationsOptions = {}) {
     const socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
-    const playtestingOperations = createPlaytestingOperationsCli(createPlaytestingOperationOptions(environment, playtestingOptions));
+    const hasConfiguredPlaytestingControlApi = Boolean(
+        environment.AUTODEV_CONTROL_API_BASE_URL?.trim() || environment.AUTODEV_CONTROL_API_LISTEN_HOST?.trim()
+    );
+    const playtestRunControl =
+        playtestingOptions?.playtestRunControl === undefined
+            ? hasConfiguredPlaytestingControlApi
+                ? undefined
+                : null
+            : playtestingOptions.playtestRunControl;
+    const playtestingOperations = createPlaytestingOperationsCli(
+        createPlaytestingOperationOptions(environment, {
+            ...playtestingOptions,
+            playtestRunControl
+        })
+    );
     let registration: Promise<void> | undefined;
 
     const registerCoordinator = async (scope: AutoDevelopmentMcpScope): Promise<void> => {
@@ -1514,3 +1528,4 @@ export function createAutoDevelopmentCli({
                 )
         })
         .command(playtestingOperations);
+}

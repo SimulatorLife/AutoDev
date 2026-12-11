@@ -75,6 +75,8 @@ import {
     type ControlApiResult,
     fetchControlApi,
     fetchControlApiBinary,
+    fetchPlaytestingEpisodes,
+    type PlaytestingEpisodesQuery,
     type FetchControlApiOptions,
     PLAYTESTING_CONTROL_API_TIMEOUT_MS,
     postControlApi
@@ -183,7 +185,9 @@ export interface PlaytestingWindowRequest {
     readonly endStep: number;
 }
 
-function pagePath(request: PlaytestingPageRequest, resource: ControlApiPlaytestingResource): string {
+type DirectPlaytestingPageResource = Exclude<ControlApiPlaytestingResource, "episodes">;
+
+function pagePath(request: PlaytestingPageRequest, resource: DirectPlaytestingPageResource): string {
     const parameters = new URLSearchParams({
         workspaceId: request.workspaceId,
         limit: String(request.limit)
@@ -202,7 +206,7 @@ function pagePath(request: PlaytestingPageRequest, resource: ControlApiPlaytesti
     return `${CONTROL_API_PATHS.playtesting}/${resource}?${parameters.toString()}`;
 }
 
-export async function fetchPlaytestingPage<R extends ControlApiPlaytestingResource>(
+export async function fetchPlaytestingPage<R extends DirectPlaytestingPageResource>(
     resource: R,
     request: PlaytestingPageRequest,
     config: ControlApiConfig,
@@ -220,6 +224,30 @@ export async function fetchPlaytestingPage<R extends ControlApiPlaytestingResour
         CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
         (data) => data.workspaceId === request.workspaceId
     );
+}
+
+export function fetchPlaytestingEpisodesPage(
+    request: PlaytestingPageRequest,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["episodes"]>>> {
+    const query: PlaytestingEpisodesQuery = {
+        workspaceId: request.workspaceId,
+        limit: request.limit,
+        ...(request.cursor && { cursor: request.cursor }),
+        ...(request.filters?.q && { q: request.filters.q }),
+        ...(request.filters?.batchId && { batchId: request.filters.batchId }),
+        ...(request.filters?.buildSha && { buildSha: request.filters.buildSha }),
+        ...(request.filters?.scenario && { scenario: request.filters.scenario }),
+        ...(request.filters?.policy && { policy: request.filters.policy }),
+        ...(request.filters?.cohort && { cohort: request.filters.cohort }),
+        ...(request.filters?.status && { status: request.filters.status }),
+        ...(request.filters?.gameOutcome && { gameOutcome: request.filters.gameOutcome }),
+        ...(request.filters?.reviewStatus && { reviewStatus: request.filters.reviewStatus }),
+        ...(request.filters?.startedAtFrom && { startedAtFrom: request.filters.startedAtFrom }),
+        ...(request.filters?.startedAtTo && { startedAtTo: request.filters.startedAtTo })
+    };
+    return fetchPlaytestingEpisodes(query, config, playtestingControlApiOptions(options));
 }
 
 /**

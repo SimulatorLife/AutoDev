@@ -45,6 +45,9 @@ import {
     PLAYTESTS_FINDING_STATUSES,
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
+    PLAYTEST_SHA_PATTERN,
+    PLAYTEST_WORKSPACE_ID_PATTERN,
+    CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS,
     PLAYTESTS_MEASUREMENT_VERSION,
     PLAYTESTS_SESSION_REVIEW_SCHEMA,
@@ -121,6 +124,41 @@ function preparedAnalystPacketCacheKey(session: PlaytestMcpSession, workspaceId:
 const PLAYTEST_READ_ONLY_ANNOTATIONS = { readOnlyHint: true, destructiveHint: false } as const;
 const PLAYTEST_MUTATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false } as const;
 const PLAYTEST_CANCELLATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint: true } as const;
+const EPISODE_FILTER_MAX_LENGTH = 256;
+const EPISODE_FILTER_CONTROL_CHARACTERS_PATTERN = /[\u0000-\u001f\u007f]/u;
+const EPISODE_FILTER_DATE_PATTERN = /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/u;
+const episodeFilterTextSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .max(EPISODE_FILTER_MAX_LENGTH)
+    .refine((value) => !EPISODE_FILTER_CONTROL_CHARACTERS_PATTERN.test(value), "Filter contains control characters.");
+const episodeFilterDateSchema = episodeFilterTextSchema.refine(
+    (value) => EPISODE_FILTER_DATE_PATTERN.test(value) && Number.isFinite(Date.parse(value)),
+    "Filter must be an ISO date-time with a timezone."
+);
+const playtestEpisodeListInputSchema = z
+    .strictObject({
+        workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN).optional(),
+        q: episodeFilterTextSchema.optional(),
+        batchId: episodeFilterTextSchema.optional(),
+        buildSha: z.string().regex(PLAYTEST_SHA_PATTERN).optional(),
+        scenario: episodeFilterTextSchema.optional(),
+        policy: episodeFilterTextSchema.optional(),
+        cohort: episodeFilterTextSchema.optional(),
+        status: z.enum([...PLAYTESTS_EPISODE_STATES]).optional(),
+        gameOutcome: z.enum([...PLAYTESTS_GAME_OUTCOMES]).optional(),
+        reviewStatus: z.enum(["reviewed", "unreviewed"]).optional(),
+        startedAtFrom: episodeFilterDateSchema.optional(),
+        startedAtTo: episodeFilterDateSchema.optional(),
+        cursor: z.string().min(1).max(2048).optional(),
+        limit: z.coerce.number().int().min(1).max(500).default(50)
+    })
+    .superRefine(({ startedAtFrom, startedAtTo }, context) => {
+        if (startedAtFrom && startedAtTo && Date.parse(startedAtFrom) > Date.parse(startedAtTo)) {
+            context.addIssue({ code: "custom", message: "'startedAtFrom' must not be after 'startedAtTo'." });
+        }
+    });
 
 export interface PlaytestMcpSessionProvider {
     current(request?: Request, workspaceId?: string): Promise<PlaytestMcpSession> | PlaytestMcpSession;
@@ -1207,19 +1245,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // 3. playtest.listEpisodes
     cli.command("listEpisodes", {
         description: "List indexed playtest episodes with validated filtering and keyset pagination.",
-        options: z.object({
-            workspaceId: z.string().min(1).max(256).optional(),
-            batchId: z.string().max(256).optional(),
-            buildSha: z.string().max(256).optional(),
-            scenario: z.string().max(256).optional(),
-            policy: z.string().max(256).optional(),
-            cohort: z.string().max(256).optional(),
-            status: z.enum([...PLAYTESTS_EPISODE_STATES]).optional(),
-            gameOutcome: z.enum([...PLAYTESTS_GAME_OUTCOMES]).optional(),
-            reviewStatus: z.enum(["reviewed", "unreviewed"]).optional(),
-            cursor: z.string().max(2048).optional(),
-            limit: z.number().int().min(1).max(500).default(50)
-        }),
+        options: playtestEpisodeListInputSchema,
         mcp: { name: "playtest.listEpisodes", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestEpisodePageOutputSchema,
         run: ({ options: arguments_, error, request }) =>
@@ -1237,6 +1263,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 const page = await playtestRepository.listEpisodes(
                     {
                         workspaceId: targetWorkspaceId,
+                        ...(arguments_.q && { query: arguments_.q }),
                         ...(arguments_.batchId && { batchId: arguments_.batchId }),
                         ...(arguments_.buildSha && { buildSha: arguments_.buildSha }),
                         ...(arguments_.scenario && { scenario: arguments_.scenario }),
@@ -1248,7 +1275,9 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                         }),
                         ...(arguments_.reviewStatus && {
                             reviewStatus: arguments_.reviewStatus
-                        })
+                        }),
+                        ...(arguments_.startedAtFrom && { startedAtFrom: arguments_.startedAtFrom }),
+                        ...(arguments_.startedAtTo && { startedAtTo: arguments_.startedAtTo })
                     },
                     {
                         limit: arguments_.limit,
@@ -1257,9 +1286,15 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 );
 
                 const output: z.output<typeof playtestEpisodePageOutputSchema> = {
-                    rows: page.rows,
-                    total: page.total,
-                    nextCursor: page.nextCursor
+                    schema: CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+                    workspaceId: targetWorkspaceId,
+                    resource: "episodes",
+                    readOnly: true,
+                    page: {
+                        rows: page.rows,
+                        total: page.total,
+                        nextCursor: page.nextCursor
+                    }
                 };
                 return output;
             })

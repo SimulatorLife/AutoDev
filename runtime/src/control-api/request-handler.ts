@@ -3756,7 +3756,7 @@ function controlApiOperationsCli(
         ...(requestOptions.evaluationRepository !== undefined && { evaluationRepository: requestOptions.evaluationRepository }),
         playtestingOptions
     };
-    if (!coordinatorSession || evaluationRepository !== undefined) return createAutoDevelopmentCli(options);
+    if (!coordinatorSession || requestOptions.evaluationRepository !== undefined) return createAutoDevelopmentCli(options);
 
     const configuration = createHash("sha256")
         .update(
