@@ -581,9 +581,14 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
             { columns: 4 },
             React.createElement(DetailValue, { label: "Task ID" }, task.taskId),
             React.createElement(DetailValue, { label: "Status" }, statusValue),
-            React.createElement(DetailValue, { label: "Role" }, task.role),
+            // The role is a named agent with its own page, and the workspace is
+            // a workspace with its own page, so both open what they name. The
+            // agent is the delegated task's *target* -- the name the delegation
+            // addressed, which is not necessarily a role the Console has a page
+            // for -- so it stays text rather than pointing at a guessed target.
+            React.createElement(DetailValue, { label: "Role" }, roleCell(task.role)),
             React.createElement(DetailValue, { label: "Agent" }, task.agent),
-            React.createElement(DetailValue, { label: "Workspace" }, task.workspace ?? NOT_OBSERVED_VALUE),
+            React.createElement(DetailValue, { label: "Workspace" }, workspaceCell(task.workspace)),
             // The coordinator's task record names a group only for a batch
             // delegation; a single delegated task records no group.
             React.createElement(DetailValue, { label: "Group" }, task.groupId ?? "None (single task)"),
