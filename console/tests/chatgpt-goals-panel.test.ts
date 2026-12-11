@@ -27,7 +27,7 @@ test("ChatgptGoalsPanel renders active goals, budgets, gateway-observed checks, 
     assert.match(html, /Commands recovery/u);
     assert.match(html, /Command cleanup could not be verified/u);
     assert.match(html, /Configured for orchestrator\. Ordinary Chat delivery unverified/u);
-    assert.match(html, /explorer · waiting for human · /u);
+    assert.match(html, /<a[^>]*href="\/agents\/explorer"[^>]*>explorer<\/a> · waiting for human · /u);
     assert.match(html, /href="\/usage\?taskId=task-9"/u);
     assert.match(html, /Peer → reviewer · needs confirmation · peer-3/u);
     assert.match(html, /1 peer request\(s\) have no observed goal association/u);
@@ -87,7 +87,7 @@ test("ChatgptGoalsPanel exposes the observed provider wait and retry deadline", 
     };
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals: [goal] } }));
     assert.match(html, /Required delegated role/u);
-    assert.match(html, /validator · No eligible provider/u);
+    assert.match(html, /<a[^>]*href="\/agents\/validator"[^>]*>validator<\/a> · No eligible provider/u);
     assert.match(html, /checked <time dateTime="2026-12-02T20:51:00\.000Z"/u);
     assert.match(html, /next check <time dateTime="2026-12-02T20:51:30\.000Z"/u);
 });

@@ -4065,7 +4065,9 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
     assert.match(markup, /Calls by server and backend tool/);
     assert.match(markup, /≥ 5/);
     assert.match(markup, /Historical server coverage is incomplete/);
-    assert.equal(markup.match(/read_text_file/gu)?.length, 2);
+    assert.equal(markup.match(/<a[^>]*>read_text_file<\/a>/gu)?.length, 2);
+    assert.match(markup, /href="\/tools\/mcp__filesystem__read_text_file"/u);
+    assert.match(markup, /href="\/tools\/mcp__lsp__read_text_file"/u);
     assert.match(markup, /filesystem/);
     assert.match(markup, /lsp/);
     assert.match(markup, /84\.3 ms/);
@@ -16446,6 +16448,14 @@ test("client behavior stays in explicitly approved interaction islands", () => {
         [
             join("src", "features", "workspaces", "WorkspaceVisualPlaytestTargetManager.ts"),
             "Keeps visual-target approval and revocation in one accessible workspace-owned interaction island, then renders only Runtime-confirmed state."
+        ],
+        [
+            join("src", "features", "mcps", "ChatgptGoalHistory.ts"),
+            "Mounts a goal's retained history only after the operator opens the native disclosure; the history itself stays server-supplied and no page read moves to the browser."
+        ],
+        [
+            join("src", "features", "mcps", "McpToolInventoryPanel.ts"),
+            "Reads one MCP server's live tool inventory from the Console's own route on demand and holds only the loading, observed and unavailable states; the page's own catalog read stays server-owned."
         ],
         [
             join("src", "features", "playtesting", "PlaytestingReadiness.tsx"),
