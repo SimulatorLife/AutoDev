@@ -14,13 +14,19 @@ diff --git a/src/client/src/lib/platform/connectors/datasource/types.ts b/src/cl
  	metricNames(window: QueryTimeRange): Promise<string[]>;
  
 diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
+index 5eba5e6..5e50c88 100644
 --- a/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
 +++ b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
-@@ -82,2 +82,3 @@
+@@ -122,6 +122,7 @@ function prepareCounterDeltaQuery(query: OpenLITQuery): {
+ 				}
+ 			: {}),
  		start: query.timeRange.start.toISOString(),
 +		baseline_start: new Date(query.timeRange.start.getTime() - MAX_COUNTER_WINDOW_MS).toISOString(),
  		end: query.timeRange.end.toISOString(),
-@@ -95,10 +96,12 @@
+ 	};
+ 	const dimensionFilters = dimensions.flatMap((filter, index) => {
+@@ -139,12 +140,14 @@ function prepareCounterDeltaQuery(query: OpenLITQuery): {
+ 	const selectionWhere = dimensionFilters.join("\n\t\t");
  	const start = "parseDateTime64BestEffort({start:String}, 9, 'UTC')";
  	const end = "parseDateTime64BestEffort({end:String}, 9, 'UTC')";
 +	const baselineStart = "parseDateTime64BestEffort({baseline_start:String}, 9, 'UTC')";
@@ -28,18 +34,23 @@ diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/counte
  		AND ServiceName = {service_name:String}
  		AND IsMonotonic = 1
  		AND AggregationTemporality = 2
- 		AND Attributes[{attribution_key:String}] = {attribution_value:String}
+ 		${attributionWhere}
  		${selectionWhere}
 +		AND TimeUnix >= ${baselineStart}
  		AND TimeUnix <= ${end}`;
  	const sql = `
-@@ -184,3 +187,5 @@
+ WITH matching_points AS (
+@@ -235,7 +238,9 @@ function validateCounterQuery(query: OpenLITQuery): {
+ 		query.aiSelector !== false ||
  		!Number.isFinite(query.timeRange.start.getTime()) ||
  		!Number.isFinite(query.timeRange.end.getTime()) ||
 -		query.timeRange.start >= query.timeRange.end
 +		!Number.isFinite(new Date(query.timeRange.start.getTime() - MAX_COUNTER_WINDOW_MS).getTime()) ||
 +		query.timeRange.start >= query.timeRange.end ||
 +		query.timeRange.end.getTime() - query.timeRange.start.getTime() > MAX_COUNTER_WINDOW_MS
+ 	) {
+ 		throw new Error("Invalid cumulative metric window");
+ 	}
 diff --git a/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-deltas.test.ts b/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-deltas.test.ts
 --- a/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-deltas.test.ts
 +++ b/src/client/src/__tests__/lib/platform/datasource/clickhouse-counter-deltas.test.ts
@@ -317,75 +328,125 @@ new file mode 100644
 +}
 
 diff --git a/src/client/src/app/api/autodev/usage/route.ts b/src/client/src/app/api/autodev/usage/route.ts
+index 36c622a..40fea64 100644
 --- a/src/client/src/app/api/autodev/usage/route.ts
 +++ b/src/client/src/app/api/autodev/usage/route.ts
-@@ -5,1 +5,2 @@ import { readGitUsageWidgets } from "@/lib/autodev/usage-git-metrics";
+@@ -3,6 +3,7 @@ import usageDashboard from "@/clickhouse/seed-data/openlit-dashboard-AutoDev-Usa
+ import type { MetricParams } from "@/lib/platform/common";
+ import { readAgentLaunchUsageWidgets } from "@/lib/autodev/usage-agent-launches";
+ import { readGitUsageWidgets } from "@/lib/autodev/usage-git-metrics";
 +import { readGitCommitTimeSeriesWidget } from "@/lib/autodev/usage-git-commit-time-series";
  import type { NormalizedSpan, OpenLITQuery } from "@/lib/platform/connectors/datasource/types";
-@@ -230,15 +231,17 @@ export async function POST(request: NextRequest): Promise<Response> {
- 	const traceListPromise = readRecentAttempts(adapter, selection, timeRange);
- 	const gitWidgetsPromise = readGitUsageWidgets(selection, timeRange, runUsageQuery);
+ import {
+ 	getTelemetryAdapter,
+@@ -255,18 +256,20 @@ export async function POST(request: NextRequest): Promise<Response> {
+ 		timeRange,
+ 		runUsageQuery,
+ 	);
+-	const [filterOptions, widgets, traceList, gitWidgets, launchWidgets] =
 +	const gitCommitTimeSeriesPromise = readGitCommitTimeSeriesWidget(selection, timeRange, runUsageQuery);
--	const [filterOptions, widgets, traceList, gitWidgets] = await Promise.all([
-+	const [filterOptions, widgets, traceList, gitWidgets, gitCommitTimeSeriesWidget] = await Promise.all([
- 		filterOptionsPromise,
- 		widgetQueries,
- 		traceListPromise,
- 		gitWidgetsPromise,
-+		gitCommitTimeSeriesPromise,
- 	]);
++	const [filterOptions, widgets, traceList, gitWidgets, launchWidgets, gitCommitTimeSeriesWidget] =
+ 		await Promise.all([
+ 			filterOptionsPromise,
+ 			widgetQueries,
+ 			traceListPromise,
+ 			gitWidgetsPromise,
+ 			launchWidgetsPromise,
++			gitCommitTimeSeriesPromise,
+ 		]);
  
  	return Response.json({
 -		schema: "autodev-openlit-usage-v6",
--		widgets: [...widgets, ...gitWidgets],
+-		widgets: [...widgets, ...gitWidgets, ...launchWidgets],
 +		schema: "autodev-openlit-usage-v7",
-+		widgets: [...widgets, ...gitWidgets, gitCommitTimeSeriesWidget],
++		widgets: [...widgets, ...gitWidgets, ...launchWidgets, gitCommitTimeSeriesWidget],
  		filterOptions,
  		traceList,
  	});
 diff --git a/src/client/src/__tests__/app/api/autodev/usage/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
+index 9d25659..efd62eb 100644
 --- a/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
 +++ b/src/client/src/__tests__/app/api/autodev/usage/route.test.ts
-@@ -8,3 +8,4 @@ const mockGetTelemetryAdapter = jest.fn();
+@@ -9,6 +9,7 @@ const mockGetTelemetryAdapter = jest.fn();
  const mockListSpans = jest.fn();
  const mockRunWidgetQuery = jest.fn();
  const mockReadGitUsageWidgets = jest.fn();
 +const mockReadGitCommitTimeSeriesWidget = jest.fn();
-@@ -24,2 +25,6 @@ jest.mock("@/lib/autodev/usage-git-metrics", () => ({
- 	readGitUsageWidgets: (...args: unknown[]) => mockReadGitUsageWidgets(...args)
+ const mockReadAgentLaunchUsageWidgets = jest.fn();
+ 
+ jest.mock("@/lib/platform/dashboard-variables", () => ({
+@@ -26,6 +27,10 @@ jest.mock("@/lib/platform/manage-dashboard/widget", () => ({
+ jest.mock("@/lib/autodev/usage-git-metrics", () => ({
+   readGitUsageWidgets: (...args: unknown[]) => mockReadGitUsageWidgets(...args)
  }));
 +jest.mock("@/lib/autodev/usage-git-commit-time-series", () => ({
-+	readGitCommitTimeSeriesWidget: (...args: unknown[]) =>
-+		mockReadGitCommitTimeSeriesWidget(...args)
++  readGitCommitTimeSeriesWidget: (...args: unknown[]) =>
++    mockReadGitCommitTimeSeriesWidget(...args)
 +}));
-@@ -51,2 +56,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
- 		rows: []
- 	})));
-+	mockReadGitCommitTimeSeriesWidget.mockReset();
-+	mockReadGitCommitTimeSeriesWidget.mockResolvedValue({
-+		key: "git-commits-over-time", querySucceeded: false, observed: false,
-+		partial: false, rows: [], xAxis: "bucket", yAxis: "count"
-+	});
-@@ -113,1 +123,1 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+ jest.mock("@/lib/autodev/usage-agent-launches", () => ({
+   readAgentLaunchUsageWidgets: (...args: unknown[]) =>
+     mockReadAgentLaunchUsageWidgets(...args)
+@@ -79,6 +84,11 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+       partial: false,
+       rows: []
+     })));
++    mockReadGitCommitTimeSeriesWidget.mockReset();
++    mockReadGitCommitTimeSeriesWidget.mockResolvedValue({
++      key: "git-commits-over-time", querySucceeded: false, observed: false,
++      partial: false, rows: [], xAxis: "bucket", yAxis: "count"
++    });
+     mockReadAgentLaunchUsageWidgets.mockReset();
+     mockReadAgentLaunchUsageWidgets.mockResolvedValue([
+       "agent-launches-root-stages",
+@@ -113,7 +123,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+ 
+     expect(response.status).toBe(200);
+     const body = await response.json();
 -    expect(body.schema).toBe("autodev-openlit-usage-v6");
 +    expect(body.schema).toBe("autodev-openlit-usage-v7");
-@@ -172,1 +182,1 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     expect(body.traceList).toEqual({ kind: "not-applicable", reason: "skill-filter" });
+     expect(body.widgets.every((widget: { querySucceeded: unknown; partial: unknown }) =>
+       typeof widget.querySucceeded === "boolean" && typeof widget.partial === "boolean"
+@@ -206,7 +216,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     }
+   });
+ 
 -  it("returns the fixed Git metric widgets in the v5 response", async () => {
 +  it("returns the fixed Git metric widgets in the v7 response", async () => {
-@@ -254,2 +264,4 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     const selection = {
+       range: "7D",
+       values: { workspace: ["repo-a"], provider: ["codex"], agent: ["worker"] }
+@@ -254,8 +264,10 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     );
+ 
+     expect(response.status).toBe(200);
 -    expect(body.schema).toBe("autodev-openlit-usage-v6");
 -    expect(gitWidgets).toHaveLength(10);
 +    expect(body.schema).toBe("autodev-openlit-usage-v7");
 +    expect(gitWidgets).toHaveLength(11);
 +    expect(gitWidgets.find((widget: { key: string }) => widget.key === "git-commits-over-time"))
 +      .toMatchObject({ querySucceeded: false, xAxis: "bucket", yAxis: "count" });
-@@ -313,1 +331,1 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     expect(gitWidgets.find((widget: { key: string }) => widget.key === "git-commits"))
+       .toMatchObject({ observed: true, rows: [{ commits: 3 }] });
+     expect(mockReadGitUsageWidgets).toHaveBeenCalledWith(
+@@ -313,7 +325,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+       body.widgets.find((candidate: { key: string }) => candidate.key === key);
+ 
+     expect(response.status).toBe(200);
 -    expect(body.schema).toBe("autodev-openlit-usage-v6");
 +    expect(body.schema).toBe("autodev-openlit-usage-v7");
-@@ -387,1 +405,1 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     expect(widget("context-compactions-over-time")).toMatchObject({
+       querySucceeded: true,
+       observed: true,
+@@ -387,7 +399,7 @@ describe("AutoDev Usage endpoint filter lookup", () => {
+     const body = await response.json();
+ 
+     expect(response.status).toBe(200);
 -    expect(body.schema).toBe("autodev-openlit-usage-v6");
 +    expect(body.schema).toBe("autodev-openlit-usage-v7");
-
+     expect(body.traceList).toEqual({
+       kind: "observed",
+       partial: false,
 diff --git a/src/client/src/lib/autodev/usage-git-commit-time-series.ts b/src/client/src/lib/autodev/usage-git-commit-time-series.ts
 new file mode 100644
 --- /dev/null

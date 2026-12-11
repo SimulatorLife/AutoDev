@@ -670,7 +670,7 @@ test("Usage cost and unavailable evidence remain honest", () => {
     const usage = /###\s+Usage dashboard\b([\s\S]*?)(?=\n###\s+Active Sessions)/u.exec(target);
     assert.ok(usage, "the Usage dashboard contract must be present");
     const body = usage?.[1] ?? "";
-    assert.match(body, /`autodev-openlit-usage-v6`/u);
+    assert.match(body, /`autodev-openlit-usage-v7`/u);
     assert.match(body, /bounded recent-attempt list/u);
     assert.match(body, /Core owns the canonical `USAGE_VARIABLE_IDS` tuple/u);
     assert.match(body, /fixed OpenLIT endpoint mirrors this bounded list/u);

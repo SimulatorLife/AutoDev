@@ -96,6 +96,19 @@ export interface ApprovedCommandScope {
   names credential helpers no confined command may reach.
   */
     readonly commitIdentityEnv?: Readonly<Record<string, string>>;
+    /**
+  The operator's real home directory. Only a `host_install` command sees it:
+  its approved `hostWriteRoots` resolve against it, and it runs with it as
+  `HOME` so the install lands in the operator's installation rather than in
+  the command's private scratch. Absent means no host install can run.
+  */
+    readonly hostHome?: string;
+    /**
+  Host files a `host_install` command may never write even inside its
+  approved roots: the approved command catalogue copies and the Workspaces
+  approval stores, so an install cannot widen its own grant.
+  */
+    readonly protectedHostPaths?: readonly string[];
 }
 
 /**
@@ -342,8 +355,18 @@ export function commandSandboxProfile(
     and connected to.
     */
         readonly allowsLocalListening?: boolean;
+        /**
+    Host directories a `host_install` command may read and write, already
+    resolved to real absolute paths under the operator's home.
+    */
+        readonly hostRoots?: readonly string[];
+        /**
+    Host paths denied to writes even inside `hostRoots`.
+    */
+        readonly protectedHostPaths?: readonly string[];
     } = {}
 ): string {
+    const hostRoots = options.hostRoots ?? [];
     const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
     const observationCacheRoot = options.observationCacheRoot ? directory(options.observationCacheRoot) : undefined;
     if (observationCacheRoot) assertPrivateCommandRoot(observationCacheRoot);
@@ -354,11 +377,12 @@ export function commandSandboxProfile(
         "(allow file-read-metadata)",
         "(allow sysctl-read)",
         "(allow process-fork)",
-        "(allow process-exec " + readRoots.map(subtree).join(" ") + ")",
+        "(allow process-exec " + [...readRoots, ...hostRoots].map(subtree).join(" ") + ")",
         "(allow signal (target same-sandbox))",
         "(allow file-read* " +
             [
                 ...readRoots.map(subtree),
+                ...hostRoots.map(subtree),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
                 ...["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal),
                 // The host's public TLS configuration and trust store. LibreSSL
@@ -372,6 +396,7 @@ export function commandSandboxProfile(
         "(allow file-write* " +
             [
                 ...(options.readOnly ? [] : [subtree(workspace), subtree(scratch), subtree(cache)]),
+                ...hostRoots.map(subtree),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
                 literal("/dev/null"),
                 subtree("/dev/fd")
@@ -382,10 +407,13 @@ export function commandSandboxProfile(
         // The execution's own scratch is exempt: it starts empty and is private
         // to this execution, so a credential-named file there is one the
         // command made itself (a test's fixture home), never a host secret.
+        // An approved host root is exempt too: an installer manages the
+        // configuration files (its own `.env` included) in the roots the
+        // operator approved for it.
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.env(\.[^/]*)?|\.npmrc|\.netrc|\.git-credentials)(/|$)") ` +
-            "(require-not " +
-            subtree(scratch) +
-            ")))",
+            "(require-not (require-any " +
+            [scratch, ...hostRoots].map(subtree).join(" ") +
+            "))))",
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.ssh|\.aws|\.gnupg|\.config/gh)(/|$)") ` +
             "(require-not " +
             subtree(scratch) +
@@ -394,14 +422,15 @@ export function commandSandboxProfile(
         // private writable roots. The credential rules above still apply there.
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.codex|\.autodev)(/|$)") ` +
             "(require-not (require-any " +
-            subtree(scratch) +
-            " " +
-            subtree(cache) +
-            (observationCacheRoot ? " " + subtree(observationCacheRoot) : "") +
+            [scratch, cache, ...(observationCacheRoot ? [observationCacheRoot] : []), ...hostRoots].map(subtree).join(" ") +
             "))))",
         "(allow file-read-data (require-all " + subtree(workspace) + String.raw` (regex #"/\.env\.example$")))`,
         // Declared isolation: incidental activity there is provably not an
         // input, because the command cannot see it at all.
+        // Protected host files stay unwritable inside every approved root.
+        ...(hostRoots.length > 0 && options.protectedHostPaths?.length
+            ? ["(deny file-write* " + options.protectedHostPaths.map(subtree).join(" ") + ")"]
+            : []),
         ...(options.isolatedPaths?.length
             ? [
                   "(deny file-read-data file-write* " +
@@ -434,6 +463,34 @@ export function commandSandboxProfile(
         );
     }
     return rules.join("\n");
+}
+
+function resolveHostHome(scope: ApprovedCommandScope): string {
+    if (!scope.hostHome) throw new Error("Host installation requires the operator's home in the command scope.");
+    const home = directory(scope.hostHome);
+    if (home === path.parse(home).root) throw new Error("Host installation requires a real home directory.");
+    return home;
+}
+
+/**
+Resolve approved home-relative roots to absolute paths inside the home. A
+root that exists must resolve, through any link, to a directory still inside
+the home; one that does not exist yet is granted at its lexical path, where
+the install may create it.
+*/
+function resolveHostRoots(home: string, roots: readonly string[]): readonly string[] {
+    return roots.map((root) => {
+        const lexical = path.join(home, ...root.split("/"));
+        let resolved = lexical;
+        try {
+            resolved = realpathSync(lexical);
+            if (!statSync(resolved).isDirectory()) throw new Error("A host write root must be a directory.");
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        if (resolved === home || !isPathWithin(home, resolved)) throw new Error("A host write root must resolve inside the operator's home.");
+        return resolved;
+    });
 }
 
 /**
@@ -557,6 +614,8 @@ export function prepareCommand(
     if (!registryPort && isPackageRegistryRequired(definition)) {
         throw new Error("Dependency installation requires an approved package-registry boundary.");
     }
+    const hostHome = definition.executionClass === "host_install" ? resolveHostHome(scope) : undefined;
+    const hostRoots = hostHome ? resolveHostRoots(hostHome, definition.hostWriteRoots ?? []) : [];
     // pnpm and other installed scripts may use /usr/bin/env node. Include
     // the running Runtime's Node directory when it is already admitted,
     // before workspace shims. Do not broaden the profile to discover Node.
@@ -566,7 +625,9 @@ export function prepareCommand(
         PATH: [...new Set([...runtimeNode, ...binDirectories, "/usr/bin", "/bin", path.join(workspace, "node_modules", ".bin")])].join(
             path.delimiter
         ),
-        HOME: scratch,
+        // A host install acts on the operator's installation, so it runs with
+        // the operator's home; every other command gets its private scratch.
+        HOME: hostHome ?? scratch,
         TMPDIR: scratch,
         XDG_CACHE_HOME: path.join(cache, "xdg"),
         /**
@@ -619,6 +680,7 @@ export function prepareCommand(
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
                 ...(definition.isolatedPaths?.length && { isolatedPaths: definition.isolatedPaths }),
                 ...(definition.allowsLocalListening && { allowsLocalListening: true }),
+                ...(hostRoots.length > 0 && { hostRoots, protectedHostPaths: scope.protectedHostPaths ?? [] }),
                 ...(scope.inputRevisionCacheRoot && {
                     observationCacheRoot: scope.inputRevisionCacheRoot
                 })

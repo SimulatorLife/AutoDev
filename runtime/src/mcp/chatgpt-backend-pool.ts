@@ -66,7 +66,7 @@ import { errorMessage } from "../shared/error-message.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
-import { KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
+import { AUTODEV_DISABLE_KEYCHAIN_ENV, KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
 import {
     MCP_SERVER_AUTODEV,
@@ -4203,7 +4203,15 @@ class ScopedController {
                           XACPX_ORCHESTRATION_SOCKET: options.xacpxCatalogueSocket
                       }
                   }
-                : catalogueSpec;
+                : catalogueSpec.kind === "stdio" && catalogueSpec.server === MCP_SERVER_AUTODEV
+                  ? {
+                        ...catalogueSpec,
+                        env: {
+                            ...catalogueSpec.env,
+                            [AUTODEV_DISABLE_KEYCHAIN_ENV]: "1"
+                        }
+                    }
+                  : catalogueSpec;
         this.catalogue = new PooledBackendController(name, discoverySpec, options, catalogueDiscovery, sharedSessions);
         this.sharedSessions = sharedSessions;
     }

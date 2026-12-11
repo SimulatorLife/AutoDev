@@ -176,21 +176,7 @@ export async function runInstallCommand(arguments_: readonly string[], overrides
         if (flags.materializeOnly) {
             writeErrorLine("Materialized AutoDev integration without restarting services.");
         } else {
-            // Reconcile using the materialized release, not the editable checkout:
-            // its isolated orchestration IPC, gateway and vendor launcher must all
-            // qualify the same installed Runtime and dependency generation.
-            // The gateway is mandatory independently of the optional tunnel.
-            runNodeModule(
-                installedServiceRunner({ repositoryRoot, home, codexHome }, "cli/mcp-gateway-service.ts"),
-                ["reconcile", repositoryRoot, home, codexHome],
-                environment
-            );
-            // Discovery uses an isolated coordinator, not the real Router.
-            // Qualify the live admitted backend after service reconciliation and
-            // before treating the installation as operational.
-            runNodeModule(resolveRuntimeSourcePath(repositoryRoot, "platform/service-restart.ts"), [], environment);
-            await requireGatewayXacpxReady(codexHome, home);
-            await reportChatgptBrowserBridgeReadiness(home);
+            await activateMaterializedInstallation({ repositoryRoot, home, codexHome });
             runNodeModule(
                 resolveRuntimeSourcePath(repositoryRoot, "platform/chatgpt-tunnel-install.ts"),
                 [flags.chatgptTunnel, repositoryRoot, home, codexHome],
@@ -208,6 +194,35 @@ export async function runInstallCommand(arguments_: readonly string[], overrides
             if (value !== undefined) process.env[key] = value;
         }
     }
+}
+
+export interface InstallationPaths {
+    readonly repositoryRoot: string;
+    readonly home: string;
+    readonly codexHome: string;
+}
+
+/**
+Put a materialized installation into service: reconcile the gateway from the
+materialized release, restart the managed services, and qualify the live
+gateway and browser integration. A normal install runs this right after
+materializing; a materialize-only install leaves it to whoever activates the
+installation later (the Commands broker, after a `run_script` install).
+*/
+export async function activateMaterializedInstallation(paths: InstallationPaths): Promise<void> {
+    const { repositoryRoot, home, codexHome } = paths;
+    const environment = { AUTODEV_REPO_ROOT: repositoryRoot, CODEX_HOME: codexHome, HOME: home };
+    // Reconcile using the materialized release, not the editable checkout:
+    // its isolated orchestration IPC, gateway and vendor launcher must all
+    // qualify the same installed Runtime and dependency generation.
+    // The gateway is mandatory independently of the optional tunnel.
+    runNodeModule(installedServiceRunner(paths, "cli/mcp-gateway-service.ts"), ["reconcile", repositoryRoot, home, codexHome], environment);
+    // Discovery uses an isolated coordinator, not the real Router.
+    // Qualify the live admitted backend after service reconciliation and
+    // before treating the installation as operational.
+    runNodeModule(resolveRuntimeSourcePath(repositoryRoot, "platform/service-restart.ts"), [], environment);
+    await requireGatewayXacpxReady(codexHome, home);
+    await reportChatgptBrowserBridgeReadiness(home);
 }
 
 /**

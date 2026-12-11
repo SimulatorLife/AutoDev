@@ -180,7 +180,7 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     // hand the runner the seeded definition rather than an id lookup.
     const usageRoute = readFileSync(join(directory, "src/client/src/app/api/autodev/usage/route.ts"), "utf8");
     assert.match(usageRoute, /runWidgetQuery\(seedWidget, \{/u, "the Usage endpoint must hand the runner the seeded widget definition");
-    assert.match(usageRoute, /schema: "autodev-openlit-usage-v6"/u, "the patch series exposes the fixed v6 Usage response");
+    assert.match(usageRoute, /schema: "autodev-openlit-usage-v7"/u, "the patch series exposes the fixed v7 Usage response");
     assert.match(usageRoute, /USAGE_VARIABLE_SOURCES/u);
     assert.match(usageRoute, /key: "service\.name"/u);
     assert.match(usageRoute, /scope: "resource"/u);
@@ -205,8 +205,9 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
         assert.equal(usageLayout.widgets[id]?.properties?.xAxis, axis, `patch 54 must freeze ${widget} to its source-confirmed ${axis} axis`);
     }
     assert.match(usageRoute, /readGitUsageWidgets\(selection, timeRange, runUsageQuery\)/u);
+    assert.match(usageRoute, /readGitCommitTimeSeriesWidget\(selection, timeRange, runUsageQuery\)/u);
     assert.match(usageRoute, /readAgentLaunchUsageWidgets\(\s*selection,\s*timeRange,\s*runUsageQuery/u);
-    assert.match(usageRoute, /widgets: \[\.\.\.widgets, \.\.\.gitWidgets, \.\.\.launchWidgets\]/u);
+    assert.match(usageRoute, /widgets: \[\.\.\.widgets, \.\.\.gitWidgets, \.\.\.launchWidgets, gitCommitTimeSeriesWidget\]/u);
     const agentLaunchReader = readFileSync(join(directory, "src/client/src/lib/autodev/usage-agent-launches.ts"), "utf8");
     assert.match(agentLaunchReader, /autodev\.agent\.launches/u);
     assert.match(agentLaunchReader, /metricCounterDeltas/u);
@@ -333,7 +334,8 @@ function assertRemovedOpenlitAdminSurfaces(directory: string) {
     const usageVariableIds = usageApiSource.slice(usageApiSource.indexOf("USAGE_VARIABLE_IDS"), usageApiSource.indexOf("] as const"));
     assert.doesNotMatch(usageVariableIds, /"session"/u, "session IDs must not become Usage filter dimensions");
     const usageRouteTests = readFileSync(join(directory, "src/client/src/__tests__/app/api/autodev/usage/route.test.ts"), "utf8");
-    assert.match(usageRouteTests, /autodev-openlit-usage-v6/u);
+    assert.match(usageRouteTests, /autodev-openlit-usage-v7/u);
+    assert.match(usageRouteTests, /git-commits-over-time/u);
     assert.doesNotMatch(usageRouteTests, /autodev-openlit-usage-v3/u, "the upstream API tests must not preserve a v3 compatibility expectation");
     assert.match(usageRouteTests, /expect\(response\.status\)\.toBe\(200\)/u);
     assert.match(usageRouteTests, /const lookups = mockFetchVariableAllowedValues\.mock\.calls/u);

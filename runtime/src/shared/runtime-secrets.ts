@@ -17,6 +17,7 @@ const LINE_BREAK = /\r?\n/u;
 const WHITESPACE = /\s/u;
 const SECURITY_CLI = "/usr/bin/security";
 const SECURITY_TIMEOUT_MS = 5000;
+export const AUTODEV_DISABLE_KEYCHAIN_ENV = "AUTODEV_DISABLE_KEYCHAIN";
 
 /**
 Secrets managed through macOS Keychain by AutoDev.
@@ -61,8 +62,8 @@ export function keychainAccount(environment: NodeJS.ProcessEnv = process.env): s
 }
 
 export function isKeychainAvailable(environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): boolean {
-    if (environment.AUTODEV_DISABLE_KEYCHAIN === "1") return false;
-    if (environment.AUTODEV_DISABLE_KEYCHAIN !== "0" && !environment.AUTODEV_KEYCHAIN_FILE?.trim() && process.env.AUTODEV_DISABLE_KEYCHAIN === "1") {
+    if (environment[AUTODEV_DISABLE_KEYCHAIN_ENV] === "1") return false;
+    if (environment[AUTODEV_DISABLE_KEYCHAIN_ENV] !== "0" && !environment.AUTODEV_KEYCHAIN_FILE?.trim() && process.env[AUTODEV_DISABLE_KEYCHAIN_ENV] === "1") {
         return false;
     }
     return (dependencies.platform ?? process.platform) === "darwin";

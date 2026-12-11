@@ -24,6 +24,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { roleContract } from "../shared/execution-contract.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
+import { isSameScriptDefinition, RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition } from "./command-scripts.ts";
 import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
@@ -120,6 +121,21 @@ export interface CommandsServerGrant {
     readonly scheduler?: CommandScheduler;
     readonly beginWorkspaceCommand?: (workspace: string) => SettleWorkspaceCommand;
     readonly allowGoalObservation?: (commandId: string) => boolean;
+    /**
+  The definitions of the workspace's approved scripts `run_script` may run,
+  resolved when the scope was admitted.
+  */
+    readonly scripts?: ReadonlyMap<string, CommandDefinition>;
+    /**
+  Re-resolve the approved scripts at call time. A script whose declaration or
+  approval changed since admission is refused rather than run as granted.
+  */
+    readonly currentScripts?: () => ReadonlyMap<string, CommandDefinition>;
+    /**
+  Start a `host_install` command's post-settle action after its successful
+  result is recorded. Returns whether the action could be started.
+  */
+    readonly startPostSettle?: (action: NonNullable<CommandDefinition["postSettle"]>) => boolean;
 }
 
 /**
@@ -169,10 +185,7 @@ export function isCommandEligibleInWorkspace(definition: CommandDefinition, work
     return definition.workspaces.includes(workspaceId);
 }
 
-/**
-The command ids one role may run, and the definitions behind them.
-*/
-export function effectiveCommands(
+function grantedProfileCommands(
     grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue">
 ): Map<string, CommandDefinition> {
     const contract = roleContract(grant.role, grant.workspaceId);
@@ -182,12 +195,36 @@ export function effectiveCommands(
     const allowed = new Set(contract.mcpTools?.commands);
     const catalogue = parseCommandCatalogue(grant.catalogue);
     const commands = resolveProfileCommands(catalogue, grant.commandProfile);
-    const effective = new Map<string, CommandDefinition>();
+    const granted = new Map<string, CommandDefinition>();
     for (const [commandId, definition] of Object.entries(commands)) {
         if (!allowed.has(commandId) || !isCommandEligibleInWorkspace(definition, grant.workspaceId)) continue;
-        effective.set(commandId, definition);
+        granted.set(commandId, definition);
     }
+    return granted;
+}
+
+/**
+The command ids one role may run, and the definitions behind them.
+
+`run_script` is not among them: its catalogue entry is only the runner the
+workspace's approved scripts are built from ({@link effectiveScriptRunner}).
+*/
+export function effectiveCommands(
+    grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue">
+): Map<string, CommandDefinition> {
+    const effective = grantedProfileCommands(grant);
+    effective.delete(RUN_SCRIPT_COMMAND_ID);
     return effective;
+}
+
+/**
+The `run_script` runner the role's grant and the workspace's profile allow,
+if any.
+*/
+export function effectiveScriptRunner(
+    grant: Pick<CommandsServerGrant, "role" | "workspaceId" | "commandProfile" | "catalogue">
+): CommandDefinition | undefined {
+    return grantedProfileCommands(grant).get(RUN_SCRIPT_COMMAND_ID);
 }
 
 /**
@@ -307,30 +344,41 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         }
     );
     mcpServer.current = server;
-    for (const [commandId, definition] of effective) {
-        const inputSchema = commandInputSchema(definition);
-        // Do not advertise a tool the scope cannot actually launch.
+    // Do not advertise a tool the scope cannot actually launch.
+    const isLaunchable = (definition: CommandDefinition): boolean => {
         try {
             prepareCommand(grant.scope, definition, [], grant.scope.scratch);
+            return true;
         } catch {
-            continue;
+            return false;
         }
+    };
+    /**
+    Register one tool. `select` picks the definition a call runs: the tool's
+    own for a catalogue command, the named approved script for `run_script`.
+    */
+    const registerCommandTool = (
+        commandId: string,
+        advertised: CommandDefinition,
+        isOpenWorld: boolean,
+        select: (arguments_: Record<string, unknown>) => CommandDefinition
+    ): void => {
         server.experimental.tasks.registerToolTask(
             commandId,
             {
-                description: definition.coalescing
-                    ? definition.description +
+                description: advertised.coalescing
+                    ? advertised.description +
                       " Input freshness is reported separately: changed or unverified inputs do not establish validation of newer edits."
-                    : definition.description,
-                inputSchema,
+                    : advertised.description,
+                inputSchema: commandInputSchema(advertised),
                 outputSchema: commandResultSchema,
                 annotations: {
                     // Only the separately confined catalogue class is read-only.
                     // Other validation scripts may execute arbitrary project code.
-                    readOnlyHint: definition.concurrency === "read_only",
-                    destructiveHint: definition.concurrency !== "read_only",
-                    idempotentHint: definition.concurrency === "read_only",
-                    openWorldHint: definition.executionClass === "dependency_install"
+                    readOnlyHint: advertised.concurrency === "read_only",
+                    destructiveHint: advertised.concurrency !== "read_only",
+                    idempotentHint: advertised.concurrency === "read_only",
+                    openWorldHint: isOpenWorld
                 },
                 execution: { taskSupport: "optional" }
             },
@@ -339,15 +387,17 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                     try {
                         authorize();
                     } catch (error) {
-                        recordCommandDenial(commandId, definition.executionClass, "authorization_revoked", admittedContext);
+                        recordCommandDenial(commandId, advertised.executionClass, "authorization_revoked", admittedContext);
                         throw error;
                     }
+                    let definition: CommandDefinition;
                     let argv: readonly string[];
                     let selection: CommandSelection | null;
                     try {
+                        definition = select(arguments_ as Record<string, unknown>);
                         ({ argv, selection } = resolveCommandInvocation(definition, arguments_ as Record<string, unknown>, grant.scope.workspace));
                     } catch (error) {
-                        recordCommandDenial(commandId, definition.executionClass, "invalid_arguments", admittedContext);
+                        recordCommandDenial(commandId, advertised.executionClass, "invalid_arguments", admittedContext);
                         throw error;
                     }
                     let createdTaskId: string | undefined;
@@ -493,6 +543,17 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                     // Only a command that succeeded is a completed task. Every
                                     // other outcome keeps its own reason in the payload, and
                                     // the task itself never claims a success it did not have.
+                                    // A post-settle action (a service restart) may end this
+                                    // very backend, so it starts only for a settled success,
+                                    // and the action itself waits before acting so the result
+                                    // below is recorded first.
+                                    const postSettle =
+                                        result.status === "succeeded" && isCleanupVerified && definition.postSettle !== undefined
+                                            ? {
+                                                  action: definition.postSettle,
+                                                  status: grant.startPostSettle?.(definition.postSettle) === true ? ("scheduled" as const) : ("failed" as const)
+                                              }
+                                            : undefined;
                                     await extra.taskStore.storeTaskResult(
                                         task.taskId,
                                         result.status === "succeeded" ? "completed" : "failed",
@@ -501,7 +562,8 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                             ...(selection && { selection }),
                                             cleanupVerified: isCleanupVerified,
                                             workspaceMayHaveChanged: isWorkspaceChangePossible(result, definition.concurrency === "read_only"),
-                                            ...(isCleanupVerified && { settledAt: new Date().toISOString() })
+                                            ...(isCleanupVerified && { settledAt: new Date().toISOString() }),
+                                            ...(postSettle && { postSettle })
                                         })
                                     );
                                 } else {
@@ -538,6 +600,29 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             }
         );
         commandIds.push(commandId);
+    };
+    for (const [commandId, definition] of effective) {
+        if (!isLaunchable(definition)) continue;
+        registerCommandTool(commandId, definition, definition.executionClass === "dependency_install", () => definition);
+    }
+    const runner = effectiveScriptRunner(grant);
+    const scripts = new Map((grant.scripts ?? new Map<string, CommandDefinition>()).entries().filter(([, definition]) => isLaunchable(definition)));
+    if (runner && scripts.size > 0) {
+        registerCommandTool(
+            RUN_SCRIPT_COMMAND_ID,
+            runScriptAdvertisedDefinition(runner, scripts),
+            scripts.values().some((definition) => definition.executionClass === "host_install"),
+            (arguments_) => {
+                const name = arguments_.script;
+                const granted = typeof name === "string" ? scripts.get(name) : undefined;
+                if (typeof name !== "string" || !granted) throw new Error("The script is not an approved script of this workspace.");
+                const current = grant.currentScripts?.().get(name);
+                if (grant.currentScripts && (!current || !isSameScriptDefinition(current, granted))) {
+                    throw new Error("The script's declaration or approval changed since this session was admitted; it is pending approval.");
+                }
+                return granted;
+            }
+        );
     }
     return {
         server,

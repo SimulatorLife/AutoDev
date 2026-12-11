@@ -106,7 +106,8 @@ export const OPENLIT_PATCH_NAMES = [
     "87-autodev-mcp-server-usage",
     "88-autodev-session-tool-skill-usage",
     "89-autodev-ranked-grouped-aggregates",
-    "90-autodev-goal-mcp-usage"
+    "90-autodev-goal-mcp-usage",
+    "91-autodev-git-commit-time-series"
 ] as const;
 
 /**

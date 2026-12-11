@@ -80,7 +80,7 @@ import { resolveRemoteMcpHeaders } from "../shared/mcp-headers.ts";
 import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { postRuntimeObservation } from "../shared/runtime-observation.ts";
-import { readRuntimeSecret, resolveManagedSecret } from "../shared/runtime-secrets.ts";
+import { AUTODEV_DISABLE_KEYCHAIN_ENV, readRuntimeSecret, resolveManagedSecret } from "../shared/runtime-secrets.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_FILESYSTEM, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
@@ -854,6 +854,8 @@ async function resolveReviewedFromRoleContract(
                 const key = server === MCP_SERVER_COMMANDS ? `${server}:${role}` : `${server}:${isReadOnly}`;
                 const cached = discovered?.get(key);
                 if (cached) return cached;
+                const discoveryEnvironment =
+                    server === MCP_SERVER_AUTODEV ? { ...roleEnvironment, [AUTODEV_DISABLE_KEYCHAIN_ENV]: "1" } : roleEnvironment;
                 const tools =
                     discoveredRemote !== undefined && descriptor.url !== undefined && dependencies.discoverTools === undefined
                         ? (async (): Promise<string[]> => {
@@ -865,7 +867,7 @@ async function resolveReviewedFromRoleContract(
                               const entries = await rawPromise;
                               return entries.filter((entry) => !isReadOnly || entry.readOnlyHint).map((entry) => entry.name);
                           })()
-                        : discover(server, descriptor, paths, workspace, node, roleEnvironment, environment);
+                        : discover(server, descriptor, paths, workspace, node, discoveryEnvironment, environment);
                 discovered?.set(key, tools);
                 return tools;
             };

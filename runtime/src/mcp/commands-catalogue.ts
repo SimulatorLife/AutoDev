@@ -46,7 +46,22 @@ const whitespacePattern = /\s/u;
 /**
 The execution classes the runtime knows how to confine.
 */
-const commandExecutionClasses = ["validation", "workspace_mutation", "dependency_install"] as const;
+const commandExecutionClasses = ["validation", "workspace_mutation", "dependency_install", "host_install"] as const;
+/**
+What the broker runs after a `host_install` command settles successfully.
+*/
+const commandPostSettleActions = ["service_restart"] as const;
+/**
+A home-relative directory a `host_install` command may write: plain segments,
+never absolute, `~`, `.` or `..`.
+*/
+const homeRelativeRootSchema = z
+    .string()
+    .min(1)
+    .max(512)
+    .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".." && /^[A-Za-z0-9._ -]{1,128}$/u.test(segment)), {
+        message: "A host write root must be a plain home-relative directory"
+    });
 
 /**
 Bounds on a result's recorded selection: resolved workspaces can include
@@ -323,9 +338,37 @@ const commandDefinitionSchema = z
     in. An entry without the key runs in every workspace its role holds the
     grant in; an entry with the key runs only in the workspaces it names.
     */
-        workspaces: z.array(z.string().min(1).max(200)).max(64).optional()
+        workspaces: z.array(z.string().min(1).max(200)).max(64).optional(),
+        /**
+    The home-relative directories a `host_install` command may read and
+    write, besides its workspace. Every other host path stays denied, and
+    the Workspaces approval stores and the approved command catalogue are
+    denied even inside these roots.
+    */
+        hostWriteRoots: z.array(homeRelativeRootSchema).min(1).max(16).optional(),
+        /**
+    What the broker runs once a `host_install` command has succeeded and
+    settled: `service_restart` restarts the Runtime's services, including the
+    gateway serving the call, which cannot happen while the call runs.
+    */
+        postSettle: z.enum(commandPostSettleActions).optional()
     })
     .superRefine((definition, context) => {
+        const isHostInstall = definition.executionClass === "host_install";
+        if (isHostInstall !== (definition.hostWriteRoots !== undefined)) {
+            context.addIssue({
+                code: "custom",
+                path: ["hostWriteRoots"],
+                message: "Exactly the host_install commands declare host write roots"
+            });
+        }
+        if (definition.postSettle !== undefined && !isHostInstall) {
+            context.addIssue({
+                code: "custom",
+                path: ["postSettle"],
+                message: "Only host_install commands may run a post-settle action"
+            });
+        }
         if (definition.concurrency === "read_only" && definition.executionClass !== "validation") {
             context.addIssue({
                 code: "custom",
@@ -624,6 +667,14 @@ const GIT_COMMAND_PREFIX = "git_";
 
 export function isPackageRegistryRequired(definition: CommandDefinition): boolean {
     return definition.executionClass === "dependency_install" || definition.requiresPackageRegistry === true;
+}
+
+/**
+Validate one command definition the Runtime assembles from approved parts
+(a profile's script runner and an operator-approved workspace script).
+*/
+export function parseCommandDefinition(input: unknown): CommandDefinition {
+    return commandDefinitionSchema.parse(input);
 }
 
 export function parseCommandCatalogue(input: unknown): CommandCatalogue {
@@ -1027,7 +1078,18 @@ export const commandResultSchema = z.strictObject({
   Approved execution deadline in milliseconds when reported on a `running`
   hosted receipt.
   */
-    deadlineMs: z.number().int().positive().optional()
+    deadlineMs: z.number().int().positive().optional(),
+    /**
+  The action the broker started after this `host_install` command settled
+  successfully (`service_restart`), and whether it could be started. The
+  action runs after the result is recorded, outside the command.
+  */
+    postSettle: z
+        .strictObject({
+            action: z.enum(commandPostSettleActions),
+            status: z.enum(["scheduled", "failed"])
+        })
+        .optional()
 });
 export type CommandResult = z.infer<typeof commandResultSchema>;
 

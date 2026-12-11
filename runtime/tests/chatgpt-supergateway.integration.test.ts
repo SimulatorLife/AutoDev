@@ -1800,21 +1800,33 @@ test("gateway AutoDev inventory discovery repairs stale reviews and retains the 
         const requiredTools = roleContract("orchestrator").mcpTools?.[MCP_SERVER_AUTODEV] ?? [];
         assert.deepEqual(requiredTools, ["list-model-providers", "update-provider-routing"]);
         let discoveredAutoDev = 0;
+        let autoDevDiscoveryEnvironment: NodeJS.ProcessEnv | undefined;
         let autoDevTools: readonly string[] = requiredTools;
         const dependencies: McpGatewayDependencies = {
             ...gatewayDeps,
             discoverTools: async (server, ...rest) => {
                 if (server === MCP_SERVER_AUTODEV) {
                     discoveredAutoDev += 1;
+                    autoDevDiscoveryEnvironment = rest[4];
                     return [...autoDevTools];
                 }
                 return gatewayDeps.discoverTools!(server, ...rest);
             }
         };
-        const environment = { HOME: paths.home, PATH: "/bin", AUTODEV_MCP_GATEWAY_WORKSPACE: workspace };
+        const environment = {
+            HOME: paths.home,
+            PATH: "/bin",
+            AUTODEV_MCP_GATEWAY_WORKSPACE: workspace,
+            AUTODEV_DISABLE_KEYCHAIN: "0"
+        };
         const first = await ensureMcpGateway(paths, environment, undefined, dependencies);
         assert.deepEqual(first.reviewed[MCP_SERVER_AUTODEV], requiredTools);
         assert.equal(discoveredAutoDev, 1, "the AutoDev operation server must be discovered on the first review");
+        assert.equal(
+            autoDevDiscoveryEnvironment?.AUTODEV_DISABLE_KEYCHAIN,
+            "1",
+            "install-time AutoDev tools/list must not prompt for or read operator Keychain credentials"
+        );
 
         const stateFile = path.join(codexHome, "mcp-gateway", "gateway.json");
         const state = readMcpGatewayState(codexHome);
