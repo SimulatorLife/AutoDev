@@ -2329,6 +2329,101 @@ test("MiniMax Code's credential-store refusal at session/new cools the provider 
     }
 });
 
+test("MiniMax Code BYOK upstream failures preserve HTTP status in Router health without replaying the submitted task", async () => {
+    const provider = "lattice";
+    const savedState = { ...providerState(provider) };
+    const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
+    for (const candidate of policy.providerIds()) {
+        policy.setProviderAssignment(candidate, "subagent", {
+            priority: candidate === provider ? 1 : candidate === "claude" ? 2 : "disabled",
+            model: null
+        });
+    }
+    COOLDOWNS.clear(provider);
+    const launches: string[] = [];
+    let promptCount = 0;
+    const failures: Extract<XacpxTurnEvent, { readonly type: "turn_failed" }>[] = [];
+    const upstreamError = "MiniMax Code Runtime failed: BYOK provider custom_provider:lattice upstream error: 502 status code (no body)";
+    const model = policy.selectSessionCandidate("smart").model;
+    const wrong = `m:minimax:${model}:u`;
+    const correct = `m:custom_provider%3Alattice:${model}:u`;
+    let selected = wrong;
+    const configOptions = () => [
+        {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select" as const,
+            currentValue: selected,
+            options: [
+                { value: wrong, name: model },
+                { value: correct, name: model }
+            ]
+        }
+    ];
+    const manager = new XacpxSessionManager({
+        policy,
+        eventSink: {
+            emit(event) {
+                if (event.type === "turn_failed") failures.push(event);
+                XACPX_TURN_OBSERVATION.emit(event);
+            }
+        },
+        acpTransportFactory: (launch) => {
+            launches.push(launch.provider);
+            assert.equal(launch.routingProvider, provider);
+            return {
+                target: new AgentApp({ name: "mcode-lattice-upstream-error-fixture" })
+                    .onRequest(AGENT_METHODS.initialize, async () => ({
+                        protocolVersion: PROTOCOL_VERSION,
+                        agentCapabilities: { loadSession: false }
+                    }))
+                    .onRequest(AGENT_METHODS.session_new, async () => ({
+                        sessionId: "mcode-lattice-upstream-error",
+                        configOptions: configOptions()
+                    }))
+                    .onRequest(AGENT_METHODS.session_set_config_option, async ({ params }) => {
+                        selected = String(params.value);
+                        return { configOptions: configOptions() };
+                    })
+                    .onRequest(AGENT_METHODS.session_prompt, async () => {
+                        promptCount += 1;
+                        throw new Error(upstreamError);
+                    })
+                    .onRequest(AGENT_METHODS.session_close, async () => ({})),
+                close: async () => {}
+            };
+        }
+    });
+
+    try {
+        await assert.rejects(
+            () =>
+                manager.executeTurn({
+                    sessionId: "lattice-upstream-error",
+                    role: "smart",
+                    cwd: REPO_ROOT,
+                    systemPrompt: "Smart",
+                    promptOrTask: "Read the fixture and report its marker."
+                }),
+            /502 status code/u
+        );
+
+        assert.deepEqual(launches, ["mcode"]);
+        assert.equal(promptCount, 1);
+        assert.equal(failures.length, 1);
+        assert.equal(failures[0]?.failureClass, "unavailable");
+        assert.equal(failures[0]?.status, 502);
+        assert.equal(providerState(provider).lastFailure?.class, "unavailable");
+        assert.equal(providerState(provider).lastFailure?.status, 502);
+        assert.equal(COOLDOWNS.get(provider, Date.now(), model)?.failureClass, "unavailable");
+    } finally {
+        await manager.closeAllSessions();
+        COOLDOWNS.clear(provider);
+        Object.assign(providerState(provider), savedState);
+    }
+});
+
 test("managed session reservation survives cancellation until the executor settles", async () => {
     const policy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     const provider = "opencli-chatgpt";

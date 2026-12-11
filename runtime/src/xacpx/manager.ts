@@ -248,6 +248,7 @@ export type XacpxTurnEvent = {
           readonly started: boolean;
           readonly detail: string;
           readonly failureClass?: string | null;
+          readonly status?: number | null;
       }
     | {
           /**
@@ -553,13 +554,21 @@ export class AcpTurnFailure extends Error {
     readonly limit: ProviderLimit | null;
     readonly partialOutput: string;
     readonly failureClass: string | null;
+    readonly status: number | null;
 
-    constructor(message: string, limit: ProviderLimit | null = null, partialOutput = "", failureClass: string | null = null) {
+    constructor(
+        message: string,
+        limit: ProviderLimit | null = null,
+        partialOutput = "",
+        failureClass: string | null = null,
+        status: number | null = null
+    ) {
         super(message);
         this.name = "AcpTurnFailure";
         this.limit = limit;
         this.partialOutput = partialOutput;
         this.failureClass = failureClass;
+        this.status = status;
     }
 }
 
@@ -640,6 +649,8 @@ const MCODE_CREDENTIAL_STORE_FAILURES: ReadonlySet<string> = new Set([
     "The OAuth credential file permissions are not private.",
     "The stored OAuth credential record is invalid."
 ]);
+const MCODE_BYOK_UPSTREAM_FAILURE =
+    /^MiniMax Code Runtime failed: BYOK provider custom_provider:([^\s]{1,128}) upstream error: ([1-5]\d{2}) status code \(no body\)$/u;
 
 function isAcpAuthenticationFailure(text: string): boolean {
     return ACP_AUTHENTICATION_REQUIRED.test(text.trim());
@@ -664,11 +675,11 @@ function acpErrorDetail(error: unknown): string {
     return errorMessage(error);
 }
 
-function classifyAcpError(executor: string, error: unknown): AcpTurnFailure | null {
+function classifyAcpError(executor: string, error: unknown, routedProvider?: string): AcpTurnFailure | null {
     if (error instanceof AcpTurnFailure) return error;
     if (error instanceof RequestError && error.code === RequestError.authRequired().code)
         return new AcpTurnFailure(error.message, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
-    return classifyAcpDiagnostic(executor, acpErrorDetail(error));
+    return classifyAcpDiagnostic(executor, acpErrorDetail(error), routedProvider);
 }
 
 function classifyCodexDiagnostic(text: string): AcpTurnFailure | null {
@@ -679,7 +690,12 @@ function classifyCodexDiagnostic(text: string): AcpTurnFailure | null {
     return new AcpTurnFailure(text, limit, "", failureClass);
 }
 
-function classifyMcodeDiagnostic(text: string): AcpTurnFailure | null {
+function classifyMcodeDiagnostic(text: string, routedProvider?: string): AcpTurnFailure | null {
+    const upstreamFailure = MCODE_BYOK_UPSTREAM_FAILURE.exec(text);
+    if (upstreamFailure && upstreamFailure[1] === routedProvider) {
+        const status = Number(upstreamFailure[2]);
+        return new AcpTurnFailure(text, null, "", classifyProviderFailure(status), status);
+    }
     return MCODE_CREDENTIAL_STORE_FAILURES.has(text) ? new AcpTurnFailure(text, null, "", "authentication") : null;
 }
 
@@ -713,17 +729,17 @@ function classifyAntigravityDiagnostic(text: string): AcpTurnFailure | null {
 /**
 Provider-specific recognition of complete, fixed provider diagnostics.
 */
-const PROVIDER_DIAGNOSTIC_CLASSIFIERS: Readonly<Partial<Record<AcpProviderId, (text: string) => AcpTurnFailure | null>>> = {
+const PROVIDER_DIAGNOSTIC_CLASSIFIERS: Readonly<Partial<Record<AcpProviderId, (text: string, routedProvider?: string) => AcpTurnFailure | null>>> = {
     codex: classifyCodexDiagnostic,
     mcode: classifyMcodeDiagnostic,
     antigravity: classifyAntigravityDiagnostic
 };
 
-function classifyAcpDiagnostic(executor: string, outputText: string): AcpTurnFailure | null {
+function classifyAcpDiagnostic(executor: string, outputText: string, routedProvider?: string): AcpTurnFailure | null {
     const text = outputText.trim();
     if (isAcpAuthenticationFailure(text)) return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
     const providerId = resolveAcpProviderId(executor);
-    return (providerId && PROVIDER_DIAGNOSTIC_CLASSIFIERS[providerId]?.(text)) ?? null;
+    return (providerId && PROVIDER_DIAGNOSTIC_CLASSIFIERS[providerId]?.(text, routedProvider)) ?? null;
 }
 
 const PASSTHROUGH_FAILURE_CLASSES: ReadonlySet<string> = new Set([
@@ -748,9 +764,15 @@ function turnFailureClass(failureClass: string | null, limit: ProviderLimit | nu
     return limit?.limitClass ?? failureClass ?? "upstream_error";
 }
 
-export function verifyAcpTurnCompletion(executor: string, stopReason: string, outputText: string, signal?: AbortSignal): void {
+export function verifyAcpTurnCompletion(
+    executor: string,
+    stopReason: string,
+    outputText: string,
+    signal?: AbortSignal,
+    routedProvider?: string
+): void {
     if (signal?.aborted) throw new AcpTurnFailure("ACP turn cancelled.");
-    const diagnostic = classifyAcpDiagnostic(executor, outputText);
+    const diagnostic = classifyAcpDiagnostic(executor, outputText, routedProvider);
     if (diagnostic) throw diagnostic;
     // ACP distinguishes end_turn from cancellation, token/request limits
     // and refusal. A transport response is not itself a successful task.
@@ -1612,7 +1634,7 @@ async function connectLiveAcpSession(
         // Any non-cancelled pre-prompt startup failure (classified or generic)
         // is a safe pre-work rejection eligible for provider fallback.
         const detail = acpErrorDetail(error);
-        const diagnostic = classifyAcpError(launch.provider, error);
+        const diagnostic = classifyAcpError(launch.provider, error, launch.routingProvider);
         const isClassifiedRetryable = Boolean(diagnostic && (diagnostic.failureClass || diagnostic.limit));
         const isPrePromptFallback = kind !== "cancelled";
         const effectiveFailureClass = kind === "cancelled" ? "cancelled" : (diagnostic?.failureClass ?? (isPrePromptFallback ? "unavailable" : null));
@@ -2192,7 +2214,7 @@ export class XacpxSessionManager {
                 clearTimeout(cancelDeadline);
                 signal?.removeEventListener("abort", onAbort);
             }
-            verifyAcpTurnCompletion(acpPlanExecutor(plan), promptResponse.stopReason, outputText, signal);
+            verifyAcpTurnCompletion(acpPlanExecutor(plan), promptResponse.stopReason, outputText, signal, plan.session.provider);
             COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);
             recordLaunch("succeeded", plan.session);
             this.endSessionActivity(plan.session, turn.turnId, "success");
@@ -2219,7 +2241,7 @@ export class XacpxSessionManager {
             const detail = acpErrorDetail(error);
             const cancelled = signal?.aborted === true || isOpencliCancelled;
             const isCleanupFailure = error instanceof AcpSessionCleanupFailure;
-            const diagnostic = isCleanupFailure ? null : classifyAcpError(acpPlanExecutor(plan), error);
+            const diagnostic = isCleanupFailure ? null : classifyAcpError(acpPlanExecutor(plan), error, plan.session.provider);
             const limit = isCleanupFailure ? null : diagnostic ? diagnostic.limit : classifyCliLimit(detail);
             const failureClass = isCleanupFailure ? null : diagnostic ? diagnostic.failureClass : "upstream_error";
             const effectiveFailureClass = cancelled || isCleanupFailure ? null : turnFailureClass(failureClass, limit);
@@ -2246,6 +2268,7 @@ export class XacpxSessionManager {
                 started: isExecutorStarted,
                 detail,
                 failureClass: effectiveFailureClass,
+                status: diagnostic?.status ?? null,
                 servedModel: this.liveSessions.get(request.sessionId)?.servedModel ?? null
             });
             // Retire a provider-failed ACP executor at the transport owner, not

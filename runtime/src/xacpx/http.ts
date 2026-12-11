@@ -307,6 +307,7 @@ function recordTurnRouterEvent(event: XacpxTurnEvent, workspaceKey: string | nul
         ...shared,
         phase: "result",
         outcome: event.cancelled ? "client_aborted" : "failure",
+        status: event.cancelled ? null : (event.status ?? null),
         failureClass: event.cancelled ? null : (event.failureClass ?? "cleanup_failure")
     });
 }
