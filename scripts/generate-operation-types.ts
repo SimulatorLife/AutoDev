@@ -19,17 +19,15 @@ function isRecursiveJsonValueSchema(schema: SchemaObject, path: string | undefin
 
     const selfReference = `#/components/schemas/${componentName}`;
     const hasScalar = (type: string) => variants.some((variant) => isRecord(variant) && variant.type === type);
-    const hasRecursiveArray = variants.some((variant) =>
-        isRecord(variant) &&
-        variant.type === "array" &&
-        isRecord(variant.items) &&
-        variant.items.$ref === selfReference
+    const hasRecursiveArray = variants.some(
+        (variant) => isRecord(variant) && variant.type === "array" && isRecord(variant.items) && variant.items.$ref === selfReference
     );
-    const hasRecursiveObject = variants.some((variant) =>
-        isRecord(variant) &&
-        variant.type === "object" &&
-        isRecord(variant.additionalProperties) &&
-        variant.additionalProperties.$ref === selfReference
+    const hasRecursiveObject = variants.some(
+        (variant) =>
+            isRecord(variant) &&
+            variant.type === "object" &&
+            isRecord(variant.additionalProperties) &&
+            variant.additionalProperties.$ref === selfReference
     );
 
     return hasScalar("null") && hasScalar("boolean") && hasScalar("number") && hasScalar("string") && hasRecursiveArray && hasRecursiveObject;
@@ -50,9 +48,7 @@ const generatedTypes = await openapiTS(specification, {
         isRecursiveJsonValueSchema(schema as SchemaObject, `#/components/schemas/${name}`)
     ) && { inject: jsonValueType }),
     transform(schema, { path }) {
-        return isRecursiveJsonValueSchema(schema, path)
-            ? ts.factory.createTypeReferenceNode("JsonValue")
-            : undefined;
+        return isRecursiveJsonValueSchema(schema, path) ? ts.factory.createTypeReferenceNode("JsonValue") : undefined;
     }
 });
 const generatedComments = toMultilineBlockComments(astToString(generatedTypes));

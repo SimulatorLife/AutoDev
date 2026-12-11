@@ -60,11 +60,11 @@ test("skill source fetcher uses the typed server route and rejects mismatched id
     const result = await fetchSkillContent(NAME, CONFIG, {
         fetchImpl: async (input, init) => {
             requests.push({
-                url: String(input),
-                method: init?.method,
-                headers: new Headers(init?.headers)
+                url: input instanceof Request ? input.url : String(input),
+                method: input instanceof Request ? input.method : init?.method,
+                headers: new Headers(input instanceof Request ? input.headers : init?.headers)
             });
-            return Response.json(sourceResponse());
+            return Response.json({ ok: true, data: sourceResponse() });
         }
     });
     assert.equal(result.kind, "ok");
@@ -72,7 +72,7 @@ test("skill source fetcher uses the typed server route and rejects mismatched id
         requests.map(({ url, method }) => ({ url, method })),
         [
             {
-                url: `http://127.0.0.1:4101/control/skills/${NAME}/content`,
+                url: `http://127.0.0.1:4101/control/operations/get-skill-content?name=${NAME}`,
                 method: "GET"
             }
         ]
@@ -81,7 +81,7 @@ test("skill source fetcher uses the typed server route and rejects mismatched id
     assert.equal(requests[0]?.headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
 
     const mismatched = await fetchSkillContent(NAME, CONFIG, {
-        fetchImpl: async () => Response.json(sourceResponse({ name: "other-skill" }))
+        fetchImpl: async () => Response.json({ ok: true, data: sourceResponse({ name: "other-skill" }) })
     });
     assert.equal(mismatched.kind, "invalid-response");
     if (mismatched.kind === "invalid-response") {

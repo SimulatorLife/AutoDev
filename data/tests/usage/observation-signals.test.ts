@@ -44,7 +44,7 @@ function zeroPayload(): Record<string, unknown> {
         "provider-hops": { rows: [{ hops: "0" }], valuePath: "0.hops" }
     };
     return {
-        schema: "autodev-openlit-usage-v6",
+        schema: "autodev-openlit-usage-v7",
         widgets: USAGE_WIDGET_IDS.map((id) => makeWidget(id, { observed: true, ...observed[id] })),
         filterOptions: {
             workspace: { supported: true, values: ["repo-a"] },

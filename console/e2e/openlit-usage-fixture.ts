@@ -438,7 +438,7 @@ function respond(scope: string | null, response: ServerResponse): void {
     if (scope === INVALID_RESPONSE_SCOPE) {
         // A body that is not the Usage contract. The schema is right and the
         // payload is not, so the source answered and the answer is unusable.
-        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schema: "autodev-openlit-usage-v6", widgets: "none" }));
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ schema: "autodev-openlit-usage-v7", widgets: "none" }));
         return;
     }
     if (scope === HTTP_ERROR_SCOPE || fixtureState.mode === "http_503") {

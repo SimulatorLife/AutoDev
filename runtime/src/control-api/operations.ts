@@ -12,7 +12,8 @@ import {
 import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi } from "incur";
 
 import {
-    CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS,
+    AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA,
+    type AutoDevelopmentOperationPolicyMetadata,
     GITHUB_CONTROL_MUTATION_OPERATIONS,
     GITHUB_CONTROL_OPERATION_NAMES,
     PROVIDER_ROUTING_OPERATION_NAME
@@ -72,15 +73,23 @@ function operationFromPath(pathname: string): string {
 
 type GeneratedOpenApiPaths = Record<string, Record<string, unknown>>;
 
+interface CanonicalOperationDefinition {
+    readonly route: string;
+    readonly metadata: AutoDevelopmentOperationPolicyMetadata | undefined;
+}
+
 interface CanonicalOperationCatalog {
     readonly paths: GeneratedOpenApiPaths;
-    readonly toolsByName: ReadonlyMap<string, IncurMcp.ToolEntry>;
-    readonly toolsByRoute: ReadonlyMap<string, IncurMcp.ToolEntry>;
+    readonly definitionsByName: ReadonlyMap<string, CanonicalOperationDefinition>;
+    readonly definitionsByRoute: ReadonlyMap<string, CanonicalOperationDefinition>;
+    readonly methodsByRoute: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 interface OperationPolicy {
     readonly operation: string;
     readonly mutation: boolean;
+    readonly requiredRole: AutoDevelopmentOperationPolicyMetadata["requiredRole"];
+    readonly maxRequestBodyBytes: AutoDevelopmentOperationPolicyMetadata["maxRequestBodyBytes"];
     readonly knownPath: boolean;
     readonly isMethodSupported: boolean;
 }
@@ -91,51 +100,66 @@ function commandRoute(segments: string[]): string {
 
 /**
 Build the gateway's authorization view from Incur's generated HTTP methods
-and MCP tool annotations. The command identity links Incur's two generated
-surfaces, including operations that customize their MCP tool name.
+and typed policy attached to canonical Zod input schemas. MCP annotations stay
+client hints and do not decide access.
 */
 function canonicalOperationCatalog(cli: IncurCli.Cli): CanonicalOperationCatalog {
     type IncurCommandEntry = Record<string, unknown>;
     const commands = IncurCli.toCommands.get(cli);
-    if (!commands) return { paths: {}, toolsByName: new Map(), toolsByRoute: new Map() };
-
-    const tools = IncurMcp.collectTools(commands, []);
-    const toolsByCommand = new Map<unknown, IncurMcp.ToolEntry>();
-    const toolsByName = new Map<string, IncurMcp.ToolEntry>();
-    const toolsByRoute = new Map<string, IncurMcp.ToolEntry>();
-    for (const tool of tools) {
-        toolsByCommand.set(tool.command, tool);
-        toolsByName.set(tool.name, tool);
+    if (!commands) {
+        return { paths: {}, definitionsByName: new Map(), definitionsByRoute: new Map(), methodsByRoute: new Map() };
     }
 
-    const addCommand = (entry: IncurCommandEntry, segments: string[]): void => {
+    const toolsByCommand = new Map<unknown, IncurMcp.ToolEntry>();
+    for (const tool of IncurMcp.collectTools(commands, [])) toolsByCommand.set(tool.command, tool);
+
+    const definitionsByName = new Map<string, CanonicalOperationDefinition>();
+    const definitionsByRoute = new Map<string, CanonicalOperationDefinition>();
+    const addCommand = (entry: IncurCommandEntry, segments: string[], names: string[]): void => {
+        const route = commandRoute(segments);
+        const schema = entry.options;
+        const metadata =
+            schema && typeof schema === "object"
+                ? AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(schema as Parameters<typeof AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get>[0])
+                : undefined;
+        const definition = { route, metadata };
+        definitionsByRoute.set(route, definition);
+        definitionsByName.set(names.join("_"), definition);
+        definitionsByName.set(segments.join("_"), definition);
+
         const tool = toolsByCommand.get(entry);
-        if (tool) toolsByRoute.set(commandRoute(segments), tool);
+        if (tool) definitionsByName.set(tool.name, definition);
     };
 
-    const visitCommands = (entries: ReadonlyMap<string, unknown>, prefix: string[]): void => {
+    const visitCommands = (entries: ReadonlyMap<string, unknown>, prefix: string[], namePrefix: string[]): void => {
         for (const [name, value] of entries) {
             if (!value || typeof value !== "object") continue;
             const entry = value as IncurCommandEntry;
-            if (entry.mcp === false || "_alias" in entry || "_fetch" in entry) continue;
+            if ("_alias" in entry || "_fetch" in entry) continue;
 
             const segments = [...prefix, ...name.split(COMMAND_NAME_SEPARATOR).filter(Boolean)];
+            const names = [...namePrefix, name];
             if (entry._group === true) {
-                if (entry.root && typeof entry.root === "object") addCommand(entry.root as IncurCommandEntry, segments);
-                if (entry.commands instanceof Map) visitCommands(entry.commands as ReadonlyMap<string, unknown>, segments);
+                if (entry.root && typeof entry.root === "object") addCommand(entry.root as IncurCommandEntry, segments, names);
+                if (entry.commands instanceof Map) visitCommands(entry.commands as ReadonlyMap<string, unknown>, segments, names);
             } else {
-                addCommand(entry, segments);
+                addCommand(entry, segments, names);
             }
         }
     };
 
-    visitCommands(commands, []);
+    visitCommands(commands, [], []);
     const specification = IncurOpenapi.fromCli(cli);
-    return {
-        paths: (specification.paths ?? {}) as GeneratedOpenApiPaths,
-        toolsByName,
-        toolsByRoute
-    };
+    const paths = (specification.paths ?? {}) as GeneratedOpenApiPaths;
+    const methodsByRoute = new Map<string, Set<string>>();
+    for (const [template, pathItem] of Object.entries(paths)) {
+        const route = operationRouteBase(template);
+        const methods = methodsByRoute.get(route) ?? new Set<string>();
+        for (const method of Object.keys(pathItem)) if (HTTP_METHOD_NAMES.has(method)) methods.add(method);
+        methodsByRoute.set(route, methods);
+    }
+
+    return { paths, definitionsByName, definitionsByRoute, methodsByRoute };
 }
 
 function isPathParameter(segment: string): boolean {
@@ -170,31 +194,46 @@ function operationFromTemplate(template: string): string {
     );
 }
 
+function isReadOnlyHttpMethod(method: string): boolean {
+    return method === "GET" || method === "HEAD";
+}
+
+function operationPolicyFields(definition: CanonicalOperationDefinition | undefined): Pick<OperationPolicy, "requiredRole" | "maxRequestBodyBytes"> {
+    return {
+        requiredRole: definition?.metadata?.requiredRole,
+        maxRequestBodyBytes: definition?.metadata?.maxRequestBodyBytes
+    };
+}
+
 function httpOperationPolicy(catalog: CanonicalOperationCatalog, routePath: string, method: string, fullPath: string): OperationPolicy {
     const template = matchingOpenApiPath(routePath, catalog.paths);
     if (!template) {
         return {
             operation: operationFromPath(fullPath),
-            mutation: method !== "GET" && method !== "HEAD",
+            mutation: !isReadOnlyHttpMethod(method),
+            requiredRole: undefined,
+            maxRequestBodyBytes: undefined,
             knownPath: false,
             isMethodSupported: false
         };
     }
 
     const isMethodSupported = Object.hasOwn(catalog.paths[template] ?? {}, method.toLowerCase());
+    const definition = catalog.definitionsByRoute.get(operationRouteBase(template));
     if (!isMethodSupported) {
         return {
             operation: operationFromTemplate(template),
             mutation: false,
+            ...operationPolicyFields(definition),
             knownPath: true,
             isMethodSupported: false
         };
     }
 
-    const tool = catalog.toolsByRoute.get(operationRouteBase(template));
     return {
         operation: operationFromTemplate(template),
-        mutation: tool?.annotations?.readOnlyHint !== true,
+        mutation: !isReadOnlyHttpMethod(method) && definition?.metadata?.readOnly !== true,
+        ...operationPolicyFields(definition),
         knownPath: true,
         isMethodSupported: true
     };
@@ -214,22 +253,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function mcpOperationPolicy(catalog: CanonicalOperationCatalog, method: string, body: Record<string, unknown> | undefined): OperationPolicy {
     if (method !== "POST") {
-        return { operation: "mcp", mutation: false, knownPath: true, isMethodSupported: false };
+        return {
+            operation: "mcp",
+            mutation: false,
+            requiredRole: undefined,
+            maxRequestBodyBytes: undefined,
+            knownPath: true,
+            isMethodSupported: false
+        };
     }
     if (!body) {
-        return { operation: "mcp", mutation: true, knownPath: true, isMethodSupported: false };
+        return {
+            operation: "mcp",
+            mutation: true,
+            requiredRole: undefined,
+            maxRequestBodyBytes: undefined,
+            knownPath: true,
+            isMethodSupported: false
+        };
     }
     if (body.method !== "tools/call") {
-        return { operation: "mcp", mutation: false, knownPath: true, isMethodSupported: true };
+        return {
+            operation: "mcp",
+            mutation: false,
+            requiredRole: undefined,
+            maxRequestBodyBytes: undefined,
+            knownPath: true,
+            isMethodSupported: true
+        };
     }
 
     const parameters = isRecord(body.params) ? body.params : undefined;
     const requestedName = typeof parameters?.name === "string" ? parameters.name : undefined;
-    const tool = requestedName ? catalog.toolsByName.get(requestedName) : undefined;
-    const isHiddenOperatorMutation = requestedName !== undefined && OPERATOR_ONLY_MUTATION_OPERATIONS.has(requestedName);
+    const definition = requestedName ? catalog.definitionsByName.get(requestedName) : undefined;
+    const routeMethod = definition ? [...(catalog.methodsByRoute.get(definition.route) ?? [])][0] : undefined;
+    const operation = definition ? requestedName : undefined;
     return {
-        operation: tool?.name ?? (isHiddenOperatorMutation ? requestedName : "mcp"),
-        mutation: tool?.annotations?.readOnlyHint !== true,
+        operation: operation ?? "mcp",
+        mutation: routeMethod === undefined ? true : !isReadOnlyHttpMethod(routeMethod.toUpperCase()) && definition?.metadata?.readOnly !== true,
+        ...operationPolicyFields(definition),
         knownPath: true,
         isMethodSupported: true
     };
@@ -292,33 +354,6 @@ const HTTP_STATUS_BY_OPERATION_ERROR = new Map<string, number>([
 ]);
 
 const EXTERNAL_WORKSPACE_MUTATION_OPERATIONS = new Set(["admit-external-workspace", "revoke-external-workspace"]);
-const WORKSPACE_CATALOG_MUTATION_OPERATION = "update-workspace-catalog-entry";
-const OPERATOR_ONLY_MUTATION_OPERATIONS = new Set([
-    ...CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS,
-    ...EXTERNAL_WORKSPACE_MUTATION_OPERATIONS,
-    "begin-chatgpt-conversation-verification",
-    WORKSPACE_CATALOG_MUTATION_OPERATION,
-    PROVIDER_ROUTING_OPERATION_NAME,
-    ...GITHUB_CONTROL_MUTATION_OPERATIONS,
-    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
-    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME
-]);
-
-/**
-The GitHub mutations carry a bounded body: the Console submits a form of at
-most 4 KiB, and the operation body it forwards is smaller than that.
-*/
-const GITHUB_CONTROL_BODY_LIMIT_BYTES = 4096;
-
-function operationRequestBodyLimit(operation: string): number | undefined {
-    return EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(operation) || CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS.has(operation)
-        ? 32_768
-        : operation === "begin-chatgpt-conversation-verification"
-          ? 8192
-          : operation === CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME || GITHUB_CONTROL_MUTATION_OPERATIONS.has(operation)
-            ? GITHUB_CONTROL_BODY_LIMIT_BYTES
-            : undefined;
-}
 
 interface OperationHttpOutcome {
     readonly status: number;
@@ -432,14 +467,15 @@ function shouldRejectViewerMutation(
     policy: OperationPolicy,
     audit: AutoDevelopmentOperationsRouteOptions["audit"]
 ): boolean {
-    if (!policy.mutation || actor.role !== "viewer") return false;
+    const operatorRequired = policy.requiredRole === "operator";
+    if (actor.role !== "viewer" || (!operatorRequired && !policy.mutation)) return false;
     const resource = operationAuditResource(policy.operation, undefined);
     audit?.({
         actor,
         operation: policy.operation,
         outcome: "denied",
         ...(resource !== null && { resource }),
-        ...(OPERATOR_ONLY_MUTATION_OPERATIONS.has(policy.operation) && { reason: "operator_required" })
+        ...(operatorRequired && { reason: "operator_required" })
     });
     sendOperationError(response, 403, "autodev_control_api_forbidden", "An operator role is required to run this operation.");
     return true;
@@ -452,7 +488,7 @@ async function parseOperationRequestBody(
     actor: AutoDevelopmentOperationActor,
     options: AutoDevelopmentOperationsRouteOptions
 ): Promise<BodyHandlingResult> {
-    const bodyLimit = operationRequestBodyLimit(admission.policy.operation);
+    const bodyLimit = admission.policy.maxRequestBodyBytes;
     const shouldParseBody =
         admission.body === undefined &&
         admission.method !== "GET" &&
@@ -463,7 +499,7 @@ async function parseOperationRequestBody(
 
     const parsed = await readControlApiJsonObject(request, bodyLimit);
     if (parsed.ok) return { kind: "continue", body: parsed.body };
-    if (admission.policy.mutation && OPERATOR_ONLY_MUTATION_OPERATIONS.has(admission.policy.operation)) {
+    if (admission.policy.mutation && admission.policy.requiredRole === "operator") {
         const resource = operationAuditResource(admission.policy.operation, undefined);
         options.audit?.({
             actor,

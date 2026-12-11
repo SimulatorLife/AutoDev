@@ -18,6 +18,7 @@ export const PROVIDER_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u;
 The contract revision the Runtime and the Console must agree on.
 */
 export const CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID = "autodev-control-provider-model-discovery-v2" as const;
+export const CONTROL_API_PROVIDER_MODELS_OPERATION_NAME = "get-provider-models" as const;
 
 /**
 A text that says something: not empty, and not only whitespace.

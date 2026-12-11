@@ -168,8 +168,6 @@ export {
     controlApiMcpDeclaredServerSchema,
     type ControlApiMcpGateway,
     controlApiMcpGatewaySchema,
-    type ControlApiMcpGatewaySurface,
-    controlApiMcpGatewaySurfaceSchema,
     type ControlApiMcpRuntimeEvidence,
     controlApiMcpRuntimeEvidenceSchema,
     type ControlApiMcpRuntimeHealth,
@@ -227,6 +225,7 @@ export {
 } from "./models.ts";
 export {
     approvalPolicySchema,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_SCHEMA_ID,
     type ControlApiPermissionPolicy,
     controlApiPermissionPolicySchema,
@@ -346,13 +345,13 @@ export {
     PLAYTEST_WORKSPACE_ID_PATTERN
 } from "./playtesting.ts";
 export {
-    CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
     CONTROL_API_PROMPT_DETAIL_SCHEMA_ID,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSION_SCHEMA_ID,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSIONS_SCHEMA_ID,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_PROMPTS_SCHEMA_ID,
     controlApiPromptCommandRowSchema,
     type ControlApiPromptDetailResponse,
@@ -370,6 +369,7 @@ export {
 export {
     canonicalTimestampSchema,
     CONTROL_API_PROVIDER_ID_PATTERN,
+    CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
     CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
     type ControlApiDiscoveredProviderModel,
     type ControlApiProviderModelDiscovery,
@@ -384,6 +384,8 @@ export {
 } from "./provider-model-discovery.ts";
 export {
     CONTROL_API_PROVIDER_AGENT_MODEL_PATCH_SCHEMA_ID,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME,
     CONTROL_API_PROVIDER_CHECK_SCHEMA_ID,
     CONTROL_API_PROVIDER_ENABLED_PATCH_SCHEMA_ID,
     CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID,
@@ -469,6 +471,7 @@ export {
     concurrencyLimitSourceSchema,
     CONTROL_API_CONCURRENCY_SCHEMA_ID,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
+    CONTROL_API_ROUTING_OPERATION_NAME,
     CONTROL_API_ROUTING_SCHEMA_ID,
     CONTROL_API_RUNTIME_SCHEMA_ID,
     type ControlApiAllocation,
@@ -521,9 +524,9 @@ export {
     ruleSyncValidationIssueSchema
 } from "./shared.ts";
 export {
-    CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_SCHEMA_ID,
+    CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_SKILLS_SCHEMA_ID,
     type ControlApiSkillContentResponse,
     controlApiSkillContentResponseSchema,

@@ -1,4 +1,5 @@
 import { isRecord } from "@simulatorlife/autodev-core";
+import { PROVIDER_CONTROL_CATALOG_RPC_METHOD } from "./provider-catalog-rpc.ts";
 
 /**
 Private gateway-to-Router retirement RPC; older workers must reject it.
@@ -13,6 +14,7 @@ const READ_ONLY_XACPX_METHODS = new Set([
     "agent.list",
     "provider.list",
     "provider.model-catalog",
+    PROVIDER_CONTROL_CATALOG_RPC_METHOD,
     "peer.list",
     "peer.get",
     "peer.watch"
@@ -70,6 +72,7 @@ const COORDINATOR_SESSION_METHODS = new Set([
     "task.get",
     "provider.list",
     "provider.model-catalog",
+    PROVIDER_CONTROL_CATALOG_RPC_METHOD,
     "provider.update",
     "task.watch",
     "task.approve",

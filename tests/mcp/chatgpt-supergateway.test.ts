@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
-import { preflightFailureKind } from "../../runtime/src/mcp/chatgpt-supergateway-probe.ts";
 
 import {
     chatgptRoleEnvironment,
@@ -13,6 +12,7 @@ import {
     renderChatgptBackendPoolConfig,
     renderChatgptSupergatewayConfig
 } from "../../runtime/src/config/render-chatgpt-supergateway.ts";
+import { preflightFailureKind } from "../../runtime/src/mcp/chatgpt-supergateway-probe.ts";
 
 test("preflight failure diagnostics expose only allowlisted metadata", () => {
     const failure = Object.assign(new Error("token=must-not-be-printed"), { code: "ENOENT" });
@@ -29,12 +29,17 @@ test("preflight failure diagnostics expose only allowlisted metadata", () => {
     const contractFailure = Object.assign(new Error("private data must-not-be-printed"), {
         name: "ApprovedMcpInventoryError",
         diagnosticCode: "tool_inventory_mismatch",
+        diagnosticDetail: "missing-only",
+        diagnosticNamespaces: ["commands", "filesystem", "private-server"],
         stack: [
             "ApprovedMcpInventoryError: private data must-not-be-printed",
             "    at verifyListedMcpInventory (file:///private/.codex/.src-private/mcp/chatgpt-supergateway-probe.ts:202:15)"
         ].join("\n")
     });
-    assert.equal(preflightFailureKind(contractFailure), "ApprovedMcpInventoryError tool_inventory_mismatch at chatgpt-supergateway-probe.ts:202");
+    assert.equal(
+        preflightFailureKind(contractFailure),
+        "ApprovedMcpInventoryError tool_inventory_mismatch missing-only missing-namespaces=commands,filesystem at chatgpt-supergateway-probe.ts:202"
+    );
     const validationFailure = Object.assign(new Error("token=must-not-be-printed"), {
         name: "ZodError",
         stack: [
@@ -64,6 +69,7 @@ const workspaceTools = [
     "get_workspace",
     "set_workspace",
     "change_workspace",
+    "bind_role",
     "get_goal",
     "set_goal",
     "update_goal",
@@ -75,7 +81,7 @@ const workspaceTools = [
     "get_goal_probe_status"
 ];
 const workspaceMember = {
-    url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.workspace",
+    url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/chatgpt.workspace",
     type: "streamableHttp",
     oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
     toolPrefix: "workspace__",
@@ -110,22 +116,22 @@ test("Supergateway config is generated from the canonical catalogue with loopbac
         logFormat: "json",
         healthEndpoint: ["/readyz"],
         mcpServers: {
-            orchestrator: {
-                path: "/orchestrator",
+            chatgpt: {
+                path: "/chatgpt",
                 outputTransport: "streamableHttp",
                 streamableHttpPath: "/mcp",
                 stateful: true,
                 apiKeyFile: "/var/run/autodev/supergateway.key",
                 mcpServers: {
                     "future-server": {
-                        url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.future-server",
+                        url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/chatgpt.future-server",
                         type: "streamableHttp",
                         oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
                         toolPrefix: "future_server__",
                         tools: ["search"]
                     },
                     filesystem: {
-                        url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.filesystem",
+                        url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/chatgpt.filesystem",
                         type: "streamableHttp",
                         oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
                         toolPrefix: "filesystem__",
@@ -150,7 +156,7 @@ test("Supergateway config is generated from the canonical catalogue with loopbac
             { ...http, sessionTimeout: DEFAULT_CHATGPT_SESSION_TIMEOUT_MS }
         )
     );
-    assert.equal(withTimeout.mcpServers.orchestrator.sessionTimeout, DEFAULT_CHATGPT_SESSION_TIMEOUT_MS);
+    assert.equal(withTimeout.mcpServers.chatgpt.sessionTimeout, DEFAULT_CHATGPT_SESSION_TIMEOUT_MS);
 });
 
 test("ungranted servers, unknown names, wildcard and empty grants fail closed", () => {
@@ -168,7 +174,7 @@ test("ungranted servers, unknown names, wildcard and empty grants fail closed", 
             http
         )
     );
-    assert.deepEqual(Object.keys(result.mcpServers.orchestrator.mcpServers), ["future-server"]);
+    assert.deepEqual(Object.keys(result.mcpServers.chatgpt.mcpServers), ["future-server"]);
     assert.throws(
         () =>
             renderChatgptSupergatewayConfig(
@@ -245,8 +251,8 @@ test("remote Streamable HTTP descriptors render credential-free pool routes and 
     const rendered = renderChatgptSupergatewayConfig(remoteCatalogue, surfaces, "/project", http);
     assert.doesNotMatch(rendered, /Bearer\s+[A-Za-z0-9]/u);
     assert.doesNotMatch(rendered, /CONTEXT7_API_KEY|GOOGLE_DEVELOPER_KNOWLEDGE/u);
-    const servers = JSON.parse(rendered).mcpServers.orchestrator.mcpServers;
-    assert.equal(servers.openaiDeveloperDocs.url, "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.openaiDeveloperDocs");
+    const servers = JSON.parse(rendered).mcpServers.chatgpt.mcpServers;
+    assert.equal(servers.openaiDeveloperDocs.url, "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/chatgpt.openaiDeveloperDocs");
     assert.equal(servers.openaiDeveloperDocs.toolPrefix, "openaiDeveloperDocs__");
     // The pool resolves credentials from the named variables at call time; the
     // manifest carries only their names and header templates.
@@ -513,7 +519,7 @@ test("key paths survive Supergateway interpolation and external stdio backends r
             apiKeyFile: "/a$b/supergateway.key"
         })
     );
-    assert.equal(result.mcpServers.orchestrator.apiKeyFile, "/a$$b/supergateway.key");
+    assert.equal(result.mcpServers.chatgpt.apiKeyFile, "/a$$b/supergateway.key");
     // External workspace-dependent servers never bake the install-time workspace
     // or static stdio command into the pool manifest.
     const entry = JSON.parse(renderChatgptBackendPoolConfig(shellCatalogue, surfaces, "/a$b")).servers["orchestrator.filesystem"];
@@ -584,6 +590,40 @@ test("canonical .rulesync/permissions.jsonc derives reviewed ChatGPT MCP permiss
     });
 });
 
+test("one ChatGPT surface lists the union of the published roles' tools and routes each role to its own backend", () => {
+    const fsCatalogue = { filesystem: { command: "example-fs" }, lsp: { command: "example-lsp" } };
+    const surfaces = [
+        {
+            role: "orchestrator",
+            grants: { filesystem: ["read_text_file", "write_file"] },
+            reviewed: { filesystem: ["read_text_file", "write_file"] }
+        },
+        {
+            role: "explorer",
+            grants: { filesystem: ["read_text_file", "search_files"], lsp: ["lsp_hover"] },
+            reviewed: { filesystem: ["read_text_file", "search_files"], lsp: ["lsp_hover"] }
+        }
+    ];
+    const published = JSON.parse(renderChatgptSupergatewayConfig(fsCatalogue, surfaces, "/project", http)).mcpServers;
+    assert.deepEqual(Object.keys(published), ["chatgpt"]);
+    assert.equal(published.chatgpt.path, "/chatgpt");
+    assert.deepEqual(published.chatgpt.mcpServers.filesystem.tools, ["read_text_file", "write_file", "search_files"]);
+    assert.deepEqual(published.chatgpt.mcpServers.lsp.tools, ["lsp_hover"]);
+    assert.equal(published.chatgpt.mcpServers.lsp.url, "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/chatgpt.lsp");
+    const pool = JSON.parse(renderChatgptBackendPoolConfig(fsCatalogue, surfaces, "/project"));
+    // Each role keeps its own backend with its own allowlist.
+    assert.deepEqual(pool.servers["explorer.filesystem"].tools, ["read_text_file", "search_files"]);
+    assert.deepEqual(pool.servers["orchestrator.filesystem"].tools, ["read_text_file", "write_file"]);
+    assert.deepEqual(pool.surface, {
+        primaryRole: "orchestrator",
+        servers: {
+            filesystem: { orchestrator: "orchestrator.filesystem", explorer: "explorer.filesystem" },
+            workspace: { orchestrator: "orchestrator.workspace", explorer: "explorer.workspace" },
+            lsp: { explorer: "explorer.lsp" }
+        }
+    });
+});
+
 test("pooled Supergateway config renders loopback Streamable HTTP upstreams paired with backend-pool manifest", () => {
     const mixedCatalogue = {
         filesystem: { command: "example-fs", args: ["--read-only"] },
@@ -603,17 +643,17 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
         })
     );
     assert.equal(DEFAULT_CHATGPT_SESSION_TIMEOUT_MS, 60_000);
-    assert.equal(gatewayJson.mcpServers.orchestrator.sessionTimeout, 60_000);
-    assert.deepEqual(gatewayJson.mcpServers.orchestrator.mcpServers, {
+    assert.equal(gatewayJson.mcpServers.chatgpt.sessionTimeout, 60_000);
+    assert.deepEqual(gatewayJson.mcpServers.chatgpt.mcpServers, {
         filesystem: {
-            url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.filesystem",
+            url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/chatgpt.filesystem",
             type: "streamableHttp",
             oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
             toolPrefix: "filesystem__",
             tools: ["read_text_file"]
         },
         context7: {
-            url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/orchestrator.context7",
+            url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/chatgpt.context7",
             type: "streamableHttp",
             oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
             toolPrefix: "context7__",
@@ -627,6 +667,15 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
     );
     assert.deepEqual(poolManifest, {
         version: 1,
+        // The one ChatGPT surface reaches each server through its role's route.
+        surface: {
+            primaryRole: "orchestrator",
+            servers: {
+                filesystem: { orchestrator: "orchestrator.filesystem" },
+                context7: { orchestrator: "orchestrator.context7" },
+                workspace: { orchestrator: "orchestrator.workspace" }
+            }
+        },
         servers: {
             "orchestrator.filesystem": {
                 kind: "external-admitted",

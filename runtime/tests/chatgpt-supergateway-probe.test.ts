@@ -38,7 +38,7 @@ import {
     chatgptGoalStartToolInputSchema,
     chatgptGoalUpdateToolInputSchema
 } from "../src/mcp/chatgpt-goals.ts";
-import { inspectLiveMcpInventory, verifyApprovedMcpInventory } from "../src/mcp/chatgpt-supergateway-probe.ts";
+import { inspectLiveMcpInventory, preflightFailureKind, verifyApprovedMcpInventory } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import {
     continuationBridgeInputSchema,
     continuationBridgeOutputSchema,
@@ -436,11 +436,71 @@ test("installer inventory rejects missing metadata, extra tools and duplicate to
         [fileTool, approvedTool, fileTool],
         [fileTool, approvedTool, { name: "unapproved", inputSchema }]
     ]) {
+        const isDuplicateCase = tools.length === 3 && tools[0] === fileTool && tools[2] === fileTool;
         await assert.rejects(
             verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools }) }), expectedTools, workspacePrefix),
-            /metadata|reviewed grants/u
+            isDuplicateCase
+                ? (error: unknown) =>
+                      error instanceof Error && (error as Error & { diagnosticDetail?: unknown }).diagnosticDetail === "duplicate-only"
+                : /metadata|reviewed grants/u
         );
     }
+});
+
+test("installer inventory mismatch diagnostics classify tool list differences", async () => {
+    const catalogue = await fixture().listTools();
+    const [fileTool, approvedTool] = catalogue.tools;
+    assert.ok(fileTool && approvedTool);
+    const inputSchema = fileTool.inputSchema;
+    const mismatches = [
+        { tools: [approvedTool], diagnosticDetail: "missing-only", diagnosticNamespaces: ["filesystem"] },
+        {
+            tools: [fileTool, approvedTool, { name: "unapproved", inputSchema }],
+            diagnosticDetail: "unexpected-only",
+            diagnosticNamespaces: []
+        },
+        { tools: [fileTool, approvedTool, fileTool], diagnosticDetail: "duplicate-only", diagnosticNamespaces: [] },
+        { tools: [approvedTool, { name: "unapproved", inputSchema }], diagnosticDetail: "mixed", diagnosticNamespaces: ["filesystem"] }
+    ] satisfies Array<{
+        tools: Tool[];
+        diagnosticDetail: "missing-only" | "unexpected-only" | "duplicate-only" | "mixed";
+        diagnosticNamespaces: string[];
+    }>;
+
+    await Promise.all(
+        mismatches.map(async ({ tools, diagnosticDetail, diagnosticNamespaces }) =>
+            assert.rejects(
+                verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools }) }), expectedTools, workspacePrefix),
+                (error: unknown) => {
+                    assert.ok(error instanceof Error);
+                    const inventoryError = error as Error & { diagnosticDetail?: unknown; diagnosticNamespaces?: unknown };
+                    assert.equal(inventoryError.diagnosticDetail, diagnosticDetail);
+                    assert.deepEqual(inventoryError.diagnosticNamespaces, diagnosticNamespaces);
+                    return true;
+                }
+            )
+        )
+    );
+});
+
+test("unknown MCP inventory namespaces collapse to a safe diagnostic", async () => {
+    const catalogue = await fixture().listTools();
+    const [, approvedTool] = catalogue.tools;
+    assert.ok(approvedTool);
+    const expected = ["private-server__read_secret", toolName];
+
+    await assert.rejects(
+        verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools: [approvedTool] }) }), expected, workspacePrefix),
+        (error: unknown) => {
+            assert.ok(error instanceof Error);
+            const inventoryError = error as Error & { diagnosticDetail?: unknown; diagnosticNamespaces?: unknown };
+            assert.equal(inventoryError.diagnosticDetail, "missing-only");
+            assert.deepEqual(inventoryError.diagnosticNamespaces, ["other"]);
+            assert.match(preflightFailureKind(error), /missing-namespaces=other/u);
+            assert.doesNotMatch(preflightFailureKind(error), /private-server|read_secret/u);
+            return true;
+        }
+    );
 });
 
 test("installer inventory rejects extra resources, incomplete catalogues, and templates", async () => {

@@ -131,13 +131,6 @@ export const controlApiMcpServerRowSchema = z
 
 const mcpGatewayGrantsSchema = z.record(z.string(), z.array(z.string()));
 
-export const controlApiMcpGatewaySurfaceSchema = z
-    .object({
-        role: z.string(),
-        url: z.string()
-    })
-    .readonly();
-
 export const controlApiMcpGatewaySchema = z
     .object({
         label: z.string(),
@@ -148,8 +141,10 @@ export const controlApiMcpGatewaySchema = z
         generation: z.string().nullable(),
         workspace: z.string().nullable(),
         role: z.string(),
+        // Every role the one ChatGPT surface serves, primary role first.
         roles: z.array(z.string()).readonly(),
-        surfaces: z.array(controlApiMcpGatewaySurfaceSchema).readonly(),
+        // The one surface ChatGPT reaches, or null before the gateway is installed.
+        surfaceUrl: z.string().nullable(),
         reviewed: mcpGatewayGrantsSchema,
         grants: mcpGatewayGrantsSchema,
         error: z.string().nullable()
@@ -942,7 +937,6 @@ export type ChatgptGoalProbeEvidence = z.infer<typeof chatgptGoalProbeEvidenceSc
 export type ChatgptGoalsStatus = z.infer<typeof chatgptGoalsStatusSchema>;
 export type ChatgptGoalOperatorMutation = z.infer<typeof chatgptGoalOperatorMutationSchema>;
 
-export type ControlApiMcpGatewaySurface = z.infer<typeof controlApiMcpGatewaySurfaceSchema>;
 export type ControlApiMcpGateway = z.infer<typeof controlApiMcpGatewaySchema>;
 export type ControlApiMcpsResponse = z.infer<typeof controlApiMcpsResponseSchema>;
 export type ControlApiMcpRuntimeHealth = z.infer<typeof controlApiMcpRuntimeHealthSchema>;

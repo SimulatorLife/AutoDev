@@ -34,6 +34,8 @@ import { readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
 import { isLoopbackAddress, isRouterAuthorizationValid } from "../router/auth.ts";
 import { type ProviderRoute } from "../router/routing.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
+import { createChatgptConversationRoleStore } from "../shared/chatgpt-conversation-roles.ts";
+import { operatorCodexHome } from "../shared/codex-login.ts";
 import { hasRoleContract, providerContract } from "../shared/execution-contract.ts";
 import {
     checkOpencliBrowserBridgeReadiness,
@@ -53,6 +55,7 @@ import {
     OPENCLI_ROLE_TURN_PATH,
     OPENCLI_ROLE_TURNS_PREFIX,
     OPENCLI_ROUTER_AUTH_VARIABLE,
+    type OpencliRoleBindings,
     opencliRoleTurnSchema
 } from "./opencli-role.ts";
 import { OPENCLI_SITE_SPECS, OpencliCommandError, opencliOperatorAction, parseOpencliOutput } from "./opencli-turn.ts";
@@ -80,14 +83,18 @@ async function readRoleTurnBody(request: IncomingMessage): Promise<unknown> {
 }
 
 /**
-Whether the transport may serve this provider, role and app combination.
+Whether the transport may serve this provider, role and app combination. A
+gateway site's new conversation must carry the challenge that binds it to the
+role, so no task ever runs in a conversation the gateway cannot place.
 */
 function isRoleSurfaceAllowed(task: OpencliRoleTurnTask): boolean {
     const ingress = providerContract(task.provider).mcpIngress;
     return (
         hasRoleContract(task.role) &&
         ROUTING_POLICY.providerReachesRoleMcp(task.provider, task.role) &&
-        (ingress === "gateway" ? Boolean(task.mcpApp) : task.mcpApp === null)
+        (ingress === "gateway"
+            ? Boolean(task.mcpApp) && (task.conversationId !== null || task.roleBinding !== null)
+            : task.mcpApp === null && task.roleBinding === null)
     );
 }
 
@@ -498,6 +505,11 @@ export interface OpencliHealthServerOptions {
   */
     readonly roleTurnToken?: string;
     readonly executionStore?: OpencliExecutionStore;
+    /**
+  Confirms a new conversation bound itself to its role; absent refuses every
+  turn that needs a binding.
+  */
+    readonly roleBindings?: OpencliRoleBindings;
     readonly browserHealth?: () =>
         Promise<{ readonly ready: boolean; readonly error: string | null }> | { readonly ready: boolean; readonly error: string | null };
 }
@@ -902,7 +914,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
         };
         try {
             const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(task.timeoutSeconds * 1000)]);
-            const result = await executeOpencliRoleTurn(task, trackedRun, signal);
+            const result = await executeOpencliRoleTurn(task, trackedRun, signal, options.roleBindings);
             const phases = turnPhases();
             const terminal = executionStore.markTerminal(executionId, {
                 state: "completed",
@@ -1077,6 +1089,7 @@ if (IS_MAIN) {
         run: runner,
         executionStore,
         ...(roleTurnToken && { roleTurnToken }),
+        roleBindings: createChatgptConversationRoleStore(operatorCodexHome()),
         browserHealth: runner.health
     });
     const server = createServer((request, response) => {

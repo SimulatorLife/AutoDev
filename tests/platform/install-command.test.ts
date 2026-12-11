@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { qualifiedBrowserBridgeRemediation, runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
-import { installedGlobalMcpTargets, runtimeModules } from "@simulatorlife/autodev-runtime/platform/install-materializer";
+import { installedGlobalMcpTargets, runtimeModules, runtimeSourceTree } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
@@ -331,6 +331,17 @@ test("scripts/install.sh continues cleanly when repository-root .env is absent",
         assert.equal(loaded.env.AUTODEV_REPO_ROOT, repoRoot);
         assert.equal(loaded.env.CODEX_HOME, null);
     });
+});
+
+test("the Runtime install source tree includes gateway and AutoDev MCP child dependencies", () => {
+    const codexHome = path.join(tmpdir(), "autodev-install-source-tree-test");
+    const tree = runtimeSourceTree(repositoryRoot, codexHome, path.join(codexHome, "node_modules"));
+    assert.ok(tree.files.has("platform/mcp-gateway-policy-review.ts"));
+    assert.ok(tree.files.has("mcp/autodev-main.ts"), "the installed Runtime must carry the AutoDev MCP entrypoint");
+    assert.ok(tree.files.has("operations/autodev.ts"), "the installed AutoDev MCP entrypoint dependencies must be staged");
+    const probe = tree.files.get("mcp/chatgpt-supergateway-probe.ts");
+    assert.ok(probe, "the installed Runtime must carry the probe used by gateway reconciliation");
+    assert.match(Buffer.from(probe).toString("utf8"), /missing-namespaces=/u);
 });
 
 /**

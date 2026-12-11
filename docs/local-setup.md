@@ -1371,8 +1371,9 @@ generation.
 
 Every normal install also reconciles the shared MCP gateway service
 (`com.codex.autodev-mcp-gateway`, Supergateway plus the backend pool on
-`127.0.0.1:3312`, one authenticated surface per published role at
-`/<role>/mcp`). It runs whether or not the optional ChatGPT tunnel is
+`127.0.0.1:3312`, one authenticated ChatGPT surface at `/chatgpt/mcp` that
+serves every published role, each call as its conversation's bound role).
+It runs whether or not the optional ChatGPT tunnel is
 enabled; disabling the tunnel never stops it. Its workspace and roles come
 from `AUTODEV_MCP_GATEWAY_WORKSPACE`, `AUTODEV_MCP_GATEWAY_ROLE` and
 `AUTODEV_MCP_GATEWAY_ROLES` (see [ChatGPT Secure MCP

@@ -15,10 +15,8 @@ import {
     MCP_TOOL_INVENTORY_MAX_ROLES,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
     CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID,
-    CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
     type ControlApiAgentDetailResponse,
     type ControlApiAgentRecord,
-    type ControlApiAllocation,
     controlApiConcurrencyPatchRequestSchema,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
@@ -32,46 +30,31 @@ import {
     type ControlApiMcpsResponse,
     controlApiModelEnablementPatchRequestSchema,
     type ControlApiModelPatchResponse,
-    type ControlApiPermissionPolicy,
-    type ControlApiPermissionsResponse,
     type ControlApiProviderCheckResponse,
     controlApiProviderHostPatchRequestSchema,
     type ControlApiProviderHostPatchResponse,
     type ControlApiProviderLimitsPatchResponse,
-    type ControlApiProviderModelApi,
     type ControlApiProviderModelDiscovery,
-    type ControlApiProviderModelsResponse,
-    type ControlApiProviderRecord,
-    type ControlApiProviderRoleAssignment,
     type ControlApiProvidersResetRequest,
     type ControlApiProvidersResetResponse,
-    type ControlApiProvidersResponse,
-    type ControlApiProviderVersionsResponse,
-    type ControlApiRoutingResponse,
     type HookAction,
     type HookEvent,
     isAntigravityProvider,
     isSelectableProviderModelDiscovery,
     LOCAL_CONTROL_API_ACTOR,
-    type OperationHistoryEntry,
     PROVIDER_ROLES,
     type ProviderRole,
     type ProviderRoleAssignment,
-    type QuotaAxiReport,
     type ReconciliationDiff,
     type ReconciliationEvidence,
-    type ReconciliationStatus,
     type ReconciliationView
 } from "@simulatorlife/autodev-core";
 import {
     auditEnvelopesToHistory,
-    boundReconciliationError,
     ConfigRepository,
     type EvaluationRepository,
     getDefaultRestrictedHumanResponseRepository,
     PlaytestRepository,
-    readAppliedPermissionPolicyFile,
-    readPermissionPolicySource,
     type RestrictedHumanResponseRepository,
     RuleSyncRepository,
     WorkspacePlaytestApprovalRepository,
@@ -86,7 +69,6 @@ import {
     readMcpGatewayRuntimeEvidence
 } from "@simulatorlife/autodev-runtime/platform";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
-import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { HOOK_APPLIED_TARGET } from "./hooks-catalog.ts";
 import { isPlainRecord, mcpAppliedView, UNKNOWN_READ_ERROR } from "./mcp-applied.ts";
 import { readMcpCatalog } from "./mcp-catalog.ts";
@@ -99,11 +81,10 @@ import {
     agentStatus
 } from "./agents-catalog.ts";
 import { controlApiProviderHealth } from "./provider-health.ts";
+import { modelApiView } from "./provider-catalog.ts";
 import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
-import { NO_EXCLUDED_CANDIDATES, providerModelKey } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import { findAcpExecutor } from "@simulatorlife/autodev-runtime/shared/acp-executors";
 import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -138,14 +119,11 @@ import {
 } from "./playtesting-run-control.ts";
 import { CONTROL_API_OPERATIONS_PATH, didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import {
-    catalogReasoning,
     getControlApiProviderModelDiscoverySnapshot,
     CONTROL_API_MODELS_RESOURCE_PATH,
-    modelEffort,
     modelAuditEnvelopes,
     modelResource,
-    providerCatalogPath,
-    providerReasoningLevels
+    providerCatalogPath
 } from "./model-catalog.ts";
 import {
     CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS,
@@ -172,8 +150,6 @@ const CONTROL_API_AGENTS_PATH = `${CONTROL_API_BASE}/agents`;
 export const CONTROL_API_PATHS = {
     providers: CONTROL_API_PROVIDERS_PATH,
     providersReset: "/control/providers/reset",
-    providerModels: "/control/provider-models",
-    providerVersions: "/control/provider-versions",
     models: CONTROL_API_MODELS_RESOURCE_PATH,
     agents: CONTROL_API_AGENTS_PATH,
     mcps: "/control/mcps",
@@ -181,9 +157,7 @@ export const CONTROL_API_PATHS = {
     mcpRuntime: "/control/mcp-runtime",
     mcpApplied: "/control/mcp-applied",
     hooksApplied: "/control/hooks-applied",
-    permissions: "/control/permissions",
     workspaces: "/control/workspaces",
-    routing: "/control/routing",
     playtesting: "/control/playtesting",
     playtestingReadiness: "/control/playtesting/readiness",
     playtestingInitialization: "/control/playtesting/initialize",
@@ -214,9 +188,6 @@ const MODEL_PATH = /^\/control\/models\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([A-
 const AGENT_DETAIL_PATH = new RegExp(`^${CONTROL_API_AGENTS_PATH}/([a-zA-Z0-9._-]+)$`, "u");
 
 const MCP_TOOL_INVENTORY_PATH = /^\/control\/mcp-tool-inventory\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u;
-
-
-
 
 const ACTOR_ID_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
 const CONTROL_API_COLLATOR = new Intl.Collator();
@@ -275,6 +246,11 @@ export interface ControlApiRequestOptions {
   cannot provide or override this reader.
   */
     readonly discoverMcpServerTools?: typeof discoverMcpServerTools;
+    /**
+  In-process seam for authenticated dispatcher tests; requests cannot provide
+  or override this factory.
+  */
+    readonly operationsCliFactory?: (environment: NodeJS.ProcessEnv, actor: ControlApiActor) => ReturnType<typeof createAutoDevelopmentCli>;
 }
 
 export interface ControlApiActor {
@@ -400,512 +376,11 @@ found. The router registers it; without one there is nothing to check with.
 export type ControlApiProviderCheckSource = (provider: string) => Promise<ControlApiProviderCheckResponse>;
 
 const controlApiSources = {
-    providerCheckSource: null as ControlApiProviderCheckSource | null,
-    providerQuotaAxiSource: null as (() => QuotaAxiReport | null) | null,
-    providerCliVersionSource: null as (() => ControlApiProviderVersionsResponse) | null
+    providerCheckSource: null as ControlApiProviderCheckSource | null
 };
 
-/**
-The router registers its provider check here; a standalone Control API has none.
-*/
 export function setControlApiProviderCheckSource(source: ControlApiProviderCheckSource | null): void {
     controlApiSources.providerCheckSource = source;
-}
-
-/**
-Publish quota-axi's report without reshaping its provider-owned fields.
-*/
-export function setControlApiProviderQuotaAxiSource(source: (() => QuotaAxiReport | null) | null): void {
-    controlApiSources.providerQuotaAxiSource = source;
-}
-
-/**
-Register the Runtime-owned provider CLI version snapshot.
-
-A Control API that runs without a router has no versions to publish, and
-it says so for every provider rather than reporting a version it did not
-read.
-*/
-export function setControlApiProviderCliVersionSource(source: (() => ControlApiProviderVersionsResponse) | null): void {
-    controlApiSources.providerCliVersionSource = source;
-}
-
-function providerRoleConvergence(provider: string, role: ProviderRole): ReconciliationStatus {
-    const resource = `${CONTROL_API_PATHS.providers}/${provider}/roles/${role}`;
-    const latest = findLatestAuditFor(resource);
-    const isObserved = ROUTING_POLICY.isProviderEnabledForRole(provider, role) === true;
-    const desiredGeneration = `${role}:enabled=${isObserved ? "true" : "false"}`;
-    const observedGeneration = desiredGeneration;
-    return buildReconciliationView({
-        evidence: {
-            desiredGeneration,
-            observedGeneration,
-            lastApplyAt: latest?.timestamp ?? null,
-            // The router serves this role's admission live, so it is observed now.
-            lastObservationAt: new Date().toISOString(),
-            lastError: boundReconciliationError(latest?.reason ?? null)
-        },
-        history: historyForResource(resource),
-        hasObservation: true
-    }).status;
-}
-
-/**
-The provider's own audit resources: the provider path itself (its global
-enablement), its agent limits, and its role assignments.
-
-`getOperationHistory` matches by prefix, so the provider path `claude` would
-also match the history of a provider named `claude-code`. A provider's
-resources are therefore matched exactly here: the provider path itself, or
-anything under it.
-*/
-function isProviderResource(provider: string, resource: string): boolean {
-    const base = `${CONTROL_API_PATHS.providers}/${provider}`.toLowerCase();
-    const candidate = resource.toLowerCase();
-    return candidate === base || candidate.startsWith(`${base}/`);
-}
-
-/**
-The audit envelopes recorded for one provider's own resources.
-
-The provider path is recorded with the id as it was typed, so the comparison
-ignores case.
-*/
-function providerAuditEnvelopes(provider: string): readonly Record<string, unknown>[] {
-    return getOperationHistory().filter((entry) => typeof entry.resource === "string" && isProviderResource(provider, entry.resource));
-}
-
-function historyForProvider(provider: string): readonly OperationHistoryEntry[] {
-    return auditEnvelopesToHistory(providerAuditEnvelopes(provider));
-}
-
-/**
-The identity of one provider's configured routing state.
-
-The state covered here is the part of the routing policy the operator can
-change through the Control API: whether the provider is disabled, its agent
-limits, and its assignment in each provider role. The digest is taken over a
-canonical serialization of that state, so it changes exactly when the
-provider's configuration changes and is the same for two providers in the
-same state.
-
-The role assignments are recorded as the operator set them. An assignment
-that was never made reads as `unset` rather than as the default priority,
-because "the operator chose this" and "nobody has touched this" are
-different histories for the same served configuration.
-*/
-function providerConfigGeneration(provider: string): string {
-    const limits = ROUTING_POLICY.limitsFor(provider);
-    const roles = PROVIDER_ROLES.map((role) => {
-        const assignment = ROUTING_POLICY.assignmentFor(provider, role);
-        return [role, assignment?.priority ?? "unset", assignment?.model ?? "unset", assignment?.reasoningEffort ?? "unset"].join(":");
-    }).join(",");
-    const serialized = [
-        `enabled=${ROUTING_POLICY.isProviderEnabled(provider) ? "true" : "false"}`,
-        `limits=${limits ? `${limits.perSession ?? "unlimited"}/${limits.acrossSessions ?? "unlimited"}` : "unlimited"}`,
-        `roles=${roles}`
-    ].join(";");
-    return createHash("sha256").update(serialized, "utf8").digest("hex");
-}
-
-/**
-The reconciliation view for one provider.
-
-A provider's routing configuration is Runtime-owned: the router consults the
-live routing policy for every request, so there is no separate projection to
-refresh and nothing to restart between an apply and its effect. The desired
-generation is the provider's configured routing state, and the observed
-generation is the state the router is serving, read now -- so the view is
-observed on every read, whether or not anything was ever written through the
-Control API. The last apply is the last Control API write, when there was
-one, and a provider whose last write failed reports that error.
-*/
-function providerReconciliationView(provider: string): ReconciliationView {
-    const desiredGeneration = providerConfigGeneration(provider);
-    const latest = latestAuditEvidence(providerAuditEnvelopes(provider));
-    return buildReconciliationView({
-        evidence: {
-            desiredGeneration,
-            observedGeneration: desiredGeneration,
-            lastApplyAt: latest?.timestamp ?? null,
-            lastObservationAt: new Date().toISOString(),
-            lastError: boundReconciliationError(latest?.reason ?? null)
-        },
-        history: historyForProvider(provider),
-        hasObservation: true
-    });
-}
-
-/**
-One entry per provider role, keyed by role.
-
-`Object.fromEntries` over `PROVIDER_ROLES` produces exactly this at runtime,
-but its result type is an index signature, so the compiler saw a record that
-might be missing every role and rejected it against `Record<ProviderRole, …>`.
-The cast is confined here, and it is safe precisely because the loop runs over
-the same `PROVIDER_ROLES` the record type enumerates -- adding a role to Core
-adds it to the loop, so the two cannot fall out of step.
-*/
-function rolesForEveryProviderRole(
-    build: (role: ProviderRole) => ControlApiProviderRoleAssignment
-): Record<ProviderRole, ControlApiProviderRoleAssignment> {
-    const assigned = {} as Record<ProviderRole, ControlApiProviderRoleAssignment>;
-    for (const role of PROVIDER_ROLES) assigned[role] = build(role);
-    return assigned;
-}
-
-/**
-Every declared delegated agent role this provider can serve, with its model choice.
-*/
-function agentModelsView(provider: string, priorities: ControlApiProviderRecord["priorities"]): ControlApiProviderRecord["agentModels"] {
-    const servesSubagents = priorities.some(({ tier }) => tier === "subagent");
-    if (!servesSubagents) return [];
-    return declaredDelegatedRoleNames().map((role) => ({
-        role,
-        tier: "subagent",
-        model: ROUTING_POLICY.agentModelFor(provider, role) ?? null,
-        tierModel: ROUTING_POLICY.scopeModel(provider, "subagent") ?? null
-    }));
-}
-
-/**
-A model-API provider's protocol, the host its turns run in, the operator's
-choice, and every registered host that speaks the protocol; null for a
-provider that runs in its own agent harness.
-*/
-function modelApiView(provider: string): ControlApiProviderModelApi | null {
-    const modelApi = ROUTING_POLICY.modelApiFor(provider);
-    if (!modelApi) return null;
-    return {
-        api: modelApi.api,
-        host: ROUTING_POLICY.modelApiHostFor(provider)?.id ?? null,
-        chosenHost: ROUTING_POLICY.chosenModelApiHost(provider),
-        hosts: modelApiHostsFor(modelApi.api).map((host) => ({ id: host.id, label: host.label, installed: findAcpExecutor(host.executor) !== null }))
-    };
-}
-
-function modelApiField(provider: string): { readonly modelApi?: ControlApiProviderModelApi } {
-    const view = modelApiView(provider);
-    return view ? { modelApi: view } : {};
-}
-
-function providersView(now: number): Record<string, unknown> {
-    const names = ROUTING_POLICY.providerIds();
-    const health = controlApiProviderHealth(now);
-    const providers = names.map((provider) => {
-        const route = ROUTES.find((entry) => entry.provider === provider) ?? null;
-        const isDisabled = !ROUTING_POLICY.isProviderEnabled(provider);
-        const agentLimits = ROUTING_POLICY.limitsFor(provider) ?? null;
-        // The catalog that owns this provider's models decides which reasoning
-        // levels its assigned models declare.
-        const reasoningCatalog = providerReasoningLevels(provider);
-        const assignments = Object.fromEntries(PROVIDER_ROLES.map((role) => [role, ROUTING_POLICY.assignmentFor(provider, role)]));
-        const links = ROUTING_POLICY.config.providers[provider]?.links;
-        const priorities = ROUTING_POLICY.providerScopePriorities(provider);
-        const assignedModels: Array<{ tier: ProviderRole; model: string }> = [];
-        for (const role of PROVIDER_ROLES) {
-            const model = assignments[role]?.model;
-            if (model) assignedModels.push({ tier: role, model: model.trim() });
-        }
-        return {
-            id: provider,
-            links: {
-                usage: links?.usage ?? null,
-                documentation: links?.documentation ?? null
-            },
-            route: route
-                ? {
-                      baseUrl: route.baseUrl,
-                      healthUrl: route.healthUrl ?? null
-                  }
-                : null,
-            credential: {
-                envKey: route?.envKey ?? null,
-                configured: ROUTING_POLICY.routeCredentialAvailable(route)
-            },
-            disabled: isDisabled,
-            // Derived from PROVIDER_ROLES so a role added to Core cannot be missing
-            // from this response.
-            roles: rolesForEveryProviderRole((role) => {
-                const assignment = assignments[role];
-                const assignedModel = assignment?.model ?? null;
-                const configuredEffort = assignment?.reasoningEffort ?? null;
-                const modelInfo = assignedModel ? catalogReasoning(reasoningCatalog, provider, assignedModel) : undefined;
-                const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
-                const isAgyFixed = isAntigravityProvider(provider) && Boolean(modelEffort(assignedModel ?? ""));
-                const effectiveReasoningEffort = isAgyFixed
-                    ? modelEffort(assignedModel ?? "")
-                    : (configuredEffort ?? modelInfo?.defaultLevel ?? null);
-                const isReasoningEffortInForce = !isAgyFixed || configuredEffort === null || configuredEffort === effectiveReasoningEffort;
-
-                return {
-                    // An unobserved assignment is reported as "auto" (unset/neutral)
-                    // rather than falsely claiming P1 or disabled: the provider still
-                    // competes neutrally until the operator assigns an explicit band.
-                    priority: isDisabled ? "disabled" : (assignment?.priority ?? "auto"),
-                    model: assignedModel,
-                    reasoningEffort: configuredEffort,
-                    effectiveReasoningEffort,
-                    reasoningEffortInForce: isReasoningEffortInForce,
-                    supportedReasoningLevels,
-                    // A globally disabled provider's roles cannot be edited until it
-                    // is enabled again, but their values are preserved.
-                    mutable: !isDisabled,
-                    // The provider's capability for this role, which the priority alone
-                    // does not show: a provider with no delegation path is enabled and
-                    // ranked for the orchestrator and still cannot serve it. Reporting
-                    // the priority without this is what let an operator disable every
-                    // other provider on the strength of a promise the router never kept.
-                    canServe: ROUTING_POLICY.providerRoleCapabilityReason(provider, role) === null,
-                    cannotServeReason: ROUTING_POLICY.providerRoleCapabilityExplanation(provider, role),
-                    convergence: providerRoleConvergence(provider, role)
-                };
-            }),
-            agentLimits,
-            ...modelApiField(provider),
-            agentModels: agentModelsView(provider, priorities),
-            models: assignedModels,
-            priorities,
-            orchestratorReasoningEffort: assignments.orchestrator?.reasoningEffort ?? null,
-            health: health?.[provider] ?? null,
-            routingQuota: ROUTING_POLICY.routingQuota(provider, now),
-            reconciliation: providerReconciliationView(provider)
-        };
-    });
-    return {
-        schema: "autodev-control-providers-v5",
-        orchestratorTier: "orchestrator",
-        quotaAxi: controlApiSources.providerQuotaAxiSource?.() ?? null,
-        tiers: Object.entries(ROUTING_POLICY.effectiveScopeGroups()).map(([tier, groups]) => ({ tier, groups })),
-        providers
-    } satisfies ControlApiProvidersResponse;
-}
-
-/**
-The Runtime's observation of the MCP servers its agents have reached.
-
-This is published on its own path rather than folded into the MCP catalog.
-The catalog answers "what is declared"; this answers "what has the Runtime
-actually reached". A page composes the two, and the contract keeps them
-apart so that a server's presence in the catalog never reads as evidence
-that the server was reached.
-
-Every agent's MCP calls pass through the shared gateway, so the evidence is
-the ledger the gateway publishes (`gateway-observations.ts`): what it served
-since it started. No published ledger means no gateway has reported, which
-is reported as unavailable rather than as an observation of nothing.
-*/
-function mcpRuntimeView(codexHome: string): Record<string, unknown> {
-    const evidence = readMcpGatewayRuntimeEvidence(codexHome);
-    const observed = evidence?.servers ?? null;
-    const servers = observed ?? [];
-    // Accumulated in a mutable local and frozen into the published shape: the
-    // contract's counts are readonly, so they are built rather than incremented
-    // in place.
-    const counts: Record<ControlApiMcpRuntimeHealth, number> = {
-        ready: 0,
-        error: 0,
-        stale: 0,
-        configured: 0,
-        observed: 0
-    };
-    for (const server of servers) {
-        counts[server.health] += 1;
-    }
-    const health: ControlApiMcpRuntimeHealthCounts | null =
-        observed === null
-            ? null
-            : {
-                  ready: counts.ready,
-                  error: counts.error,
-                  stale: counts.stale,
-                  configured: counts.configured,
-                  observed: counts.observed
-              };
-    return {
-        schema: CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
-        source: MCP_RUNTIME_EVIDENCE_SOURCE,
-        publishedAt: evidence?.publishedAt ?? null,
-        inFlight: evidence?.inFlight ?? null,
-        nativeTasks: evidence?.nativeTasks ?? null,
-        nativeTaskScopes: evidence?.nativeTaskScopes ?? null,
-        commandScheduler: evidence?.commandScheduler ?? null,
-        observedServers: observed === null ? null : servers.length,
-        health,
-        servers
-    };
-}
-
-/**
-One role prompt, read.
-
-Three outcomes, and the third is not the second: the prompt was read, the
-role has no prompt file, or the prompt is there and could not be read. Only
-the second is an empty prompt. The third is no observation at all, and an
-empty string there would claim the prompt was read and held nothing -- and
-it would hand the reconciliation a digest of nothing to compare against,
-which is an identity that names no prompt.
-*/
-interface RolePromptRead {
-    /**
-  Whether a prompt file is there at all.
-  */
-    readonly present: boolean;
-    /**
-  The prompt's content, or null when it could not be read.
-  */
-    readonly content: string | null;
-    /**
-  The prompt's canonical revision, or null when it could not be read.
-  */
-    readonly revision: string | null;
-}
-
-/**
-Read a role's system prompt: the body of its RuleSync subagent declaration.
-A declaration that does not parse is there and has no readable prompt.
-*/
-function readRolePrompt(role: string, promptPath: string): RolePromptRead {
-    if (!existsSync(promptPath)) {
-        // A role with no prompt file has an empty prompt. That was observed.
-        return { present: false, content: "", revision: null };
-    }
-    // A path that is there and is not a regular file cannot be read as a
-    // prompt. The canonical command catalogue refuses a non-regular entry the
-    // same way, and the reason is the same: the path exists, the prompt does
-    // not.
-    let isRegularFile = false;
-    try {
-        isRegularFile = statSync(promptPath).isFile();
-    } catch {
-        // The path could not be inspected, so it cannot be a readable prompt.
-    }
-    if (!isRegularFile) {
-        return { present: true, content: null, revision: null };
-    }
-    try {
-        const content = parseRuleSyncSubagent(role, readFileSync(promptPath, "utf8")).prompt;
-        return {
-            present: true,
-            content,
-            revision: createHash("sha256").update(content, "utf8").digest("hex")
-        };
-    } catch {
-        // The file is there and could not be read or is not a valid declaration.
-        return { present: true, content: null, revision: null };
-    }
-}
-
-function agentDetailView(role: string, repositoryRoot: string = DEFAULT_REPO_ROOT): ReadOnlyDetailResult {
-    const roles = getDefaultExecutionContract().roles ?? {};
-    const raw = roles[role] as Record<string, unknown> | undefined;
-    if (!raw) {
-        // The roles are the execution contract's, and the accessor that reads the
-        // contract falls back to an empty contract when the read fails: an empty
-        // contract and a contract nobody read look the same to a caller that only
-        // sees the roles. A 404 here would say the role does not exist, which is
-        // a claim the contract never made.
-        if (!isExecutionContractObserved()) {
-            return {
-                status: "unreadable",
-                code: "autodev_control_api_execution_contract_not_observed",
-                message: "The execution contract was not read, so the agent roles are not known."
-            };
-        }
-        return { status: "unknown" };
-    }
-    const isOrchestrator = role === "orchestrator";
-    // Normalised for the same reason as in `agentsView`, and the two must agree:
-    // a role whose `kind` is a typo has to read one way on the list and the same way
-    // on its own detail page, or the Console rejects the detail as unrecognised
-    // while the list rendered it without complaint.
-    const declaredKind = raw.kind;
-    const kind: ControlApiAgentRecord["kind"] =
-        declaredKind === "orchestrator" || declaredKind === "leaf" ? declaredKind : isOrchestrator ? "orchestrator" : "leaf";
-    const isReadOnly = raw?.readOnly === true;
-    const mcps = Array.isArray(raw?.mcp) ? raw.mcp : [];
-    const skills = Array.isArray(raw?.skills) ? raw.skills : [];
-    const promptPath = path.join(repositoryRoot, SUBAGENTS_SOURCE, `${role}.md`);
-    // The prompt is read as an observation, not as a string: a prompt that is
-    // there and cannot be read is not an empty prompt, and an empty prompt would
-    // also give the reconciliation a digest of nothing to compare against.
-    const rolePrompt = readRolePrompt(role, promptPath);
-    const roleType = isOrchestrator ? "orchestrator" : "subagent";
-    const allowedProviders = ROUTING_POLICY.providerIds().filter((provider) => ROUTING_POLICY.canProviderServeRole(provider, roleType));
-
-    const hasPrompt = rolePrompt.present;
-    const status = agentStatus(role, hasPrompt, allowedProviders);
-    const convergence = agentConvergence(role, hasPrompt);
-    const valid = hasPrompt && allowedProviders.length > 0;
-
-    return {
-        status: "found",
-        detail: {
-            schema: "autodev-control-agent-detail-v3",
-            id: role,
-            role,
-            kind,
-            readOnly: isReadOnly,
-            configured: true,
-            valid,
-            status,
-            convergence,
-            enablement: agentEnablementView(role),
-            primaryModel: isOrchestrator ? "autodev/orchestrator" : "autodev/subagent",
-            allowedProviders,
-            mcps,
-            skills,
-            promptPath: rolePrompt.present ? `${SUBAGENTS_SOURCE}/${role}.md` : null,
-            systemPrompt: rolePrompt.content,
-            reconciliation: promptReconciliationView({
-                name: role,
-                projectedPath: rolePromptProjection(role, defaultCodexHomeForReconciliation()),
-                // The canonical revision of a prompt nobody could read is not known,
-                // and a digest of nothing is not a revision of anything.
-                expectedRevision: rolePrompt.revision,
-                canonicalBody: rolePrompt.content
-            })
-        } satisfies ControlApiAgentDetailResponse
-    };
-}
-
-function providerModelsView(): ControlApiProviderModelsResponse {
-    const discovery = getControlApiProviderModelDiscoverySnapshot();
-    if (discovery) return discovery;
-    const providers = ROUTING_POLICY.providerIds().map((provider) => ({
-        provider,
-        discovery: {
-            status: "unavailable" as const,
-            source: null,
-            lastAttemptAt: null,
-            reason: "Runtime has not started provider model discovery."
-        }
-    }));
-    return {
-        schema: CONTROL_API_PROVIDER_MODEL_DISCOVERY_SCHEMA_ID,
-        source: "runtime-provider-discovery",
-        providers
-    } satisfies ControlApiProviderModelsResponse;
-}
-
-function providerVersionsView(): ControlApiProviderVersionsResponse {
-    const versions = controlApiSources.providerCliVersionSource?.();
-    if (versions) return versions;
-    const providers = ROUTING_POLICY.providerIds().map((provider) => ({
-        provider,
-        cli: {
-            status: "unavailable" as const,
-            kind: "not-readable" as const,
-            command: null,
-            reason: "Runtime has not started provider CLI version discovery.",
-            lastAttemptAt: null
-        }
-    }));
-    return {
-        schema: "autodev-control-provider-versions-v1",
-        source: "runtime-provider-cli-versions",
-        providers
-    } satisfies ControlApiProviderVersionsResponse;
 }
 
 function providerDiscoveryFor(provider: string): ControlApiProviderModelDiscovery | null {
@@ -1190,188 +665,6 @@ function hooksAppliedView(
         events: state.events,
         reconciliation: state.reconciliation
     };
-}
-
-/**
-The per-server tool grants of one role, narrowed to what can be projected.
-
-A server whose value is not an array of strings is dropped rather than
-reported as an empty list. An empty list would say "this role may call no
-tools on this server", which is a permission claim; dropping it says the
-grant could not be read, which is what actually happened. Same distinction the
-servers column makes, where an absent entry is not "all servers".
-*/
-function contractMcpTools(value: unknown): Record<string, readonly string[]> {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-        return {};
-    }
-    const tools: Record<string, readonly string[]> = {};
-    for (const [server, names] of Object.entries(value)) {
-        if (Array.isArray(names) && names.every((name): name is string => typeof name === "string")) {
-            tools[server] = names;
-        }
-    }
-    return tools;
-}
-
-/**
-Where the Runtime applies the permission policy.
-
-The portable source is composed into the user configuration Codex reads, so
-the applied policy is read from the composed file rather than from the
-source: a source that was written but never composed is a policy the product
-is not running.
-*/
-const CODEX_USER_CONFIG_FILE = "config.toml";
-
-/**
-The permission policy, as the canonical source states it and as the Runtime
-applied it.
-
-The two are separate facts. The canonical source is what the operator
-declared; the composed configuration is what Codex reads. A policy that was
-written and never applied is a pending change, not a failure and not a
-converged one.
-*/
-function permissionPolicyState(
-    repositoryRoot: string,
-    codexHome: string
-): {
-    readonly source: string;
-    readonly revision: string | null;
-    readonly sourceText: string | null;
-    readonly policy: ControlApiPermissionPolicy | null;
-    readonly policyStatus: "valid" | "invalid" | "unavailable";
-    readonly policyReason: string | null;
-    readonly appliedSource: string;
-    readonly applied: ControlApiPermissionPolicy | null;
-    readonly appliedRevision: string | null;
-} {
-    const repository = new ConfigRepository(repositoryRoot);
-    const source = ".rulesync/permissions.jsonc";
-    // One read of the canonical source, so the source text and the policy
-    // beside it are parsed from the same bytes. The applied configuration is a
-    // separate read and is published as the policy it states, never as text.
-    const canonical = readPermissionPolicySource(repository.permissionPolicyPath());
-    const read = canonical.read;
-    const appliedSource = path.join(codexHome, CODEX_USER_CONFIG_FILE);
-    const appliedRead = readAppliedPermissionPolicyFile(appliedSource);
-    return {
-        source,
-        revision: read.status === "unavailable" ? null : read.revision,
-        sourceText: canonical.content,
-        policy: read.status === "valid" ? read.policy : null,
-        policyStatus: read.status,
-        policyReason: read.status === "valid" ? null : read.reason,
-        appliedSource,
-        applied: appliedRead.status === "valid" ? appliedRead.policy : null,
-        appliedRevision: appliedRead.status === "unavailable" ? null : appliedRead.revision
-    };
-}
-
-/**
-The effective capability matrix, with each role's real sandbox.
-
-The matrix used to name every role's sandbox by way of a boolean the
-execution contract keeps: a role declared `danger-full-access` came back as
-`workspace-write`, so the Console named the orchestrator, the smart agent
-and the worker as sandboxed roles when they are the product's three
-unsandboxed ones. The mode is read from the role's own declaration now, and
-a role whose declaration cannot be read is reported as not observed rather
-than as the nearest mode the product knows.
-*/
-function permissionsView(
-    repositoryRoot: string = DEFAULT_REPO_ROOT,
-    codexHome: string = defaultCodexHomeForReconciliation()
-): Record<string, unknown> {
-    const roles = getDefaultExecutionContract().roles ?? {};
-    const state = permissionPolicyState(repositoryRoot, codexHome);
-    // The session's own sandbox is the policy the portable source declares, and
-    // it is the ceiling every role runs under: a role may narrow the sandbox it
-    // runs in, never widen it. A role that declares no sandbox runs in the
-    // session's; a role that declares a wider one runs in the session's too.
-    const rolePermissions: Record<string, ControlApiPermissionsResponse["rolePermissions"][string]> = {};
-    for (const [role, raw] of Object.entries(roles)) {
-        const entry = (raw ?? {}) as Record<string, unknown>;
-        rolePermissions[role] = {
-            readOnly: entry.readOnly === true,
-            // Same execution-contract join `/control/agents` uses, so the effective
-            // capability matrix never contradicts the Agents surface.
-            mcp: Array.isArray(entry.mcp) ? entry.mcp : [],
-            // The per-server tool grants are projected too. Server exposure without
-            // them answers "may this role reach lsp?" and not "may it call
-            // lsp_goto_definition", which is the question the matrix exists to answer.
-            mcpTools: contractMcpTools(entry.mcpTools),
-            skills: Array.isArray(entry.skills) ? entry.skills : []
-        };
-    }
-    const contractObserved = isExecutionContractObserved();
-    return {
-        schema: "autodev-control-permissions-v2",
-        source: state.source,
-        readOnly: true,
-        revision: state.revision,
-        sourceText: state.sourceText,
-        policy: state.policy,
-        policyStatus: state.policyStatus,
-        policyReason: state.policyReason,
-        applied: state.applied,
-        appliedSource: state.appliedSource,
-        // The role matrices are the execution contract's roles, and the accessor
-        // that reads the contract falls back to an empty contract when the read
-        // fails: an empty contract and a contract nobody read look the same to a
-        // caller that only sees the matrices. The policy's own read is a separate
-        // fact, and a policy that was read says nothing about the contract.
-        executionContractObserved: contractObserved,
-        rolePermissions
-    } satisfies ControlApiPermissionsResponse;
-}
-
-/**
-The effective allocation verdict for every role the Runtime knows.
-
-An operator asking "which provider would serve the smart role, and why not
-the others" gets one answer per candidate from the policy itself, rather
-than a refusal message that only appears when a request fails. The read
-records nothing, so asking does not report an allocation.
-*/
-function allocationVerdicts(now: number): ControlApiAllocation[] {
-    const roles = ["orchestrator", ...declaredDelegatedRoleNames()];
-    return roles.map((role) => {
-        const verdict = ROUTING_POLICY.allocationRoleVerdict(role, {}, NO_EXCLUDED_CANDIDATES, now);
-        return {
-            role: verdict.role,
-            tier: verdict.tier,
-            candidates: verdict.candidates.map((candidate) => ({
-                provider: candidate.provider,
-                model: candidate.model,
-                status: candidate.status,
-                reason: candidate.reason,
-                detail: candidate.detail
-            }))
-        };
-    });
-}
-
-function routingView(now: number): Record<string, unknown> {
-    const activeCooldowns: Record<string, unknown> = {};
-    for (const route of ROUTES) {
-        const entry = COOLDOWNS.get(route.provider, now);
-        if (entry) {
-            activeCooldowns[route.provider] = entry;
-        }
-    }
-    return {
-        schema: "autodev-control-routing-v1",
-        runtime: ROUTING_POLICY.runtimeState(),
-        routes: ROUTES.map((r) => ({
-            provider: r.provider,
-            baseUrl: r.baseUrl
-        })),
-        cooldowns: activeCooldowns,
-        concurrency: getDefaultConcurrencyManager().concurrencyStatus(now),
-        allocation: allocationVerdicts(now)
-    } satisfies ControlApiRoutingResponse;
 }
 
 /**
@@ -2255,18 +1548,68 @@ type ReadOnlyCollectionRenderer = (
     codexHome: string | undefined
 ) => object | Promise<object>;
 
+/**
+The Runtime's observation of the MCP servers its agents have reached.
+
+This is published on its own path rather than folded into the MCP catalog.
+The catalog answers "what is declared"; this answers "what has the Runtime
+actually reached". A page composes the two, and the contract keeps them
+apart so that a server's presence in the catalog never reads as evidence
+that the server was reached.
+
+Every agent's MCP calls pass through the shared gateway, so the evidence is
+the ledger the gateway publishes (`gateway-observations.ts`): what it served
+since it started. No published ledger means no gateway has reported, which
+is reported as unavailable rather than as an observation of nothing.
+*/
+function mcpRuntimeView(codexHome: string): Record<string, unknown> {
+    const evidence = readMcpGatewayRuntimeEvidence(codexHome);
+    const observed = evidence?.servers ?? null;
+    const servers = observed ?? [];
+    // Accumulated in a mutable local and frozen into the published shape: the
+    // contract's counts are readonly, so they are built rather than incremented
+    // in place.
+    const counts: Record<ControlApiMcpRuntimeHealth, number> = {
+        ready: 0,
+        error: 0,
+        stale: 0,
+        configured: 0,
+        observed: 0
+    };
+    for (const server of servers) {
+        counts[server.health] += 1;
+    }
+    const health: ControlApiMcpRuntimeHealthCounts | null =
+        observed === null
+            ? null
+            : {
+                  ready: counts.ready,
+                  error: counts.error,
+                  stale: counts.stale,
+                  configured: counts.configured,
+                  observed: counts.observed
+              };
+    return {
+        schema: CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
+        source: MCP_RUNTIME_EVIDENCE_SOURCE,
+        publishedAt: evidence?.publishedAt ?? null,
+        inFlight: evidence?.inFlight ?? null,
+        nativeTasks: evidence?.nativeTasks ?? null,
+        nativeTaskScopes: evidence?.nativeTaskScopes ?? null,
+        commandScheduler: evidence?.commandScheduler ?? null,
+        observedServers: observed === null ? null : servers.length,
+        health,
+        servers
+    };
+}
+
 const READ_ONLY_COLLECTIONS: ReadonlyMap<string, ReadOnlyCollectionRenderer> = new Map<string, ReadOnlyCollectionRenderer>([
-    [CONTROL_API_PATHS.providers, () => providersView(Date.now())],
-    [CONTROL_API_PATHS.providerModels, () => providerModelsView()],
-    [CONTROL_API_PATHS.providerVersions, () => providerVersionsView()],
     [CONTROL_API_PATHS.mcpRuntime, (_actor, _root, codexHome) => mcpRuntimeView(codexHome ?? defaultCodexHomeForReconciliation())],
     [
         CONTROL_API_PATHS.mcpApplied,
         (_actor, root, codexHome) => mcpAppliedView(root ?? DEFAULT_REPO_ROOT, codexHome ?? defaultCodexHomeForReconciliation())
     ],
-    [CONTROL_API_PATHS.hooksApplied, (_actor, root, codexHome) => hooksAppliedView(root, codexHome)],
-    [CONTROL_API_PATHS.permissions, (_actor, root, codexHome) => permissionsView(root, codexHome)],
-    [CONTROL_API_PATHS.routing, () => routingView(Date.now())]
+    [CONTROL_API_PATHS.hooksApplied, (_actor, root, codexHome) => hooksAppliedView(root, codexHome)]
 ]);
 
 async function isReadOnlyCollection(
@@ -2382,6 +1725,139 @@ function isReadOnlyDetailRoute(
     auditRejectedRequest(request, method, pathname, route.unknownReason, actor);
     sendControlError(response, 404, route.unknownCode, route.unknownMessage);
     return true;
+}
+
+/**
+One role prompt, read.
+
+Three outcomes, and the third is not the second: the prompt was read, the
+role has no prompt file, or the prompt is there and could not be read. Only
+the second is an empty prompt. The third is no observation at all, and an
+empty string there would claim the prompt was read and held nothing -- and
+it would hand the reconciliation a digest of nothing to compare against,
+which is an identity that names no prompt.
+*/
+interface RolePromptRead {
+    /**
+  Whether a prompt file is there at all.
+  */
+    readonly present: boolean;
+    /**
+  The prompt's content, or null when it could not be read.
+  */
+    readonly content: string | null;
+    /**
+  The prompt's canonical revision, or null when it could not be read.
+  */
+    readonly revision: string | null;
+}
+
+/**
+Read a role's system prompt: the body of its RuleSync subagent declaration.
+A declaration that does not parse is there and has no readable prompt.
+*/
+function readRolePrompt(role: string, promptPath: string): RolePromptRead {
+    if (!existsSync(promptPath)) {
+        // A role with no prompt file has an empty prompt. That was observed.
+        return { present: false, content: "", revision: null };
+    }
+    // A path that is there and is not a regular file cannot be read as a
+    // prompt. The canonical command catalogue refuses a non-regular entry the
+    // same way, and the reason is the same: the path exists, the prompt does
+    // not.
+    let isRegularFile = false;
+    try {
+        isRegularFile = statSync(promptPath).isFile();
+    } catch {
+        // The path could not be inspected, so it cannot be a readable prompt.
+    }
+    if (!isRegularFile) {
+        return { present: true, content: null, revision: null };
+    }
+    try {
+        const content = parseRuleSyncSubagent(role, readFileSync(promptPath, "utf8")).prompt;
+        return {
+            present: true,
+            content,
+            revision: createHash("sha256").update(content, "utf8").digest("hex")
+        };
+    } catch {
+        // The file is there and could not be read or is not a valid declaration.
+        return { present: true, content: null, revision: null };
+    }
+}
+
+function agentDetailView(role: string, repositoryRoot: string = DEFAULT_REPO_ROOT): ReadOnlyDetailResult {
+    const roles = getDefaultExecutionContract().roles ?? {};
+    const raw = roles[role] as Record<string, unknown> | undefined;
+    if (!raw) {
+        // The roles are the execution contract's, and the accessor that reads the
+        // contract falls back to an empty contract when the read fails: an empty
+        // contract and a contract nobody read look the same to a caller that only
+        // sees the roles. A 404 here would say the role does not exist, which is
+        // a claim the contract never made.
+        if (!isExecutionContractObserved()) {
+            return {
+                status: "unreadable",
+                code: "autodev_control_api_execution_contract_not_observed",
+                message: "The execution contract was not read, so the agent roles are not known."
+            };
+        }
+        return { status: "unknown" };
+    }
+    const isOrchestrator = role === "orchestrator";
+    // Normalised for the same reason as in `agentsView`, and the two must agree:
+    // a role whose `kind` is a typo has to read one way on the list and the same way
+    // on its own detail page, or the Console rejects the detail as unrecognised
+    // while the list rendered it without complaint.
+    const declaredKind = raw.kind;
+    const kind: ControlApiAgentRecord["kind"] =
+        declaredKind === "orchestrator" || declaredKind === "leaf" ? declaredKind : isOrchestrator ? "orchestrator" : "leaf";
+    const isReadOnly = raw?.readOnly === true;
+    const mcps = Array.isArray(raw?.mcp) ? raw.mcp : [];
+    const skills = Array.isArray(raw?.skills) ? raw.skills : [];
+    const promptPath = path.join(repositoryRoot, SUBAGENTS_SOURCE, `${role}.md`);
+    // The prompt is read as an observation, not as a string: a prompt that is
+    // there and cannot be read is not an empty prompt, and an empty prompt would
+    // also give the reconciliation a digest of nothing to compare against.
+    const rolePrompt = readRolePrompt(role, promptPath);
+    const roleType = isOrchestrator ? "orchestrator" : "subagent";
+    const allowedProviders = ROUTING_POLICY.providerIds().filter((provider) => ROUTING_POLICY.canProviderServeRole(provider, roleType));
+
+    const hasPrompt = rolePrompt.present;
+    const status = agentStatus(role, hasPrompt, allowedProviders);
+    const convergence = agentConvergence(role, hasPrompt);
+    const valid = hasPrompt && allowedProviders.length > 0;
+
+    return {
+        status: "found",
+        detail: {
+            schema: "autodev-control-agent-detail-v3",
+            id: role,
+            role,
+            kind,
+            readOnly: isReadOnly,
+            configured: true,
+            valid,
+            status,
+            convergence,
+            enablement: agentEnablementView(role),
+            primaryModel: isOrchestrator ? "autodev/orchestrator" : "autodev/subagent",
+            allowedProviders,
+            mcps,
+            skills,
+            promptPath: rolePrompt.present ? `${SUBAGENTS_SOURCE}/${role}.md` : null,
+            systemPrompt: rolePrompt.content,
+            reconciliation: promptReconciliationView({
+                name: role,
+                projectedPath: rolePromptProjection(role, defaultCodexHomeForReconciliation()),
+                // The canonical revision of a prompt nobody could read is not known,
+                // and a digest of nothing is not a revision of anything.
+                expectedRevision: rolePrompt.revision,
+                canonicalBody: rolePrompt.content
+            })
+        } satisfies ControlApiAgentDetailResponse
+    };
 }
 
 const AGENT_DETAIL_ROUTE: ReadOnlyDetailRoute = {
@@ -2946,13 +2422,16 @@ function controlApiOperationsCli(
             return session;
         }
     };
-    const playtestingOptions = createPlaytestingOperationOptions(environment, {
-        sessionProvider,
-        playtestRunControl: requestOptions.playtestingRunControl ?? null,
-        ...(requestOptions.workspacePlaytestApprovalRepository !== undefined && {
-            approvalRepository: requestOptions.workspacePlaytestApprovalRepository
-        }),
-        readWorkspaceCatalog: () => workspaceConfig.readWorkspaceCatalog()
+    const playtestingOptions = createPlaytestingOperationOptions({
+        environment,
+        overrides: {
+            sessionProvider,
+            playtestRunControl: requestOptions.playtestingRunControl ?? null,
+            ...(requestOptions.workspacePlaytestApprovalRepository !== undefined && {
+                approvalRepository: requestOptions.workspacePlaytestApprovalRepository
+            }),
+            readWorkspaceCatalog: () => workspaceConfig.readWorkspaceCatalog()
+        }
     });
     const options = {
         environment,
@@ -3006,7 +2485,9 @@ export async function didHandleControlApiRequest(
             AUTODEV_INTERNAL_REPO_ROOT: repositoryRoot,
             AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
         };
-        const operations = controlApiOperationsCli(environment, actor, options);
+        const operations = options.operationsCliFactory
+            ? options.operationsCliFactory(environment, actor)
+            : controlApiOperationsCli(environment, actor, options);
         return didHandleAutoDevelopmentOperationsRequest(request, response, pathname, actor, {
             cli: operations,
             fetch: (forwardedRequest) => operations.fetch(forwardedRequest),

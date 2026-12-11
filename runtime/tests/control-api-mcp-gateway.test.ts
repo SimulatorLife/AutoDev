@@ -108,12 +108,12 @@ test("the MCP catalog reports an uninstalled gateway as not installed and not re
     assert.equal(gateway.error, null);
     // Without an installation there is no published endpoint, but the primary
     // role and its reviewed grants are still the canonical role contract's.
-    assert.deepEqual(gateway.surfaces, []);
+    assert.equal(gateway.surfaceUrl, null);
     assert.equal(gateway.role, "orchestrator");
     assert.deepEqual(gateway.grants, gateway.reviewed);
 });
 
-test("the MCP catalog publishes the installed gateway's role surfaces and effective grants", async () => {
+test("the MCP catalog publishes the installed gateway's one surface, its roles and effective grants", async () => {
     const codexHome = emptyCodexHome();
     writeGatewayState(codexHome, JSON.stringify(INSTALLED_STATE));
     const gateway = await readGateway(codexHome);
@@ -127,10 +127,8 @@ test("the MCP catalog publishes the installed gateway's role surfaces and effect
     assert.equal(gateway.workspace, INSTALLED_STATE.workspace);
     assert.equal(gateway.role, "orchestrator");
     assert.deepEqual(gateway.roles, ["orchestrator", "reviewer"]);
-    assert.deepEqual(gateway.surfaces, [
-        { role: "orchestrator", url: "http://127.0.0.1:3312/orchestrator/mcp" },
-        { role: "reviewer", url: "http://127.0.0.1:3312/reviewer/mcp" }
-    ]);
+    // Every role is served by the one ChatGPT surface.
+    assert.equal(gateway.surfaceUrl, "http://127.0.0.1:3312/chatgpt/mcp");
     assert.deepEqual(gateway.reviewed, INSTALLED_STATE.reviewed);
     assert.deepEqual(gateway.grants, INSTALLED_STATE.grants);
     assert.equal(gateway.error, null);

@@ -3,7 +3,8 @@ The shared AutoDev MCP gateway service.
 
 One LaunchAgent (`com.codex.autodev-mcp-gateway`) runs the backend pool and
 Supergateway on loopback, serving one authenticated Streamable HTTP surface
-per published agent role at `http://127.0.0.1:<port>/<role>/mcp`. The
+at `http://127.0.0.1:<port>/chatgpt/mcp` for every published agent role: each
+call runs as the role its ChatGPT conversation is bound to. The
 installer always reconciles it; it does not depend on the optional ChatGPT
 tunnel, which is only one client of it. Disabling or losing the tunnel never
 touches this service.
@@ -28,6 +29,8 @@ import { z } from "zod";
 import {
     CANONICAL_CHATGPT_POLICY_RELATIVE,
     CANONICAL_EXECUTION_CONTRACT_RELATIVE,
+    CHATGPT_SURFACE_NAME,
+    CHATGPT_SURFACE_PATH,
     chatgptGrantsSchema,
     chatgptRoleEnvironment,
     type ChatgptRoleSurface,
@@ -52,6 +55,7 @@ import {
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
+    type ChatgptBackendPoolConfig,
     chatgptBackendPoolConfigSchema,
     type ChatgptBackendPoolHandle,
     startChatgptBackendPool
@@ -111,7 +115,7 @@ export const MCP_GATEWAY_WORKSPACE_ENV = "AUTODEV_MCP_GATEWAY_WORKSPACE";
 export const MCP_GATEWAY_PORT_ENV = "AUTODEV_MCP_GATEWAY_PORT";
 // The primary role: it owns the gateway's delegation coordinator.
 export const MCP_GATEWAY_ROLE_ENV = "AUTODEV_MCP_GATEWAY_ROLE";
-// Comma-separated additional roles the gateway publishes a surface for.
+// Comma-separated additional roles the gateway's one surface serves.
 export const MCP_GATEWAY_ROLES_ENV = "AUTODEV_MCP_GATEWAY_ROLES";
 export const MCP_GATEWAY_POLICY_FILE_ENV = "AUTODEV_MCP_GATEWAY_POLICY_FILE";
 
@@ -390,9 +394,9 @@ export function resolvePublishedRoles(primary: string, requested: string[] | und
     return roles;
 }
 
-// The local gateway URL that serves one published role's surface.
-export function mcpGatewayRoleSurfaceUrl(mcpPort: number, role: string): string {
-    return `http://127.0.0.1:${mcpPort}/${role}/mcp`;
+// The local gateway URL of the one surface ChatGPT reaches for every role.
+export function mcpGatewaySurfaceUrl(mcpPort: number): string {
+    return `http://127.0.0.1:${mcpPort}${CHATGPT_SURFACE_PATH}/mcp`;
 }
 
 function canonicalPolicyPath(paths: ServicePaths): string {
@@ -903,6 +907,18 @@ function parseMcpGatewayState(text: string): McpGatewayState | undefined {
     return result.success ? result.data : undefined;
 }
 
+/**
+The installed generation's backend pool manifest.
+*/
+export function readInstalledMcpGatewayPool(codexHome: string, state: McpGatewayState): ChatgptBackendPoolConfig {
+    const generation = generationPath(mcpGatewayDirectory(codexHome), state.generation);
+    try {
+        return chatgptBackendPoolConfigSchema.parse(JSON.parse(privateRead(path.join(generation, BACKEND_POOL_CONFIG_FILE))));
+    } catch {
+        throw new Error("The installed gateway backend pool is unavailable or invalid.");
+    }
+}
+
 export function readInstalledMcpGatewayConfig(codexHome: string, state: McpGatewayState): ChatgptSupergatewayConfig {
     const generation = generationPath(mcpGatewayDirectory(codexHome), state.generation);
     let config: ChatgptSupergatewayConfig;
@@ -1236,9 +1252,13 @@ export async function isMcpGatewayReady(paths: ServicePaths, dependencies = defa
             surfaces.length === 0 ||
             config.host !== "127.0.0.1" ||
             config.port !== state.mcpPort ||
+            // The one ChatGPT surface serves exactly the published roles.
+            !pool.surface ||
+            pool.surface.primaryRole !== state.role ||
+            state.roles.some((role) => Object.values(pool.surface!.servers).every((byRole) => !Object.hasOwn(byRole, role))) ||
             surfaces.some(([name, surface]) =>
                 "mcpServers" in surface
-                    ? !state.roles.includes(name) ||
+                    ? name !== CHATGPT_SURFACE_NAME ||
                       surface.sessionTimeout !== DEFAULT_CHATGPT_SESSION_TIMEOUT_MS ||
                       surface.apiKeyFile.replaceAll("$$", "$") !== keyFile
                     : surface.apiKeyFile.replaceAll("$$", "$") !== localAdmissionPaths(paths.codexHome).keyFile
@@ -1471,7 +1491,7 @@ async function reconcileGateway(
             privateRead(path.join(active, BACKEND_POOL_CONFIG_FILE)) === rendered.pool.trim() &&
             (await isMcpGatewayReady(paths, dependencies))
         ) {
-            writeLine(`AutoDev MCP gateway already ready: ${mcpGatewayRoleSurfaceUrl(mcpPort, role)}`);
+            writeLine(`AutoDev MCP gateway already ready: ${mcpGatewaySurfaceUrl(mcpPort)}`);
             return true;
         }
         return false;
@@ -1550,7 +1570,7 @@ async function reconcileGateway(
             );
             privateWrite(stateFile, JSON.stringify(state, null, 2) + "\n");
             isCommitted = true;
-            writeLine(`AutoDev MCP gateway ready: ${roles.map((published) => mcpGatewayRoleSurfaceUrl(mcpPort, published)).join(", ")}`);
+            writeLine(`AutoDev MCP gateway ready: ${mcpGatewaySurfaceUrl(mcpPort)} (roles: ${roles.join(", ")})`);
         } catch (error) {
             if (isStopped) {
                 try {
@@ -1560,8 +1580,11 @@ async function reconcileGateway(
                     throw new Error(`MCP gateway setup (${stage}) and rollback failed; candidate generation retained for recovery`);
                 }
             }
+            const logHint = isStopped
+                ? `Check ${path.join(mcpGatewayLogsDirectory(paths.codexHome), "stderr.log")}`
+                : "The candidate failed before service restart; this error is from the current attempt.";
             throw new Error(
-                `MCP gateway setup failed (${stage}): ${failureDetail(error)}; previous service configuration retained. Check ${path.join(directory, "stderr.log")}`,
+                `MCP gateway setup failed (${stage}): ${failureDetail(error)}; previous service configuration retained. ${logHint}`,
                 { cause: error }
             );
         } finally {

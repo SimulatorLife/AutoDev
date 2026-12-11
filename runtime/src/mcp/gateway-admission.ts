@@ -21,12 +21,13 @@ import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import { resolveWorkspaceIdentity } from "@simulatorlife/autodev-data/workspaces";
 
 import { autodevHome } from "../shared/autodev-home.ts";
-import { workspaceTelemetryKey } from "../telemetry/workspace-identity.ts";
+import { createChatgptConversationRoleStore } from "../shared/chatgpt-conversation-roles.ts";
 import { taskGoalAttribution } from "../shared/execution-context.ts";
 import { roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission, readLocalAdmissionKey } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead } from "../shared/private-service-files.ts";
 import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_AUTODEV, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import { workspaceTelemetryKey } from "../telemetry/workspace-identity.ts";
 import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
@@ -270,6 +271,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
             get: resolveExternal,
             goals,
             conversationAliases,
+            conversationRoles: createChatgptConversationRoleStore(context.codexHome),
             turnHistory: createBrowserTurnHistoryStore(path.join(gatewayDirectory, "goals")),
             browserTabs: createBrowserEnrollmentStore(path.join(gatewayDirectory, "goals"), {
                 onVerified(entry) {

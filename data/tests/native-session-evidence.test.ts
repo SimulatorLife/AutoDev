@@ -588,6 +588,11 @@ test("ChatGPT diagnostics retain sessions beyond 1 MiB logs, preserve workspace 
         ["task-proj-a-1", "task-nested-3", "task-proj-b-2"]
     );
     assert.equal(report.delegatedTasks?.[2]?.allocationLimited, true);
+    // A task that recorded provenance without a goal ran under no goal; one with
+    // no provenance at all leaves its goal unobserved.
+    assert.equal(report.delegatedTasks?.[2]?.goalId, null);
+    assert.equal(report.delegatedTasks?.[2]?.provenanceRecorded, true);
+    assert.equal(report.delegatedTasks?.[1]?.provenanceRecorded, undefined);
     assert.equal(report.peerRequests?.length, 1);
     assert.equal(report.peerRequests?.[0]?.requestId, "peer-req-1");
     assert.equal(report.linkedGoals?.length, 1);

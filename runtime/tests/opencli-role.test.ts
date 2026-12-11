@@ -16,6 +16,7 @@ import {
     runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";
 import { OpencliCommandError, parseOpencliOutput } from "../src/providers/opencli-turn.ts";
+import { roleBindingPrompt } from "../src/shared/chatgpt-conversation-roles.ts";
 import type { OpencliBrowserBridgeReadiness } from "../src/shared/opencli-bridge-readiness.ts";
 import { providerPhasesFromResponse } from "../src/telemetry/provider-phases.ts";
 
@@ -46,13 +47,17 @@ class FakeChildProcess extends EventTarget {
     }
 }
 
+const roleBinding = { id: "0b5c2f1e-8d7a-4c3b-9e2f-1a2b3c4d5e6f", challenge: "c".repeat(32) };
+const BOUND_CONVERSATION = "0123456789abcdef01234567";
+
 const task = buildOpencliRoleTaskSpec({
     role: "explorer",
     provider: "opencli-chatgpt",
     model: "opencli-chatgpt-balanced",
     sessionId: "opencli-role-regression",
     workspace: process.cwd(),
-    mcpApp: "AutoDev explorer",
+    mcpApp: "AutoDev",
+    roleBinding,
     systemPrompt: "",
     task: "Reply exactly PONG."
 });
@@ -61,8 +66,10 @@ test("delegation uses the authenticated browser owner with native role argv and 
     const token = "fixture-token";
     const calls: string[][] = [];
     let error: OpencliCommandError | undefined;
+    let presented: string | null = BOUND_CONVERSATION;
     const service = createOpencliHealthServer({
         roleTurnToken: token,
+        roleBindings: { presentedBy: (id) => (id === roleBinding.id ? presented : null) },
         run: async ({ args }) => {
             calls.push([...args]);
             if (error) throw error;
@@ -99,6 +106,7 @@ test("delegation uses the authenticated browser owner with native role argv and 
         model: task.model,
         conversationId: null,
         mcpApp: task.mcpApp,
+        roleBinding,
         prompt: task.prompt,
         timeoutSeconds: task.timeoutSeconds
     };
@@ -117,6 +125,8 @@ test("delegation uses the authenticated browser owner with native role argv and 
     await assert.rejects(runOpencliRoleTurn({ ...task, role: "unknown-role" }), OpencliRoleTurnRejected);
     await assert.rejects(runOpencliRoleTurn({ ...task, prompt: "" }), OpencliRoleTurnRejected);
     await assert.rejects(runOpencliRoleTurn(task, AbortSignal.abort()), OpencliRoleTurnRejected);
+    // A new conversation on the gateway's app must carry its role binding.
+    await assert.rejects(runOpencliRoleTurn({ ...task, roleBinding: null }), OpencliRoleTurnRejected);
     assert.equal(calls.length, 0, "definitive admission rejections cannot run a browser turn");
 
     assert.deepEqual(await runOpencliRoleTurn(task), {
@@ -126,14 +136,15 @@ test("delegation uses the authenticated browser owner with native role argv and 
         // The fake adapter never reported submitting, so no phase was measured.
         phases: null
     });
+    // The new conversation first binds itself to the role, then receives the task.
     assert.deepEqual(calls[0], [
         "chatgpt",
         "ask",
-        task.prompt,
+        roleBindingPrompt(roleBinding.challenge),
         "--model",
         "balanced",
         "--app",
-        task.mcpApp,
+        "AutoDev",
         "--new",
         "true",
         "--timeout",
@@ -141,6 +152,32 @@ test("delegation uses the authenticated browser owner with native role argv and 
         "-f",
         "json"
     ]);
+    assert.deepEqual(calls[1], [
+        "chatgpt",
+        "ask",
+        task.prompt,
+        "--model",
+        "balanced",
+        "--app",
+        "AutoDev",
+        "--conversation",
+        "test-conversation",
+        "--timeout",
+        String(task.timeoutSeconds),
+        "-f",
+        "json"
+    ]);
+    // A conversation that never presented its challenge never receives the task,
+    // and the refusal settles before the task started, so another route may serve it.
+    presented = null;
+    calls.length = 0;
+    await assert.rejects(
+        runOpencliRoleTurn(task),
+        (cause: unknown) =>
+            cause instanceof OpencliRoleTurnRejected && cause.code === "ROLE_UNBOUND" && cause.settlementReason === "rejected_before_start"
+    );
+    assert.equal(calls.length, 1);
+    presented = BOUND_CONVERSATION;
     error = new OpencliCommandError("App unavailable (Connect the role app)", "APP_NOT_FOUND", 1);
     await assert.rejects(
         runOpencliRoleTurn(task),
@@ -229,6 +266,7 @@ test("authorized Gemini turns publish the observed model list without a separate
             model: "opencli-gemini-3.1-pro",
             conversationId: null,
             mcpApp: null,
+            roleBinding: null,
             prompt: "Return OK.",
             timeoutSeconds: 30
         })
@@ -279,6 +317,7 @@ test("a role turn reports the wait for a site tab apart from the time on the sit
             model: "opencli-gemini-3.1-pro",
             conversationId: null,
             mcpApp: null,
+            roleBinding: null,
             prompt: "Return OK.",
             timeoutSeconds: 30
         })
@@ -315,6 +354,7 @@ test("a role turn the adapter never submitted reports no phases rather than zero
             model: "opencli-gemini-3.1-pro",
             conversationId: null,
             mcpApp: null,
+            roleBinding: null,
             prompt: "Return OK.",
             timeoutSeconds: 30
         })

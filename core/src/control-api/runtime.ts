@@ -14,6 +14,7 @@ export const CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT = 100;
 
 export const CONTROL_API_CONCURRENCY_SCHEMA_ID = "autodev-control-concurrency-v2" as const;
 export const CONTROL_API_ROUTING_SCHEMA_ID = "autodev-control-routing-v1" as const;
+export const CONTROL_API_ROUTING_OPERATION_NAME = "get-routing" as const;
 export const CONTROL_API_RUNTIME_SCHEMA_ID = "autodev-control-runtime-v3" as const;
 
 export const routerLifecycleStateSchema = z.enum(["ready", "draining"]);

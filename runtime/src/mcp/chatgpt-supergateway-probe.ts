@@ -12,12 +12,27 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { chatgptPoolServerKey, localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
+import { localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
+import {
+    MCP_SERVER_AUTODEV,
+    MCP_SERVER_COCOINDEX,
+    MCP_SERVER_CODEGRAPHCONTEXT,
+    MCP_SERVER_COMMANDS,
+    MCP_SERVER_CONTEXT7,
+    MCP_SERVER_EXA,
+    MCP_SERVER_FILESYSTEM,
+    MCP_SERVER_GITHUB,
+    MCP_SERVER_GOOGLE_DEVELOPER_KNOWLEDGE,
+    MCP_SERVER_LSP,
+    MCP_SERVER_OPENAI_DEVELOPER_DOCS,
+    MCP_SERVER_PLAYTEST,
+    MCP_SERVER_PLAYWRIGHT,
+    MCP_SERVER_XACPX
+} from "../shared/tool-names.ts";
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
@@ -95,13 +110,96 @@ type ApprovedMcpInventoryDiagnosticCode =
     | "resource_content_mismatch"
     | "live_inventory_failure";
 
+type ToolInventoryDiagnosticDetail = "missing-only" | "unexpected-only" | "duplicate-only" | "mixed";
+type SafeToolInventoryNamespace =
+    | "autodev"
+    | "codegraphcontext"
+    | "cocoindex-code"
+    | "commands"
+    | "context7"
+    | "exa"
+    | "filesystem"
+    | "github"
+    | "googleDeveloperKnowledge"
+    | "lsp"
+    | "openaiDeveloperDocs"
+    | "playtest"
+    | "playwright"
+    | "xacpx"
+    | "workspace-control"
+    | "other";
+
+const SAFE_TOOL_INVENTORY_NAMESPACE_LABELS: Record<string, SafeToolInventoryNamespace> = {
+    [MCP_SERVER_AUTODEV.replaceAll("-", "_")]: "autodev",
+    [MCP_SERVER_CODEGRAPHCONTEXT.replaceAll("-", "_")]: "codegraphcontext",
+    [MCP_SERVER_COCOINDEX.replaceAll("-", "_")]: "cocoindex-code",
+    [MCP_SERVER_COMMANDS.replaceAll("-", "_")]: "commands",
+    [MCP_SERVER_CONTEXT7.replaceAll("-", "_")]: "context7",
+    [MCP_SERVER_EXA.replaceAll("-", "_")]: "exa",
+    [MCP_SERVER_FILESYSTEM.replaceAll("-", "_")]: "filesystem",
+    [MCP_SERVER_GITHUB.replaceAll("-", "_")]: "github",
+    [MCP_SERVER_GOOGLE_DEVELOPER_KNOWLEDGE.replaceAll("-", "_")]: "googleDeveloperKnowledge",
+    [MCP_SERVER_LSP.replaceAll("-", "_")]: "lsp",
+    [MCP_SERVER_OPENAI_DEVELOPER_DOCS.replaceAll("-", "_")]: "openaiDeveloperDocs",
+    [MCP_SERVER_PLAYTEST.replaceAll("-", "_")]: "playtest",
+    [MCP_SERVER_PLAYWRIGHT.replaceAll("-", "_")]: "playwright",
+    [MCP_SERVER_XACPX.replaceAll("-", "_")]: "xacpx",
+    [WORKSPACE_CONTROL_SERVER.replaceAll("-", "_")]: "workspace-control"
+};
+
+const SAFE_PREFLIGHT_DIAGNOSTIC_NAMESPACES = new Set<SafeToolInventoryNamespace>([...Object.values(SAFE_TOOL_INVENTORY_NAMESPACE_LABELS), "other"]);
+
+function safeToolInventoryNamespace(toolName: string): SafeToolInventoryNamespace {
+    const separator = toolName.indexOf("__");
+    if (separator <= 0) return "other";
+    const namespace = toolName.slice(0, separator);
+    return Object.hasOwn(SAFE_TOOL_INVENTORY_NAMESPACE_LABELS, namespace) ? SAFE_TOOL_INVENTORY_NAMESPACE_LABELS[namespace]! : "other";
+}
+
+function describeToolInventoryMismatch(
+    expectedTools: readonly string[],
+    actualToolNames: readonly string[]
+): { diagnosticDetail: ToolInventoryDiagnosticDetail; missingTools: string[]; missingNamespaces: SafeToolInventoryNamespace[] } {
+    const expectedNames = new Set(expectedTools);
+    const actualCounts = new Map<string, number>();
+    for (const name of actualToolNames) actualCounts.set(name, (actualCounts.get(name) ?? 0) + 1);
+
+    let hasUnexpected = false;
+    let hasDuplicate = false;
+    for (const [name, count] of actualCounts) {
+        if (count > 1) hasDuplicate = true;
+        if (expectedNames.has(name)) continue;
+        hasUnexpected = true;
+    }
+    const missingTools = expectedTools.filter((name) => !actualCounts.has(name));
+    const missingNamespaces = [...new Set(missingTools.map(safeToolInventoryNamespace))].sort(compareStrings);
+    const hasMissing = missingTools.length > 0;
+
+    const differenceCount = Number(hasMissing) + Number(hasUnexpected) + Number(hasDuplicate);
+    if (differenceCount === 1) {
+        if (hasMissing) return { diagnosticDetail: "missing-only", missingTools, missingNamespaces };
+        if (hasUnexpected) return { diagnosticDetail: "unexpected-only", missingTools, missingNamespaces };
+        return { diagnosticDetail: "duplicate-only", missingTools, missingNamespaces };
+    }
+    return { diagnosticDetail: "mixed", missingTools, missingNamespaces };
+}
+
 class ApprovedMcpInventoryError extends Error {
     readonly diagnosticCode: ApprovedMcpInventoryDiagnosticCode;
+    readonly diagnosticDetail: ToolInventoryDiagnosticDetail | undefined;
+    readonly diagnosticNamespaces: SafeToolInventoryNamespace[] | undefined;
 
-    constructor(diagnosticCode: ApprovedMcpInventoryDiagnosticCode, message: string) {
+    constructor(
+        diagnosticCode: ApprovedMcpInventoryDiagnosticCode,
+        message: string,
+        diagnosticDetail?: ToolInventoryDiagnosticDetail,
+        diagnosticNamespaces?: SafeToolInventoryNamespace[]
+    ) {
         super(message);
         this.name = "ApprovedMcpInventoryError";
         this.diagnosticCode = diagnosticCode;
+        this.diagnosticDetail = diagnosticDetail;
+        this.diagnosticNamespaces = diagnosticNamespaces;
     }
 }
 
@@ -131,9 +229,9 @@ How long the probe's Supergateway has to answer `/readyz`.
 const SUPERGATEWAY_READY_TIMEOUT_MS = 30_000;
 
 /**
-The role and surface path shapes the probe reports labels for.
+The surface name and path shapes the probe reports labels for.
 */
-const ROLE_NAME_PATTERN = /^[a-z0-9-]+$/u;
+const SURFACE_NAME_PATTERN = /^[a-z0-9-]+$/u;
 const LOCAL_SURFACE_PATH_PATTERN = /^\/local\/[a-z0-9-]+\/[a-zA-Z0-9_.-]+$/u;
 
 const goalSchemas = {
@@ -225,10 +323,12 @@ async function verifyListedMcpInventory(
     }
     const toolNames = tools.map((tool) => tool.name).sort(compareStrings);
     if (!isDeepStrictEqual(toolNames, [...expectedTools].sort(compareStrings))) {
-        const missing = expectedTools.filter((tool) => !toolNames.includes(tool));
+        const { diagnosticDetail, missingTools, missingNamespaces } = describeToolInventoryMismatch(expectedTools, toolNames);
         throw new ApprovedMcpInventoryError(
             "tool_inventory_mismatch",
-            `Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`
+            `Discovered MCP tools do not match reviewed grants (missing: ${missingTools.join(", ") || "none"})`,
+            diagnosticDetail,
+            missingNamespaces
         );
     }
 
@@ -432,7 +532,7 @@ async function probeConfiguredSupergateway(
     xacpxCatalogueSocket?: string
 ): Promise<void> {
     const surfaces = Object.entries(config.mcpServers).flatMap(([name, surface]) => ("mcpServers" in surface ? [[name, surface] as const] : []));
-    if (surfaces.length === 0) throw new Error("Supergateway publishes no role surface");
+    if (surfaces.length === 0) throw new Error("Supergateway publishes no ChatGPT surface");
     const localSurfaces = Object.values(config.mcpServers).flatMap((surface) => ("mcpServers" in surface ? [] : [surface]));
     const apiKeyFile = surfaces[0]![1].apiKeyFile.replaceAll("$$", "$");
     const token = readFileSync(apiKeyFile, "utf8").split("\n", 1)[0]?.trim();
@@ -493,20 +593,27 @@ async function probeConfiguredSupergateway(
         );
         if (!isReady) throw new Error("Supergateway probe did not become ready");
 
-        for (const [role, surface] of surfaces) {
-            const label = ROLE_NAME_PATTERN.test(role) ? role : "unknown";
-            reportPhase(`external role ${label}: authentication`);
+        for (const [name, surface] of surfaces) {
+            const label = SURFACE_NAME_PATTERN.test(name) ? name : "unknown";
+            reportPhase(`external surface ${label}: authentication`);
             const endpoint = new URL(`http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`);
             const expected = qualifiedToolNames({
                 ...config,
-                mcpServers: { [role]: surface }
+                mcpServers: { [name]: surface }
             });
-            // Derive the exception from the reviewed staged role and pool manifests,
-            // never from capabilities returned by the upstream server.
+            // Derive the exception from the reviewed staged surface and pool
+            // manifests, never from capabilities returned by the upstream server.
             const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
-            const controlBackend = poolConfig.servers[chatgptPoolServerKey(role, WORKSPACE_CONTROL_SERVER)];
+            const controlRoutes = poolConfig.surface?.servers[WORKSPACE_CONTROL_SERVER];
             const approvedWorkspacePrefix =
-                control && controlBackend?.kind === "workspace-control" && controlBackend.role === role ? control.toolPrefix : undefined;
+                control &&
+                controlRoutes &&
+                Object.entries(controlRoutes).every(([role, key]) => {
+                    const backend = poolConfig.servers[key];
+                    return backend?.kind === "workspace-control" && backend.role === role;
+                })
+                    ? control.toolPrefix
+                    : undefined;
             const unauthenticated = await fetch(endpoint, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
@@ -518,7 +625,7 @@ async function probeConfiguredSupergateway(
                 })
             });
             if (unauthenticated.status !== 401) {
-                throw new Error(`Expected unauthenticated MCP request to return 401 for role '${role}', got ${unauthenticated.status}`);
+                throw new Error(`Expected unauthenticated MCP request to return 401 for surface '${label}', got ${unauthenticated.status}`);
             }
 
             const requestInit: RequestInit = {
@@ -539,14 +646,14 @@ async function probeConfiguredSupergateway(
                 requestInit
             });
             try {
-                reportPhase(`external role ${label}: initialize`);
+                reportPhase(`external surface ${label}: initialize`);
                 await primary.connect(transportA, { timeout: 20_000 });
                 await secondary.connect(transportB, { timeout: 20_000 });
                 if (!transportA.sessionId || !transportB.sessionId || transportA.sessionId === transportB.sessionId) {
                     throw new Error("Supergateway failed to isolate Streamable HTTP session IDs");
                 }
 
-                reportPhase(`external role ${label}: tools/list and capability validation`);
+                reportPhase(`external surface ${label}: tools/list and capability validation`);
                 await Promise.all([
                     verifyApprovedMcpInventory(primary, expected, approvedWorkspacePrefix),
                     verifyApprovedMcpInventory(secondary, expected, approvedWorkspacePrefix)
@@ -650,6 +757,19 @@ const SAFE_PREFLIGHT_DIAGNOSTIC_CODES = new Set<string>([
     "resource_content_mismatch",
     "live_inventory_failure"
 ]);
+const SAFE_PREFLIGHT_DIAGNOSTIC_DETAILS = new Set<ToolInventoryDiagnosticDetail>(["missing-only", "unexpected-only", "duplicate-only", "mixed"]);
+
+function safePreflightInventoryNamespaces(code: unknown, namespaces: unknown): SafeToolInventoryNamespace[] {
+    const safeNamespaces = new Set<SafeToolInventoryNamespace>();
+    if (code === "tool_inventory_mismatch" && Array.isArray(namespaces)) {
+        for (const namespace of namespaces) {
+            if (typeof namespace === "string" && SAFE_PREFLIGHT_DIAGNOSTIC_NAMESPACES.has(namespace as SafeToolInventoryNamespace)) {
+                safeNamespaces.add(namespace as SafeToolInventoryNamespace);
+            }
+        }
+    }
+    return [...safeNamespaces].sort(compareStrings);
+}
 
 const SAFE_ZOD_ISSUE_CODES = new Set([
     "custom",
@@ -737,6 +857,22 @@ function safeZodIssueSummary(error: Error): string {
         .join(",");
 }
 
+function safePreflightDiagnosticDetails(error: Error): string[] {
+    const code = (error as NodeJS.ErrnoException).code;
+    const diagnosticCode = (error as Error & { diagnosticCode?: unknown }).diagnosticCode;
+    const diagnosticDetail = (error as Error & { diagnosticDetail?: unknown }).diagnosticDetail;
+    const diagnosticNamespaces = (error as Error & { diagnosticNamespaces?: unknown }).diagnosticNamespaces;
+    const safeDiagnosticNamespaces = safePreflightInventoryNamespaces(diagnosticCode, diagnosticNamespaces);
+    return [
+        typeof diagnosticCode === "string" && SAFE_PREFLIGHT_DIAGNOSTIC_CODES.has(diagnosticCode) ? diagnosticCode : "",
+        typeof diagnosticDetail === "string" && SAFE_PREFLIGHT_DIAGNOSTIC_DETAILS.has(diagnosticDetail as ToolInventoryDiagnosticDetail)
+            ? diagnosticDetail
+            : "",
+        safeDiagnosticNamespaces.length > 0 ? `missing-namespaces=${safeDiagnosticNamespaces.join(",")}` : "",
+        typeof code === "string" && SAFE_PREFLIGHT_ERROR_CODES.has(code) ? code : ""
+    ].filter(Boolean);
+}
+
 export function preflightFailureKind(error: unknown): string {
     const name = error instanceof Error && SAFE_PREFLIGHT_ERROR_NAMES.has(error.name) ? error.name : "UnknownError";
     const source = error instanceof Error ? safePreflightSourceLocation(error) : "";
@@ -745,13 +881,7 @@ export function preflightFailureKind(error: unknown): string {
         const detail = [issues, source && `at ${source}`].filter(Boolean).join(" ");
         if (detail) return `${name} ${detail}`;
     }
-    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
-    const diagnosticCode = error instanceof Error ? (error as Error & { diagnosticCode?: unknown }).diagnosticCode : undefined;
-    const details = [
-        typeof diagnosticCode === "string" && SAFE_PREFLIGHT_DIAGNOSTIC_CODES.has(diagnosticCode) ? diagnosticCode : "",
-        typeof code === "string" && SAFE_PREFLIGHT_ERROR_CODES.has(code) ? code : "",
-        source && `at ${source}`
-    ].filter(Boolean);
+    const details = [...(error instanceof Error ? safePreflightDiagnosticDetails(error) : []), source && `at ${source}`].filter(Boolean);
     return details.length > 0 ? `${name} ${details.join(" ")}` : name;
 }
 

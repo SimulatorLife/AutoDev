@@ -529,8 +529,10 @@ test("[host] OpenCLI durable execution store handles lost responses, idempotency
         provider: "opencli-chatgpt",
         model: "opencli-chatgpt-balanced",
         sessionId: "s1",
+        // A resumed conversation is already bound to its role.
+        conversationId: "conv-123",
         workspace: REPO_ROOT,
-        mcpApp: "AutoDev explorer",
+        mcpApp: "AutoDev",
         systemPrompt: "",
         task: "Reply OK"
     });

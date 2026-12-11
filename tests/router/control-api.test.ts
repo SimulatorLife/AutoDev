@@ -16,7 +16,17 @@ import {
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PERMISSIONS_SCHEMA_ID,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
+    CONTROL_API_ROUTING_OPERATION_NAME,
+    CONTROL_API_ROUTING_SCHEMA_ID,
     controlApiAllocationSchema,
     controlApiModelsResponseSchema,
     type ControlApiProviderHealth,
@@ -34,13 +44,17 @@ import {
     CONTROL_API_PATHS,
     type ControlApiRequestOptions,
     didHandleControlApiRequest,
-    setControlApiProviderCheckSource,
-    setControlApiProviderQuotaAxiSource
+    setControlApiProviderCheckSource
 } from "@simulatorlife/autodev-runtime/control-api";
 import { setControlApiProviderHealthSource } from "@simulatorlife/autodev-runtime/control-api/provider-health";
 import { githubWorkflowsView, setGithubActionsAdapterForTests } from "@simulatorlife/autodev-runtime/control-api/github";
 import { setControlApiLiveAgentCountsSource } from "@simulatorlife/autodev-runtime/control-api/live-agent-source";
 import { readControlApiModelCatalog, setControlApiProviderModelDiscoverySource } from "../../runtime/src/control-api/model-catalog.ts";
+import {
+    readControlApiProviderModelsView,
+    readControlApiProvidersView,
+    setControlApiProviderQuotaAxiSource
+} from "../../runtime/src/control-api/provider-catalog.ts";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { type RouterPersistence, setDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
@@ -62,9 +76,17 @@ const GITHUB_WORKFLOWS_CONTROL_PATH = `${CONTROL_API_PATHS.operations}/get-githu
 const AGENTS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/get-agents`;
 const AGENT_ENABLEMENT_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
 const HOOKS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/get-hooks`;
+const PERMISSIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`;
+const ROUTING_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_ROUTING_OPERATION_NAME}`;
 const EVALUATIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 const TOOLS_CATALOG_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_TOOLS_OPERATION_NAME}`;
 const MCP_CATALOG_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`;
+const PROMPTS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROMPTS_OPERATION_NAME}`;
+const PROMPT_DETAIL_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROMPT_DETAIL_OPERATION_NAME}`;
+const PROMPT_VERSIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME}`;
+const PROMPT_VERSION_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROMPT_VERSION_OPERATION_NAME}`;
+const SKILLS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_SKILLS_OPERATION_NAME}`;
+const SKILL_CONTENT_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_SKILL_CONTENT_OPERATION_NAME}`;
 
 interface GithubWorkflowRow {
     readonly id: string;
@@ -210,20 +232,25 @@ function makeResponse() {
 
 async function call(method: string, url: string, options: Parameters<typeof makeRequest>[2] = {}, runtimeOptions: ControlApiRequestOptions = {}) {
     const response = makeResponse();
-    const handled = await didHandleControlApiRequest(
-        makeRequest(method, url, options) as any,
-        response as any,
-        new URL(url, "http://127.0.0.1").pathname,
-        runtimeOptions
-    );
-    if (response.writableEnded && !response.writableFinished) {
-        await new Promise<void>((resolve) => response.once("finish", resolve));
+    const pathname = new URL(url, "http://127.0.0.1").pathname;
+    const previousPlaytestRole = process.env.AUTODEV_PLAYTEST_ROLE;
+    const isOperationRequest = pathname.startsWith(CONTROL_API_PATHS.operations + "/");
+    if (isOperationRequest && previousPlaytestRole === undefined) process.env.AUTODEV_PLAYTEST_ROLE = "playtest-analyst";
+
+    try {
+        const handled = await didHandleControlApiRequest(makeRequest(method, url, options) as any, response as any, pathname, runtimeOptions);
+        if (response.writableEnded && !response.writableFinished) {
+            await new Promise<void>((resolve) => response.once("finish", resolve));
+        }
+        return {
+            handled,
+            response,
+            body: response.body ? JSON.parse(response.body) : null
+        };
+    } finally {
+        if (previousPlaytestRole === undefined) delete process.env.AUTODEV_PLAYTEST_ROLE;
+        else process.env.AUTODEV_PLAYTEST_ROLE = previousPlaytestRole;
     }
-    return {
-        handled,
-        response,
-        body: response.body ? JSON.parse(response.body) : null
-    };
 }
 
 async function callToolsCatalog(options: Parameters<typeof makeRequest>[2] = {}, runtimeOptions: ControlApiRequestOptions = {}) {
@@ -234,6 +261,19 @@ async function callToolsCatalog(options: Parameters<typeof makeRequest>[2] = {},
 async function callMcpCatalog(options: Parameters<typeof makeRequest>[2] = {}, runtimeOptions: ControlApiRequestOptions = {}) {
     const operation = await call("GET", MCP_CATALOG_OPERATION_PATH, options, runtimeOptions);
     return { ...operation, body: operation.body?.data ?? null };
+}
+
+async function callIncurReadOperation(
+    path: string,
+    query: Readonly<Record<string, string | number>> = {},
+    options: Parameters<typeof makeRequest>[2] = {},
+    runtimeOptions: ControlApiRequestOptions = {}
+) {
+    const search = new URLSearchParams();
+    for (const [name, value] of Object.entries(query)) search.set(name, String(value));
+    const route = `${path}${search.size > 0 ? `?${search.toString()}` : ""}`;
+    const operation = await call("GET", route, options, runtimeOptions);
+    return { ...operation, body: operation.body?.ok === true ? operation.body.data : operation.body };
 }
 
 async function callAgentEnablementOperation(role: string, actor: string, body: Record<string, unknown>) {
@@ -317,7 +357,7 @@ test("Control API requires a service credential and rejects missing or untrusted
     }
 });
 
-test("Control API grants local single-user operator access only when no external actor allowlist is configured", async () => {
+test("Control API authenticates the local actor before retiring provider reads", async () => {
     const saved = saveEnvironment();
     try {
         process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
@@ -327,7 +367,7 @@ test("Control API grants local single-user operator access only when no external
         const local = await call("GET", CONTROL_API_PATHS.providers, {
             actor: LOCAL_CONTROL_API_ACTOR
         });
-        assert.equal(local.response.statusCode, 200);
+        assert.equal(local.response.statusCode, 404);
 
         const impersonated = await call("GET", CONTROL_API_PATHS.providers, {
             actor: "different-local-actor"
@@ -387,30 +427,21 @@ test("provider model discovery is an authenticated read-only snapshot, separate 
             ]
         }));
 
-        const result = await call("GET", CONTROL_API_PATHS.providerModels, {
-            actor: "viewer-a"
-        });
-        assert.equal(result.response.statusCode, 200);
-        assert.equal(result.body.schema, "autodev-control-provider-model-discovery-v2");
-        assert.equal(result.body.providers[0].discovery.status, "observed");
+        const result = readControlApiProviderModelsView();
+        const firstProvider = result.providers[0];
+        const secondProvider = result.providers[1];
+        assert.ok(firstProvider);
+        assert.ok(secondProvider);
+        assert.equal(result.schema, "autodev-control-provider-model-discovery-v2");
+        assert.equal(firstProvider.discovery.status, "observed");
         assert.deepEqual(
-            result.body.providers[0].discovery.models.map((model: { id: string; routeability: { status: string } }) => [
-                model.id,
-                model.routeability.status
-            ]),
+            firstProvider.discovery.models.map((model: { id: string; routeability: { status: string } }) => [model.id, model.routeability.status]),
             [
                 ["gemini-3.8-flash-low", "supported"],
                 ["gpt-oss-120b-medium", "unsupported"]
             ]
         );
-        assert.equal(result.body.providers[1].discovery.status, "unavailable");
-        assert.deepEqual(ROUTING_POLICY.runtimeState(), priorState);
-
-        const mutation = await call("POST", CONTROL_API_PATHS.providerModels, {
-            actor: "operator-a",
-            body: {}
-        });
-        assert.equal(mutation.response.statusCode, 405);
+        assert.equal(secondProvider.discovery.status, "unavailable");
         assert.deepEqual(ROUTING_POLICY.runtimeState(), priorState);
     } finally {
         setControlApiProviderModelDiscoverySource(null);
@@ -423,15 +454,12 @@ test("unobserved provider discovery publishes every known provider exactly once"
     try {
         configure();
         setControlApiProviderModelDiscoverySource(null);
-        const result = await call("GET", CONTROL_API_PATHS.providerModels, {
-            actor: "viewer-a"
-        });
-        assert.equal(result.response.statusCode, 200);
+        const result = readControlApiProviderModelsView();
         assert.deepEqual(
-            result.body.providers.map((entry: { provider: string }) => entry.provider),
+            result.providers.map((entry: { provider: string }) => entry.provider),
             ROUTING_POLICY.providerIds()
         );
-        assert.ok(result.body.providers.every((entry: { discovery: { status: string } }) => entry.discovery.status === "unavailable"));
+        assert.ok(result.providers.every((entry: { discovery: { status: string } }) => entry.discovery.status === "unavailable"));
     } finally {
         setControlApiProviderModelDiscoverySource(null);
         restoreEnvironment(saved);
@@ -472,17 +500,11 @@ test("viewer reads control resources; MCP and Skills views contain configuration
             providers: {}
         } as unknown as ExecutionContract);
 
-        const providers = await call("GET", CONTROL_API_PATHS.providers, {
-            actor: "viewer-a"
-        });
-        assert.equal(providers.response.statusCode, 200);
-        assert.equal(providers.body.schema, "autodev-control-providers-v5");
-        assert.deepEqual(providers.body.quotaAxi, quotaAxi);
+        const providers = readControlApiProvidersView();
+        assert.equal(providers.schema, "autodev-control-providers-v5");
+        assert.deepEqual(providers.quotaAxi, quotaAxi);
         // Each provider's external links are its routing config's, unchanged.
-        for (const provider of providers.body.providers as Array<{
-            id: string;
-            links: { usage: string | null; documentation: string | null };
-        }>) {
+        for (const provider of providers.providers) {
             const configured = ROUTING_POLICY.config.providers[provider.id]?.links;
             assert.deepEqual(provider.links, {
                 usage: configured?.usage ?? null,
@@ -492,12 +514,7 @@ test("viewer reads control resources; MCP and Skills views contain configuration
         // Gemini's own usage page is what an operator needs for the opencli
         // Gemini provider: its limits are the site's, and the account the bridge
         // drives is the account the page shows.
-        const opencliGemini = (
-            providers.body.providers as Array<{
-                id: string;
-                links: { usage: string | null };
-            }>
-        ).find((provider) => provider.id === "opencli-gemini");
+        const opencliGemini = providers.providers.find((provider) => provider.id === "opencli-gemini");
         assert.ok(opencliGemini, "the opencli Gemini provider is listed");
         assert.equal(opencliGemini.links.usage, "https://gemini.google.com/usage");
 
@@ -543,9 +560,13 @@ test("viewer reads control resources; MCP and Skills views contain configuration
         assert.equal(mcpRuntime.body.health, null);
         assert.deepEqual(mcpRuntime.body.servers, []);
 
-        const skills = await call("GET", CONTROL_API_PATHS.skills, {
-            actor: "viewer-a"
-        });
+        const skills = await callIncurReadOperation(
+            SKILLS_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(skills.response.statusCode, 200);
         assert.equal(skills.body.schema, "autodev-control-skills-v2");
         assert.equal(skills.body.valid, true);
@@ -857,14 +878,11 @@ test("a provider with no delegation path cannot be assigned the orchestrator rol
 
         // The view reports the capability beside the priority, so the Console
         // never shows a priority the router will not route to.
-        const view = await call("GET", CONTROL_API_PATHS.providers, {
-            actor: "viewer-a"
-        });
-        assert.equal(view.response.statusCode, 200);
-        const minimax = view.body.providers.find((provider: { id: string }) => provider.id === "minimax");
+        const view = readControlApiProvidersView();
+        const minimax = view.providers.find((provider: { id: string }) => provider.id === "minimax");
         assert.ok(minimax);
         assert.equal(minimax.roles.orchestrator.canServe, false);
-        assert.match(minimax.roles.orchestrator.cannotServeReason, /no delegation path/u);
+        assert.match(minimax.roles.orchestrator.cannotServeReason ?? "", /no delegation path/u);
         // The other roles need no delegation path, so they are unaffected.
         assert.equal(minimax.roles.subagent.canServe, true);
         assert.equal(minimax.roles.subagent.cannotServeReason, null);
@@ -1202,16 +1220,19 @@ test("a model-API provider's agent CLI host is chosen, cleared, and refused for 
         configure();
         const path = CONTROL_API_PATHS.providers + "/lattice/host";
 
-        const listed = await call("GET", CONTROL_API_PATHS.providers, { actor: "operator-a" });
-        const lattice = listed.body.providers.find((provider: { id: string }) => provider.id === "lattice");
-        assert.equal(lattice.modelApi.api, "openai-chat");
-        assert.equal(lattice.modelApi.host, "mcode", "the protocol's default host serves until the operator chooses");
-        assert.equal(lattice.modelApi.chosenHost, null);
+        const listed = readControlApiProvidersView();
+        const lattice = listed.providers.find((provider: { id: string }) => provider.id === "lattice");
+        assert.ok(lattice?.modelApi);
+        const latticeModelApi = lattice.modelApi;
+        assert.equal(latticeModelApi.api, "openai-chat");
+        assert.equal(latticeModelApi.host, "mcode", "the protocol's default host serves until the operator chooses");
+        assert.equal(latticeModelApi.chosenHost, null);
         assert.deepEqual(
-            lattice.modelApi.hosts.map((host: { id: string; label: string }) => [host.id, host.label]),
+            latticeModelApi.hosts.map((host: { id: string; label: string }) => [host.id, host.label]),
             [["mcode", "MiniMax Code"]]
         );
-        const claude = listed.body.providers.find((provider: { id: string }) => provider.id === "claude");
+        const claude = listed.providers.find((provider: { id: string }) => provider.id === "claude");
+        assert.ok(claude);
         assert.equal("modelApi" in claude, false, "a provider with its own harness has no host choice");
 
         const chosen = await captureAudit(() => call("PATCH", path, { actor: "operator-a", body: { host: "mcode" } }));
@@ -1575,17 +1596,14 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
     const saved = saveEnvironment();
     try {
         configure();
-        const unobserved = await call("GET", CONTROL_API_PATHS.providers, {
-            actor: "viewer-a"
-        });
-        assert.equal(unobserved.response.statusCode, 200);
-        const body = unobserved.body;
+        const body = readControlApiProvidersView();
         assert.equal(body.orchestratorTier, "orchestrator");
         assert.deepEqual(body.tiers.map(({ tier }: { tier: string }) => tier).sort(STRING_COLLATOR.compare), ["orchestrator", "subagent"]);
         const claude = body.providers.find((provider: { id: string }) => provider.id === "claude");
-        assert.ok(claude);
-        assert.equal(claude.route.baseUrl, "acp://claude-agent-acp");
-        assert.equal(claude.route.healthUrl, null);
+        assert.ok(claude?.route);
+        const claudeRoute = claude.route;
+        assert.equal(claudeRoute.baseUrl, "acp://claude-agent-acp");
+        assert.equal(claudeRoute.healthUrl, null);
         assert.equal(claude.credential.envKey, null);
         assert.equal(claude.credential.configured, true);
         assert.equal(JSON.stringify(body).includes(SERVICE_TOKEN), false);
@@ -1639,12 +1657,13 @@ test("providers v2 reports routes, credential presence, tier models, priorities,
                 lastFailure: null
             }
         }));
-        const observed = await call("GET", CONTROL_API_PATHS.providers, {
-            actor: "viewer-a"
-        });
-        const observedClaude = observed.body.providers.find((provider: { id: string }) => provider.id === "claude");
+        const observed = readControlApiProvidersView();
+        const observedClaude = observed.providers.find((provider: { id: string }) => provider.id === "claude");
+        assert.ok(observedClaude?.health);
         assert.equal(observedClaude.health.inFlightRequests, 2);
-        assert.equal(observed.body.providers.find((provider: { id: string }) => provider.id === "codex").health, null);
+        const observedCodex = observed.providers.find((provider: { id: string }) => provider.id === "codex");
+        assert.ok(observedCodex);
+        assert.equal(observedCodex.health, null);
     } finally {
         setControlApiProviderHealthSource(null);
         restoreEnvironment(saved);
@@ -1928,10 +1947,7 @@ test("Copilot declared models support assignment and independent enablement for 
                 ]
             };
         });
-        const discoveryRead = await call("GET", "/control/provider-models", {
-            actor: "viewer-a"
-        });
-        const { providers: reported } = controlApiProviderModelsResponseSchema.parse(discoveryRead.body);
+        const { providers: reported } = controlApiProviderModelsResponseSchema.parse(readControlApiProviderModelsView());
         assert.equal(reported[0]?.discovery.status, "declared");
 
         const rolePath = `${CONTROL_API_PATHS.providers}/copilot/roles/subagent`;
@@ -2314,7 +2330,7 @@ test("a prompt detail whose command could not be read is not an unknown prompt",
         const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
         mkdirSync(commandsDirectory, { recursive: true });
         writeFileSync(join(commandsDirectory, "audit.md"), "No command frontmatter.");
-        const detail = await call("GET", `${CONTROL_API_PATHS.prompts}/audit`, { actor: "viewer-a" }, { repositoryRoot });
+        const detail = await callIncurReadOperation(PROMPT_DETAIL_OPERATION_PATH, { name: "audit" }, { actor: "viewer-a" }, { repositoryRoot });
         assert.equal(detail.response.statusCode, 503);
         assert.equal(detail.body.error.code, "autodev_control_api_prompt_command_source_not_read");
         // The reason names the file and the fault, so an operator can repair it
@@ -2334,7 +2350,7 @@ test("a prompt that is not there is still an unknown prompt", async () => {
         configure();
         const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
         mkdirSync(commandsDirectory, { recursive: true });
-        const detail = await call("GET", `${CONTROL_API_PATHS.prompts}/absent`, { actor: "viewer-a" }, { repositoryRoot });
+        const detail = await callIncurReadOperation(PROMPT_DETAIL_OPERATION_PATH, { name: "absent" }, { actor: "viewer-a" }, { repositoryRoot });
         // A prompt nobody wrote is a 404. The 503 is for a prompt that could not
         // be read, and the two must not be confused.
         assert.equal(detail.response.statusCode, 404);
@@ -2357,7 +2373,12 @@ test("a prompt version whose catalogue could not be read is not an unknown versi
         const commandsDirectory = join(repositoryRoot, ".rulesync", "commands");
         mkdirSync(commandsDirectory, { recursive: true });
         writeFileSync(join(commandsDirectory, "audit.md"), "No command frontmatter.");
-        const version = await call("GET", `${CONTROL_API_PATHS.prompts}/audit/versions/${"a".repeat(40)}`, { actor: "viewer-a" }, { repositoryRoot });
+        const version = await callIncurReadOperation(
+            PROMPT_VERSION_OPERATION_PATH,
+            { name: "audit", versionHash: "a".repeat(40) },
+            { actor: "viewer-a" },
+            { repositoryRoot }
+        );
         assert.equal(version.response.statusCode, 503);
         assert.equal(version.body.error.code, "autodev_control_api_prompt_version_source_not_read");
         // The reason names the catalogue's own fault, so the operator repairs the
@@ -2382,7 +2403,7 @@ test("a skill whose catalogue could not be read is not an unknown skill", async 
         writeFileSync(join(skillsDirectory, "SKILL.md"), "No skill frontmatter.");
 
         // The collection says the catalogue could not be applied, and says why.
-        const catalogue = await call("GET", CONTROL_API_PATHS.skills, { actor: "viewer-a" }, { repositoryRoot });
+        const catalogue = await callIncurReadOperation(SKILLS_OPERATION_PATH, {}, { actor: "viewer-a" }, { repositoryRoot });
         assert.equal(catalogue.response.statusCode, 200);
         assert.equal(catalogue.body.valid, false);
         assert.ok(catalogue.body.issues.length > 0);
@@ -2390,7 +2411,7 @@ test("a skill whose catalogue could not be read is not an unknown skill", async 
 
         // And the skill's own source read names the skill's own fault, rather
         // than reporting that the skill is not there.
-        const skill = await call("GET", `${CONTROL_API_PATHS.skills}/audit/content`, { actor: "viewer-a" }, { repositoryRoot });
+        const skill = await callIncurReadOperation(SKILL_CONTENT_OPERATION_PATH, { name: "audit" }, { actor: "viewer-a" }, { repositoryRoot });
         assert.equal(skill.response.statusCode, 409);
         assert.equal(skill.body.error.code, "autodev_control_skill_source_invalid");
         assert.match(skill.body.error.message, /catalog is invalid/u);
@@ -2417,7 +2438,7 @@ test("a role assignment naming a declared curated skill resolves without the mat
             providers: {}
         } as unknown as ExecutionContract);
 
-        const catalogue = await call("GET", CONTROL_API_PATHS.skills, { actor: "viewer-a" }, { repositoryRoot });
+        const catalogue = await callIncurReadOperation(SKILLS_OPERATION_PATH, {}, { actor: "viewer-a" }, { repositoryRoot });
         assert.equal(catalogue.response.statusCode, 200);
         assert.equal(catalogue.body.valid, true);
         // Curated skills are not canonical rows: they have no editable source here.
@@ -2429,7 +2450,7 @@ test("a role assignment naming a declared curated skill resolves without the mat
 
         // A declaration that cannot enumerate its skills leaves the join unperformed.
         writeFileSync(join(repositoryRoot, "rulesync.jsonc"), '{ "sources": [{ "source": "google/skills" }] }');
-        const unenumerable = await call("GET", CONTROL_API_PATHS.skills, { actor: "viewer-a" }, { repositoryRoot });
+        const unenumerable = await callIncurReadOperation(SKILLS_OPERATION_PATH, {}, { actor: "viewer-a" }, { repositoryRoot });
         assert.equal(unenumerable.body.valid, false);
         assert.equal(unenumerable.body.unresolvedAssignments, null);
         assert.deepEqual(
@@ -2488,9 +2509,13 @@ test("a permissions response says whether the execution contract was read", asyn
         const unreadable = mkdtempSync(join(tmpdir(), "autodev-permissions-contract-"));
         process.env.CODEX_EXECUTION_CONTRACT_FILE = unreadable;
         setExecutionContractForTests(null);
-        const permissions = await call("GET", CONTROL_API_PATHS.permissions, {
-            actor: "viewer-a"
-        });
+        const permissions = await callIncurReadOperation(
+            PERMISSIONS_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(permissions.response.statusCode, 200);
         assert.equal(permissions.body.executionContractObserved, false);
         assert.deepEqual(permissions.body.rolePermissions, {});
@@ -2830,12 +2855,16 @@ test("Control API surfaces all 13 typed resource families", async () => {
         });
         assert.equal(agentPost.response.statusCode, 404);
 
-        // 2. Providers
+        // 2. Provider collection reads moved to the canonical Incur operations.
         const providers = await call("GET", CONTROL_API_PATHS.providers, {
             actor: "viewer-a"
         });
-        assert.equal(providers.response.statusCode, 200);
-        assert.equal(providers.body.schema, "autodev-control-providers-v5");
+        assert.equal(providers.response.statusCode, 404);
+        assert.equal(providers.body.error.code, "autodev_control_api_unknown_path");
+        const providerModels = await call("GET", "/control/provider-models", { actor: "viewer-a" });
+        const providerVersions = await call("GET", "/control/provider-versions", { actor: "viewer-a" });
+        assert.equal(providerModels.response.statusCode, 404);
+        assert.equal(providerVersions.response.statusCode, 404);
 
         // 3. Contract metadata is exposed through the canonical Incur operation; the former direct route is retired.
         const retiredContract = await call("GET", "/control/contracts", { actor: "viewer-a" });
@@ -2931,9 +2960,13 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.ok(tools.body.tools.every((tool: { usage?: unknown }) => tool.usage === undefined));
 
         // 6. Skills
-        const skills = await call("GET", CONTROL_API_PATHS.skills, {
-            actor: "viewer-a"
-        });
+        const skills = await callIncurReadOperation(
+            SKILLS_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(skills.response.statusCode, 200);
         assert.equal(skills.body.schema, "autodev-control-skills-v2");
         assert.equal(skills.body.source, ".rulesync/skills+execution-contract");
@@ -2995,11 +3028,15 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.ok(Array.isArray(hooks.events) && hooks.events.length > 0, "the hook declaration publishes the events the target receives");
 
         // 8. Permissions
-        const permissions = await call("GET", CONTROL_API_PATHS.permissions, {
-            actor: "viewer-a"
-        });
+        const permissions = await callIncurReadOperation(
+            PERMISSIONS_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(permissions.response.statusCode, 200);
-        assert.equal(permissions.body.schema, "autodev-control-permissions-v2");
+        assert.equal(permissions.body.schema, CONTROL_API_PERMISSIONS_SCHEMA_ID);
         assert.equal(permissions.body.readOnly, true);
         const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
         const permissionsPath = join(repositoryRoot, ".rulesync", "permissions.jsonc");
@@ -3057,23 +3094,31 @@ test("Control API surfaces all 13 typed resource families", async () => {
         }
 
         // 9. Prompts collection and detail
-        const prompts = await call("GET", CONTROL_API_PATHS.prompts, {
-            actor: "viewer-a"
-        });
+        const prompts = await callIncurReadOperation(
+            PROMPTS_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(prompts.response.statusCode, 200);
         assert.equal(prompts.body.schema, "autodev-control-prompts-v2");
         assert.equal(prompts.body.valid, true);
         assert.equal(prompts.body.source, ".rulesync/commands");
         assert.ok(prompts.body.totalCommands > 0);
 
-        const promptDetail = await call("GET", CONTROL_API_PATHS.prompts + "/dry", {
-            actor: "viewer-a"
-        });
+        const promptDetail = await callIncurReadOperation(
+            PROMPT_DETAIL_OPERATION_PATH,
+            { name: "dry" },
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(promptDetail.response.statusCode, 200);
         assert.equal(promptDetail.body.schema, "autodev-control-prompt-detail-v4");
         assert.equal(promptDetail.body.name, "dry");
 
-        const unknownPrompt = await call("GET", CONTROL_API_PATHS.prompts + "/nonexistent-prompt-xyz", { actor: "viewer-a" });
+        const unknownPrompt = await callIncurReadOperation(PROMPT_DETAIL_OPERATION_PATH, { name: "nonexistent-prompt-xyz" }, { actor: "viewer-a" });
         assert.equal(unknownPrompt.response.statusCode, 404);
 
         // 10. Workspaces
@@ -3085,11 +3130,15 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.equal(workspaces.body.data.schema, "autodev-control-workspaces-v3");
 
         // 11. Routing
-        const routing = await call("GET", CONTROL_API_PATHS.routing, {
-            actor: "viewer-a"
-        });
+        const routing = await callIncurReadOperation(
+            ROUTING_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(routing.response.statusCode, 200);
-        assert.equal(routing.body.schema, "autodev-control-routing-v1");
+        assert.equal(routing.body.schema, CONTROL_API_ROUTING_SCHEMA_ID);
         assert.ok(Array.isArray(routing.body.routes));
         // The routing read publishes the effective allocation verdict: which
         // provider would serve a role, and why every other one was refused.
@@ -3253,9 +3302,13 @@ test("Control API prompts listing projects the canonical RuleSyncRepository.load
         }));
         assert.ok(expectedCommands.length > 0);
 
-        const prompts = await call("GET", CONTROL_API_PATHS.prompts, {
-            actor: "viewer-a"
-        });
+        const prompts = await callIncurReadOperation(
+            PROMPTS_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(prompts.response.statusCode, 200);
         assert.equal(prompts.body.schema, "autodev-control-prompts-v2");
         assert.equal(prompts.body.source, ".rulesync/commands");
@@ -3290,7 +3343,7 @@ test("the prompts catalogue says when its role prompts were not read", async () 
 
         // A repository with no role-prompt directory holds no role prompt, and
         // that is an observation: the directory's absence was seen.
-        const withoutDirectory = await call("GET", CONTROL_API_PATHS.prompts, { actor: "viewer-a" }, options);
+        const withoutDirectory = await callIncurReadOperation(PROMPTS_OPERATION_PATH, {}, { actor: "viewer-a" }, options);
         assert.equal(withoutDirectory.response.statusCode, 200);
         assert.deepEqual(withoutDirectory.body.rolePrompts, []);
 
@@ -3301,7 +3354,7 @@ test("the prompts catalogue says when its role prompts were not read", async () 
         const rolesPath = join(repositoryRoot, ".rulesync", "subagents");
         mkdirSync(join(repositoryRoot, ".rulesync"), { recursive: true });
         await writeFileSync(rolesPath, "not a directory\n");
-        const unreadable = await call("GET", CONTROL_API_PATHS.prompts, { actor: "viewer-a" }, options);
+        const unreadable = await callIncurReadOperation(PROMPTS_OPERATION_PATH, {}, { actor: "viewer-a" }, options);
         assert.equal(unreadable.response.statusCode, 200);
         assert.equal(unreadable.body.rolePrompts, null);
         // The command catalogue was read, so its own count is still a measurement.
@@ -3331,7 +3384,7 @@ test("Control API exposes bounded Git prompt history and selected-version diff a
         await writeFileSync(commandPath, canonical.replace("Review the source.", "Review the current source."));
 
         const options = { repositoryRoot };
-        const list = await call("GET", `${CONTROL_API_PATHS.prompts}/audit/versions`, { actor: "viewer-a" }, options);
+        const list = await callIncurReadOperation(PROMPT_VERSIONS_OPERATION_PATH, { name: "audit" }, { actor: "viewer-a" }, options);
         assert.equal(list.response.statusCode, 200);
         assert.equal(list.body.schema, "autodev-control-prompt-versions-v2");
         assert.equal(list.body.name, "audit");
@@ -3342,7 +3395,12 @@ test("Control API exposes bounded Git prompt history and selected-version diff a
         assert.equal(list.body.versions.length, 1);
         const revision = list.body.versions[0].versionHash as string;
 
-        const version = await call("GET", `${CONTROL_API_PATHS.prompts}/audit/versions/${revision}`, { actor: "viewer-a" }, options);
+        const version = await callIncurReadOperation(
+            PROMPT_VERSION_OPERATION_PATH,
+            { name: "audit", versionHash: revision },
+            { actor: "viewer-a" },
+            options
+        );
         assert.equal(version.response.statusCode, 200);
         assert.equal(version.body.schema, "autodev-control-prompt-version-v1");
         assert.equal(version.body.name, "audit");
@@ -3351,7 +3409,12 @@ test("Control API exposes bounded Git prompt history and selected-version diff a
         assert.match(version.body.diff, /-Review the source\./u);
         assert.match(version.body.diff, /\+Review the current source\./u);
 
-        const mutation = await call("PATCH", `${CONTROL_API_PATHS.prompts}/audit/versions/${revision}`, { actor: "operator-a", body: {} }, options);
+        const mutation = await call(
+            "PATCH",
+            `${PROMPT_VERSION_OPERATION_PATH}?name=audit&versionHash=${revision}`,
+            { actor: "operator-a", body: {} },
+            options
+        );
         assert.equal(mutation.response.statusCode, 405);
         assert.equal(mutation.response.headers.allow, "GET");
 
@@ -3360,9 +3423,9 @@ test("Control API exposes bounded Git prompt history and selected-version diff a
             const noGitCommands = join(unavailableRepository, ".rulesync", "commands");
             mkdirSync(noGitCommands, { recursive: true });
             writeFileSync(join(noGitCommands, "audit.md"), "---\ndescription: Review source.\n---\n\n# Audit\n");
-            const unavailable = await call(
-                "GET",
-                `${CONTROL_API_PATHS.prompts}/audit/versions`,
+            const unavailable = await callIncurReadOperation(
+                PROMPT_VERSIONS_OPERATION_PATH,
+                { name: "audit" },
                 { actor: "viewer-a" },
                 { repositoryRoot: unavailableRepository }
             );
@@ -3410,7 +3473,7 @@ test("Control API pages prompt history and opens a revision from an older page",
         }
 
         const options = { repositoryRoot };
-        const newest = await call("GET", `${CONTROL_API_PATHS.prompts}/audit/versions`, { actor: "viewer-a" }, options);
+        const newest = await callIncurReadOperation(PROMPT_VERSIONS_OPERATION_PATH, { name: "audit" }, { actor: "viewer-a" }, options);
         assert.equal(newest.response.statusCode, 200);
         assert.equal(newest.body.hasMore, true);
         assert.equal(newest.body.offset, 0);
@@ -3418,7 +3481,7 @@ test("Control API pages prompt history and opens a revision from an older page",
         assert.equal(newest.body.versions.length, 20);
         assert.equal(newest.body.versions[0].versionHash, revisions[24]);
 
-        const older = await call("GET", `${CONTROL_API_PATHS.prompts}/audit/versions?offset=20`, { actor: "viewer-a" }, options);
+        const older = await callIncurReadOperation(PROMPT_VERSIONS_OPERATION_PATH, { name: "audit", offset: 20 }, { actor: "viewer-a" }, options);
         assert.equal(older.response.statusCode, 200);
         assert.equal(older.body.hasMore, false);
         assert.equal(older.body.offset, 20);
@@ -3429,16 +3492,26 @@ test("Control API pages prompt history and opens a revision from an older page",
         // A revision from the older page opens like any other.
         const oldest = revisions[0];
         assert.ok(oldest);
-        const version = await call("GET", `${CONTROL_API_PATHS.prompts}/audit/versions/${oldest}`, { actor: "viewer-a" }, options);
+        const version = await callIncurReadOperation(
+            PROMPT_VERSION_OPERATION_PATH,
+            { name: "audit", versionHash: oldest },
+            { actor: "viewer-a" },
+            options
+        );
         assert.equal(version.response.statusCode, 200);
         assert.equal(version.body.versionHash, oldest);
         assert.match(version.body.content, /Revision 0\./u);
 
         // A page the repository cannot answer is refused rather than clamped.
         for (const query of ["offset=-1", "offset=1.5", "offset=abc", "limit=0", "limit=101", "page=2"]) {
-            const refused = await call("GET", `${CONTROL_API_PATHS.prompts}/audit/versions?${query}`, { actor: "viewer-a" }, options);
+            const refused = await callIncurReadOperation(
+                PROMPT_VERSIONS_OPERATION_PATH,
+                { name: "audit", ...Object.fromEntries(new URLSearchParams(query)) },
+                { actor: "viewer-a" },
+                options
+            );
             assert.equal(refused.response.statusCode, 400, `expected ${query} to be refused`);
-            assert.equal(refused.body.error.code, "autodev_control_api_prompt_history_page_invalid");
+            assert.equal(refused.body.error.code, "VALIDATION_ERROR");
         }
     } finally {
         restoreEnvironment(saved);
@@ -3456,7 +3529,7 @@ test("Control API prompt detail serves the canonical command content from RuleSy
         const target = assets.commands[0];
         assert.ok(target);
 
-        const detail = await call("GET", CONTROL_API_PATHS.prompts + "/" + encodeURIComponent(target.name), { actor: "viewer-a" });
+        const detail = await callIncurReadOperation(PROMPT_DETAIL_OPERATION_PATH, { name: target.name }, { actor: "viewer-a" });
         assert.equal(detail.response.statusCode, 200);
         assert.equal(detail.body.schema, "autodev-control-prompt-detail-v4");
         assert.equal(detail.body.name, target.name);
@@ -3511,7 +3584,7 @@ test("a canonical command is read-only: a write is refused and the source is unt
         for (const actor of ["viewer-a", "operator-a"]) {
             const attempt = await call(
                 "PATCH",
-                CONTROL_API_PATHS.prompts + "/dry",
+                `${PROMPT_DETAIL_OPERATION_PATH}?name=dry`,
                 { actor, body: { content, expectedRevision: current.revision } },
                 runtimeOptions
             );
@@ -3535,16 +3608,20 @@ test("Control API prompt detail serves an unshadowed role prompt from its canoni
     const saved = saveEnvironment();
     try {
         configure();
-        const prompts = await call("GET", CONTROL_API_PATHS.prompts, {
-            actor: "viewer-a"
-        });
+        const prompts = await callIncurReadOperation(
+            PROMPTS_OPERATION_PATH,
+            {},
+            {
+                actor: "viewer-a"
+            }
+        );
         assert.equal(prompts.response.statusCode, 200);
         const commandNames = new Set(prompts.body.commands.map((command: { name: string }) => command.name));
         const rolePrompt = prompts.body.rolePrompts.find((entry: { role: string; path: string }) => !commandNames.has(entry.role)) as
             { role: string; path: string } | undefined;
         assert.ok(rolePrompt, "expected at least one role prompt without a command shadow");
 
-        const detail = await call("GET", CONTROL_API_PATHS.prompts + "/" + encodeURIComponent(rolePrompt.role), { actor: "viewer-a" });
+        const detail = await callIncurReadOperation(PROMPT_DETAIL_OPERATION_PATH, { name: rolePrompt.role }, { actor: "viewer-a" });
         assert.equal(detail.response.statusCode, 200);
         assert.equal(detail.body.schema, "autodev-control-prompt-detail-v4");
         assert.equal(detail.body.type, "role");

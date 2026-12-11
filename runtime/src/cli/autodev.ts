@@ -26,11 +26,9 @@ import {
     GOAL_TABS_SUBCOMMAND_USAGE,
     GOAL_TABS_SUBCOMMANDS
 } from "./gateway.ts";
-import { dispatchHookCommand, HOOK_NAMES, type HookCommandBackend } from "./hook.ts";
 import { dispatchInstallCommand, type InstallCommandBackend } from "./install.ts";
 import { dispatchLeaseCommand, LEASE_SUBCOMMANDS, type LeaseCommandBackend } from "./lease.ts";
 import { defaultPlaytestBackend, dispatchPlaytestCommand, type PlaytestCommandBackend, PLAYTESTS_SUBCOMMANDS } from "./playtest.ts";
-import { dispatchProviderCommand, PROVIDER_NAMES, type ProviderCommandBackend } from "./provider.ts";
 import { dispatchQualifyCommand, type QualifyCommandBackend } from "./qualify.ts";
 import { dispatchRepositoryCommand, REPO_SUBCOMMANDS, type RepositoryCommandBackend } from "./repository.ts";
 import { dispatchRouterCommand, ROUTER_COMMANDS, type RouterCommandBackend } from "./router.ts";
@@ -123,15 +121,8 @@ function renderCommand(kind: string, argv: string[]): number {
 The command families `--help` advertises, in the order it lists them, each
 paired with the values its subcommand accepts.
 
-Assembled from the same lists the dispatchers validate against. It used to
-be one string literal with the subcommands typed out a second time, so
-nothing connected the help to the validators: a command could be advertised
-here and rejected there, which is exactly how `render` ended up described as
-unimplemented while `--help` listed it. `render`, `router`, `provider`,
-`hook`, and `repo` now expand their alternatives automatically, so the two
-families whose values were previously undiscoverable -- `provider` and
-`hook` -- name what they accept instead of showing a bare `<name>`, and
-reading `--help` is enough rather than running a command to fail.
+The help rows use the same vocabularies as their dispatchers, so accepted
+alternatives stay aligned with what the CLI advertises.
 */
 const COMMAND_ROWS: readonly (readonly [string, string])[] = [
     ["check", ""],
@@ -140,8 +131,6 @@ const COMMAND_ROWS: readonly (readonly [string, string])[] = [
     ["workspaces", WORKSPACE_SUBCOMMANDS.join("|")],
     ["render", RENDER_TARGETS.join("|")],
     ["router", ROUTER_COMMANDS.join("|")],
-    ["provider", PROVIDER_NAMES.join("|")],
-    ["hook", HOOK_NAMES.join("|")],
     ["repo", REPO_SUBCOMMANDS.join("|")],
     ["qualify", ""],
     ["playtest", PLAYTESTS_SUBCOMMANDS.join("|")],
@@ -222,8 +211,6 @@ function usage(): void {
 
 export interface CliBackends {
     router?: RouterCommandBackend;
-    provider?: ProviderCommandBackend;
-    hook?: HookCommandBackend;
     repo?: RepositoryCommandBackend;
     install?: InstallCommandBackend;
     playtest?: PlaytestCommandBackend;
@@ -290,12 +277,6 @@ export function runMain(argv: string[] | undefined, backends: CliBackends = {}):
     if (command === "render") return renderCommand(subcommand ?? "", rest);
     if (command === "router") {
         return dispatchFamilyCommand("router", subcommand, rest, (name) => dispatchRouterCommand(name, backends.router));
-    }
-    if (command === "provider") {
-        return dispatchFamilyCommand("provider", subcommand, rest, (name) => dispatchProviderCommand(name, backends.provider));
-    }
-    if (command === "hook") {
-        return dispatchFamilyCommand("hook", subcommand, rest, (name) => dispatchHookCommand(name, backends.hook));
     }
     if (command === "repo") {
         return dispatchRepositoryCommand(subcommand ?? "", rest, backends.repo);

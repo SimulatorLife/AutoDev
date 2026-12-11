@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
@@ -24,6 +27,7 @@ import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-catalog-rpc.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
@@ -216,17 +220,24 @@ async function assertOperationInventory(
     assert.equal(mappingPairs.size, mappings.length, "nested HTTP paths and custom MCP names retain a unique canonical mapping");
 }
 
-type OperationZodObject = {
-    readonly shape: Record<string, unknown>;
+type OperationZodType = z.ZodType & {
     safeParse(value: unknown): { readonly success: boolean };
+};
+
+type OperationZodObject = OperationZodType & {
+    readonly shape: Record<string, unknown>;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isOperationZodType(value: unknown): value is OperationZodType {
+    return isRecord(value) && typeof value.safeParse === "function";
+}
+
 function isOperationZodObject(value: unknown): value is OperationZodObject {
-    return isRecord(value) && isRecord(value.shape) && typeof value.safeParse === "function";
+    return isRecord(value) && typeof value.safeParse === "function" && isRecord(value.shape);
 }
 
 function operationInputSchemas(mapping: CanonicalOperationMapping, globals: unknown): OperationZodObject[] {
@@ -251,7 +262,7 @@ function operationInputContract(schemas: readonly OperationZodObject[]): Record<
     const required = new Set<string>();
     let strict = false;
     for (const schema of schemas) {
-        const jsonSchema = Schema.toJsonSchema(schema as z.ZodType, { io: "input" });
+        const jsonSchema = Schema.toJsonSchema(schema, { io: "input" });
         Object.assign(properties, isRecord(jsonSchema.properties) ? jsonSchema.properties : {});
         if (Array.isArray(jsonSchema.required)) {
             for (const name of jsonSchema.required) if (typeof name === "string") required.add(name);
@@ -385,7 +396,13 @@ function createOperationRequest(path: string, method: string, input: Record<stri
 function comparableOperationResult(operation: string, result: unknown): unknown {
     if (typeof result !== "object" || result === null || Array.isArray(result)) return result;
     const record = result as Record<string, unknown>;
-    if (operation === CONTROL_API_PROMPT_DETAIL_OPERATION_NAME || operation === CONTROL_API_SKILL_CONTENT_OPERATION_NAME) {
+    if (
+        operation === CONTROL_API_PROMPT_DETAIL_OPERATION_NAME ||
+        operation === CONTROL_API_SKILL_CONTENT_OPERATION_NAME ||
+        operation === CONTROL_API_PROVIDERS_OPERATION_NAME ||
+        operation === CONTROL_API_PROVIDER_MODELS_OPERATION_NAME ||
+        operation === CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME
+    ) {
         return normalizeOperationObservationTimes(record);
     }
     if (operation === "list-workspace-catalog") {
@@ -892,9 +909,32 @@ test("canonical read operations have CLI, MCP, and HTTP execution and validation
     const promptVersions = objectResult(await mcpToolCall(client, CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME, { name: "dry", limit: 1 }));
     const promptVersion = (promptVersions.versions as Array<{ readonly versionHash: string }>)[0];
     assert.ok(promptVersion?.versionHash, "the canonical command has a committed prompt version for parity");
+    assert.deepEqual(providerControlCatalogRpcRequestSchema.parse({ coordinatorSession: "autodev-diagnostics-parity" }), {
+        coordinatorSession: "autodev-diagnostics-parity"
+    });
+    assert.throws(() => providerControlCatalogRpcRequestSchema.parse({ coordinatorSession: "autodev-diagnostics-parity", extra: true }));
+
     const operations = [
         {
             name: "get-model-catalog",
+            mcpOptions: {},
+            cliArgs: ["--json"],
+            query: {}
+        },
+        {
+            name: CONTROL_API_PROVIDERS_OPERATION_NAME,
+            mcpOptions: {},
+            cliArgs: ["--json"],
+            query: {}
+        },
+        {
+            name: CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
+            mcpOptions: {},
+            cliArgs: ["--json"],
+            query: {}
+        },
+        {
+            name: CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME,
             mcpOptions: {},
             cliArgs: ["--json"],
             query: {}
@@ -1305,11 +1345,8 @@ test("all canonical operation schemas and safe validation failures match across 
         );
 
         const outputSchema = mapping.command.output;
-        assert.ok(
-            isRecord(outputSchema) && typeof outputSchema.safeParse === "function",
-            mapping.mcpName + " declares its canonical output Zod schema"
-        );
-        const canonicalOutput = Schema.toJsonSchema(outputSchema as z.ZodType, { io: "output" });
+        assert.ok(isOperationZodType(outputSchema), mapping.mcpName + " declares its canonical output Zod schema");
+        const canonicalOutput = Schema.toJsonSchema(outputSchema, { io: "output" });
         const mcpOutput = mcpTool.outputSchema;
         if (canonicalOutput.type === "object") {
             assert.ok(mcpOutput, mapping.mcpName + " exposes its object output schema through MCP");

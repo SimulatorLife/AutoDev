@@ -6,6 +6,8 @@ import { canonicalTimestampSchema, providerModelDiscoverySchema } from "./provid
 import { reconciliationStatusSchema, reconciliationViewSchema } from "./shared.ts";
 
 export const CONTROL_API_PROVIDERS_SCHEMA_ID = "autodev-control-providers-v5" as const;
+export const CONTROL_API_PROVIDERS_OPERATION_NAME = "get-providers" as const;
+export const CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME = "get-provider-versions" as const;
 export const CONTROL_API_PROVIDER_CHECK_SCHEMA_ID = "autodev-control-provider-check-v1" as const;
 export const CONTROL_API_PROVIDER_VERSIONS_SCHEMA_ID = "autodev-control-provider-versions-v1" as const;
 export const CONTROL_API_PROVIDER_VERSIONS_SOURCE = "runtime-provider-cli-versions" as const;
@@ -351,11 +353,7 @@ export const controlApiProviderAgentModelPatchResponseSchema = z
     .readonly();
 
 export const controlApiProviderRoutingUpdateResponseSchema = z
-    .union([
-        controlApiProviderRolePatchResponseSchema,
-        controlApiProviderAgentModelPatchResponseSchema,
-        controlApiProviderEnabledPatchResponseSchema
-    ])
+    .union([controlApiProviderRolePatchResponseSchema, controlApiProviderAgentModelPatchResponseSchema, controlApiProviderEnabledPatchResponseSchema])
     .readonly();
 
 export const controlApiProviderLimitsPatchResponseSchema = z

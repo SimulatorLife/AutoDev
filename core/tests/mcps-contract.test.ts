@@ -57,7 +57,7 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
                 workspace: "autodev",
                 role: "orchestrator",
                 roles: ["orchestrator"],
-                surfaces: [{ role: "orchestrator", url: "http://127.0.0.1:4109/mcp" }],
+                surfaceUrl: "http://127.0.0.1:4109/chatgpt/mcp",
                 reviewed: { lsp: ["goto_definition"] },
                 grants: { lsp: ["goto_definition"] },
                 error: null

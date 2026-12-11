@@ -157,7 +157,7 @@ test("pending enrollment widget recovers private proof after the bridge reconnec
     host.receive({ method: "ui/notifications/tool-result", params: { structuredContent: { status: "enrollment_pending", enrollment } } });
     assert.equal(host.extensionMessages.length, 0);
     host.advance(10_000);
-    assert.deepEqual(host.messages.at(-1)?.params, { name: "get_goal", arguments: { enrollmentProofFor: enrollmentId } });
+    assert.deepEqual(host.messages.at(-1)?.params, { name: "workspace__get_goal", arguments: { enrollmentProofFor: enrollmentId } });
     const id = host.messages.at(-1)?.id;
     const reply = { id, result: { structuredContent: { status: "unbound", enrollment }, _meta: { autodevEnrollmentProof: proof } } };
     host.receive({ ...reply, id: 99 });

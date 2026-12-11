@@ -19,10 +19,7 @@ const GATEWAY: ControlApiMcpGateway = {
     workspace: "/Users/operator/Projects/example",
     role: "orchestrator",
     roles: ["orchestrator", "reviewer"],
-    surfaces: [
-        { role: "orchestrator", url: "http://127.0.0.1:3312/orchestrator/mcp" },
-        { role: "reviewer", url: "http://127.0.0.1:3312/reviewer/mcp" }
-    ],
+    surfaceUrl: "http://127.0.0.1:3312/chatgpt/mcp",
     reviewed: { lsp: ["lsp_hover", "lsp_goto_definition"], memory: ["read"] },
     grants: { lsp: ["lsp_hover"], memory: ["read"] },
     error: null
@@ -41,15 +38,16 @@ const CATALOG: ControlApiMcpsResponse = {
 
 const render = (gateway: ControlApiMcpGateway | null): string => renderToStaticMarkup(React.createElement(McpGatewayPanel, { gateway }));
 
-test("the gateway panel reports readiness, published surfaces and effective grants", () => {
+test("the gateway panel reports readiness, its one ChatGPT surface, the roles it serves and effective grants", () => {
     const html = render(GATEWAY);
     assert.match(html, /data-mcp-gateway-status="Ready"/u);
     assert.match(html, /com\.codex\.autodev-mcp-gateway/u);
     assert.match(html, /http:\/\/127\.0\.0\.1:3312\/readyz/u);
-    // The published surface names the role and the URL it is served on. The
-    // role is a named agent with its own page, so the name opens that page and
-    // the URL it is served on stays beside it.
-    assert.match(html, /href="\/agents\/reviewer"[^>]*>reviewer<\/a> → http:\/\/127\.0\.0\.1:3312\/reviewer\/mcp/u);
+    // Every role is served on the one ChatGPT surface. Each served role is a
+    // named agent with its own page, so its name opens that page.
+    assert.match(html, /http:\/\/127\.0\.0\.1:3312\/chatgpt\/mcp/u);
+    assert.match(html, /href="\/agents\/reviewer"[^>]*>reviewer<\/a>/u);
+    assert.match(html, /data-chips="mcp-gateway-roles"/u);
     assert.match(html, /data-mcp-gateway-grant="lsp"/u);
     assert.match(html, /Narrowed from 2 reviewed/u);
     // The memory grant was not narrowed, so it carries no narrowing note.
@@ -64,8 +62,8 @@ test("the gateway panel is a read-only view with no mutation control", () => {
 
 test("the gateway panel keeps not installed, not ready, unreadable and unobserved apart", () => {
     assert.match(
-        render({ ...GATEWAY, installed: false, ready: false, surfaces: [] }),
-        /data-mcp-gateway-status="Not installed"[\s\S]*No surface is published until the gateway is installed/u
+        render({ ...GATEWAY, installed: false, ready: false, roles: [], surfaceUrl: null }),
+        /data-mcp-gateway-status="Not installed"[\s\S]*No role is served until the gateway is installed/u
     );
     assert.match(render({ ...GATEWAY, ready: false }), /data-mcp-gateway-status="Installed, not ready"/u);
     const unreadable = render({
@@ -90,7 +88,7 @@ test("an MCP catalog whose gateway the panel cannot read fails closed", async ()
         { ...CATALOG, gateway: { ...GATEWAY, ready: "yes" } },
         {
             ...CATALOG,
-            gateway: { ...GATEWAY, surfaces: [{ role: "orchestrator" }] }
+            gateway: { ...GATEWAY, surfaceUrl: 3312 }
         },
         { ...CATALOG, gateway: { ...GATEWAY, grants: { lsp: "lsp_hover" } } },
         { ...CATALOG, schema: "autodev-control-mcps-v2" }

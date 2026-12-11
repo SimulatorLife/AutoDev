@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { type ControlApiModelRecord, LOCAL_CONTROL_API_ACTOR, providerModelDiscoverySchema } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_SCHEMA_ID,
+    CONTROL_API_PROVIDER_VERSIONS_SCHEMA_ID,
+    CONTROL_API_PROVIDER_VERSIONS_SOURCE,
+    type ControlApiModelRecord,
+    LOCAL_CONTROL_API_ACTOR,
+    providerModelDiscoverySchema
+} from "@simulatorlife/autodev-core";
 
 import {
     providerDiscoverySummaries,
@@ -12,7 +22,7 @@ import {
     providerModelRows,
     unsupportedProviderModels
 } from "../src/features/providers/provider-model-discovery.ts";
-import { fetchProviderModelDiscovery } from "../src/lib/server/control-api.ts";
+import { fetchProviderModelDiscovery, fetchProviders, fetchProviderVersions } from "../src/lib/server/control-api.ts";
 
 const config = {
     baseUrl: "http://127.0.0.1:4101",
@@ -21,20 +31,23 @@ const config = {
 
 function response(discovery: unknown): Response {
     return Response.json({
-        schema: "autodev-control-provider-model-discovery-v2",
-        source: "runtime-provider-discovery",
-        providers: [
-            { provider: "antigravity-gemini", discovery },
-            {
-                provider: "copilot",
-                discovery: {
-                    status: "unavailable",
-                    source: null,
-                    lastAttemptAt: null,
-                    reason: "No machine-readable model listing is configured."
+        ok: true,
+        data: {
+            schema: "autodev-control-provider-model-discovery-v2",
+            source: "runtime-provider-discovery",
+            providers: [
+                { provider: "antigravity-gemini", discovery },
+                {
+                    provider: "copilot",
+                    discovery: {
+                        status: "unavailable",
+                        source: null,
+                        lastAttemptAt: null,
+                        reason: "No machine-readable model listing is configured."
+                    }
                 }
-            }
-        ]
+            ]
+        }
     });
 }
 
@@ -42,10 +55,11 @@ test("provider model discovery reads the authenticated Runtime projection", asyn
     const requests: Array<{ url: string; method: string; headers: Headers }> = [];
     const result = await fetchProviderModelDiscovery(config, {
         fetchImpl: async (input, init) => {
+            const request = new Request(input, init);
             requests.push({
-                url: String(input),
-                method: init?.method ?? "GET",
-                headers: new Headers(init?.headers)
+                url: request.url,
+                method: request.method,
+                headers: request.headers
             });
             return response({
                 status: "observed",
@@ -77,7 +91,7 @@ test("provider model discovery reads the authenticated Runtime projection", asyn
     assert.equal(result.data.providers[1]?.discovery.status, "unavailable");
     assert.deepEqual(requests, [
         {
-            url: "http://127.0.0.1:4101/control/provider-models",
+            url: `http://127.0.0.1:4101/control/operations/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`,
             method: "GET",
             headers: new Headers({
                 authorization: `Bearer ${config.serviceToken}`,
@@ -86,6 +100,51 @@ test("provider model discovery reads the authenticated Runtime projection", asyn
             })
         }
     ]);
+});
+
+test("provider catalog Console reads use the generated Incur operations", async () => {
+    const requests: Request[] = [];
+    const responses: Readonly<Record<string, unknown>> = {
+        [CONTROL_API_PROVIDERS_OPERATION_NAME]: {
+            schema: CONTROL_API_PROVIDERS_SCHEMA_ID,
+            orchestratorTier: "orchestrator",
+            quotaAxi: null,
+            tiers: [],
+            providers: []
+        },
+        [CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME]: {
+            schema: CONTROL_API_PROVIDER_VERSIONS_SCHEMA_ID,
+            source: CONTROL_API_PROVIDER_VERSIONS_SOURCE,
+            providers: []
+        }
+    };
+    const fetchImpl: typeof fetch = async (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        requests.push(request);
+        const operation = new URL(request.url).pathname.split("/").at(-1)!;
+        const data = responses[operation];
+        assert.ok(data, `generated provider operation is known: ${operation}`);
+        return Response.json({ ok: true, data });
+    };
+
+    const providers = await fetchProviders(config, { fetchImpl });
+    const versions = await fetchProviderVersions(config, { fetchImpl });
+
+    assert.equal(providers.kind, "ok");
+    assert.equal(versions.kind, "ok");
+    assert.deepEqual(
+        requests.map((request) => request.url),
+        [
+            `http://127.0.0.1:4101/control/operations/${CONTROL_API_PROVIDERS_OPERATION_NAME}`,
+            `http://127.0.0.1:4101/control/operations/${CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME}`
+        ]
+    );
+    for (const request of requests) {
+        assert.equal(request.method, "GET");
+        assert.equal(request.headers.get("authorization"), `Bearer ${config.serviceToken}`);
+        assert.equal(request.headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
+        assert.equal(request.headers.get("accept"), "application/json");
+    }
 });
 
 test("provider discovery preserves stale state instead of treating it as current", async () => {

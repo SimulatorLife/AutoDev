@@ -1073,12 +1073,7 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
                         workspace: "/workspace",
                         role: "orchestrator",
                         roles: ["orchestrator"],
-                        surfaces: [
-                            {
-                                role: "orchestrator",
-                                url: "http://127.0.0.1:3312/orchestrator/mcp"
-                            }
-                        ],
+                        surfaceUrl: "http://127.0.0.1:3312/chatgpt/mcp",
                         reviewed: { lsp: ["lsp_hover"] },
                         grants: { lsp: ["lsp_hover"] },
                         error: null

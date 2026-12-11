@@ -126,6 +126,7 @@ function parseCheckpointTask(
         createdAt,
         updatedAt,
         goalId: provenance.goalId,
+        ...(isRecord(item.provenance) && { provenanceRecorded: true }),
         ...(item.allocationUnavailable === true && { allocationUnavailable: true }),
         ...(item.allocationLimited === true && { allocationLimited: true }),
         provenanceConversation: provenance.conversation

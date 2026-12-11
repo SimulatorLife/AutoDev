@@ -1,38 +1,22 @@
 /**
-The site's MCP app that carries one AutoDev role's tool surface.
+The site's MCP app that carries AutoDev's tools.
 
-The shared gateway publishes a role-scoped endpoint per role, and the site
-reaches each one through the connector the operator installed for it. The
-connector's display name is what the site's own UI shows and what the
-transport selects, so AutoDev defines the name and the operator installs
-the connector under it.
+The shared gateway publishes one surface for every role, and the site reaches
+it through the one connector the operator installed. The connector's display
+name is what the site's own UI shows and what the transport selects, so
+AutoDev defines the name and the operator installs the connector under it.
+Which role a conversation acts as is bound per conversation, not per app.
 */
 
 /**
-The base name every role's app name is derived from.
-*/
-export const CHATGPT_MCP_APP_BASE_ENV = "AUTODEV_CHATGPT_MCP_APP_BASE";
-/**
-One explicit app name, used for every role.
+An explicit app name, when the operator installed the connector under another.
 */
 export const CHATGPT_MCP_APP_ENV = "AUTODEV_CHATGPT_MCP_APP";
-/**
-The role whose app keeps the bare base name.
-*/
-export const DEFAULT_CHATGPT_MCP_APP_ROLE = "orchestrator";
-export const DEFAULT_CHATGPT_MCP_APP_BASE = "AutoDev";
+export const DEFAULT_CHATGPT_MCP_APP = "AutoDev";
 
 /**
-The app name for a role.
-
-An explicit `AUTODEV_CHATGPT_MCP_APP` wins for every role, because one
-connector can only ever reach one endpoint: an operator who serves a
-single role should not have to keep the role in the name.
+The name of the app every role's turns attach.
 */
-export function resolveChatgptMcpApp(role: string, environment: NodeJS.ProcessEnv = process.env): string {
-    const explicit = environment[CHATGPT_MCP_APP_ENV]?.trim();
-    if (explicit) return explicit;
-    const base = environment[CHATGPT_MCP_APP_BASE_ENV]?.trim() || DEFAULT_CHATGPT_MCP_APP_BASE;
-    const normalized = role.trim().toLowerCase();
-    return normalized === DEFAULT_CHATGPT_MCP_APP_ROLE ? base : `${base} ${normalized}`;
+export function resolveChatgptMcpApp(environment: NodeJS.ProcessEnv = process.env): string {
+    return environment[CHATGPT_MCP_APP_ENV]?.trim() || DEFAULT_CHATGPT_MCP_APP;
 }

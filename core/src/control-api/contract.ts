@@ -241,12 +241,21 @@ v60: operator agent enablement moves from
 `update-agent-enablement` operation. The Console uses the generated
 operation path. Agent detail remains a read-only resource, and enablement
 retains revision fencing, serialized persistence, rollback and audit.
+v61: `GET /control/permissions` and `GET /control/routing` move to the
+canonical Incur `get-permissions` and `get-routing` operations. The
+Console uses the generated `get-permissions` path, and both direct
+collection routes are removed.
+v62: `GET /control/providers`, `GET /control/provider-models` and
+`GET /control/provider-versions` move to the canonical Incur
+`get-providers`, `get-provider-models` and `get-provider-versions` operations.
+The Console uses generated operation paths, and the direct collection reads
+are removed while provider mutation resources remain.
 */
 export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
 
 export const CONTROL_API_CONTRACT = {
     schema: "autodev-control-api-contract-v1",
-    version: 60
+    version: 62
 } as const;
 
 export const controlApiContractResponseSchema = z

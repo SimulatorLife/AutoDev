@@ -63,9 +63,9 @@ import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
 import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
 import { errorMessage } from "../shared/error-message.ts";
-import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
+import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
 import { KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
 import {
@@ -649,9 +649,23 @@ const workspaceControlBackendSchema = z
     })
     .strict();
 
+/**
+The one surface every ChatGPT conversation reaches. Each server on it is
+served by the role routes listed for it, and each call goes to the route of
+the role its conversation is bound to (the primary role when it has none).
+*/
+const chatgptSurfaceSchema = z
+    .object({
+        primaryRole: z.string().regex(/^[a-z0-9-]+$/u),
+        // Server name to its pooled route key per role.
+        servers: z.record(identifier, z.record(z.string().regex(/^[a-z0-9-]+$/u), identifier))
+    })
+    .strict();
+
 export const chatgptBackendPoolConfigSchema = z
     .object({
         version: z.literal(1),
+        surface: chatgptSurfaceSchema.optional(),
         servers: z.record(
             identifier,
             z.discriminatedUnion("kind", [
@@ -944,6 +958,12 @@ interface LogicalSession {
     lastSeen: number;
 }
 
+/**
+Finds a logical session another route owns. Role routes behind the shared
+ChatGPT surface deliver progress to the session the surface route created.
+*/
+type SessionResolver = (sessionId: string) => LogicalSession | undefined;
+
 function parseJson(value: string): JsonRecord | null {
     try {
         const parsed: unknown = JSON.parse(value);
@@ -1118,7 +1138,7 @@ class PooledBackendController {
     // reap or admit more task creations on that backend until explicit close.
     private uncertainTaskBackend: LiveBackend | null = null;
     private readonly sessions = new Map<string, LogicalSession>();
-    private readonly resolveSession: ((sessionId: string) => LogicalSession | undefined) | undefined;
+    private readonly resolveSession: SessionResolver | undefined;
 
     readonly name: string;
 
@@ -1127,7 +1147,7 @@ class PooledBackendController {
         spec: PooledBackendSpec,
         options: ChatgptBackendPoolOptions,
         discovery?: ControllerDiscoveryOptions,
-        resolveSession?: (sessionId: string) => LogicalSession | undefined
+        resolveSession?: SessionResolver
     ) {
         this.name = name;
         this.spec = spec;
@@ -1581,7 +1601,7 @@ class PooledBackendController {
         if (!pending || pending.backend !== backend || pending.cancelled || pending.progressToken === undefined || !pending.sessionId) {
             return;
         }
-        const session = this.resolveSession ? this.resolveSession(pending.sessionId) : this.sessions.get(pending.sessionId);
+        const session = this.resolveSession?.(pending.sessionId) ?? this.sessions.get(pending.sessionId);
         if (!session) return;
         this.sendNotification(session, {
             jsonrpc: "2.0",
@@ -4158,6 +4178,7 @@ class ScopedController {
     private readonly filesystemMutations = new Map<string, number>();
     private readonly allowUnscopedSessionCancellation: boolean;
     private readonly resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution;
+    private readonly sharedSessions: SessionResolver | undefined;
     readonly name: string;
 
     constructor(
@@ -4166,7 +4187,8 @@ class ScopedController {
         resolve: (message: JsonRecord, isSettlementProbe?: boolean) => ScopeResolution,
         options: ChatgptBackendPoolOptions,
         catalogueDiscovery?: ControllerDiscoveryOptions,
-        isUnscopedSessionCancellationAllowed = false
+        isUnscopedSessionCancellationAllowed = false,
+        sharedSessions?: SessionResolver
     ) {
         this.name = name;
         this.resolve = resolve;
@@ -4183,7 +4205,8 @@ class ScopedController {
                       }
                   }
                 : catalogueSpec;
-        this.catalogue = new PooledBackendController(name, discoverySpec, options, catalogueDiscovery);
+        this.catalogue = new PooledBackendController(name, discoverySpec, options, catalogueDiscovery, sharedSessions);
+        this.sharedSessions = sharedSessions;
     }
 
     private scope(key: string, spec: () => PooledBackendSpec): PooledBackendController | null {
@@ -4200,8 +4223,12 @@ class ScopedController {
             this.scopes.delete(idle[0]);
             void idle[1].close();
         }
-        const controller = new PooledBackendController(this.name, spec(), this.options, undefined, (sessionId) =>
-            this.catalogue.getSession(sessionId)
+        const controller = new PooledBackendController(
+            this.name,
+            spec(),
+            this.options,
+            undefined,
+            (sessionId) => this.sharedSessions?.(sessionId) ?? this.catalogue.getSession(sessionId)
         );
         this.scopes.set(key, controller);
         return controller;
@@ -4462,7 +4489,12 @@ class ScopedController {
 }
 
 // One backend per ChatGPT conversation, named by its digest.
-function conversationScoped(name: string, spec: ConversationScopedSpec, options: ChatgptBackendPoolOptions): ScopedController {
+function conversationScoped(
+    name: string,
+    spec: ConversationScopedSpec,
+    options: ChatgptBackendPoolOptions,
+    sharedSessions?: SessionResolver
+): ScopedController {
     const scoped = (scope: string): PooledBackendSpec => {
         const variable = spec.conversationScopedEnv;
         return {
@@ -4481,7 +4513,8 @@ function conversationScoped(name: string, spec: ConversationScopedSpec, options:
         },
         options,
         undefined,
-        true
+        true,
+        sharedSessions
     );
 }
 
@@ -4493,7 +4526,8 @@ function admitted(
     name: string,
     spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec,
     options: ChatgptBackendPoolOptions,
-    discoveryCache: CatalogueDiscoveryCache
+    discoveryCache: CatalogueDiscoveryCache,
+    sharedSessions?: SessionResolver
 ): ScopedController {
     const admission = options.admission;
     if (!admission) throw new Error(`${name} needs gateway admission, which is not configured`);
@@ -4616,7 +4650,8 @@ function admitted(
         },
         options,
         { cache: discoveryCache, shareDiscovery: true },
-        isExternal
+        isExternal,
+        sharedSessions
     );
 }
 
@@ -4626,15 +4661,216 @@ function backendRoute(
     name: string,
     spec: PooledBackendSpec | AdmittedBackendSpec | ExternalAdmittedBackendSpec,
     options: ChatgptBackendPoolOptions,
-    discoveryCache: CatalogueDiscoveryCache
+    discoveryCache: CatalogueDiscoveryCache,
+    sharedSessions?: SessionResolver
 ): BackendRoute {
-    if (spec.kind === "admitted" || spec.kind === "external-admitted") return admitted(name, spec, options, discoveryCache);
+    if (spec.kind === "admitted" || spec.kind === "external-admitted") return admitted(name, spec, options, discoveryCache, sharedSessions);
     return spec.kind === "stdio" && spec.conversationScopedEnv !== undefined
-        ? conversationScoped(name, spec as ConversationScopedSpec, options)
-        : new PooledBackendController(name, spec, options, {
-              cache: discoveryCache,
-              shareDiscovery: spec.kind === "remote" && name.startsWith("local.")
-          });
+        ? conversationScoped(name, spec as ConversationScopedSpec, options, sharedSessions)
+        : new PooledBackendController(
+              name,
+              spec,
+              options,
+              {
+                  cache: discoveryCache,
+                  shareDiscovery: spec.kind === "remote" && name.startsWith("local.")
+              },
+              sharedSessions
+          );
+}
+
+/**
+The pooled route key that serves one server on the shared ChatGPT surface.
+*/
+export function chatgptSurfaceServerKey(server: string): string {
+    return `${CHATGPT_SURFACE_ROUTE_PREFIX}.${server}`;
+}
+const CHATGPT_SURFACE_ROUTE_PREFIX = "chatgpt";
+// The tool that binds a conversation to its role. It must answer before the
+// conversation has a role, so it is served by the surface's session owner.
+const BIND_ROLE_TOOL = "bind_role";
+
+interface SurfaceRoleRoute {
+    readonly route: BackendRoute;
+    readonly tools: ReadonlySet<string>;
+}
+
+/**
+One server on the shared ChatGPT surface. ChatGPT lists one tool set for the
+app, so discovery answers the union of every role's tools; each call then runs
+on the route of the role its conversation is bound to, with that role's
+allowlist, workspace confinement and coordinator. A tool outside the role's
+allowlist is refused here, before any backend sees it.
+*/
+class ConversationRoleRoute {
+    private readonly server: string;
+    private readonly primaryRole: string;
+    private readonly routes: ReadonlyMap<string, SurfaceRoleRoute>;
+    private readonly sessionOwner: BackendRoute;
+    private readonly roleOf: (conversationKey: string) => string | null;
+    readonly name: string;
+
+    constructor(
+        server: string,
+        primaryRole: string,
+        routes: ReadonlyMap<string, SurfaceRoleRoute>,
+        sessionOwner: BackendRoute,
+        roleOf: (conversationKey: string) => string | null
+    ) {
+        this.name = chatgptSurfaceServerKey(server);
+        this.server = server;
+        this.primaryRole = primaryRole;
+        this.routes = routes;
+        this.sessionOwner = sessionOwner;
+        this.roleOf = roleOf;
+    }
+
+    private async listTools(message: JsonRecord, sessionId: string | null, signal?: AbortSignal): Promise<JsonRecord | null> {
+        const replies = await Promise.all(
+            Array.from(this.routes, async ([role, { route, tools: approvedTools }]) => {
+                const reply = await route.handleRequest(message, sessionId, signal);
+                const result = isRecord(reply?.result) ? reply.result : null;
+                if (!result || !Array.isArray(result.tools)) {
+                    return {
+                        reply:
+                            reply ?? {
+                                jsonrpc: "2.0",
+                                id: message.id ?? null,
+                                error: {
+                                    code: -32_000,
+                                    message: `The ${role} role's ${this.server} tools/list request was not answered.`
+                                }
+                            },
+                        tools: null
+                    };
+                }
+                const listedNames = result.tools.flatMap((entry) =>
+                    isRecord(entry) && typeof entry.name === "string" ? [entry.name] : []
+                );
+                const listedTools = new Set(listedNames);
+                if (
+                    listedNames.length !== approvedTools.size ||
+                    [...approvedTools].some((name) => !listedTools.has(name))
+                ) {
+                    return {
+                        reply: {
+                            jsonrpc: "2.0",
+                            id: message.id,
+                            error: {
+                                code: -32_000,
+                                message: `The ${role} role's ${this.server} tool inventory is incomplete.`
+                            }
+                        },
+                        tools: null
+                    };
+                }
+                return { reply: null, tools: result.tools };
+            })
+        );
+        const failure = replies.find(({ reply }) => reply !== null);
+        if (failure) return failure.reply;
+        const roleTools = replies.flatMap(({ tools: listedTools }) => listedTools ?? []);
+        const tools = new Map<string, unknown>();
+        for (const entry of roleTools) {
+            const name = isRecord(entry) ? entry.name : null;
+            // The first role to list a tool describes it; the roles share one definition.
+            if (typeof name === "string" && !tools.has(name)) tools.set(name, entry);
+        }
+        return { jsonrpc: "2.0", id: message.id, result: { tools: tools.values().toArray() } };
+    }
+
+    createSession(): LogicalSession {
+        return this.sessionOwner.createSession();
+    }
+
+    getSession(sessionId: string): LogicalSession | undefined {
+        return this.sessionOwner.getSession(sessionId);
+    }
+
+    deleteSession(sessionId: string): void {
+        this.sessionOwner.deleteSession(sessionId);
+    }
+
+    attachSse(session: LogicalSession, response: ServerResponse): void {
+        this.sessionOwner.attachSse(session, response);
+    }
+
+    async handleRequest(message: JsonRecord, sessionId: string | null, signal?: AbortSignal): Promise<JsonRecord | null> {
+        const method = message.method;
+        if (method === "tools/list") return this.listTools(message, sessionId, signal);
+        const parameters = isRecord(message.params) ? message.params : {};
+        const isCall = method === TOOL_CALL_METHOD;
+        if (method === CANCELLED_NOTIFICATION_METHOD && !Object.hasOwn(isRecord(parameters._meta) ? parameters._meta : {}, CHATGPT_CONVERSATION_META_KEY)) {
+            // A cancellation without its conversation reaches every role's route;
+            // each cancels only its own pending request.
+            await Promise.all(this.routes.values().map(({ route }) => route.handleRequest(message, sessionId, signal)));
+            return null;
+        }
+        const isTaskMethod = typeof method === "string" && method.startsWith("tasks/");
+        if (!isCall && !isTaskMethod && method !== CANCELLED_NOTIFICATION_METHOD) {
+            return this.sessionOwner.handleRequest(message, sessionId, signal);
+        }
+        const rawId = message.id;
+        const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
+        const tool = typeof parameters.name === "string" ? parameters.name : null;
+        if (tool === BIND_ROLE_TOOL && isCall && this.server === WORKSPACE_CONTROL_SERVER) {
+            return this.sessionOwner.handleRequest(message, sessionId, signal);
+        }
+        const conversationKey = chatgptConversationKey(parameters._meta);
+        const role = (conversationKey && this.roleOf(conversationKey)) || this.primaryRole;
+        const target = this.routes.get(role);
+        if (!target) {
+            return id === null ? null : errorResponse(id, `The ${role} role has no ${this.server} tools.`, -32_000);
+        }
+        if (tool !== null && isCall && !target.tools.has(tool)) {
+            return id === null ? null : errorResponse(id, `${this.server}__${tool} is not available to the ${role} role.`, -32_000);
+        }
+        return target.route.handleRequest(message, sessionId, signal);
+    }
+
+    async close(): Promise<void> {
+        // The role routes are the pool's own and close with it.
+    }
+}
+
+/**
+Build the shared surface's routes over the pool's role routes.
+*/
+function chatgptSurfaceRoutes(
+    surface: NonNullable<ChatgptBackendPoolConfig["surface"]>,
+    config: ChatgptBackendPoolConfig,
+    controllers: ReadonlyMap<string, BackendRoute>,
+    roleOf: (conversationKey: string) => string | null
+): Map<string, ConversationRoleRoute> {
+    const routes = new Map<string, ConversationRoleRoute>();
+    for (const [server, byRole] of Object.entries(surface.servers)) {
+        const roleRoutes = new Map<string, SurfaceRoleRoute>();
+        for (const [role, key] of Object.entries(byRole)) {
+            const route = controllers.get(key);
+            const spec = config.servers[key];
+            if (!route || !spec) throw new Error(`The ChatGPT surface names an unknown route for ${role} ${server}: ${key}`);
+            roleRoutes.set(role, { route, tools: new Set(spec.tools) });
+        }
+        const owner = roleRoutes.get(surface.primaryRole) ?? roleRoutes.values().next().value;
+        if (!owner) continue;
+        const route = new ConversationRoleRoute(server, surface.primaryRole, roleRoutes, owner.route, roleOf);
+        routes.set(route.name, route);
+    }
+    return routes;
+}
+
+/**
+The session owner of the shared-surface route a role route sits behind.
+*/
+function surfaceSessionOwnerKey(surface: ChatgptBackendPoolConfig["surface"], key: string): string | null {
+    if (!surface) return null;
+    for (const byRole of Object.values(surface.servers)) {
+        const keys = Object.values(byRole);
+        if (!keys.includes(key)) continue;
+        const owner = byRole[surface.primaryRole] ?? keys[0]!;
+        return owner === key ? null : owner;
+    }
+    return null;
 }
 
 /**
@@ -5029,6 +5265,7 @@ export async function startChatgptBackendPool(
     };
 
     for (const [name, spec] of Object.entries(config.servers)) {
+        const sessionOwner = surfaceSessionOwnerKey(config.surface, name);
         controllers.set(
             name,
             backendRoute(
@@ -5041,10 +5278,15 @@ export async function startChatgptBackendPool(
                     inspectScopeActivity,
                     changeExternalWorkspace
                 },
-                discoveryCache
+                discoveryCache,
+                sessionOwner === null ? undefined : (sessionId) => controllers.get(sessionOwner)?.getSession(sessionId)
             )
         );
     }
+    const conversationRoles = options.admission?.workspaceControl?.conversationRoles;
+    const surfaceRoutes = config.surface
+        ? chatgptSurfaceRoutes(config.surface, config, controllers, (conversationKey) => conversationRoles?.roleOf(conversationKey) ?? null)
+        : new Map<string, ConversationRoleRoute>();
 
     const workspaceControl = options.admission?.workspaceControl;
     const browserTabs = workspaceControl?.browserTabs;
@@ -5099,7 +5341,7 @@ export async function startChatgptBackendPool(
             }
 
             const match = MCP_BACKEND_PATH_PATTERN.exec(parsedUrl.pathname);
-            const controller = match?.[1] ? controllers.get(match[1]) : undefined;
+            const controller = match?.[1] ? (surfaceRoutes.get(match[1]) ?? controllers.get(match[1])) : undefined;
             if (!controller) {
                 response.writeHead(404, { "content-type": "application/json" }).end(
                     JSON.stringify({

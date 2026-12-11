@@ -148,6 +148,24 @@ test("the threads table shows authoritative per-thread routed providers", () => 
     assert.ok(markup.includes('href="/providers/antigravity"'));
     assert.ok(markup.includes('href="/providers/claude"'));
     assert.doesNotMatch(markup, />local_model_router</);
+    // A thread the router never saw went to its own provider directly: the
+    // rollout names it, so the cell says so rather than "Not observed".
+    assert.match(markup, />claude \(direct, not routed\)</);
+    const unnamed = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(unnamed));
+    const unrouted = unnamed.threads.find((thread) => unnamed.router.every((entry) => entry.thread !== thread.id));
+    assert.ok(unrouted);
+    const withoutProvider = {
+        ...unnamed,
+        threads: unnamed.threads.map((thread) => (thread === unrouted ? { ...thread, modelProvider: null } : thread))
+    };
+    assert.doesNotMatch(render("overview", undefined, withoutProvider), /direct, not routed/);
+    // The router may hold a summary with no request for a thread it never served.
+    const idleSummary = {
+        ...unnamed,
+        router: [...unnamed.router, { ...unnamed.router[0]!, thread: unrouted.id, requests: 0, providerSequence: [], modelSequence: [] }]
+    };
+    assert.match(render("overview", undefined, idleSummary), />claude \(direct, not routed\)</);
 });
 
 test("the session token card separates new input from cache re-reads", () => {
@@ -623,6 +641,12 @@ test("an OpenCLI worker reports its conversation and names the fields its browse
     const markup = ["overview", "children", "threads", "router"].map((tab) => render(tab, undefined, report)).join("");
     assert.match(markup, /Transport session/u);
     assert.match(markup, /6938f1a2-0000-8000-8000-000000000001/u);
+    // The Runtime starts each pin at null and records the conversation once a
+    // turn completes, so null is a fact; only a pre-field record is unobserved.
+    const unfinished = render("children", undefined, { ...report, acpPins: [{ ...child, opencliConversationId: null }] });
+    assert.match(unfinished, /No completed turn/u);
+    const { opencliConversationId: _omitted, ...predating } = child;
+    assert.doesNotMatch(render("children", undefined, { ...report, acpPins: [predating] }), /No completed turn/u);
 });
 
 test("SessionDiagnosticsView distinguishes unavailable, empty and partial linked goal evidence", () => {
@@ -852,4 +876,96 @@ test("SessionDiagnosticsView keeps native turn coverage and measured duration st
     const turnRow = missingDuration.slice(rowStart, rowEnd);
     assert.match(turnRow, /Not observed/u);
     assert.doesNotMatch(turnRow, />0s</u);
+});
+
+test("delegated child usage measured only over a browser transport names it instead of reading Not observed", () => {
+    const child = {
+        sessionId: "child-worker-opencli",
+        role: "worker",
+        provider: "opencli-chatgpt",
+        model: "opencli-chatgpt-fast",
+        transport: "opencli",
+        available: true,
+        partial: false,
+        spanCount: 6,
+        modelRequests: 6,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadInputTokens: null,
+        estimatedCostUsd: null
+    };
+    const summary = {
+        totalChildren: 1,
+        observedChildren: 1,
+        unavailableChildren: 0,
+        partial: false,
+        modelRequests: 6,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadInputTokens: null,
+        estimatedCostUsd: null,
+        isBrowserTransportOnly: true,
+        children: [child]
+    };
+    const markupFor = (childUsage: typeof summary) =>
+        renderToStaticMarkup(
+            SessionDiagnosticsView({
+                state: {
+                    scope: { kind: "session", sessionId: DIAGNOSTICS_SESSION_ID },
+                    sessionId: DIAGNOSTICS_SESSION_ID,
+                    range: "24H",
+                    tab: "overview",
+                    spanOffset: 0,
+                    spanLimit: 50,
+                    spanSort: "desc",
+                    eventsOffset: 0,
+                    eventsLimit: 50,
+                    itemsOffset: 0,
+                    itemsLimit: 50,
+                    threadId: undefined,
+                    failureCategory: undefined
+                },
+                report: sessionDiagnosticsReport() as never,
+                diagnosticsFailure: null,
+                spans: null,
+                spansFailure: null,
+                childUsage,
+                spanHrefFor: () => "/usage"
+            })
+        );
+    const browserOnly = markupFor(summary);
+    assert.match(browserOnly, /Child input tokens/u);
+    // Input, cache reads, output, total and cost.
+    assert.equal(browserOnly.match(/Not reported \(browser transport\)/gu)?.length, 5);
+    // A child on another transport that reported nothing is still a gap.
+    assert.doesNotMatch(markupFor({ ...summary, isBrowserTransportOnly: false }), /Not reported \(browser transport\)/u);
+});
+
+test("a delegated task that recorded provenance without a goal reads No goal, not Not observed", () => {
+    const base = sessionDiagnosticsReport();
+    assert.ok(isSessionDiagnosticsReport(base));
+    const task = {
+        taskId: "task-no-goal-1",
+        coordinatorSession: "chatgpt:orchestrator:AutoDev:conversation",
+        groupId: null,
+        role: "validator",
+        agent: null,
+        status: "completed",
+        workspace: "AutoDev",
+        workerSession: "child-validator-0000aaaa",
+        createdAt: "2026-12-08T13:50:00.000Z",
+        updatedAt: "2026-12-08T13:51:00.000Z",
+        goalId: null
+    };
+    const withGoalCell = (provenanceRecorded: boolean | undefined) =>
+        ["overview", "children", "threads"]
+            .map((tab) =>
+                render(tab, undefined, {
+                    ...base,
+                    delegatedTasks: [{ ...task, ...(provenanceRecorded !== undefined && { provenanceRecorded }) }]
+                })
+            )
+            .join("");
+    assert.match(withGoalCell(true), />No goal</u);
+    assert.doesNotMatch(withGoalCell(undefined), />No goal</u);
 });

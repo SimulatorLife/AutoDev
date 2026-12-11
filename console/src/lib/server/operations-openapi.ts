@@ -97,6 +97,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/get-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the Runtime provider catalog with routing, health, quota, and reconciliation observations.
+        */
+        get: operations["getGetProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-provider-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the Runtime's current provider model discovery snapshots without starting discovery.
+        */
+        get: operations["getGetProviderModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-provider-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the Runtime's latest provider CLI version observations without starting CLI reads.
+        */
+        get: operations["getGetProviderVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the canonical permission policy and effective role capability matrix.
+        */
+        get: operations["getGetPermissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-routing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the current router policy, active routes, cooldowns, and allocation verdicts.
+        */
+        get: operations["getGetRouting"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/get-mcp-catalog": {
         parameters: {
             query?: never;
@@ -5750,7 +5845,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 60;
+                            version: 62;
                         };
                         meta: {
                             command: string;
@@ -5925,6 +6020,1112 @@ export interface operations {
             };
         };
     };
+    getGetProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-providers-v5";
+                            orchestratorTier: string;
+                            quotaAxi:
+                                | ({
+                                      generatedAt: string;
+                                      schemaVersion: number;
+                                      readonly providers: ({
+                                          provider: string;
+                                          accountKey?: string;
+                                          readonly accountKeys?: string[];
+                                          label?: string;
+                                          source?: string;
+                                          plan?: string;
+                                          readonly windows: ({
+                                              id: string;
+                                              label: string;
+                                              /**
+                                        @enum {string}
+                                        */
+                                              kind: "session" | "weekly" | "monthly" | "model" | "credits" | "unknown";
+                                              percentUsed?: number;
+                                              percentRemaining?: number;
+                                              shareOf?: string;
+                                              startsAt?: string;
+                                              resetsAt?: string;
+                                              resetText?: string;
+                                              windowSeconds?: number;
+                                          } & {
+                                              [key: string]: unknown;
+                                          })[];
+                                          readonly quotaSemantics?: {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "known" | "partial" | "unknown";
+                                              description?: string;
+                                              readonly effectiveAvailability: ({
+                                                  scope: string;
+                                                  /**
+                                            @enum {string}
+                                            */
+                                                  status: "known" | "unknown";
+                                                  effectivePercentRemaining?: number;
+                                                  readonly boundedBy: string[];
+                                                  readonly limitingWindowIds?: string[];
+                                                  readonly boundConflict?: {
+                                                      readonly exhaustedWindowIds: string[];
+                                                      readonly liveWindowIds: string[];
+                                                  } & {
+                                                      [key: string]: unknown;
+                                                  };
+                                                  readonly runway?: {
+                                                      /**
+                                                @enum {string}
+                                                */
+                                                      status: "exhausted_now" | "projected_exhaustion" | "through_reset" | "unknown";
+                                                      usableRunwaySeconds?: number;
+                                                      projectedExhaustedAt?: string;
+                                                      limitingWindowId?: string;
+                                                      /**
+                                                @enum {string}
+                                                */
+                                                      projectionConfidence?: "early" | "established";
+                                                      readonly unmeasurableWindowIds?: string[];
+                                                  } & {
+                                                      [key: string]: unknown;
+                                                  };
+                                                  readonly selection?: {
+                                                      /**
+                                                @enum {string}
+                                                */
+                                                      status: "known" | "unknown";
+                                                      spendPriority?: number;
+                                                      readonly unmeasurableWindowIds?: string[];
+                                                  } & {
+                                                      [key: string]: unknown;
+                                                  };
+                                              } & {
+                                                  [key: string]: unknown;
+                                              })[];
+                                              readonly unresolvedWindowIds?: string[];
+                                          } & {
+                                              [key: string]: unknown;
+                                          };
+                                          readonly state: {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "fresh" | "stale" | "unavailable" | "auth_required" | "rate_limited" | "error";
+                                              stale: boolean;
+                                              refreshedAt?: string;
+                                              error?: string;
+                                              retryAfter?: string;
+                                              /**
+                                        @enum {string}
+                                        */
+                                              authStatus?: "usable" | "expired_refreshable" | "unusable";
+                                              /**
+                                        @enum {string}
+                                        */
+                                              reason?:
+                                                  | "keychain_access_required"
+                                                  | "credentials_expired"
+                                                  | "inference_opt_in_required"
+                                                  | "usage_not_yet_reported";
+                                              remedyCommand?: string;
+                                              readonly untrustedWindowIds?: string[];
+                                          } & {
+                                              [key: string]: unknown;
+                                          };
+                                      } & {
+                                          [key: string]: unknown;
+                                      })[];
+                                      readonly help?: string[];
+                                  } & {
+                                      [key: string]: unknown;
+                                  })
+                                | null;
+                            readonly tiers: {
+                                tier: string;
+                                readonly groups: string[][];
+                            }[];
+                            readonly providers: {
+                                id: string;
+                                readonly links: {
+                                    usage: string | null;
+                                    documentation: string | null;
+                                };
+                                route?: {
+                                    baseUrl: string;
+                                    healthUrl: string | null;
+                                } | null;
+                                readonly credential: {
+                                    envKey: string | null;
+                                    configured: boolean;
+                                };
+                                disabled: boolean;
+                                readonly roles: {
+                                    readonly orchestrator: {
+                                        priority: 1 | 2 | 3 | "auto" | "disabled";
+                                        model: string | null;
+                                        reasoningEffort?: string | null;
+                                        effectiveReasoningEffort?: string | null;
+                                        reasoningEffortInForce?: boolean;
+                                        readonly supportedReasoningLevels?: string[];
+                                        mutable: boolean;
+                                        readonly convergence: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            convergence: "converged" | "pending" | "error" | "not-observed";
+                                            desiredGeneration: string | null;
+                                            observedGeneration: string | null;
+                                            lastApplyAt: string | null;
+                                            lastObservationAt: string | null;
+                                            lastError: string | null;
+                                            explanation: string;
+                                        };
+                                        canServe?: boolean;
+                                        cannotServeReason?: string | null;
+                                    };
+                                    readonly subagent: {
+                                        priority: 1 | 2 | 3 | "auto" | "disabled";
+                                        model: string | null;
+                                        reasoningEffort?: string | null;
+                                        effectiveReasoningEffort?: string | null;
+                                        reasoningEffortInForce?: boolean;
+                                        readonly supportedReasoningLevels?: string[];
+                                        mutable: boolean;
+                                        readonly convergence: {
+                                            /**
+                                            @enum {string}
+                                            */
+                                            convergence: "converged" | "pending" | "error" | "not-observed";
+                                            desiredGeneration: string | null;
+                                            observedGeneration: string | null;
+                                            lastApplyAt: string | null;
+                                            lastObservationAt: string | null;
+                                            lastError: string | null;
+                                            explanation: string;
+                                        };
+                                        canServe?: boolean;
+                                        cannotServeReason?: string | null;
+                                    };
+                                };
+                                agentLimits: {
+                                    perSession: number | null;
+                                    acrossSessions: number | null;
+                                } | null;
+                                readonly modelApi?: {
+                                    api: string;
+                                    host: string | null;
+                                    chosenHost: string | null;
+                                    readonly hosts: {
+                                        id: string;
+                                        label: string;
+                                        installed: boolean;
+                                    }[];
+                                };
+                                readonly agentModels: {
+                                    role: string;
+                                    tier: string;
+                                    model: string | null;
+                                    tierModel: string | null;
+                                }[];
+                                readonly models: {
+                                    tier: string;
+                                    model: string;
+                                }[];
+                                readonly priorities: {
+                                    tier: string;
+                                    group: number;
+                                }[];
+                                orchestratorReasoningEffort: string | null;
+                                health: {
+                                    cooldown: {
+                                        kind: string;
+                                        failureClass: string | null;
+                                        until: string;
+                                        resetsAt: string | null;
+                                        lastResortEligible: boolean;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        scope?: "provider" | "model";
+                                        model?: string | null;
+                                    } | null;
+                                    readonly modelCooldowns?: {
+                                        [key: string]: {
+                                            kind: string;
+                                            failureClass: string | null;
+                                            until: string;
+                                            resetsAt: string | null;
+                                            lastResortEligible: boolean;
+                                            /**
+                                            @enum {string}
+                                            */
+                                            scope?: "provider" | "model";
+                                            model?: string | null;
+                                        };
+                                    };
+                                    failureStreak: number;
+                                    probeFailureStreak: number;
+                                    inFlightRequests: number;
+                                    activeAgents: number;
+                                    attempts: number;
+                                    successes: number;
+                                    failures: number;
+                                    lastSuccessAt: string | null;
+                                    lastFailure: {
+                                        at: string;
+                                        failureClass: string | null;
+                                        status: number | null;
+                                        model?: string | null;
+                                    } | null;
+                                    lastCheck: {
+                                        at: string;
+                                        ok: boolean;
+                                        failureClass: string | null;
+                                        detail: string;
+                                        models?:
+                                            | (
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "observed";
+                                                        source: string;
+                                                        observedAt: string;
+                                                        lastAttemptAt: string;
+                                                        models: {
+                                                            id: string;
+                                                            displayName: string | null;
+                                                            routeability:
+                                                                | {
+                                                                      /**
+                                                    @constant
+                                                    */
+                                                                      status: "supported";
+                                                                  }
+                                                                | {
+                                                                      /**
+                                                    @constant
+                                                    */
+                                                                      status: "unsupported";
+                                                                      reason: string;
+                                                                  };
+                                                        }[];
+                                                    }
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "declared";
+                                                        /**
+                                            Format: uri
+                                            */
+                                                        source: string;
+                                                        models: {
+                                                            id: string;
+                                                            displayName: string | null;
+                                                            routeability:
+                                                                | {
+                                                                      /**
+                                                    @constant
+                                                    */
+                                                                      status: "supported";
+                                                                  }
+                                                                | {
+                                                                      /**
+                                                    @constant
+                                                    */
+                                                                      status: "unsupported";
+                                                                      reason: string;
+                                                                  };
+                                                        }[];
+                                                    }
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "stale";
+                                                        source: string;
+                                                        observedAt: string;
+                                                        lastAttemptAt: string;
+                                                        reason: string;
+                                                        models: {
+                                                            id: string;
+                                                            displayName: string | null;
+                                                            routeability:
+                                                                | {
+                                                                      /**
+                                                    @constant
+                                                    */
+                                                                      status: "supported";
+                                                                  }
+                                                                | {
+                                                                      /**
+                                                    @constant
+                                                    */
+                                                                      status: "unsupported";
+                                                                      reason: string;
+                                                                  };
+                                                        }[];
+                                                    }
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "unavailable";
+                                                        source: string | null;
+                                                        lastAttemptAt: string | null;
+                                                        reason: string;
+                                                    }
+                                              )
+                                            | null;
+                                    } | null;
+                                } | null;
+                                routingQuota?: {
+                                    readonly models: {
+                                        model: string;
+                                        exclusion: {
+                                            /**
+                                            @constant
+                                            */
+                                            source: "quota-axi";
+                                            scope: string;
+                                            limitingWindowId: string;
+                                            resetsAt: string | null;
+                                        } | null;
+                                    }[];
+                                };
+                                readonly reconciliation: {
+                                    readonly status: {
+                                        /**
+                                        @enum {string}
+                                        */
+                                        convergence: "converged" | "pending" | "error" | "not-observed";
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        lastApplyAt: string | null;
+                                        lastObservationAt: string | null;
+                                        lastError: string | null;
+                                        explanation: string;
+                                    };
+                                    readonly history: {
+                                        action: string;
+                                        resource: string;
+                                        timestamp: string;
+                                        actor: string | null;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        outcome: "ok" | "denied" | "error";
+                                        reason: string | null;
+                                        readonly changes: {
+                                            desiredGeneration: string | null;
+                                            observedGeneration: string | null;
+                                            restartRequired: boolean;
+                                        };
+                                    }[];
+                                };
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetProviderModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-provider-model-discovery-v2";
+                            /**
+                            @constant
+                            */
+                            source: "runtime-provider-discovery";
+                            providers: {
+                                provider: string;
+                                discovery:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "observed";
+                                          source: string;
+                                          observedAt: string;
+                                          lastAttemptAt: string;
+                                          models: {
+                                              id: string;
+                                              displayName: string | null;
+                                              routeability:
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "supported";
+                                                    }
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "unsupported";
+                                                        reason: string;
+                                                    };
+                                          }[];
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "declared";
+                                          /**
+                                    Format: uri
+                                    */
+                                          source: string;
+                                          models: {
+                                              id: string;
+                                              displayName: string | null;
+                                              routeability:
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "supported";
+                                                    }
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "unsupported";
+                                                        reason: string;
+                                                    };
+                                          }[];
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "stale";
+                                          source: string;
+                                          observedAt: string;
+                                          lastAttemptAt: string;
+                                          reason: string;
+                                          models: {
+                                              id: string;
+                                              displayName: string | null;
+                                              routeability:
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "supported";
+                                                    }
+                                                  | {
+                                                        /**
+                                            @constant
+                                            */
+                                                        status: "unsupported";
+                                                        reason: string;
+                                                    };
+                                          }[];
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "unavailable";
+                                          source: string | null;
+                                          lastAttemptAt: string | null;
+                                          reason: string;
+                                      };
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetProviderVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-provider-versions-v1";
+                            /**
+                            @constant
+                            */
+                            source: "runtime-provider-cli-versions";
+                            readonly providers: {
+                                provider: string;
+                                cli:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "observed";
+                                          command: string;
+                                          version: string;
+                                          observedAt: string;
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "unavailable";
+                                          /**
+                                    @enum {string}
+                                    */
+                                          kind: "not-installed" | "not-readable";
+                                          command: string | null;
+                                          reason: string;
+                                          lastAttemptAt: string | null;
+                                      };
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-permissions-v2";
+                            source: string;
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            executionContractObserved: boolean;
+                            revision: string | null;
+                            sourceText: string | null;
+                            policy: {
+                                /**
+                                @enum {string}
+                                */
+                                approvalPolicy: "never" | "on-request";
+                                approvalsReviewer: string;
+                                webSearch: boolean;
+                            } | null;
+                            /**
+                            @enum {string}
+                            */
+                            policyStatus: "valid" | "invalid" | "unavailable";
+                            policyReason: string | null;
+                            applied: {
+                                /**
+                                @enum {string}
+                                */
+                                approvalPolicy: "never" | "on-request";
+                                approvalsReviewer: string;
+                                webSearch: boolean;
+                            } | null;
+                            appliedSource: string;
+                            readonly rolePermissions: {
+                                [key: string]: {
+                                    readOnly: boolean;
+                                    readonly mcp: string[];
+                                    readonly mcpTools: {
+                                        [key: string]: string[];
+                                    };
+                                    readonly skills: string[];
+                                };
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetRouting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-routing-v1";
+                            readonly runtime: {
+                                readonly roleAssignments: {
+                                    [key: string]: {
+                                        readonly orchestrator?: {
+                                            priority: 1 | 2 | 3 | "auto" | "disabled";
+                                            model: string | null;
+                                            reasoningEffort?: string | null;
+                                        };
+                                        readonly subagent?: {
+                                            priority: 1 | 2 | 3 | "auto" | "disabled";
+                                            model: string | null;
+                                            reasoningEffort?: string | null;
+                                        };
+                                    };
+                                };
+                                readonly disabledProviders: string[];
+                                readonly disabledModels: string[];
+                                readonly disabledAgentRoles: string[];
+                                readonly agentEnablementRevisions: {
+                                    [key: string]: number;
+                                };
+                                readonly providerLimits: {
+                                    [key: string]: {
+                                        perSession: number | null;
+                                        acrossSessions: number | null;
+                                    };
+                                };
+                                readonly providerHosts: {
+                                    [key: string]: string;
+                                };
+                                readonly agentModels: {
+                                    [key: string]: {
+                                        [key: string]: string;
+                                    };
+                                };
+                            };
+                            readonly routes: {
+                                provider: string;
+                                baseUrl: string;
+                            }[];
+                            readonly cooldowns: {
+                                [key: string]: unknown;
+                            };
+                            readonly concurrency?: {
+                                scope?: string;
+                                /**
+                                @enum {string}
+                                */
+                                configSource?: "stored_override" | "config_file" | "default";
+                                /**
+                                @enum {string}
+                                */
+                                configFileSource?: "default_codex_home" | "env_override";
+                                configFileExists?: boolean;
+                                maxConcurrentThreadsPerSession?: number | null;
+                                effectivePerSessionLimit?: number | null;
+                                activeSubagentThreads?: number;
+                                activeSessions?: number;
+                                denials?: number;
+                                readonly denialsByReason?: {
+                                    [key: string]: number;
+                                };
+                                lastDenial?:
+                                    | ({
+                                          requestId?: string;
+                                          role?: string;
+                                          requestedModel?: string;
+                                          reason?: string;
+                                          timestamp?: string;
+                                      } & {
+                                          [key: string]: unknown;
+                                      })
+                                    | null;
+                                revision?: number;
+                            };
+                            readonly allocation: {
+                                role: string;
+                                tier: string | null;
+                                readonly candidates: {
+                                    provider: string;
+                                    model: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "selected" | "available" | "excluded";
+                                    reason: string | null;
+                                    detail: string | null;
+                                }[];
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     getGetMcpCatalog: {
         parameters: {
             query?: never;
@@ -6005,10 +7206,7 @@ export interface operations {
                                 workspace: string | null;
                                 role: string;
                                 readonly roles: string[];
-                                readonly surfaces: {
-                                    role: string;
-                                    url: string;
-                                }[];
+                                surfaceUrl: string | null;
                                 reviewed: {
                                     [key: string]: string[];
                                 };
@@ -8144,6 +9342,7 @@ export interface operations {
                                 createdAt: string;
                                 updatedAt: string;
                                 goalId: string | null;
+                                provenanceRecorded?: boolean;
                                 allocationUnavailable?: boolean;
                                 allocationLimited?: boolean;
                             }[];

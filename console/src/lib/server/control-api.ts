@@ -26,6 +26,7 @@ import {
     CONTROL_API_AGENTS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
     CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
@@ -676,8 +677,6 @@ export function postControlApi<T>(
 export const CONTROL_API_PATHS = {
     agents: "/control/agents",
     providers: "/control/providers",
-    providerModels: "/control/provider-models",
-    providerVersions: "/control/provider-versions",
     models: "/control/models",
     mcps: "/control/mcps",
     mcpToolInventory: "/control/mcp-tool-inventory",
@@ -686,10 +685,8 @@ export const CONTROL_API_PATHS = {
     skills: "/control/skills",
     hooks: "/control/hooks",
     hooksApplied: "/control/hooks-applied",
-    permissions: "/control/permissions",
     prompts: "/control/prompts",
     workspaces: "/control/workspaces",
-    routing: "/control/routing",
     concurrency: "/control/runtime/concurrency",
     playtesting: "/control/playtesting",
     playtestingReadiness: "/control/playtesting/readiness",
@@ -888,7 +885,7 @@ export async function fetchProviders(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiProvidersResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.providers, config, options);
+    const result = await fetchIncurOperation<unknown>((client, signal) => client.GET("/get-providers", { signal }), config, options);
     if (result.kind !== "ok") return result;
     const parsed = controlApiProvidersResponseSchema.safeParse(result.data);
     if (parsed.success) {
@@ -1071,7 +1068,7 @@ export async function fetchProviderVersions(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiProviderVersionsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.providerVersions, config, options);
+    const result = await fetchIncurOperation<unknown>((client, signal) => client.GET("/get-provider-versions", { signal }), config, options);
     if (result.kind !== "ok") return result;
     const parsed = controlApiProviderVersionsResponseSchema.safeParse(result.data);
     if (parsed.success) {
@@ -1091,7 +1088,7 @@ export async function fetchProviderModelDiscovery(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiProviderModelsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.providerModels, config, options);
+    const result = await fetchIncurOperation<unknown>((client, signal) => client.GET("/get-provider-models", { signal }), config, options);
     if (result.kind !== "ok") return result;
     const parsed = controlApiProviderModelsResponseSchema.safeParse(result.data);
     if (parsed.success) {
@@ -1341,7 +1338,11 @@ export async function fetchPermissions(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPermissionsResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.permissions, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`, { signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiPermissionsResponseSchema.safeParse(result.data);
     if (parsed.success) {

@@ -13,7 +13,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { CONTROL_API_CONTRACT, CONTROL_API_CONTRACT_OPERATION_NAME } from "@simulatorlife/autodev-core";
 import { Cli, Openapi, z } from "incur";
 
-import { CONTROL_API_OPERATIONS_PATH, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -27,7 +27,7 @@ type LoopbackDispatcher = (request: IncomingMessage, response: ServerResponse, p
 
 interface LoopbackServer {
     readonly url: string;
-    close(): Promise<void>;
+    close(destroyConnections?: boolean): Promise<void>;
 }
 
 async function startLoopbackServer(dispatch: LoopbackDispatcher): Promise<LoopbackServer> {
@@ -55,9 +55,10 @@ async function startLoopbackServer(dispatch: LoopbackDispatcher): Promise<Loopba
 
     return {
         url: `http://127.0.0.1:${(address as AddressInfo).port}`,
-        close: () =>
+        close: (destroyConnections = false) =>
             new Promise<void>((resolve, reject) => {
                 server.close((error) => (error ? reject(error) : resolve()));
+                if (destroyConnections) server.closeAllConnections();
             })
     };
 }
@@ -171,55 +172,108 @@ test("authenticated Incur operations traverse the Control API over loopback HTTP
     assert.ok(containsTextContent(mcpContract.content));
 });
 
-test("a real HTTP client disconnect reaches an injected Incur operation's request signal", { timeout: 10_000 }, async (t) => {
+test("didHandleControlApiRequest authenticates before injecting a test Incur stream and cancels it on disconnect", { timeout: 10_000 }, async (t) => {
+    const restoreEnvironment = setControlApiEnvironment();
     const requestStarted = Promise.withResolvers<void>();
-    const handlerStopped = Promise.withResolvers<void>();
-    let handlerObservedAbort = false;
+    const handlerAbortObserved = Promise.withResolvers<void>();
+    const streamCancelled = Promise.withResolvers<void>();
+    const responseClosed = Promise.withResolvers<{ readonly destroyed: boolean; readonly writableEnded: boolean }>();
+    const controller = new AbortController();
+    let isHandlerSignalAborted = false;
+    let operationsFactoryCalls = 0;
 
-    const cli = Cli.create("operations").command("wait-for-disconnect", {
-        description: "Wait for the inbound HTTP request to be cancelled.",
+    const cli = Cli.create("operations").command("stream-until-disconnect", {
+        description: "Stream until the authenticated HTTP client disconnects.",
         options: z.object({}).strict(),
-        output: z.object({ aborted: z.boolean() }).strict(),
-        mcp: { annotations: { readOnlyHint: true } },
-        run: async ({ request }) => {
-            assert.ok(request, "Incur gives the canonical handler its inbound Request");
-            requestStarted.resolve();
-            if (request.signal.aborted) handlerStopped.resolve();
-            else request.signal.addEventListener("abort", () => handlerStopped.resolve(), { once: true });
-            await handlerStopped.promise;
-            handlerObservedAbort = request.signal.aborted;
-            return { aborted: handlerObservedAbort };
+        output: z.object({ sequence: z.number().int().nonnegative() }).strict(),
+        mcp: { annotations: { readOnlyHint: false } },
+        run: async function* ({ request }) {
+            assert.ok(request, "the Incur handler receives its inbound HTTP request");
+            const markAbort = () => {
+                isHandlerSignalAborted = request.signal.aborted;
+                handlerAbortObserved.resolve();
+            };
+            if (request.signal.aborted) markAbort();
+            else request.signal.addEventListener("abort", markAbort, { once: true });
+
+            try {
+                requestStarted.resolve();
+                let sequence = 0;
+                while (true) {
+                    yield { sequence };
+                    sequence += 1;
+                    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+                }
+            } finally {
+                streamCancelled.resolve();
+            }
         }
     });
 
-    const route = `${CONTROL_API_OPERATIONS_PATH}/wait-for-disconnect`;
-    const actor = { actor: OPERATOR, role: "operator" as const };
-    const server = await startLoopbackServer((request, response, pathname) =>
-        didHandleAutoDevelopmentOperationsRequest(request, response, pathname, actor, {
-            cli,
-            fetch: (forwardedRequest) => cli.fetch(forwardedRequest)
-        })
-    );
-    t.after(() => server.close());
+    const server = await startLoopbackServer((request, response, pathname) => {
+        if (request.headers.authorization === "Bearer " + SERVICE_TOKEN) {
+            response.once("close", () => responseClosed.resolve({ destroyed: response.destroyed, writableEnded: response.writableEnded }));
+        }
+        return didHandleControlApiRequest(request, response, pathname, {
+            repositoryRoot: REPOSITORY_ROOT,
+            operationsCliFactory: (_environment, actor) => {
+                operationsFactoryCalls += 1;
+                assert.equal(actor.actor, OPERATOR);
+                assert.equal(actor.role, "operator");
+                return cli;
+            }
+        });
+    }).catch((error: unknown) => {
+        restoreEnvironment();
+        throw error;
+    });
+    t.after(async () => {
+        controller.abort();
+        try {
+            await server.close(true);
+        } finally {
+            restoreEnvironment();
+        }
+    });
 
-    const openApiPath = Openapi.fromCli(cli).paths?.["/wait-for-disconnect"];
-    assert.ok(openApiPath);
-    const method = "get" in openApiPath ? "GET" : "POST";
-    const controller = new AbortController();
-    const pending = fetch(`${server.url}${route}`, {
-        method,
-        ...(method === "POST" && {
-            headers: { "content-type": "application/json" },
-            body: "{}"
-        }),
+    const openApiPath = Openapi.fromCli(cli).paths?.["/stream-until-disconnect"];
+    assert.ok(openApiPath && "post" in openApiPath);
+    const operationPath = server.url + CONTROL_API_OPERATIONS_PATH + "/stream-until-disconnect";
+    const unauthenticated = await fetch(operationPath, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}"
+    });
+    assert.equal(unauthenticated.status, 401);
+    assert.equal(operationsFactoryCalls, 0, "authentication rejects the request before creating its operation CLI");
+
+    const response = await fetch(operationPath, {
+        method: "POST",
+        headers: {
+            authorization: "Bearer " + SERVICE_TOKEN,
+            "x-autodev-actor": OPERATOR,
+            "content-type": "application/json"
+        },
+        body: "{}",
         signal: controller.signal
     });
-    await requestStarted.promise;
-    controller.abort();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/x-ndjson");
+    assert.equal(operationsFactoryCalls, 1, "the authenticated request receives exactly one injected CLI");
 
-    await assert.rejects(pending, (error: unknown) => error instanceof Error && error.name === "AbortError");
-    await handlerStopped.promise;
-    assert.equal(handlerObservedAbort, true);
+    const reader = response.body?.getReader();
+    assert.ok(reader, "the canonical Incur operation returns a stream");
+    const firstChunk = await reader.read();
+    assert.equal(firstChunk.done, false);
+    assert.match(new TextDecoder().decode(firstChunk.value), /"type":"chunk"/u);
+    await requestStarted.promise;
+
+    controller.abort();
+    await assert.rejects(reader.read(), (error: unknown) => error instanceof Error && error.name === "AbortError");
+    const cleanup = await Promise.all([handlerAbortObserved.promise, streamCancelled.promise, responseClosed.promise]);
+
+    assert.equal(isHandlerSignalAborted, true, "the authenticated dispatcher forwards client cancellation to request.signal");
+    assert.deepEqual(cleanup[2], { destroyed: true, writableEnded: false }, "the gateway destroys the disconnected response");
 });
 
 test("the production Incur MCP stdio entrypoint serves the canonical Runtime status operation", async (t) => {

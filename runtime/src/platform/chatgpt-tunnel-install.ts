@@ -34,9 +34,9 @@ import {
     installedServiceRunner,
     mcpGatewayAuthPaths,
     type McpGatewayDependencies,
-    mcpGatewayRoleSurfaceUrl,
     type McpGatewayState,
     mcpGatewaySurfaceStatus,
+    mcpGatewaySurfaceUrl,
     privateRead,
     privateWrite,
     readCanonicalContractRaw,
@@ -258,56 +258,28 @@ export function createTunnel(binary: string, environment: NodeJS.ProcessEnv, org
     return id;
 }
 
-// The tunnel channel name that carries one published role's surface.
-export function chatgptRoleChannel(role: string): string {
-    return role.replaceAll(/[^a-zA-Z0-9_-]/gu, "-");
-}
-
 /*
 The channel `tunnel-client` requires every tunnel to publish.
 
 The daemon refuses to start, and `doctor` fails, unless one MCP target is
 addressed by this channel: it is the tunnel's default route, the one a
-connector that names no channel of its own lands on.
+connector that names no channel of its own lands on. AutoDev publishes its
+one ChatGPT surface there.
 */
 export const CHATGPT_TUNNEL_MAIN_CHANNEL = "main";
 
 /*
-The tunnel channel that carries each published role's surface.
-
-`tunnel-client` requires one target on its `main` channel, so the primary
-role's surface is published there and every additional published role gets a
-channel named after it. The plan is the single source of both the profile's
-routing table and the arguments `doctor` validates, so the two can never
-disagree about which channel carries which surface.
-*/
-export function chatgptTunnelChannels(roles: readonly string[]): { role: string; channel: string }[] {
-    const plan: { role: string; channel: string }[] = [];
-    const taken = new Set<string>();
-    for (const [index, role] of roles.entries()) {
-        const channel = index === 0 ? CHATGPT_TUNNEL_MAIN_CHANNEL : chatgptRoleChannel(role);
-        if (taken.has(channel)) throw new Error(`Two published roles share the tunnel channel "${channel}"; publish one role at a time`);
-        taken.add(channel);
-        plan.push({ role, channel });
-    }
-    return plan;
-}
-
-/*
 The profile lines that route each channel to its surface.
-
-The profile is the tunnel's own routing table, so each role's surface is
-addressed by its own channel.
 */
 export function renderTunnelProfileChannels(channels: ReadonlyArray<{ readonly channel: string; readonly url: string }>): string[] {
     return ["mcp:", "  server_urls:", ...channels.flatMap((entry) => [`    - channel: ${entry.channel}`, `      url: "${entry.url}"`])];
 }
 
 /**
-Rewrite the generated tunnel profile so it publishes one channel per role.
+Rewrite the generated tunnel profile's routing table to the gateway's channels.
 
-`tunnel-client init` writes a single channel; the profile is the tunnel's
-own routing table, so each role's surface is addressed by its own channel.
+The profile is the tunnel's own routing table; writing it from the same plan
+`doctor` validates keeps the two from disagreeing about what a channel reaches.
 */
 export function withTunnelProfileChannels(profileText: string, channels: ReadonlyArray<{ readonly channel: string; readonly url: string }>): string {
     const lines = profileText.split("\n");
@@ -324,13 +296,11 @@ export function withTunnelProfileChannels(profileText: string, channels: Readonl
 }
 
 /*
-The tunnel channels and local surface URLs for the gateway's published roles.
+The tunnel's channel and the gateway surface it reaches: every role is served
+by the one ChatGPT surface, so the tunnel carries it on its `main` channel.
 */
-function gatewayChannels(gateway: McpGatewayState): { channel: string; url: string; role: string }[] {
-    return chatgptTunnelChannels(gateway.roles).map((entry) => ({
-        ...entry,
-        url: mcpGatewayRoleSurfaceUrl(gateway.mcpPort, entry.role)
-    }));
+function gatewayChannels(gateway: McpGatewayState): { channel: string; url: string }[] {
+    return [{ channel: CHATGPT_TUNNEL_MAIN_CHANNEL, url: mcpGatewaySurfaceUrl(gateway.mcpPort) }];
 }
 
 function stateAt(file: string): TunnelState | undefined {
@@ -440,9 +410,9 @@ export async function chatgptTunnelStatus(
     const state = stateAt(tunnelStateFile(paths.codexHome));
     const prior = installedState(state);
     const surfaces = mcpGatewaySurfaceStatus(paths, readMcpGatewayState(paths.codexHome));
-    // Tunnel facts only. The gateway's role surfaces and grants are published
-    // once, on the MCP catalog (`GET /control/mcps`); the tunnel reports which
-    // of those roles it carries as channels.
+    // Tunnel facts only. The gateway's surface and grants are published once,
+    // on the MCP catalog (`GET /control/mcps`); the tunnel reports the roles
+    // its one surface serves.
     return {
         schema: "autodev-chatgpt-tunnel-v2",
         revision: controlRevision(paths, surfaces.reviewed),

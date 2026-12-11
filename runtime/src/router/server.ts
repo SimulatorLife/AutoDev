@@ -18,10 +18,9 @@ import {
     didHandleControlApiRequest,
     getControlApiAvailability,
     setControlApiProviderCheckSource,
-    setControlApiProviderCliVersionSource,
-    setControlApiProviderQuotaAxiSource,
     warmupDefaultPlaytestingRepository
 } from "../control-api/request-handler.ts";
+import { setControlApiProviderCliVersionSource, setControlApiProviderQuotaAxiSource } from "../control-api/provider-catalog.ts";
 import { setControlApiProviderModelDiscoverySource } from "../control-api/model-catalog.ts";
 import { setControlApiLiveSessionsSource } from "../control-api/live-agent-source.ts";
 import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../operations/autodev-diagnostics.ts";

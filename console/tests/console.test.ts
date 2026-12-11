@@ -211,6 +211,11 @@ import {
     skillsFromControlApi,
     unresolvedSkillAssignmentsFromControlApi
 } from "../src/lib/server/views.ts";
+
+function incurOperationResponse(data: unknown): Response {
+    return Response.json({ ok: true, data });
+}
+
 /**
 Find one rendered anchor by destination without depending on prop order.
 */
@@ -1989,7 +1994,7 @@ test("Prompt detail surfaces the Runtime-derived reconciliation for the resource
             history: [
                 {
                     action: "patch_prompt_command",
-                    resource: "/control/prompts/dry",
+                    resource: "/control/operations/get-prompt-detail?name=dry",
                     timestamp: "2026-02-03T04:05:06Z",
                     actor: "autodev-local",
                     outcome: "ok",
@@ -2019,7 +2024,7 @@ test("Prompt detail surfaces the Runtime-derived reconciliation for the resource
                 history: [
                     {
                         action: "patch_prompt_command",
-                        resource: "/control/prompts/dry",
+                        resource: "/control/operations/get-prompt-detail?name=dry",
                         timestamp: "2026-02-03T04:05:06Z",
                         actor: "autodev-local",
                         outcome: "ok",
@@ -3466,11 +3471,12 @@ test("server Control API client uses only its configured token and fixed local a
     const token = "server-only-control-token";
     const requests: Array<{ readonly url: string; readonly headers: Headers }> = [];
     const fetchImpl: typeof fetch = async (input, init) => {
+        const request = new Request(input, init);
         requests.push({
-            url: String(input),
-            headers: new Headers(init?.headers)
+            url: request.url,
+            headers: request.headers
         });
-        return Response.json({
+        return incurOperationResponse({
             schema: "autodev-control-providers-v5",
             quotaAxi: null,
             orchestratorTier: "orchestrator",
@@ -3483,7 +3489,7 @@ test("server Control API client uses only its configured token and fixed local a
 
     const request = requests[0];
     assert.ok(request);
-    assert.equal(request.url, `http://127.0.0.1:4101${CONTROL_API_PATHS.providers}`);
+    assert.equal(request.url, "http://127.0.0.1:4101/control/operations/get-providers");
     assert.equal(request.headers.get("authorization"), `Bearer ${token}`);
     assert.equal(request.headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
     const toolsResult = await fetchTools(
@@ -3520,7 +3526,7 @@ test("server Control API client uses only its configured token and fixed local a
 test("Control API detail fetchers encode identifiers and preserve not-found status", async () => {
     const urls: string[] = [];
     const fetchImpl: typeof fetch = async (input) => {
-        urls.push(String(input));
+        urls.push(input instanceof Request ? input.url : String(input));
         return Response.json(
             {
                 code: "autodev_control_api_unknown_resource",
@@ -3541,7 +3547,7 @@ test("Control API detail fetchers encode identifiers and preserve not-found stat
     });
 
     assert.equal(urls[0], "http://127.0.0.1:4101/control/agents/role%2Fname");
-    assert.equal(urls[1], "http://127.0.0.1:4101/control/prompts/name%20with%20spaces");
+    assert.equal(urls[1], "http://127.0.0.1:4101/control/operations/get-prompt-detail?name=name%20with%20spaces");
     assert.equal(agent.kind, "http-error");
     assert.equal(agent.status, 404);
     assert.equal(prompt.kind, "http-error");
@@ -3549,7 +3555,7 @@ test("Control API detail fetchers encode identifiers and preserve not-found stat
 
     const stalePrompt = await fetchPromptDetail("dry", config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompt-detail-v2",
                 name: "dry",
                 type: "command",
@@ -3623,8 +3629,8 @@ test("Prompt version fetchers validate recent history and selected revision iden
         }
     ];
     const fetchImpl: typeof fetch = async (input) => {
-        urls.push(String(input));
-        return Response.json(payloads.shift());
+        urls.push(input instanceof Request ? input.url : String(input));
+        return incurOperationResponse(payloads.shift());
     };
 
     const versions = await fetchPromptVersions("audit", config, { fetchImpl });
@@ -3634,13 +3640,13 @@ test("Prompt version fetchers validate recent history and selected revision iden
     assert.equal(versions.kind, "ok");
     assert.equal(version.kind, "ok");
     assert.deepEqual(urls, [
-        "http://127.0.0.1:4101/control/prompts/audit/versions?offset=0",
-        `http://127.0.0.1:4101/control/prompts/audit/versions/${versionHash}`
+        "http://127.0.0.1:4101/control/operations/list-prompt-versions?name=audit&offset=0",
+        `http://127.0.0.1:4101/control/operations/get-prompt-version?name=audit&versionHash=${versionHash}`
     ]);
 
     const mismatchedVersion = await fetchPromptVersion("audit", versionHash, config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompt-version-v1",
                 name: "other-command",
                 versionHash,
@@ -3653,7 +3659,7 @@ test("Prompt version fetchers validate recent history and selected revision iden
 
     const mismatchedHistory = await fetchPromptVersions("audit", config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompt-versions-v2",
                 name: "other-command",
                 status: "available",
@@ -3667,7 +3673,7 @@ test("Prompt version fetchers validate recent history and selected revision iden
 
     const malformedUnavailable = await fetchPromptVersions("audit", config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompt-versions-v2",
                 name: "audit",
                 status: "unavailable",
@@ -3711,13 +3717,13 @@ test("Skills fetcher validates the v2 catalog contract and rejects stale respons
         unresolvedAssignments: []
     };
     const valid = await fetchSkills(config, {
-        fetchImpl: async () => Response.json(payload)
+        fetchImpl: async () => incurOperationResponse(payload)
     });
     assert.equal(valid.kind, "ok");
     if (valid.kind === "ok") assert.deepEqual(valid.data, payload);
 
     const noContract = await fetchSkills(config, {
-        fetchImpl: async () => Response.json({ ...payload, executionContractRevision: null })
+        fetchImpl: async () => incurOperationResponse({ ...payload, executionContractRevision: null })
     });
     assert.equal(noContract.kind, "ok", "no contract file is an observed state the page renders, not a broken read");
 
@@ -3727,14 +3733,14 @@ test("Skills fetcher validates the v2 catalog contract and rejects stale respons
     // refused on every submission.
     for (const executionContractRevision of [undefined, "not-a-digest", 17]) {
         const malformedRevision = await fetchSkills(config, {
-            fetchImpl: async () => Response.json({ ...payload, executionContractRevision })
+            fetchImpl: async () => incurOperationResponse({ ...payload, executionContractRevision })
         });
         assert.equal(malformedRevision.kind, "invalid-response", `revision ${String(executionContractRevision)} must not be accepted`);
     }
 
     const stale = await fetchSkills(config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-skills-v1",
                 source: "execution-contract",
                 readOnly: true,
@@ -3750,7 +3756,7 @@ test("Skills fetcher validates the v2 catalog contract and rejects stale respons
     // The skills collection is repository-owned and read-only in the Console
     // and Control API, so a response that claims it is writable is refused.
     const writable = await fetchSkills(config, {
-        fetchImpl: async () => Response.json({ ...payload, readOnly: false })
+        fetchImpl: async () => incurOperationResponse({ ...payload, readOnly: false })
     });
     assert.equal(writable.kind, "invalid-response");
 
@@ -3759,14 +3765,14 @@ test("Skills fetcher validates the v2 catalog contract and rejects stale respons
     // that is not valid, because the join between the contract's assignments and
     // the catalogue's names was not performed.
     const unobserved = await fetchSkills(config, {
-        fetchImpl: async () => Response.json({ ...payload, valid: null, unresolvedAssignments: null })
+        fetchImpl: async () => incurOperationResponse({ ...payload, valid: null, unresolvedAssignments: null })
     });
     assert.equal(unobserved.kind, "ok", "a catalogue nobody read leaves the unresolved assignments not observed");
     if (unobserved.kind === "ok") {
         assert.equal(unobserved.data.unresolvedAssignments, null);
     }
     const unreadable = await fetchSkills(config, {
-        fetchImpl: async () => Response.json({ ...payload, unresolvedAssignments: "none" })
+        fetchImpl: async () => incurOperationResponse({ ...payload, unresolvedAssignments: "none" })
     });
     assert.equal(unreadable.kind, "invalid-response");
 });
@@ -3784,7 +3790,7 @@ test("fetchControlApi extracts code and message from Control API error envelope"
             { status: 401 }
         );
     const result = await fetchControlApi(
-        "/control/skills",
+        "/control/operations/get-skills",
         {
             baseUrl: "http://127.0.0.1:4101",
             serviceToken: "test"
@@ -3815,7 +3821,7 @@ test("fetchControlApi transparently retries transient connection errors like ECO
         });
     };
     const result = await fetchControlApi<{ schema: string; skills: unknown[] }>(
-        "/control/skills",
+        "/control/operations/get-skills",
         {
             baseUrl: "http://127.0.0.1:4101",
             serviceToken: "test"
@@ -10154,7 +10160,7 @@ test("Prompts fetcher validates source state and rejects stale contracts", async
     };
     const current = await fetchPrompts(config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompts-v2",
                 source: ".rulesync/commands",
                 readOnly: true,
@@ -10176,7 +10182,7 @@ test("Prompts fetcher validates source state and rejects stale contracts", async
 
     const stale = await fetchPrompts(config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompts-v1",
                 source: "rulesync",
                 readOnly: true,
@@ -10197,7 +10203,7 @@ test("Prompts fetcher validates source state and rejects stale contracts", async
     // neither shape is refused rather than read as an empty list.
     const unreadRolePrompts = await fetchPrompts(config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompts-v2",
                 source: ".rulesync/commands",
                 readOnly: true,
@@ -10217,7 +10223,7 @@ test("Prompts fetcher validates source state and rejects stale contracts", async
     assert.equal(unreadRolePrompts.kind, "ok");
     const driftedRolePrompts = await fetchPrompts(config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompts-v2",
                 source: ".rulesync/commands",
                 readOnly: true,
@@ -10240,7 +10246,7 @@ test("Prompts fetcher validates source state and rejects stale contracts", async
     // and Control API, so a response that claims it is writable is refused.
     const writable = await fetchPrompts(config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-prompts-v2",
                 source: ".rulesync/commands",
                 readOnly: false,
@@ -11545,7 +11551,7 @@ test("Canonical nav order matches Configure/Observe/Operate grouping", () => {
 
 test("a skill that reached the catalog but reached no agent says so", () => {
     // The memory system's last mile. A procedural memory promoted to a skill lands
-    // in the RuleSync catalog with no role assignment; `/control/skills` is
+    // in the RuleSync catalog with no role assignment; `/control/operations/get-skills` is
     // read-only and role assignment lives in the execution contract, so nothing in
     // the Console can give it one. The promotion reports success. The State column
     // used to badge every row "Configured" without reading the row, so this skill
@@ -11829,7 +11835,7 @@ test("Catalog collections fail closed on unreadable responses", async () => {
             workspace: "/workspace",
             role: "orchestrator",
             roles: ["orchestrator"],
-            surfaces: [{ role: "orchestrator", url: "http://127.0.0.1:3312/orchestrator/mcp" }],
+            surfaceUrl: "http://127.0.0.1:3312/chatgpt/mcp",
             reviewed: { lsp: ["lsp_hover"] },
             grants: { lsp: ["lsp_hover"] },
             error: null
@@ -12807,7 +12813,7 @@ test("ProviderDetailView reads an absent provider route without throwing", async
     };
 
     const accepted = await fetchProviders(config, {
-        fetchImpl: async () => Response.json(omittedRoute)
+        fetchImpl: async () => incurOperationResponse(omittedRoute)
     });
     assert.equal(accepted.kind, "ok", "an omitted route is not a v2 violation");
     assert.equal(accepted.kind === "ok" && "route" in accepted.data.providers[0]!, false, "the accepted record really has no route key");
@@ -13620,7 +13626,7 @@ test("Console rejects provider and model responses that do not match the v2 cont
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
     const providersV1 = await fetchProviders(config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-providers-v1",
                 providers: [],
                 disabledOrchestratorProviders: [],
@@ -13630,7 +13636,7 @@ test("Console rejects provider and model responses that do not match the v2 cont
     assert.equal(providersV1.kind, "invalid-response");
     const modelsV1 = await fetchModels(config, {
         fetchImpl: async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-control-models-v1",
                 source: "codex-model-catalog.json",
                 readOnly: true,
@@ -13641,11 +13647,11 @@ test("Console rejects provider and model responses that do not match the v2 cont
     assert.equal(modelsV1.kind, "invalid-response");
 
     const providers = await fetchProviders(config, {
-        fetchImpl: async () => Response.json(PROVIDERS_FIXTURE)
+        fetchImpl: async () => incurOperationResponse(PROVIDERS_FIXTURE)
     });
     assert.equal(providers.kind, "ok");
     const models = await fetchModels(config, {
-        fetchImpl: async () => Response.json(MODELS_FIXTURE)
+        fetchImpl: async () => incurOperationResponse(MODELS_FIXTURE)
     });
     assert.equal(models.kind, "ok");
 });
@@ -14576,7 +14582,10 @@ test("a catalog row missing the fields its view reads fails closed instead of th
         serviceToken: "server-only"
     };
     const serve = (payload: unknown) => ({
-        fetchImpl: async () => Response.json(payload)
+        fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = new Request(input, init);
+            return request.url.includes("/control/operations/") ? incurOperationResponse(payload) : Response.json(payload);
+        }
     });
     const reconciliation = {
         convergence: "converged",
@@ -14613,7 +14622,7 @@ test("a catalog row missing the fields its view reads fails closed instead of th
             workspace: "/workspace",
             role: "orchestrator",
             roles: ["orchestrator"],
-            surfaces: [{ role: "orchestrator", url: "http://127.0.0.1:3312/orchestrator/mcp" }],
+            surfaceUrl: "http://127.0.0.1:3312/chatgpt/mcp",
             reviewed: { lsp: ["lsp_hover"] },
             grants: { lsp: ["lsp_hover"] },
             error: null

@@ -945,24 +945,24 @@ const MAX_LINKED_GOAL_MCP_USAGE_QUERIES = 12;
 function collectLinkedChildMetadata(
     report: SessionDiagnosticsReport,
     sessionId: string
-): Map<string, { role: string | null; provider: string | null; model: string | null }> {
-    const childMeta = new Map<string, { role: string | null; provider: string | null; model: string | null }>();
+): Map<string, { role: string | null; provider: string | null; model: string | null; transport: string | null }> {
+    const childMeta = new Map<string, { role: string | null; provider: string | null; model: string | null; transport: string | null }>();
     const acpPins = report.acpPins ?? [];
     for (const pin of acpPins) {
         if (pin.sessionId === sessionId) continue;
-        childMeta.set(pin.sessionId, { role: pin.role, provider: pin.provider, model: pin.model });
+        childMeta.set(pin.sessionId, { role: pin.role, provider: pin.provider, model: pin.model, transport: pin.transport });
     }
     const delegatedTasks = report.delegatedTasks ?? [];
     for (const task of delegatedTasks) {
         if (!task.workerSession || task.workerSession === sessionId || childMeta.has(task.workerSession)) continue;
-        childMeta.set(task.workerSession, { role: task.role, provider: null, model: null });
+        childMeta.set(task.workerSession, { role: task.role, provider: null, model: null, transport: null });
     }
     return childMeta;
 }
 
 function summarizeChildSpans(
     childId: string,
-    meta: { role: string | null; provider: string | null; model: string | null },
+    meta: { role: string | null; provider: string | null; model: string | null; transport: string | null },
     data: UsageSessionEvidence
 ): SessionChildUsageEntry {
     let inputTokens = 0;
@@ -991,6 +991,7 @@ function summarizeChildSpans(
         role: meta.role,
         provider: meta.provider,
         model: meta.model,
+        transport: meta.transport,
         available: true,
         partial: data.partial || data.hasMore,
         spanCount: data.total ?? data.spans.length,
@@ -1004,13 +1005,14 @@ function summarizeChildSpans(
 
 function unavailableChildUsageEntry(
     childId: string,
-    meta: { role: string | null; provider: string | null; model: string | null }
+    meta: { role: string | null; provider: string | null; model: string | null; transport: string | null }
 ): SessionChildUsageEntry {
     return {
         sessionId: childId,
         role: meta.role,
         provider: meta.provider,
         model: meta.model,
+        transport: meta.transport,
         available: false,
         partial: false,
         spanCount: null,
@@ -1093,6 +1095,8 @@ async function loadLinkedChildUsage(
         outputTokens: hasOutputTokens ? totalOutputTokens : null,
         cacheReadInputTokens: hasCacheReadTokens ? totalCacheReadInputTokens : null,
         estimatedCostUsd: hasCost ? totalCost : null,
+        // Only browser-transport children were measured, and that transport reports no tokens or cost.
+        isBrowserTransportOnly: observedChildren > 0 && results.every((child) => !child.available || child.transport === "opencli"),
         children: results
     };
 }

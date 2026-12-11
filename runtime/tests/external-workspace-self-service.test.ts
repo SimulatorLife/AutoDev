@@ -36,6 +36,7 @@ import { readExternalWorkspaceState, resolveSelectedExternalWorkspace, selectExt
 import { createGatewayAdmission, ensureLocalAdmission, gatewayXacpxCoordinatorSession, issueLaunchGrant } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS } from "../src/mcp/session-grant.ts";
 import { createWorkspaceControlServer, nominatedWorkspacePaths, WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
+import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 
@@ -3537,5 +3538,75 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     } finally {
         await Promise.allSettled(clients.map((client) => client.close()));
         await pool.close();
+    }
+});
+
+test("the one ChatGPT surface lists every role's tools and runs each call as its conversation's bound role", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-conversation-roles-"));
+    const f = fixture(root.path);
+    const admission = createGatewayAdmission({
+        repositoryRoot: f.projectA,
+        home: f.home,
+        codexHome: f.codexHome,
+        node: process.execPath,
+        catalogueWorkspace: f.projectA,
+        runtimeSource: path.resolve(import.meta.dirname, "../src")
+    });
+    const explorerTools = ["list_workspaces", "get_workspace", "bind_role"] as const;
+    const pool = await startChatgptBackendPool(
+        {
+            version: 1,
+            surface: {
+                primaryRole: ROLE,
+                servers: { workspace: { [ROLE]: "orchestrator.workspace", explorer: "explorer.workspace" } }
+            },
+            servers: {
+                "orchestrator.workspace": { kind: "workspace-control", server: "workspace", role: ROLE, tools: [...WORKSPACE_CONTROL_TOOLS] },
+                "explorer.workspace": { kind: "workspace-control", server: "workspace", role: "explorer", tools: [...explorerTools] }
+            }
+        },
+        { gatewayEnv: { HOME: f.home, CODEX_HOME: f.codexHome }, admission }
+    );
+    const client = new Client({ name: "conversation-role-surface", version: "1.0.0" });
+    try {
+        await client.connect(
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace`), {
+                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+            })
+        );
+        // ChatGPT lists one tool set for the app: the union of the roles' tools.
+        const listed = new Set((await client.listTools()).tools.map((tool) => tool.name));
+        assert.ok(listed.has("set_workspace"));
+        assert.ok(listed.has("bind_role"));
+        const call = (conversation: string, name: string, arguments_: Record<string, unknown>) =>
+            client.callTool({ name, arguments: arguments_, _meta: { "openai/session": conversation } });
+        const text = (result: Awaited<ReturnType<typeof call>>) =>
+            (result.content as { type: string; text?: string }[]).map((part) => part.text ?? "").join("");
+
+        // A role turn's conversation presents its single-use challenge.
+        const roles = createChatgptConversationRoleStore(f.codexHome);
+        const { id, challenge } = roles.issueChallenge("explorer");
+        const bound = await call("role-turn-conversation", "bind_role", { challenge });
+        assert.notEqual(bound.isError, true, text(bound));
+        assert.match(text(bound), /"role":"explorer"/u);
+        assert.notEqual(roles.presentedBy(id), null);
+        // A challenge binds once.
+        const replayed = await call("another-conversation", "bind_role", { challenge });
+        assert.equal(replayed.isError, true);
+
+        // The bound conversation runs as the explorer: a tool outside its role is
+        // refused before any backend sees it, and its own tools answer.
+        await assert.rejects(
+            call("role-turn-conversation", "set_workspace", { workspace: "AutoDev" }),
+            /workspace__set_workspace is not available to the explorer role/u
+        );
+        const listedByExplorer = await call("role-turn-conversation", "list_workspaces", {});
+        assert.notEqual(listedByExplorer.isError, true, text(listedByExplorer));
+
+        // A conversation with no binding is the operator's own: the primary role.
+        const assigned = await call("operator-conversation", "set_workspace", { workspace: "AutoDev" });
+        assert.notEqual(assigned.isError, true, text(assigned));
+    } finally {
+        await Promise.allSettled([client.close(), pool.close()]);
     }
 });

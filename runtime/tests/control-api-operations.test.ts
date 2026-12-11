@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import test from "node:test";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME,
+    CONTROL_API_ROUTING_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     controlApiAgentEnablementPatchResponseSchema
 } from "@simulatorlife/autodev-core";
 import { EvaluationSourceUnavailableError } from "@simulatorlife/autodev-data";
@@ -20,14 +35,19 @@ import { didHandleControlApiRequest } from "../src/control-api/request-handler.t
 import { agentEnablementView } from "../src/control-api/agents-catalog.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { setDefaultPersistenceManager, type RouterPersistence } from "../src/router/persistence/index.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { createScriptedAcpManager } from "./support/xacpx-ipc.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 const AGENT_ENABLEMENT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
+const PERMISSIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`;
+const ROUTING_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_ROUTING_OPERATION_NAME}`;
 const operationsCli = createAutoDevelopmentCli({ environment: process.env });
 const readOnlyPostCli = Cli.create("operations").command("compare-session-investigations", {
     options: z.object({ beforeSessionId: z.string() }).strict(),
@@ -265,6 +285,215 @@ test("evaluations return the same canonical data through CLI, MCP, and the authe
     );
     assert.equal(gatewayResponse.statusCode, 200);
     assert.deepEqual(responseBody(gatewayResponse)?.data, expected);
+});
+
+test("prompt and skill reads return the same canonical data through CLI, MCP, and the HTTP operation gateway", async () => {
+    const environment: NodeJS.ProcessEnv = {
+        ...process.env,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+        AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+        AUTODEV_XACPX_COORDINATOR_SESSION: "prompt-skill-read-parity"
+    };
+    const cli = createAutoDevelopmentCli({ environment });
+    const normalizeObservationTimes = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(normalizeObservationTimes);
+        if (typeof value !== "object" || value === null) return value;
+        return Object.fromEntries(
+            Object.entries(value as Record<string, unknown>).map(([key, nested]) => [
+                key,
+                key === "lastApplyAt" || key === "lastObservationAt"
+                    ? nested === null
+                        ? null
+                        : "<observation-time>"
+                    : normalizeObservationTimes(nested)
+            ])
+        );
+    };
+    const optionsByOperation: Array<{
+        readonly name: string;
+        readonly options: Readonly<Record<string, string | number>>;
+    }> = [
+        { name: CONTROL_API_PROMPTS_OPERATION_NAME, options: {} },
+        { name: CONTROL_API_PROMPT_DETAIL_OPERATION_NAME, options: { name: "dry" } },
+        { name: CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME, options: { name: "dry", offset: 0 } },
+        { name: CONTROL_API_SKILLS_OPERATION_NAME, options: {} },
+        { name: CONTROL_API_SKILL_CONTENT_OPERATION_NAME, options: { name: "lsp-mcp-server" } }
+    ];
+
+    const runCli = async (name: string, options: Readonly<Record<string, string | number>>): Promise<unknown> => {
+        const chunks: string[] = [];
+        let exitCode = 0;
+        const arguments_ = [name];
+        for (const [key, value] of Object.entries(options)) {
+            const flag = key.replace(/[A-Z]/gu, (character) => "-" + character.toLowerCase());
+            arguments_.push("--" + flag, String(value));
+        }
+        arguments_.push("--json");
+        await cli.serve(arguments_, {
+            exit: (code) => {
+                exitCode = code;
+            },
+            stdout: (chunk) => {
+                chunks.push(chunk);
+            }
+        });
+        assert.equal(exitCode, 0, chunks.join(""));
+        const envelope = JSON.parse(chunks.join("")) as { readonly ok?: boolean; readonly data?: unknown };
+        return envelope.ok === true ? envelope.data : envelope;
+    };
+    const runMcp = async (name: string, options: Readonly<Record<string, string | number>>): Promise<unknown> => {
+        const response = await cli.fetch(
+            new Request("http://autodev.test/mcp", {
+                method: "POST",
+                headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+                body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: { name, arguments: options }
+                })
+            })
+        );
+        assert.equal(response.status, 200);
+        const envelope = (await response.json()) as {
+            readonly result?: { readonly content?: readonly { readonly type?: string; readonly text?: string }[] };
+        };
+        const content = envelope.result?.content?.find((entry) => entry.type === "text")?.text;
+        assert.ok(content, name + " should return JSON text through MCP");
+        return JSON.parse(content);
+    };
+    const runGateway = async (name: string, options: Readonly<Record<string, string | number>>): Promise<unknown> => {
+        const route = `${CONTROL_API_OPERATIONS_PATH}/${name}`;
+        const query = new URLSearchParams(Object.entries(options).map(([key, value]) => [key, String(value)]));
+        const path = query.size > 0 ? route + "?" + query.toString() : route;
+        const incoming = makeRequest("GET", path);
+        Object.assign(incoming.headers, {
+            authorization: "Bearer " + SERVICE_TOKEN,
+            "x-autodev-actor": "viewer"
+        });
+        const response = responseRecorder();
+        await didHandleAutoDevelopmentOperationsRequest(
+            incoming,
+            response,
+            route,
+            { actor: "viewer", role: "viewer" },
+            { cli, fetch: (request) => cli.fetch(request) }
+        );
+        assert.equal(response.statusCode, 200, response.body);
+        return responseBody(response)?.data;
+    };
+
+    const history = (await runCli(CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME, { name: "dry", offset: 0 })) as {
+        readonly versions?: readonly { readonly versionHash?: string }[];
+    };
+    const versionHash = history.versions?.[0]?.versionHash;
+    assert.ok(versionHash, "the checked-in dry command has committed history to read");
+
+    optionsByOperation.push({
+        name: CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+        options: { name: "dry", versionHash }
+    });
+
+    for (const { name, options } of optionsByOperation) {
+        const cliData = await runCli(name, options);
+        const mcpData = await runMcp(name, options);
+        const gatewayData = await runGateway(name, options);
+        assert.deepEqual(normalizeObservationTimes(mcpData), normalizeObservationTimes(cliData), name + " CLI/MCP parity");
+        assert.deepEqual(normalizeObservationTimes(gatewayData), normalizeObservationTimes(cliData), name + " CLI/HTTP parity");
+    }
+});
+
+test("permissions and routing reads match across CLI, MCP, and the authenticated gateway after direct routes retire", async () => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-control-read-"));
+    try {
+        await withControlApiConfig(async () => {
+            const environment: NodeJS.ProcessEnv = {
+                ...process.env,
+                CODEX_HOME: codexHome,
+                AUTODEV_AGENT_ROLE: "orchestrator",
+                AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+                AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+                AUTODEV_XACPX_COORDINATOR_SESSION: "permissions-routing-parity"
+            };
+            const cli = createAutoDevelopmentCli({ environment });
+
+            const runCli = async (operation: string): Promise<unknown> => {
+                const chunks: string[] = [];
+                let exitCode = 0;
+                await cli.serve([operation, "--json"], {
+                    exit: (code) => {
+                        exitCode = code;
+                    },
+                    stdout: (chunk) => {
+                        chunks.push(chunk);
+                    }
+                });
+                assert.equal(exitCode, 0, chunks.join(""));
+                const envelope = JSON.parse(chunks.join("")) as { readonly ok?: boolean; readonly data?: unknown };
+                return envelope.ok === true ? envelope.data : envelope;
+            };
+
+            const runMcp = async (operation: string): Promise<unknown> => {
+                const response = await cli.fetch(
+                    new Request("http://autodev.test/mcp", {
+                        method: "POST",
+                        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+                        body: JSON.stringify({
+                            jsonrpc: "2.0",
+                            id: 1,
+                            method: "tools/call",
+                            params: { name: operation, arguments: {} }
+                        })
+                    })
+                );
+                assert.equal(response.status, 200);
+                const envelope = (await response.json()) as {
+                    readonly result?: { readonly content?: readonly { readonly type?: string; readonly text?: string }[] };
+                };
+                const content = envelope.result?.content?.find((entry) => entry.type === "text")?.text;
+                assert.ok(content, operation + " should return JSON text through MCP");
+                return JSON.parse(content);
+            };
+
+            for (const [operation, route] of [
+                [CONTROL_API_PERMISSIONS_OPERATION_NAME, PERMISSIONS_OPERATION_PATH],
+                [CONTROL_API_ROUTING_OPERATION_NAME, ROUTING_OPERATION_PATH]
+            ] as const) {
+                const expected = await runCli(operation);
+                assert.deepEqual(await runMcp(operation), expected, operation + " MCP result matches CLI");
+
+                const incoming = makeRequest("GET", route);
+                Object.assign(incoming.headers, {
+                    authorization: "Bearer " + SERVICE_TOKEN,
+                    "x-autodev-actor": "viewer"
+                });
+                const response = responseRecorder();
+                await didHandleControlApiRequest(incoming, response, route, {
+                    repositoryRoot: REPOSITORY_ROOT,
+                    codexHome
+                });
+                assert.equal(response.statusCode, 200, response.body);
+                assert.deepEqual(responseBody(response)?.data, expected, operation + " authenticated HTTP result matches CLI");
+            }
+
+            for (const route of ["/control/permissions", "/control/routing"]) {
+                const incoming = makeRequest("GET", route);
+                Object.assign(incoming.headers, {
+                    authorization: "Bearer " + SERVICE_TOKEN,
+                    "x-autodev-actor": "viewer"
+                });
+                const response = responseRecorder();
+                await didHandleControlApiRequest(incoming, response, route, {
+                    repositoryRoot: REPOSITORY_ROOT,
+                    codexHome
+                });
+                assert.equal(response.statusCode, 404, route + " is retired");
+            }
+        });
+    } finally {
+        rmSync(codexHome, { recursive: true, force: true });
+    }
 });
 
 test("agent enablement returns the same canonical mutation through CLI, MCP, and the authenticated HTTP gateway", async () => {
@@ -835,6 +1064,95 @@ test("Incur handlers can stop cooperatively from the Control API request signal"
 
     assert.equal(handlerObservedAbort, true);
     assert.equal(response.statusCode, 0, "the gateway never writes an aborted operation to a disconnected client");
+});
+
+test("direct prompt and skill reads are retired without compatibility routes", async () => {
+    const paths = [
+        ["GET", "/control/prompts"],
+        ["GET", "/control/prompts/dry"],
+        ["GET", "/control/prompts/dry/versions"],
+        ["GET", `/control/prompts/dry/versions/${"a".repeat(40)}`],
+        ["PATCH", "/control/prompts/dry"],
+        ["GET", "/control/skills"],
+        ["GET", "/control/skills/lsp-mcp-server/content"]
+    ] as const;
+
+    await withControlApiConfig(async () => {
+        for (const [method, route] of paths) {
+            const request = makeRequest(method, route);
+            Object.assign(request.headers, {
+                authorization: "Bearer " + SERVICE_TOKEN,
+                "x-autodev-actor": "viewer"
+            });
+            const response = responseRecorder();
+
+            await didHandleControlApiRequest(request, response, route);
+
+            assert.equal(response.statusCode, 404, `${method} ${route}`);
+            const error = responseBody(response)?.error as Record<string, unknown> | undefined;
+            assert.equal(error?.code, "autodev_control_api_unknown_path", `${method} ${route}`);
+            assert.equal(error?.message, "Unknown Control API path.", `${method} ${route}`);
+        }
+    });
+});
+
+test("provider catalogs use authenticated Incur operations and the direct collection routes are retired", async () => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-provider-catalog-"));
+    const temporaryDirectory = createShortTemporaryDirectory("pcat-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
+    const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
+    const orchestration = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        repositoryRoot: REPOSITORY_ROOT,
+        discoveryOnly: true,
+        manager: createScriptedAcpManager(async () => "unused")
+    });
+    process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
+
+    try {
+        await withControlApiConfig(async () => {
+            const operations = [
+                [CONTROL_API_PROVIDERS_OPERATION_NAME, "autodev-control-providers-v5"],
+                [CONTROL_API_PROVIDER_MODELS_OPERATION_NAME, "autodev-control-provider-model-discovery-v2"],
+                [CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME, "autodev-control-provider-versions-v1"]
+            ] as const;
+            for (const [operation, schema] of operations) {
+                const route = `${CONTROL_API_OPERATIONS_PATH}/${operation}`;
+                const request = makeRequest("GET", route);
+                Object.assign(request.headers, {
+                    authorization: `Bearer ${SERVICE_TOKEN}`,
+                    "x-autodev-actor": "viewer"
+                });
+                const response = responseRecorder();
+
+                await didHandleControlApiRequest(request, response, route, { repositoryRoot: REPOSITORY_ROOT, codexHome });
+
+                assert.equal(response.statusCode, 200, `${operation} is available to an authenticated viewer: ${response.body}`);
+                const body = responseBody(response);
+                assert.equal(body?.ok, true);
+                assert.equal((body?.data as { readonly schema?: string }).schema, schema);
+            }
+
+            for (const route of ["/control/providers", "/control/provider-models", "/control/provider-versions"]) {
+                const request = makeRequest("GET", route);
+                Object.assign(request.headers, {
+                    authorization: `Bearer ${SERVICE_TOKEN}`,
+                    "x-autodev-actor": "viewer"
+                });
+                const response = responseRecorder();
+                await didHandleControlApiRequest(request, response, route, { repositoryRoot: REPOSITORY_ROOT, codexHome });
+
+                assert.equal(response.statusCode, 404, `${route} has no direct collection handler`);
+                assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_unknown_path");
+            }
+        });
+    } finally {
+        if (previousSocket === undefined) delete process.env.XACPX_ORCHESTRATION_SOCKET;
+        else process.env.XACPX_ORCHESTRATION_SOCKET = previousSocket;
+        await orchestration.close();
+        rmSync(codexHome, { recursive: true, force: true });
+        rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
 });
 
 test("the retired qualification Control API path is an unknown route", async () => {

@@ -32,6 +32,7 @@ import { AllocationUnavailableError, RoutingPolicy } from "../src/router/routing
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
+import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { findMcodeBinary } from "../src/shared/executables.ts";
 import { declaredDelegatedRoleNames, roleContract } from "../src/shared/execution-contract.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
@@ -863,7 +864,8 @@ test("an opencli-backed provider serves every role its transport can reach", asy
         })
     });
     try {
-        // A leaf role: the site drives it with the role's MCP app selected.
+        // A leaf role: the site drives it with AutoDev's one MCP app selected,
+        // and its new conversation carries the challenge that binds it to the role.
         const worker = manager.selectCandidateForSession("opencli-parity-worker", "worker");
         assert.equal(worker.provider, "opencli-chatgpt");
         const workerPlan = manager.planDispatch({
@@ -875,7 +877,17 @@ test("an opencli-backed provider serves every role its transport can reach", asy
         });
         assert.equal(workerPlan.kind, "opencli");
         assert.equal(workerPlan.task.role, "worker");
-        assert.equal(workerPlan.task.mcpApp, "AutoDev worker");
+        assert.equal(workerPlan.task.mcpApp, "AutoDev");
+        const workerBinding = workerPlan.task.roleBinding;
+        assert.ok(workerBinding);
+        // The gateway binds whichever conversation presents the challenge to the role.
+        const roles = createChatgptConversationRoleStore(process.env.CODEX_HOME!);
+        assert.equal(roles.presentedBy(workerBinding.id), null);
+        assert.equal(roles.confirm(workerBinding.challenge, "0123456789abcdef01234567")?.role, "worker");
+        assert.equal(roles.presentedBy(workerBinding.id), "0123456789abcdef01234567");
+        assert.equal(roles.roleOf("0123456789abcdef01234567"), "worker");
+        // A challenge binds once.
+        assert.equal(roles.confirm(workerBinding.challenge, "76543210fedcba9876543210"), null);
         assert.match(workerPlan.task.prompt, /Worker prompt/u);
         assert.match(workerPlan.task.prompt, /Implement the feature/u);
 
@@ -892,6 +904,7 @@ test("an opencli-backed provider serves every role its transport can reach", asy
         assert.equal(orchestratorPlan.kind, "opencli");
         assert.equal(orchestratorPlan.task.role, "orchestrator");
         assert.equal(orchestratorPlan.task.mcpApp, "AutoDev");
+        assert.ok(orchestratorPlan.task.roleBinding);
     } finally {
         await manager.closeAllSessions();
     }
@@ -918,16 +931,18 @@ test("a site without a gateway ingress is refused for roles the gateway owns, wi
     assert.equal(manager.getPinnedSession("gemini-parity-worker"), null);
 });
 
-test("a gateway-ingress site serves only the roles the gateway publishes", () => {
+test("a gateway-ingress site serves only the roles the gateway's surface serves", () => {
     let published: ReadonlySet<string> | null = new Set(["orchestrator", "explorer"]);
     const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
         environment: {},
         runtime: { publishedGatewayRoles: () => published }
     });
-    // ChatGPT reaches a role's tools only through the app connected to that
-    // role's published surface, so an unpublished role has no tools there.
+    // ChatGPT reaches a role's tools only through the gateway's one surface,
+    // which serves only the published roles: an unpublished role has no tools there.
     assert.equal(policy.providerReachesRoleMcp("opencli-chatgpt", "explorer"), true);
     assert.equal(policy.providerReachesRoleMcp("opencli-chatgpt", "worker"), false);
+    // A role whose servers the site itself carries needs nothing from the gateway.
+    assert.equal(policy.providerReachesRoleMcp("opencli-chatgpt", GITHUB_WORKER_ROLE), true);
     // A local transport reaches every role's surface whatever the gateway publishes.
     assert.equal(policy.providerReachesRoleMcp("codex", "worker"), true);
     // Unknown gateway state leaves the site's own pre-submit refusal as the check.

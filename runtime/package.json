@@ -86,6 +86,7 @@
         "./shared/bounded-wait": "./src/shared/bounded-wait.ts",
         "./shared/bundled-plugins": "./src/shared/bundled-plugins.ts",
         "./shared/cli-version": "./src/shared/cli-version.ts",
+        "./shared/chatgpt-conversation-roles": "./src/shared/chatgpt-conversation-roles.ts",
         "./shared/codex-login": "./src/shared/codex-login.ts",
         "./shared/codex-host-argument": "./src/shared/codex-host-argument.ts",
         "./shared/entry-point": "./src/shared/entry-point.ts",

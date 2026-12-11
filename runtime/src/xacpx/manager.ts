@@ -71,6 +71,8 @@ import {
     recordXacpxStartupAttempt
 } from "@simulatorlife/autodev-runtime/router/telemetry";
 import { type AcpProviderId, resolveAcpProviderId } from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import { createChatgptConversationRoleStore } from "@simulatorlife/autodev-runtime/shared/chatgpt-conversation-roles";
+import { operatorCodexHome } from "@simulatorlife/autodev-runtime/shared/codex-login";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { runtimeBinDirectory } from "@simulatorlife/autodev-runtime/shared/executables";
 import { hasRoleContract, providerContract, roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
@@ -2644,11 +2646,16 @@ export class XacpxSessionManager {
         }
 
         if (isOpencliProvider(chosen.provider)) {
-            // The site's MCP app is what carries this role's tool surface, so the
-            // app is selected by the role: the conversation's tools are the role's
-            // canonical contract and the coordinator that owns its delegated
-            // children is that role's own.
-            const mcpApp = providerContract(chosen.provider).mcpIngress === "gateway" ? resolveChatgptMcpApp(role, environment) : null;
+            // The site's one MCP app carries every role's tools. A new
+            // conversation is first bound to this role with a single-use
+            // challenge, so its calls run with the role's canonical contract
+            // under the coordinator that owns its delegated children.
+            const mcpApp = providerContract(chosen.provider).mcpIngress === "gateway" ? resolveChatgptMcpApp(environment) : null;
+            const conversationId = opencli?.conversationId ?? null;
+            const roleBinding =
+                mcpApp !== null && conversationId === null
+                    ? createChatgptConversationRoleStore(operatorCodexHome(environment)).issueChallenge(role)
+                    : null;
             return {
                 kind: "opencli",
                 session,
@@ -2661,9 +2668,10 @@ export class XacpxSessionManager {
                     repository: opencli?.repository ?? request.repository ?? path.basename(cwd),
                     task: request.promptOrTask,
                     sessionId: request.sessionId,
-                    conversationId: opencli?.conversationId ?? null,
+                    conversationId,
                     workspace: cwd,
                     mcpApp,
+                    roleBinding: roleBinding && { id: roleBinding.id, challenge: roleBinding.challenge },
                     systemPrompt
                 })
             };

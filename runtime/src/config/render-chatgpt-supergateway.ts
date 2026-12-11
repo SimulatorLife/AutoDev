@@ -9,6 +9,7 @@ import {
     CHATGPT_MCP_POOL_TOKEN_ENV,
     type ChatgptBackendPoolConfig,
     chatgptBackendPoolConfigSchema,
+    chatgptSurfaceServerKey,
     type PooledBackendSpec
 } from "../mcp/chatgpt-backend-pool.ts";
 import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../mcp/workspace-control.ts";
@@ -71,14 +72,7 @@ const streamableHttpServerSchema = z
     .strict();
 const gatewayServerSchema = streamableHttpServerSchema;
 /**
-One role's published surface.
-
-Every role the tunnel publishes gets its own named server at its own path,
-so a conversation that binds to one surface can only ever reach that role's
-tools.
-*/
-/**
-One path segment of a role's published MCP surface.
+One path segment of a published MCP surface.
 */
 const ROLE_SURFACE_SEGMENT_PATTERN = /^[a-zA-Z0-9_-]+$/u;
 
@@ -385,13 +379,37 @@ function resolveValidatedExternalServers(
 }
 
 /**
+The name and path of the one surface ChatGPT reaches, at `/chatgpt/mcp`.
+*/
+export const CHATGPT_SURFACE_NAME = "chatgpt";
+export const CHATGPT_SURFACE_PATH = "/chatgpt";
+
+/**
+Each published role's validated servers, its workspace control included.
+*/
+function resolveRoleSurfaces(
+    catalogue: Catalogue,
+    surfaces: readonly ChatgptRoleSurface[],
+    workspace: string,
+    confinedBackend: ChatgptConfinedBackend | undefined
+): { role: string; resolved: ValidatedExternalServer[] }[] {
+    return surfaces.map((surface) => {
+        const resolved = resolveValidatedExternalServers(catalogue, surface.grants, workspace, surface.reviewed, confinedBackend, surface.role);
+        const control = workspaceControlEntry(surface.role, resolved);
+        if (control) resolved.push(control);
+        return { role: surface.role, resolved };
+    });
+}
+
+/**
 Render the private loopback backend-pool manifest paired with pooled
 Supergateway configs. Contains only role-approved commands/URLs and env var
 references — never literal credentials.
 
 Each published role gets its own pooled backends, so a role's tool
 allowlist and its role-scoped environment are enforced independently of every
-other role sharing the gateway.
+other role sharing the gateway. The manifest's `surface` names, per server,
+each role's backend behind the one ChatGPT surface.
 */
 export function renderChatgptBackendPoolConfig(
     catalogue: Catalogue,
@@ -418,19 +436,18 @@ export function renderChatgptBackendPoolConfig(
                     : entry.poolSpec;
         }
     }
-    for (const surface of surfaces) {
-        const resolved = resolveValidatedExternalServers(catalogue, surface.grants, workspace, surface.reviewed, confinedBackend, surface.role);
-        const control = workspaceControlEntry(surface.role, resolved);
-        if (control) resolved.push(control);
+    const shared: NonNullable<ChatgptBackendPoolConfig["surface"]> = { primaryRole: surfaces[0]?.role ?? DEFAULT_CHATGPT_ROLE, servers: {} };
+    for (const { role, resolved } of resolveRoleSurfaces(catalogue, surfaces, workspace, confinedBackend)) {
         for (const entry of resolved) {
+            (shared.servers[entry.name] ??= {})[role] = chatgptPoolServerKey(role, entry.name);
             // Every workspace-dependent external backend is provisioned dynamically
             // from an operator-authorized conversation grant, never from the static
             // install-time workspace. Remote servers have no workspace and stay shared.
-            servers[chatgptPoolServerKey(surface.role, entry.name)] =
+            servers[chatgptPoolServerKey(role, entry.name)] =
                 entry.poolSpec.kind === "stdio"
                     ? {
                           kind: "external-admitted",
-                          role: surface.role,
+                          role,
                           server: entry.name,
                           tools: entry.tools
                       }
@@ -439,6 +456,7 @@ export function renderChatgptBackendPoolConfig(
     }
     const manifest: ChatgptBackendPoolConfig = chatgptBackendPoolConfigSchema.parse({
         version: 1,
+        ...(surfaces.length > 0 && { surface: shared }),
         servers
     });
     return JSON.stringify(manifest, null, 2) + "\n";
@@ -455,9 +473,10 @@ export function chatgptPoolServerKey(role: string, server: string): string {
 AutoDev owns grants, workspace scope, loopback binding and local auth.
 Supergateway owns Streamable HTTP sessions, discovery, namespacing, dispatch and process lifecycle.
 
-One named server is published per role, each at its own path, so a
-conversation that binds to one role's surface can only reach that role's
-contracted tools.
+ChatGPT reaches one surface, at `/chatgpt/mcp`, listing the union of the
+published roles' tools. The pool runs each call as the role its conversation
+is bound to, so a conversation still reaches only its role's contracted
+tools.
 */
 export function renderChatgptSupergatewayConfig(
     catalogue: Catalogue,
@@ -473,46 +492,40 @@ export function renderChatgptSupergatewayConfig(
         throw new Error("ChatGPT Supergateway port must be an integer from 1024 to 65535");
     if (!path.isAbsolute(http.apiKeyFile)) throw new Error("ChatGPT Supergateway API key file must be absolute");
     if (surfaces.length === 0) throw new Error("No ChatGPT MCP role surface to publish");
-    const published = Object.fromEntries(
-        surfaces.map((surface) => {
-            const resolvedServers = resolveValidatedExternalServers(
-                catalogue,
-                surface.grants,
-                workspace,
-                surface.reviewed,
-                confinedBackend,
-                surface.role
-            );
-            const control = workspaceControlEntry(surface.role, resolvedServers);
-            if (control) resolvedServers.push(control);
-            // Every member is served by the loopback backend pool: one backend
-            // per role and server, shared by every Supergateway session.
-            const entries: Array<[string, z.infer<typeof gatewayServerSchema>]> = resolvedServers.map((entry) => [
-                entry.name,
-                {
-                    url: `http://127.0.0.1:\${${CHATGPT_MCP_POOL_PORT_ENV}}/mcp/${chatgptPoolServerKey(surface.role, entry.name)}`,
-                    type: "streamableHttp",
-                    oauth2Bearer: `\${${CHATGPT_MCP_POOL_TOKEN_ENV}}`,
-                    toolPrefix: entry.toolPrefix,
-                    tools: entry.tools
-                }
-            ]);
-            return [
-                surface.role,
-                {
-                    path: `/${surface.role}`,
-                    outputTransport: "streamableHttp",
-                    streamableHttpPath: "/mcp",
-                    stateful: true,
-                    ...(http.sessionTimeout !== undefined && {
-                        sessionTimeout: http.sessionTimeout
-                    }),
-                    apiKeyFile: escapeInterpolation(http.apiKeyFile),
-                    mcpServers: Object.fromEntries(entries)
-                }
-            ];
-        })
-    );
+    // One app reaches every role: each server lists the union of its roles'
+    // tools, and the pool runs each call as its conversation's role.
+    const union = new Map<string, { toolPrefix: string; tools: Set<string> }>();
+    for (const { resolved } of resolveRoleSurfaces(catalogue, surfaces, workspace, confinedBackend)) {
+        for (const entry of resolved) {
+            const member = union.get(entry.name) ?? { toolPrefix: entry.toolPrefix, tools: new Set<string>() };
+            for (const tool of entry.tools) member.tools.add(tool);
+            union.set(entry.name, member);
+        }
+    }
+    const published = {
+        [CHATGPT_SURFACE_NAME]: {
+            path: CHATGPT_SURFACE_PATH,
+            outputTransport: "streamableHttp" as const,
+            streamableHttpPath: "/mcp" as const,
+            stateful: true as const,
+            ...(http.sessionTimeout !== undefined && {
+                sessionTimeout: http.sessionTimeout
+            }),
+            apiKeyFile: escapeInterpolation(http.apiKeyFile),
+            mcpServers: Object.fromEntries(
+                Array.from(union, ([name, member]) => [
+                    name,
+                    {
+                        url: `http://127.0.0.1:\${${CHATGPT_MCP_POOL_PORT_ENV}}/mcp/${chatgptSurfaceServerKey(name)}`,
+                        type: "streamableHttp" as const,
+                        oauth2Bearer: `\${${CHATGPT_MCP_POOL_TOKEN_ENV}}`,
+                        toolPrefix: member.toolPrefix,
+                        tools: [...member.tools]
+                    }
+                ])
+            )
+        }
+    };
 
     return (
         JSON.stringify(

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { type ChildProcess,execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -25,6 +25,7 @@ import {
 import { compareStrings, isRecord } from "@simulatorlife/autodev-core";
 
 import {
+    CHATGPT_SURFACE_NAME,
     chatgptSupergatewayEnvironment,
     DEFAULT_CHATGPT_SESSION_TIMEOUT_MS,
     renderChatgptBackendPoolConfig,
@@ -35,9 +36,8 @@ import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
     classifyXacpxStartupFailure,
-    startChatgptBackendPool,
-    type GatewayAdmission
-} from "../src/mcp/chatgpt-backend-pool.ts";
+    type GatewayAdmission,
+    startChatgptBackendPool} from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, summarizeGoalEvidence } from "../src/mcp/chatgpt-goals.ts";
@@ -49,7 +49,7 @@ import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
 import {
     assertTunnelScope,
-    chatgptTunnelChannels,
+    type ChatgptTunnelDependencies,
     chatgptTunnelStatus,
     createTunnel,
     ensureChatgptTunnel,
@@ -58,24 +58,21 @@ import {
     runChatgptTunnelDaemon,
     tunnelClientMcpEnvironment,
     tunnelMetadata,
-    validateRuntimeKey,
-    type ChatgptTunnelDependencies
-} from "../src/platform/chatgpt-tunnel-install.ts";
+    validateRuntimeKey} from "../src/platform/chatgpt-tunnel-install.ts";
 import {
     dependencyEnvironment,
     ensureMcpGateway,
     isMcpGatewayReady,
     isServiceReady,
     MCP_GATEWAY_LABEL,
+    type McpGatewayDependencies,
     privateRead,
     privateWrite,
     readMcpGatewayState,
     resolveSupergateway,
     runMcpGatewayDaemon,
     superviseChild,
-    verifyPublishedInventory,
-    type McpGatewayDependencies
-} from "../src/platform/mcp-gateway-service.ts";
+    verifyPublishedInventory} from "../src/platform/mcp-gateway-service.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { chatgptTunnelMutationSchema } from "../src/shared/core-contract.ts";
@@ -329,6 +326,78 @@ test("supported tunnel-client version floor", () => {
     assert.equal(isTunnelClientSupported("unknown"), false);
 });
 
+test("shared ChatGPT tool discovery fails when one role omits an approved tool", { timeout: 30_000 }, async () => {
+    const root = createTemporaryRoot("autodev-shared-surface-inventory-");
+    const backendScript = path.join(root, "backend.mjs");
+    writeFileSync(
+        backendScript,
+        `import { createInterface } from "node:readline";
+const mode = process.argv[2];
+const lines = createInterface({ input: process.stdin });
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + String.fromCharCode(10));
+lines.on("line", (line) => {
+  const request = JSON.parse(line);
+  if (request.method === "initialize") {
+    send({ id: request.id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "inventory-fixture", version: "1" } } });
+  } else if (request.method === "tools/list") {
+    const tools = mode === "complete" ? [{ name: "read_text_file", inputSchema: { type: "object", properties: {}, additionalProperties: false } }] : [];
+    send({ id: request.id, result: { tools } });
+  }
+});`
+    );
+    const environment = {
+        HOME: root,
+        PATH: process.env.PATH ?? "/usr/bin:/bin"
+    };
+    let pool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const client = new Client({ name: "shared-surface-inventory-test", version: "1.0.0" });
+    try {
+        pool = await startChatgptBackendPool(
+            {
+                version: 1,
+                surface: {
+                    primaryRole: "orchestrator",
+                    servers: {
+                        filesystem: {
+                            orchestrator: "orchestrator.filesystem",
+                            worker: "worker.filesystem"
+                        }
+                    }
+                },
+                servers: {
+                    "orchestrator.filesystem": {
+                        kind: "stdio",
+                        server: "filesystem",
+                        command: process.execPath,
+                        args: [backendScript, "complete"],
+                        cwd: root,
+                        tools: ["read_text_file"]
+                    },
+                    "worker.filesystem": {
+                        kind: "stdio",
+                        server: "filesystem",
+                        command: process.execPath,
+                        args: [backendScript, "incomplete"],
+                        cwd: root,
+                        tools: ["write_file"]
+                    }
+                }
+            },
+            { gatewayEnv: environment, secretEnv: environment }
+        );
+        const endpoint = new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.filesystem`);
+        const transport = new StreamableHTTPClientTransport(endpoint, {
+            requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+        });
+        await client.connect(transport);
+        await assert.rejects(client.listTools(), /worker role's filesystem tool inventory is incomplete/u);
+    } finally {
+        await closeClient(client);
+        await pool?.close();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test(
     "pinned Supergateway and actual AutoDev filesystem server enforce external grants over authenticated Streamable HTTP",
     {
@@ -423,7 +492,7 @@ test(
                 runtimeSource: path.join(repository, "runtime", "src")
             });
             gateway = await startSupergatewayServer(executable, config, workspace, environment, mcpPort, { admission });
-            const endpoint = new URL(`http://127.0.0.1:${mcpPort}/explorer/mcp`);
+            const endpoint = new URL(`http://127.0.0.1:${mcpPort}/chatgpt/mcp`);
             const unauth = await fetch(endpoint, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
@@ -1113,7 +1182,7 @@ test(
                 },
                 mcpPort
             );
-            const endpoint = new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`);
+            const endpoint = new URL(`http://127.0.0.1:${mcpPort}/chatgpt/mcp`);
             const connect = async () => {
                 const client = new Client({
                     name: "external-mcp-fixture",
@@ -1288,24 +1357,6 @@ test("tunnelClientMcpEnvironment references private auth header file without exp
         MCP_EXTRA_HEADERS: `Authorization: file:${headerFile}`,
         MCP_DISCOVERY_EXTRA_HEADERS: `Authorization: file:${headerFile}`
     });
-});
-
-test("published roles map onto tunnel channels that keep the required main channel", () => {
-    // tunnel-client refuses to validate or start a tunnel whose MCP targets
-    // carry no `main` channel, so the primary role has to be published there.
-    assert.deepEqual(chatgptTunnelChannels(["orchestrator"]), [{ role: "orchestrator", channel: "main" }]);
-    assert.deepEqual(chatgptTunnelChannels(["orchestrator", "explorer"]), [
-        { role: "orchestrator", channel: "main" },
-        { role: "explorer", channel: "explorer" }
-    ]);
-    // A role name that is not a usable channel name is spelled out instead.
-    assert.deepEqual(chatgptTunnelChannels(["orchestrator", "role.with.dots"]), [
-        { role: "orchestrator", channel: "main" },
-        { role: "role.with.dots", channel: "role-with-dots" }
-    ]);
-    // Two roles that would claim one channel are a configuration error, never a
-    // silently dropped route.
-    assert.throws(() => chatgptTunnelChannels(["orchestrator", "a-b", "a.b"]), /share the tunnel channel/u);
 });
 
 /*
@@ -1534,7 +1585,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.equal(privateRead(path.join(directory, "supergateway-auth.header")), `Bearer ${key}`);
         const config = JSON.parse(privateRead(path.join(directory, first.generation, "supergateway.json")));
         assert.equal(config.port, 3312);
-        assert.equal(config.mcpServers.orchestrator.apiKeyFile.replaceAll("$$", "$"), path.join(directory, "supergateway.key"));
+        assert.equal(config.mcpServers[CHATGPT_SURFACE_NAME].apiKeyFile.replaceAll("$$", "$"), path.join(directory, "supergateway.key"));
         const poolManifest = JSON.parse(privateRead(path.join(directory, first.generation, "backend-pool.json")));
         // Every role with MCP grants also gets a surface per server for local
         // clients, locked by a local-only key the tunnel never holds and served
@@ -1640,7 +1691,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.equal(smart.grants.xacpx, undefined);
         assert.deepEqual(smart.grants.googleDeveloperKnowledge, ["search_documents", "get_documents", "answer_query"]);
         const smartConfig = JSON.parse(privateRead(path.join(directory, smart.generation, "supergateway.json")));
-        assert.equal(smartConfig.mcpServers.smart.sessionTimeout, DEFAULT_CHATGPT_SESSION_TIMEOUT_MS);
+        assert.equal(smartConfig.mcpServers.chatgpt.sessionTimeout, DEFAULT_CHATGPT_SESSION_TIMEOUT_MS);
         // The key survives regeneration.
         assert.equal(privateRead(path.join(directory, "supergateway.key")), key);
 
@@ -1654,7 +1705,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
                     gatewayDeps.run(command, arguments_, options);
                 }
             }),
-            /MCP gateway setup failed \(supergateway config check\): fixture config rejected; previous service configuration retained/u
+            /MCP gateway setup failed \(supergateway config check\): fixture config rejected; previous service configuration retained\. The candidate failed before service restart; this error is from the current attempt\./u
         );
         assert.equal(readFileSync(plistFile, "utf8"), before);
         assert.equal(readMcpGatewayState(codexHome)?.role, "smart");
@@ -1687,7 +1738,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.equal(await isMcpGatewayReady(paths, inventoryFailure), false);
         await assert.rejects(
             ensureMcpGateway(paths, { HOME: paths.home, AUTODEV_MCP_GATEWAY_ROLE: "orchestrator" }, undefined, inventoryFailure),
-            /MCP gateway setup failed \(live MCP inventory\): fixture live inventory omitted XACPX/u
+            /MCP gateway setup failed \(live MCP inventory\): fixture live inventory omitted XACPX; previous service configuration retained\. Check .+[/\\]logs[/\\]stderr\.log/u
         );
         assert.equal(readFileSync(plistFile, "utf8"), before);
         assert.equal(readMcpGatewayState(codexHome)?.generation, smart.generation);
@@ -1948,7 +1999,7 @@ test(
                         const serverUrls = arguments_.filter((_, index) => arguments_[index - 1] === "--mcp.server-url");
                         // The real tunnel-client fails `doctor` when no target is published
                         // on its `main` channel.
-                        assert.ok(serverUrls.includes("url=http://127.0.0.1:3312/orchestrator/mcp,channel=main"));
+                        assert.ok(serverUrls.includes("url=http://127.0.0.1:3312/chatgpt/mcp,channel=main"));
                     }
                 },
                 readKey: () => keychainValue,
@@ -1988,11 +2039,11 @@ test(
             assert.ok(running.has("com.codex.autodev-chatgpt-tunnel"));
             const plist = readFileSync(plistFile, "utf8");
             assert.ok(plist.includes(path.join(repository, "runtime", "src", "platform", "chatgpt-tunnel-install.ts")));
-            // The tunnel's routing table publishes the primary role's surface on
+            // The tunnel's routing table publishes the one ChatGPT surface on
             // tunnel-client's required `main` channel.
             assert.match(
                 readFileSync(path.join(directory, firstState.generation, "autodev.yaml"), "utf8"),
-                /- channel: main\n\s+url: "http:\/\/127\.0\.0\.1:3312\/orchestrator\/mcp"/u
+                /- channel: main\n\s+url: "http:\/\/127\.0\.0\.1:3312\/chatgpt\/mcp"/u
             );
             const status = await chatgptTunnelStatus(paths, dependencies);
             assert.equal(status.ready, true);
@@ -2115,7 +2166,8 @@ test(
 
             // The tunnel never reconfigures the gateway: published roles and grants
             // are repository-owned. When the installer republishes the gateway's
-            // roles, reconciling the tunnel re-projects one channel per role.
+            // roles, the tunnel still carries the one surface on `main`: every
+            // role is served there.
             assert.equal(
                 chatgptTunnelMutationSchema.safeParse({
                     action: "configure",
@@ -2131,10 +2183,9 @@ test(
             const configured = await chatgptTunnelStatus(paths, dependencies);
             assert.deepEqual(configured.roles, ["orchestrator", "explorer"]);
             const reprojected = JSON.parse(privateRead(stateFile));
-            assert.match(
-                readFileSync(path.join(directory, reprojected.generation, "autodev.yaml"), "utf8"),
-                /- channel: explorer\n\s+url: "http:\/\/127\.0\.0\.1:3312\/explorer\/mcp"/u
-            );
+            const reprojectedProfile = readFileSync(path.join(directory, reprojected.generation, "autodev.yaml"), "utf8");
+            assert.match(reprojectedProfile, /- channel: main\n\s+url: "http:\/\/127\.0\.0\.1:3312\/chatgpt\/mcp"/u);
+            assert.doesNotMatch(reprojectedProfile, /channel: explorer/u);
             assert.equal(await isChatgptTunnelHealthy(paths, dependencies), true);
             assert.equal(
                 await isChatgptTunnelHealthy(paths, {
@@ -2360,7 +2411,7 @@ test(
             });
             gateway = await startSupergatewayServer(executable, config, workspace, environment, mcpPort, { admission });
             await client.connect(
-                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`), {
+                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${mcpPort}/chatgpt/mcp`), {
                     requestInit: { headers: { Authorization: `Bearer ${localToken}` } }
                 })
             );
@@ -2545,7 +2596,7 @@ test(
                 "dev",
                 "proxy",
                 "--mcp-server-url",
-                `http://127.0.0.1:${mcpPort}/explorer/mcp`,
+                `http://127.0.0.1:${mcpPort}/chatgpt/mcp`,
                 "--url-file",
                 urlFile,
                 "--health-url-file",
@@ -2826,7 +2877,7 @@ test(
         try {
             gateway = await startSupergatewayServer(supergateway, config, workspace, gatewayEnvironment, mcpPort, { admission });
 
-            let mcpEndpoint = new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`);
+            let mcpEndpoint = new URL(`http://127.0.0.1:${mcpPort}/chatgpt/mcp`);
             let requestInit: RequestInit = {
                 headers: { Authorization: `Bearer ${localToken}` }
             };
@@ -2840,7 +2891,7 @@ test(
                         "dev",
                         "proxy",
                         "--mcp-server-url",
-                        `http://127.0.0.1:${mcpPort}/orchestrator/mcp`,
+                        `http://127.0.0.1:${mcpPort}/chatgpt/mcp`,
                         "--url-file",
                         urlFile,
                         "--health-url-file",
@@ -3098,7 +3149,7 @@ test(
         try {
             gateway = await startSupergatewayServer(executable, config, workspace, environment, mcpPort, { admission });
             await client.connect(
-                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`), {
+                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${mcpPort}/chatgpt/mcp`), {
                     requestInit: { headers: { Authorization: `Bearer ${localToken}` } }
                 })
             );
@@ -3383,7 +3434,7 @@ test(
             ]);
 
             // Route coordinator A through real tunnel-client dev proxy when installed.
-            let endpointA = new URL(`http://127.0.0.1:${portA}/orchestrator/mcp`);
+            let endpointA = new URL(`http://127.0.0.1:${portA}/chatgpt/mcp`);
             let requestInitA: RequestInit = {
                 headers: { Authorization: `Bearer ${tokenA}` }
             };
@@ -3397,7 +3448,7 @@ test(
                         "dev",
                         "proxy",
                         "--mcp-server-url",
-                        `http://127.0.0.1:${portA}/orchestrator/mcp`,
+                        `http://127.0.0.1:${portA}/chatgpt/mcp`,
                         "--url-file",
                         urlFile,
                         "--health-url-file",
@@ -3437,7 +3488,7 @@ test(
                 { timeout: 45_000 }
             );
             await clientB.connect(
-                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${portB}/orchestrator/mcp`), {
+                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${portB}/chatgpt/mcp`), {
                     requestInit: { headers: { Authorization: `Bearer ${tokenB}` } }
                 }),
                 { timeout: 45_000 }
@@ -3446,7 +3497,7 @@ test(
             const liveConfig = supergatewayConfigSchema.parse(JSON.parse(readFileSync(configA, "utf8")));
             await verifyPublishedInventory(liveConfig, tokenA);
             const missingConfig = structuredClone(liveConfig);
-            const orchestrator = missingConfig.mcpServers.orchestrator!;
+            const orchestrator = missingConfig.mcpServers.chatgpt!;
             assert.ok("mcpServers" in orchestrator);
             orchestrator.mcpServers.xacpx!.tools.push("fixture_missing_tool");
             await assert.rejects(verifyPublishedInventory(missingConfig, tokenA), /missing: xacpx__fixture_missing_tool/u);
@@ -4144,7 +4195,7 @@ lines.on("line", (line) => {
                 },
                 mcpPort
             );
-            const endpoint = new URL(`http://127.0.0.1:${mcpPort}/orchestrator/mcp`);
+            const endpoint = new URL(`http://127.0.0.1:${mcpPort}/chatgpt/mcp`);
             const sessionIds = new Set<string>();
             await Promise.all(
                 Array.from({ length: 15 }, async (_, index) => {
@@ -4356,7 +4407,7 @@ test(
                 const client = new Client({ name: "command-deadline", version: "1" });
                 clients.push(client);
                 await client.connect(
-                    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/orchestrator/mcp`), {
+                    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/chatgpt/mcp`), {
                         requestInit: { headers: { Authorization: `Bearer ${token}` } }
                     })
                 );

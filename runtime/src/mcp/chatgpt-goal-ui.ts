@@ -29,6 +29,8 @@ export const GOAL_UI_STATUS_TOOL = "get_goal_probe_status";
 export const GOAL_CONTINUE_TOOL = "request_goal_continuation";
 export const GOAL_CONTINUE_BRIDGE_TOOL = "goal_continuation_bridge";
 
+const qualifyWorkspaceTool = (toolName: string): string => `workspace__${toolName}`;
+
 export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
     return tools.has(GOAL_CONTINUE_TOOL) && tools.has(GOAL_CONTINUE_BRIDGE_TOOL);
 }
@@ -36,7 +38,7 @@ export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
     return tools.has("set_goal") || tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
 }
-const GOAL_UI_VERSION = "4.5.0";
+const GOAL_UI_VERSION = "4.5.1";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
@@ -276,7 +278,7 @@ export const GOAL_UI_HTML = `<!doctype html>
   };
   const reportContinuationSettlement = (outcome, reason) => {
     if (mode !== "continuation" || !continuationState?.settlementToken) return;
-    reportSettlement("workspace__${GOAL_CONTINUE_BRIDGE_TOOL}", {
+    reportSettlement("${qualifyWorkspaceTool(GOAL_CONTINUE_BRIDGE_TOOL)}", {
       action: "settle",
       dispatchId: continuationState.dispatchId,
       settlementToken: continuationState.settlementToken,
@@ -288,7 +290,7 @@ export const GOAL_UI_HTML = `<!doctype html>
     if (mode !== "probe" || !probeSettlementToken) return;
     const settlementToken = probeSettlementToken;
     probeSettlementToken = undefined;
-    reportSettlement("workspace__${GOAL_UI_CLAIM_TOOL}", { settlementToken, outcome, ...(ambiguity && { ambiguity }) });
+    reportSettlement("${qualifyWorkspaceTool(GOAL_UI_CLAIM_TOOL)}", { settlementToken, outcome, ...(ambiguity && { ambiguity }) });
   };
   const fail = (message, settleOutcome, ambiguity) => {
     stopWaiting();
@@ -530,7 +532,7 @@ export const GOAL_UI_HTML = `<!doctype html>
       post({
         id: ++proofRefreshId,
         method: "tools/call",
-        params: { name: "get_goal", arguments: { enrollmentProofFor: enrollment.enrollmentId } }
+        params: { name: "${qualifyWorkspaceTool("get_goal")}", arguments: { enrollmentProofFor: enrollment.enrollmentId } }
       });
       // Bounded, non-mutating retrieval of the same request. Late replies
       // from a prior attempt cannot replace the current enrollment identity.

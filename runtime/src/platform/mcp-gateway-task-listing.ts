@@ -9,7 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ErrorCode, ListTasksResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 
-import { qualifiedToolNames } from "../config/render-chatgpt-supergateway.ts";
+import { CHATGPT_SURFACE_NAME, qualifiedToolNames } from "../config/render-chatgpt-supergateway.ts";
 import { inspectLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
 import { resolveGatewayClient } from "../mcp/gateway-client.ts";
 import { SESSION_GRANT_META_KEY } from "../mcp/session-grant.ts";
@@ -25,7 +25,7 @@ import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
 import { probeEmptyXacpxPeerList } from "../shared/xacpx-peer-listing.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
-import { mcpGatewayAuthPaths, readInstalledMcpGatewayConfig, readMcpGatewayState } from "./mcp-gateway-service.ts";
+import { mcpGatewayAuthPaths, readInstalledMcpGatewayConfig, readInstalledMcpGatewayPool, readMcpGatewayState } from "./mcp-gateway-service.ts";
 
 type TaskListingStatus =
     | "ok"
@@ -235,39 +235,48 @@ export function compareGatewayToolInventory(
 }
 
 /**
-Discover the actual combined role surfaces, without executing any tools or
-inventing a trusted ChatGPT conversation identity. This separates installed
-gateway discovery from tunnel/client-side inventory and task execution.
+Discover the one ChatGPT surface's live tools and check each served role's
+share of it, without executing any tools or inventing a trusted ChatGPT
+conversation identity. The surface lists the union of the roles' tools; a role
+is missing a tool its grants name, and a tool no role grants is unexpected.
+This separates installed gateway discovery from tunnel/client-side inventory
+and task execution.
 */
-export function checkGatewayTools(codexHome: string): Promise<GatewayToolListingReport[]> {
+export async function checkGatewayTools(codexHome: string): Promise<GatewayToolListingReport[]> {
     const { state, key, config } = readInstalledGateway(codexHome);
-    return Promise.all(
-        state.roles.map(async (role) => {
-            const servers = roleContract(role).mcp;
-            const surface = config.mcpServers[role];
-            if (!surface || !("mcpServers" in surface)) return compareGatewayToolInventory(role, servers, [], [], "surface-missing");
-            const expected = qualifiedToolNames({
-                ...config,
-                mcpServers: { [role]: surface }
-            });
-            const endpoint = new URL(`http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`);
-            const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
-            const inventory = await inspectLiveMcpInventory(endpoint, key, expected, control?.toolPrefix);
-            const comparison = compareGatewayToolInventory(
-                role,
-                servers,
-                expected,
-                inventory.tools,
-                inventory.status === "initialize-failed" || inventory.status === "listing-failed" ? inventory.status : undefined
-            );
-            if (inventory.status === "ok") return comparison;
-            return {
-                ...comparison,
-                status: comparison.status === "ok" ? "contract-mismatch" : comparison.status,
-                reason: inventory.reason
-            };
-        })
-    );
+    const pool = readInstalledMcpGatewayPool(codexHome, state);
+    const surface = config.mcpServers[CHATGPT_SURFACE_NAME];
+    if (!surface || !("mcpServers" in surface) || !pool.surface) {
+        return state.roles.map((role) => compareGatewayToolInventory(role, roleContract(role).mcp, [], [], "surface-missing"));
+    }
+    const shared = surface;
+    const union = qualifiedToolNames({ ...config, mcpServers: { [CHATGPT_SURFACE_NAME]: shared } });
+    const endpoint = new URL(`http://127.0.0.1:${config.port}${shared.path}${shared.streamableHttpPath}`);
+    const control = shared.mcpServers[WORKSPACE_CONTROL_SERVER];
+    const inventory = await inspectLiveMcpInventory(endpoint, key, union, control?.toolPrefix);
+    const unlisted = new Set(union);
+    const strangers = inventory.tools.filter((tool) => !unlisted.has(tool));
+    return state.roles.map((role) => {
+        const expected = Object.entries(pool.surface!.servers).flatMap(([server, byRole]) => {
+            const route = byRole[role];
+            const prefix = shared.mcpServers[server]?.toolPrefix;
+            return route && prefix ? (pool.servers[route]?.tools ?? []).map((tool) => prefix + tool) : [];
+        });
+        const owned = new Set(expected);
+        const comparison = compareGatewayToolInventory(
+            role,
+            roleContract(role).mcp,
+            expected,
+            [...inventory.tools.filter((tool) => owned.has(tool)), ...strangers],
+            inventory.status === "initialize-failed" || inventory.status === "listing-failed" ? inventory.status : undefined
+        );
+        if (inventory.status === "ok") return comparison;
+        return {
+            ...comparison,
+            status: comparison.status === "ok" ? "contract-mismatch" : comparison.status,
+            reason: inventory.reason
+        };
+    });
 }
 
 export interface GatewayXacpxReport {

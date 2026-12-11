@@ -16,6 +16,7 @@ read server-side to be read at all.
 
 import {
     type AcpPinRecord,
+    CODEX_ROUTER_MODEL_PROVIDER,
     compareStrings,
     type DelegatedTaskEvidence,
     formatClientSurface,
@@ -140,6 +141,10 @@ export interface SessionChildUsageEntry {
     readonly role: string | null;
     readonly provider: string | null;
     readonly model: string | null;
+    /**
+    The pin's transport; null for a child known only from its delegated task.
+    */
+    readonly transport: string | null;
     readonly available: boolean;
     readonly partial: boolean;
     readonly spanCount: number | null;
@@ -160,6 +165,7 @@ export interface SessionChildUsageSummary {
     readonly outputTokens: number | null;
     readonly cacheReadInputTokens: number | null;
     readonly estimatedCostUsd: number | null;
+    readonly isBrowserTransportOnly: boolean;
     readonly children: readonly SessionChildUsageEntry[];
 }
 
@@ -428,9 +434,15 @@ function pinTransportSession(pin: {
     readonly acpSessionId: string | null;
     readonly opencliConversationId?: string | null | undefined;
 }): React.ReactNode {
-    const id = pin.transport === "opencli" ? pin.opencliConversationId : pin.acpSessionId;
-    return id ?? NOT_OBSERVED_VALUE;
+    if (pin.transport !== "opencli") return pin.acpSessionId ?? NOT_OBSERVED_VALUE;
+    // The Runtime records the conversation once a turn completes and starts each
+    // pin at null, so null means no turn completed; only a record that predates
+    // the field (undefined) leaves the conversation unobserved.
+    if (pin.opencliConversationId === null) return OPENCLI_NO_COMPLETED_TURN_LABEL;
+    return pin.opencliConversationId ?? NOT_OBSERVED_VALUE;
 }
+
+const OPENCLI_NO_COMPLETED_TURN_LABEL = "No completed turn";
 
 /**
 A lifecycle instant in the header, or the nearest one the source did observe,
@@ -691,7 +703,11 @@ function threadColumns(
         {
             id: "provider",
             header: "Routed provider(s)",
-            cell: ({ row: { original: thread } }) => routerProviderLabel(routerSummaries.find((summary) => summary.thread === thread.id)),
+            cell: ({ row: { original: thread } }) =>
+                threadProviderLabel(
+                    thread,
+                    routerSummaries.find((summary) => summary.thread === thread.id)
+                ),
             meta: { weight: 120, align: "tokens" }
         },
         {
@@ -749,6 +765,19 @@ function threadColumns(
             meta: { weight: 220, align: "tokens" }
         }
     ];
+}
+
+/**
+The provider(s) that served a thread. A thread the router served no request
+for was not routed: a Codex root reaches its own model provider directly, and its rollout
+names that provider, so the cell says so instead of reporting a gap.
+*/
+function threadProviderLabel(thread: SessionThreadTrace, summary: SessionRouterSummary | undefined): React.ReactNode {
+    const isRouted = summary !== undefined && (summary.requests > 0 || summary.providerSequence.length > 0);
+    if (!isRouted && thread.modelProvider && thread.modelProvider !== CODEX_ROUTER_MODEL_PROVIDER) {
+        return `${thread.modelProvider} (direct, not routed)`;
+    }
+    return routerProviderLabel(summary);
 }
 
 function routerProviderLabel(summary: SessionRouterSummary | undefined): React.ReactNode {
@@ -1191,7 +1220,10 @@ function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | und
     const totalTokens = isTotalTokensObserved ? (childUsage.inputTokens ?? 0) + (childUsage.outputTokens ?? 0) : null;
     const cacheSubtitle = childUsage.cacheReadInputTokens === null ? "Cache reads not observed" : `${tokens(childUsage.cacheReadInputTokens)} cached`;
     const totalSubtitle = totalTokens === null ? NOT_OBSERVED_VALUE : `${tokens(totalTokens)} total`;
-    const costValue = childUsage.estimatedCostUsd === null ? NOT_OBSERVED_VALUE : COST_FORMATTER.format(childUsage.estimatedCostUsd);
+    // A browser transport reports no tokens or cost, so their absence is a fact of the transport.
+    const unreported = <T,>(value: T): T | string => (childUsage.isBrowserTransportOnly ? BROWSER_TRANSPORT_UNREPORTED_LABEL : value);
+    const costValue =
+        childUsage.estimatedCostUsd === null ? unreported(NOT_OBSERVED_VALUE) : COST_FORMATTER.format(childUsage.estimatedCostUsd);
     const requestsCard = React.createElement(StatCard, {
         title: "Child model requests",
         value: count(childUsage.modelRequests),
@@ -1199,13 +1231,13 @@ function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | und
     });
     const inputCard = React.createElement(StatCard, {
         title: "Child input tokens",
-        value: tokens(childUsage.inputTokens),
-        subtitle: cacheSubtitle
+        value: childUsage.inputTokens === null ? unreported(tokens(null)) : tokens(childUsage.inputTokens),
+        subtitle: childUsage.cacheReadInputTokens === null ? unreported(cacheSubtitle) : cacheSubtitle
     });
     const outputCard = React.createElement(StatCard, {
         title: "Child output tokens",
-        value: tokens(childUsage.outputTokens),
-        subtitle: totalSubtitle
+        value: childUsage.outputTokens === null ? unreported(tokens(null)) : tokens(childUsage.outputTokens),
+        subtitle: totalTokens === null ? unreported(totalSubtitle) : totalSubtitle
     });
     const costCard = React.createElement(StatCard, {
         title: "Child estimated cost",
@@ -1374,7 +1406,9 @@ function renderOverview(
                                             },
                                             task.goalId.slice(0, 8)
                                         )
-                                      : NOT_OBSERVED_VALUE,
+                                      : task.provenanceRecorded
+                                        ? "No goal"
+                                        : NOT_OBSERVED_VALUE,
                               meta: { weight: 110, align: "tokens" }
                           },
                           {

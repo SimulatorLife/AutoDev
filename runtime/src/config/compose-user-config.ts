@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import { CODEX_ROUTER_MODEL_PROVIDER } from "@simulatorlife/autodev-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseRuleSyncSubagent, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { BUNDLED_PLUGIN_KEY_SUFFIX, listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
@@ -192,12 +193,10 @@ a key the operator has since set to something else is theirs and stays.
 */
 const RETIRED_ROUTER_VALUES: ReadonlyMap<string, (value: TomlValue) => boolean> = new Map([
     ["model", (value) => typeof value === "string" && value.startsWith("autodev/")],
-    ["model_provider", (value) => value === RETIRED_ROUTER_PROVIDER],
+    ["model_provider", (value) => value === CODEX_ROUTER_MODEL_PROVIDER],
     ["openai_base_url", (value) => value === "http://127.0.0.1:4100/v1"],
     ["model_catalog_json", (value) => value === "./codex-model-catalog.json"]
 ]);
-
-const RETIRED_ROUTER_PROVIDER = "local_model_router";
 
 /**
 The `[agents]` table was AutoDev's alone -- the portable source replaced it
@@ -211,7 +210,7 @@ function isRetiredRouterValue(key: string, value: TomlValue): boolean {
 }
 
 function withoutRetiredProvider(value: TomlValue): TomlTable | null {
-    const kept = Object.fromEntries(Object.entries(table(value)).filter(([name]) => name !== RETIRED_ROUTER_PROVIDER));
+    const kept = Object.fromEntries(Object.entries(table(value)).filter(([name]) => name !== CODEX_ROUTER_MODEL_PROVIDER));
     return Object.keys(kept).length > 0 ? kept : null;
 }
 

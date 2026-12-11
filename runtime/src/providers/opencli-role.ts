@@ -4,14 +4,17 @@ OpenCLI's role execution contract.
 OpenCLI is an execution transport, not a capability or permission boundary.
 An opencli-backed provider serves every role whose MCP surface the site can
 natively reach, through the same shared Supergateway that every other
-provider uses: the site selects the role's MCP app in the conversation, so
-the conversation's tool surface is the role's canonical contract and the
-coordinator that owns its delegated children is that role's own.
+provider uses. The site attaches AutoDev's one MCP app, and a new conversation
+is first bound to its role: the opening message asks the model to present a
+single-use challenge through `workspace__bind_role`, and only once the gateway
+has bound the conversation is the task sent. Every call the conversation makes
+then runs with the role's canonical contract and under the role's own
+coordinator.
 
 The site never sees a translated tool-call protocol. The prompt states which
-role the model acts as and that the role's MCP app is the only surface it
-may act through; the model then calls the app's native MCP tools, exactly
-as it would in a hand-written ChatGPT conversation.
+role the model acts as and that the app is the only surface it may act
+through; the model then calls the app's native MCP tools, exactly as it would
+in a hand-written ChatGPT conversation.
 */
 
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -30,6 +33,7 @@ import {
 } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
 import { z } from "zod";
 
+import { roleBindingPrompt } from "../shared/chatgpt-conversation-roles.ts";
 import {
     OPENCLI_EXECUTION_STATES,
     OPENCLI_SETTLEMENT_REASONS,
@@ -56,7 +60,7 @@ export const DEFAULT_OPENCLI_TURN_TIMEOUT_SECONDS = 300;
 /**
 The role whose site-native GitHub connection replaces an MCP `github`
 server. Every other role's MCP surface reaches AutoDev through the shared
-gateway's app for that role.
+gateway's app.
 */
 export const GITHUB_WORKER_ROLE = "github-worker";
 
@@ -93,8 +97,25 @@ export interface OpencliRoleTaskSpec {
   the site has no native MCP ingress for the role.
   */
     readonly mcpApp: string | null;
+    /**
+  The challenge that binds a new conversation to this role before the task is
+  sent, or null when the conversation needs no binding.
+  */
+    readonly roleBinding: OpencliRoleBinding | null;
     readonly prompt: string;
     readonly timeoutSeconds: number;
+}
+
+export interface OpencliRoleBinding {
+    readonly id: string;
+    readonly challenge: string;
+}
+
+/**
+Reads back which conversation presented an issued role binding challenge.
+*/
+export interface OpencliRoleBindings {
+    presentedBy(challengeId: string): string | null;
 }
 
 export interface OpencliRunResult {
@@ -165,6 +186,7 @@ export function buildOpencliRoleTaskSpec(options: {
     readonly workspace: string;
     readonly repository?: string | null;
     readonly mcpApp?: string | null;
+    readonly roleBinding?: OpencliRoleBinding | null;
     readonly systemPrompt: string;
     readonly task: string;
     readonly timeoutSeconds?: number;
@@ -181,6 +203,7 @@ export function buildOpencliRoleTaskSpec(options: {
         workspace: options.workspace,
         repository: options.repository ?? null,
         mcpApp: options.mcpApp ?? null,
+        roleBinding: options.roleBinding ?? null,
         prompt: composeOpencliRolePrompt({
             role: options.role,
             systemPrompt: options.systemPrompt,
@@ -214,6 +237,12 @@ export const opencliRoleTurnSchema = z.strictObject({
         .max(256)
         .nullable(),
     mcpApp: z.string().min(1).max(256).nullable(),
+    roleBinding: z
+        .strictObject({
+            id: z.string().uuid(),
+            challenge: z.string().regex(/^[A-Za-z0-9_-]{32}$/u)
+        })
+        .nullable(),
     prompt: z.string().min(1).max(100_000),
     timeoutSeconds: z.number().int().positive().max(900)
 });
@@ -438,6 +467,56 @@ async function runGeminiAsk(
 }
 
 /**
+Open a new ChatGPT conversation that only binds itself to the turn's role.
+
+The opening message carries nothing but the challenge, so no work runs before
+the gateway knows the conversation's role. The task is sent only once the
+gateway reports that this conversation presented the challenge; otherwise the
+turn is refused before its task started, and another route may serve it.
+*/
+async function bindConversationRole(
+    task: RoleTurn,
+    binding: OpencliRoleBinding,
+    siteModel: string,
+    run: RunSite,
+    signal: AbortSignal,
+    roleBindings: OpencliRoleBindings | undefined
+): Promise<string> {
+    if (!roleBindings) return refuse("OpenCLI cannot confirm ChatGPT role bindings in this service.");
+    const rows = await run({
+        args: [
+            "chatgpt",
+            "ask",
+            roleBindingPrompt(binding.challenge),
+            "--model",
+            siteModel,
+            "--app",
+            task.mcpApp!,
+            "--new",
+            "true",
+            "--timeout",
+            String(task.timeoutSeconds),
+            "-f",
+            "json"
+        ],
+        signal
+    });
+    const row = rows[0];
+    const conversationId = row ? replyFromRow(row).conversationId : null;
+    if (!conversationId) return refuse("ChatGPT opened no verifiable conversation for the role binding.");
+    if (roleBindings.presentedBy(binding.id) === null) {
+        return refuse(`ChatGPT did not bind conversation ${conversationId} to the ${task.role} role; the task was not sent.`);
+    }
+    return conversationId;
+}
+
+const ROLE_UNBOUND_CODE = "ROLE_UNBOUND";
+
+function refuse(message: string): never {
+    throw new OpencliRoleTurnRejected(message, ROLE_UNBOUND_CODE, null, { settled: true, settlementReason: "rejected_before_start" });
+}
+
+/**
 Execute the native site command only inside the existing browser owner.
 */
 /**
@@ -446,12 +525,21 @@ the turn's phases around it.
 */
 export type OpencliSiteReply = Omit<OpencliRunResult, "phases">;
 
-export async function executeOpencliRoleTurn(task: RoleTurn, run: RunSite, signal: AbortSignal): Promise<OpencliSiteReply> {
+export async function executeOpencliRoleTurn(
+    task: RoleTurn,
+    run: RunSite,
+    signal: AbortSignal,
+    roleBindings?: OpencliRoleBindings
+): Promise<OpencliSiteReply> {
     const parsed = opencliModel(task.model);
     if (!parsed || parsed.provider !== task.provider) {
         throw new OpencliCommandError("OpenCLI model does not match the pinned provider.", "INVALID_OUTPUT", null);
     }
     const site = OPENCLI_PROVIDER_SITES[task.provider];
+    const conversationId =
+        site === "chatgpt" && task.mcpApp && task.conversationId === null && task.roleBinding
+            ? await bindConversationRole(task, task.roleBinding, parsed.siteModel, run, signal, roleBindings)
+            : task.conversationId;
     const baseAskArguments = (model: string | null, thinking: string | null): string[] => [
         site,
         "ask",
@@ -459,7 +547,7 @@ export async function executeOpencliRoleTurn(task: RoleTurn, run: RunSite, signa
         ...(model === null ? [] : ["--model", model]),
         ...(thinking === null ? [] : ["--thinking", thinking]),
         ...(site === "chatgpt" && task.mcpApp ? ["--app", task.mcpApp] : []),
-        ...(task.conversationId ? ["--conversation", task.conversationId] : ["--new", "true"]),
+        ...(conversationId ? ["--conversation", conversationId] : ["--new", "true"]),
         "--timeout",
         String(task.timeoutSeconds),
         "-f",
@@ -484,7 +572,7 @@ export async function executeOpencliRoleTurn(task: RoleTurn, run: RunSite, signa
     const rawConversationId = site === "gemini" ? geminiConversationId(row.url) : reply.conversationId;
     const outputText =
         site === "gemini" && reply.response.startsWith(GEMINI_REPLY_PREFIX) ? reply.response.slice(GEMINI_REPLY_PREFIX.length) : reply.response;
-    const verified = answeredIn(site === "gemini" ? "Gemini" : "ChatGPT", task.conversationId, {
+    const verified = answeredIn(site === "gemini" ? "Gemini" : "ChatGPT", conversationId, {
         response: outputText,
         conversationId: rawConversationId
     });
@@ -529,6 +617,7 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
         reasoningEffort: task.reasoningEffort ?? null,
         conversationId: task.conversationId,
         mcpApp: task.mcpApp,
+        roleBinding: task.roleBinding,
         prompt: task.prompt,
         timeoutSeconds: task.timeoutSeconds
     });

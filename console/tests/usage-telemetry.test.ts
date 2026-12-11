@@ -264,8 +264,8 @@ test("the Console's Usage read honours the Runtime's observation declaration", a
     process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
     const mockedFetch = async (input: string | URL | Request) => {
         const url = String(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-        if (url.includes("/control/runtime")) {
-            return Response.json({
+        if (new URL(url).pathname === "/control/operations/get-runtime-status") {
+            return Response.json({ ok: true, data: {
                 schema: "autodev-control-runtime-v3",
                 routerInstanceId: "router-test",
                 lifecycle: { state: "ready", draining: false, changedAt: "2026-11-27T08:00:00Z", activeResponseRequests: 0 },
@@ -276,10 +276,10 @@ test("the Console's Usage read honours the Runtime's observation declaration", a
                 telemetry: {
                     signals: [{ id: "context-compaction", availability: "not-published", reason: "The agent owns its context." }]
                 }
-            });
+            } });
         }
         return Response.json({
-            schema: "autodev-openlit-usage-v6",
+            schema: "autodev-openlit-usage-v7",
             widgets: USAGE_WIDGET_IDS.map((id) => ({
                 key: id,
                 querySucceeded: true,

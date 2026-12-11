@@ -30,7 +30,8 @@ import {
     doesProviderDeliverRoleMcp,
     hasRoleContract,
     providerCapabilities,
-    roleContract
+    roleContract,
+    SITE_NATIVE_MCP_SERVERS
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import {
     type ModelApiHost,
@@ -1271,7 +1272,8 @@ export class RoutingPolicy {
   the tier says, because the role's tools would simply be missing. This is
   a property of the transport, not of the operator's switches. A transport
   that reaches tools through the gateway's remote ingress (OpenCLI's ChatGPT)
-  reaches only the roles the gateway publishes; when that set cannot be read,
+  reaches only the roles the gateway's one surface serves, unless the site
+  itself carries every server the role needs; when that set cannot be read,
   the site's own refusal before the prompt is sent remains the check.
   */
     providerReachesRoleMcp(provider: unknown, agentRole: string | null | undefined): boolean {
@@ -1280,7 +1282,13 @@ export class RoutingPolicy {
         if (!role || !hasRoleContract(role)) return true;
         const contract = roleContract(role);
         if (!doesProviderDeliverRoleMcp(provider, contract.mcp ?? [])) return false;
-        if (providerCapabilities(provider).mcpIngress !== "gateway") return true;
+        // Only a gateway transport depends on the gateway publishing the role, and
+        // not for a role whose servers the site itself carries.
+        if (
+            providerCapabilities(provider).mcpIngress !== "gateway" ||
+            (contract.mcp ?? []).every((server) => SITE_NATIVE_MCP_SERVERS.includes(server))
+        )
+            return true;
         const published = (this.runtime.publishedGatewayRoles ?? this.readGatewayRoles)();
         return published === null || published.has(role);
     }

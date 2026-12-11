@@ -3,9 +3,9 @@ import path from "node:path";
 
 import {
     CONTROL_API_MCPS_SCHEMA_ID,
-    controlApiMcpsResponseSchema,
     type ControlApiMcpGateway,
     type ControlApiMcpsResponse,
+    controlApiMcpsResponseSchema,
     type McpServerApprovedCatalogue,
     type McpServerResource
 } from "@simulatorlife/autodev-core";
@@ -14,12 +14,11 @@ import {
     commandCatalogueHomes,
     isMcpGatewayReady,
     MCP_GATEWAY_LABEL,
-    mcpGatewayRoleSurfaceUrl,
+    type McpGatewayState,
     mcpGatewaySurfaceStatus,
+    mcpGatewaySurfaceUrl,
     publishedCommandCatalogueApproval,
-    readMcpGatewayState,
-    type McpGatewayState
-} from "@simulatorlife/autodev-runtime/platform";
+    readMcpGatewayState} from "@simulatorlife/autodev-runtime/platform";
 import { MCP_SERVER_COMMANDS } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { configuredRoleExposure } from "./role-exposure.ts";
@@ -70,13 +69,7 @@ async function mcpGatewayView(repositoryRoot: string, codexHome: string, home: s
         workspace: surfaces?.workspace ?? state?.workspace ?? null,
         role: surfaces?.role ?? state?.role ?? "",
         roles,
-        surfaces:
-            port === null
-                ? []
-                : roles.map((role) => ({
-                      role,
-                      url: mcpGatewayRoleSurfaceUrl(port, role)
-                  })),
+        surfaceUrl: port === null ? null : mcpGatewaySurfaceUrl(port),
         reviewed: surfaces?.reviewed ?? {},
         grants: surfaces?.grants ?? {},
         error

@@ -71,8 +71,9 @@ function grantRows(gateway: ControlApiMcpGateway): readonly React.ReactElement[]
 }
 
 /**
-The gateway's own detail: the contract fields it reports, the role surfaces
-it publishes and the grants the role contract narrows it to.
+The gateway's own detail: the contract fields it reports, its one ChatGPT
+surface, the roles that surface serves and the grants the role contract
+narrows it to.
 
 It is a function of its own because the panel's return nests these elements
 one level deeper than the nesting limit for calls allows, and because the
@@ -105,6 +106,7 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
             { columns: 3 },
             React.createElement(DetailValue, { label: "Service" }, gateway.label),
             React.createElement(DetailValue, { label: "Readiness" }, gateway.readinessUrl ?? NOT_OBSERVED_VALUE),
+            React.createElement(DetailValue, { label: "ChatGPT surface" }, gateway.surfaceUrl ?? NOT_OBSERVED_VALUE),
             React.createElement(DetailValue, { label: "Generation" }, gateway.generation ?? NOT_OBSERVED_VALUE),
             primaryRoleValue,
             React.createElement(DetailValue, { label: "Catalogue workspace", rowClassName: "sm:col-span-2" }, gateway.workspace ?? NOT_OBSERVED_VALUE)
@@ -112,22 +114,13 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
         React.createElement(
             "div",
             { className: "flex min-w-0 flex-col gap-2" },
-            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Published role surfaces"),
+            React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Roles served"),
             chipList({
-                items: gateway.surfaces,
-                renderKey: (surface) => surface.role,
-                renderItem: (surface) =>
-                    React.createElement(
-                        "span",
-                        {
-                            className: "min-w-0 max-w-full break-all font-mono text-sm",
-                            title: surface.url
-                        },
-                        roleLink(surface.role),
-                        ` → ${surface.url}`
-                    ),
-                emptyLabel: gateway.installed ? "No role surface published" : "No surface is published until the gateway is installed",
-                testId: "mcp-gateway-surfaces"
+                items: gateway.roles,
+                renderKey: (role) => role,
+                renderItem: (role) => roleLink(role),
+                emptyLabel: gateway.installed ? "No role is served" : "No role is served until the gateway is installed",
+                testId: "mcp-gateway-roles"
             })
         ),
         React.createElement(

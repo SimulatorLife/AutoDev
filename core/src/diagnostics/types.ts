@@ -23,6 +23,13 @@ import { type SessionChangeAttributionReport, sessionChangeAttributionReportSche
 import { CLIENT_SURFACES, type ClientSurface } from "./client-surface.ts";
 
 /**
+The Codex `model_provider` id of AutoDev's router. A Codex root no longer
+routes through it, but older rollouts name it: a thread with this provider
+was routed, so missing router events for it are a gap, not a direct call.
+*/
+export const CODEX_ROUTER_MODEL_PROVIDER = "local_model_router";
+
+/**
 The schema of one session's full diagnostics report.
 
 Version 2 dropped the `bridgeAlerts` field. The field counted the problems
@@ -253,6 +260,9 @@ export interface SessionThreadTrace {
     readonly nickname: string | null;
     readonly role: string | null;
     readonly model: string | null;
+    /**
+    The Codex `model_provider`; `CODEX_ROUTER_MODEL_PROVIDER` means the router served it.
+    */
     readonly modelProvider: string | null;
     readonly cliVersion: string | null;
     readonly clientSurface: ClientSurface | null;
@@ -555,6 +565,10 @@ export interface SessionDelegatedTaskEvidence {
     readonly createdAt: string;
     readonly updatedAt: string;
     readonly goalId: string | null;
+    /**
+    The task recorded its provenance, so a null `goalId` means it ran under no goal.
+    */
+    readonly provenanceRecorded?: boolean;
     readonly allocationUnavailable?: boolean;
     readonly allocationLimited?: boolean;
 }
@@ -1263,6 +1277,7 @@ const sessionDelegatedTaskEvidenceSchema = z.object({
     createdAt: z.string(),
     updatedAt: z.string(),
     goalId: nullableStringSchema,
+    provenanceRecorded: z.boolean().optional(),
     allocationUnavailable: z.boolean().optional(),
     allocationLimited: z.boolean().optional()
 });

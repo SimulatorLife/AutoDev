@@ -6,6 +6,8 @@ import {
     CONTROL_API_AGENTS_SCHEMA_ID,
     CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PERMISSIONS_SCHEMA_ID,
     CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
     CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
     CONTROL_API_MCPS_SCHEMA_ID,
@@ -31,6 +33,7 @@ import {
     fetchHookDenials,
     fetchHooks,
     fetchMcps,
+    fetchPermissions,
     fetchRecoveryDiagnostics,
     fetchSessionDiagnostics,
     fetchTools,
@@ -89,6 +92,32 @@ test("Agents catalog reads the generated Incur operation", async () => {
     assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
 });
 
+test("Permissions reads the generated Incur operation", async () => {
+    const permissions = {
+        schema: CONTROL_API_PERMISSIONS_SCHEMA_ID,
+        source: ".rulesync/permissions.jsonc",
+        readOnly: true,
+        executionContractObserved: true,
+        revision: null,
+        sourceText: null,
+        policy: null,
+        policyStatus: "unavailable",
+        policyReason: "Permission policy source is unavailable.",
+        applied: null,
+        appliedSource: "/tmp/codex/config.toml",
+        rolePermissions: {}
+    };
+    const permissionsFetch = stubbedFetch(incurSuccess(permissions));
+    const fetched = await fetchPermissions(CONFIG, { fetchImpl: permissionsFetch.fetchImpl });
+    assert.deepEqual(fetched, { kind: "ok", data: permissions });
+    assert.equal(permissionsFetch.requests.length, 1);
+    const request = permissionsFetch.requests[0]!.request;
+    assert.equal(new URL(request.url).pathname, `/control/operations/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`);
+    assert.equal(request.method, "GET");
+    assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+});
+
 test("Hooks declaration reads the generated Incur operation", async () => {
     const hooks = {
         schema: CONTROL_API_HOOKS_SCHEMA_ID,
@@ -131,7 +160,7 @@ test("MCP catalog reads the generated Incur operation", async () => {
             workspace: null,
             role: "",
             roles: [],
-            surfaces: [],
+            surfaceUrl: null,
             reviewed: {},
             grants: {},
             error: null

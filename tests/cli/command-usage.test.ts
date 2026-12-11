@@ -66,15 +66,8 @@ const STUBS = {
     router: {
         run: () => 0,
         ensure: () => 0,
-        status: () => ({
-            state: "running" as const,
-            endpoint: "http://127.0.0.1:4100",
-            pid: 1
-        }),
         rollback: () => Promise.resolve({ activeGenerationId: "a", retiringGenerationId: null })
     },
-    provider: { start: () => 0 },
-    hook: { run: () => 0 },
     repo: { bootstrap: () => 0 },
     playtest: { init: () => 0, check: () => 0, conformance: () => 0 },
     install: { install: () => 0 },
@@ -118,8 +111,6 @@ test("a command invoked without its subcommand names the values it accepts", () 
         ["workspaces", "workspaces subcommand", "discover, add, or remove"],
         ["render", "render target", "contract or mcp"],
         ["router", "router command", "run, ensure, or rollback"],
-        ["provider", "provider", "claude, mcode, copilot, or antigravity"],
-        ["hook", "hook", "session-start or skill-read"],
         ["repo", "repo subcommand", "bootstrap"],
         ["playtest", "playtest subcommand", "init, check, or conformance"],
         ["lease", "lease subcommand", "list or release"],
@@ -145,8 +136,6 @@ test("an unusable value reports what was accepted, not just what was typed", () 
         ["workspaces", "workspaces subcommand"],
         ["render", "render target"],
         ["router", "router command"],
-        ["provider", "provider"],
-        ["hook", "hook"],
         ["repo", "repo subcommand"],
         ["playtest", "playtest subcommand"],
         ["lease", "lease subcommand"],
@@ -184,12 +173,6 @@ function acceptedList(command: string): string {
         case "router": {
             return "run, ensure, or rollback";
         }
-        case "provider": {
-            return "claude, mcode, copilot, or antigravity";
-        }
-        case "hook": {
-            return "session-start or skill-read";
-        }
         case "repo": {
             return "bootstrap";
         }
@@ -217,7 +200,7 @@ test("an unknown command lists the families instead of blaming a migration", () 
         (error: unknown) => {
             assert.equal(
                 messageOf(error),
-                "unsupported command: definitely-not-a-command (expected one of: check, operations, config, workspaces, render, router, provider, hook, repo, qualify, playtest, install, lease, gateway, or xacpx)"
+                "unsupported command: definitely-not-a-command (expected one of: check, operations, config, workspaces, render, router, repo, qualify, playtest, install, lease, gateway, or xacpx)"
             );
             return true;
         }
@@ -241,8 +224,6 @@ test("help advertises exactly what each command accepts", async () => {
         "workspaces",
         "render",
         "router",
-        "provider",
-        "hook",
         "repo",
         "qualify",
         "playtest",
@@ -297,16 +278,6 @@ test("help shows required and optional arguments for every render target", async
     }
     assert.match(help, /Defaults \(checkout-relative\): --subagents-dir \.rulesync\/subagents,[\s\S]*--contract config\/execution-contract\.json\./u);
     assert.match(help, /--mcp-source expects Codex TOML generated from the RuleSync MCP catalog/u);
-});
-
-test("help discloses the provider and hook vocabularies", async () => {
-    // Both families used to render a bare `<name>`, so their accepted values were
-    // discoverable only by running a command and reading the error.
-    const help = await capture(["--", "--help"]);
-    assert.match(help, / {2}provider claude\|mcode\|copilot\|antigravity/u);
-    assert.match(help, / {2}hook session-start\|skill-read/u);
-    assert.doesNotMatch(help, / {2}provider <name>/u);
-    assert.doesNotMatch(help, / {2}hook <name>/u);
 });
 
 test("retired workspace catalog leaves are absent from help and dispatch", async () => {

@@ -32,6 +32,12 @@ import { roleSystemPrompt } from "@simulatorlife/autodev-runtime/shared/role-sub
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
+import { readControlApiProviderCatalogSnapshot } from "../control-api/provider-catalog.ts";
+import {
+    PROVIDER_CONTROL_CATALOG_RPC_METHOD,
+    providerControlCatalogRpcRequestSchema,
+    providerControlCatalogRpcResponseSchema
+} from "../shared/provider-catalog-rpc.ts";
 import { verifiedOpencliSettlement } from "../providers/opencli-role.ts";
 import { AllocationUnavailableError } from "../router/routing.ts";
 import { operatorCodexHome } from "../shared/codex-login.ts";
@@ -1054,7 +1060,8 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 "task.get",
                 "agent.list",
                 "provider.list",
-                "provider.model-catalog"
+                "provider.model-catalog",
+                PROVIDER_CONTROL_CATALOG_RPC_METHOD
             ].includes(method) &&
             !DISCOVERY_ALLOWED_PEER_RPC_METHODS.has(method)
         ) {
@@ -1362,6 +1369,14 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                     throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Unknown agent role.");
                 }
                 return manager.providerInventory(requestedRole);
+            }
+
+            case PROVIDER_CONTROL_CATALOG_RPC_METHOD: {
+                const parsedRequest = providerControlCatalogRpcRequestSchema.safeParse(parameters);
+                if (!parsedRequest.success || parsedRequest.data.coordinatorSession !== coordinatorSession) {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "provider.control-catalog request is invalid");
+                }
+                return providerControlCatalogRpcResponseSchema.parse(readControlApiProviderCatalogSnapshot());
             }
 
             case "provider.model-catalog": {

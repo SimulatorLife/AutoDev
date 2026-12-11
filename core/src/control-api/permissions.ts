@@ -3,6 +3,7 @@ import { z } from "zod";
 import { APPROVAL_POLICIES } from "../permissions/types.ts";
 
 export const CONTROL_API_PERMISSIONS_SCHEMA_ID = "autodev-control-permissions-v2" as const;
+export const CONTROL_API_PERMISSIONS_OPERATION_NAME = "get-permissions" as const;
 
 export const approvalPolicySchema = z.enum(APPROVAL_POLICIES);
 

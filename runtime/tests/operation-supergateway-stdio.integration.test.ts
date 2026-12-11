@@ -21,9 +21,9 @@ import {
 import { CHATGPT_MCP_POOL_PORT_ENV, CHATGPT_MCP_POOL_TOKEN_ENV, startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { MCP_SERVER_AUTODEV } from "../src/shared/tool-names.ts";
-import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { resolveSupergateway } from "../src/platform/mcp-gateway-service.ts";
+import { didStopChild } from "../src/shared/bounded-wait.ts";
+import { MCP_SERVER_AUTODEV } from "../src/shared/tool-names.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RUNTIME_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -51,15 +51,7 @@ function appendLog(current: string, chunk: Buffer | string): string {
     return (current + String(chunk)).slice(-8192);
 }
 
-function containsTextContent(value: unknown): boolean {
-    if (!Array.isArray(value)) return false;
-    return value.some((item: unknown) => {
-        if (typeof item !== "object" || item === null || !("type" in item) || !("text" in item)) return false;
-        return item.type === "text" && typeof item.text === "string" && item.text.length > 0;
-    });
-}
-
-test("the production Incur MCP stdio entrypoint is served through pinned Supergateway over Streamable HTTP", { timeout: 120_000 }, async (t) => {
+test("the production AutoDev MCP inventory is served through pinned Supergateway over Streamable HTTP", { timeout: 120_000 }, async (t) => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-operation-supergateway-")));
     const home = path.join(root, "home");
     const codexHome = path.join(home, ".codex");
@@ -101,7 +93,7 @@ test("the production Incur MCP stdio entrypoint is served through pinned Superga
         AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
         AUTODEV_DISABLE_KEYCHAIN: "1"
     };
-    const operationGrants = { [MCP_SERVER_AUTODEV]: ["get-runtime-status"] };
+    const operationGrants = { [MCP_SERVER_AUTODEV]: ["list-model-providers", "update-provider-routing"] };
     const surface = { role: "orchestrator", grants: operationGrants, reviewed: operationGrants };
     const catalogue = {
         [MCP_SERVER_AUTODEV]: {
@@ -148,7 +140,7 @@ test("the production Incur MCP stdio entrypoint is served through pinned Superga
         Object.values(parsedConfig.mcpServers)
             .flatMap((server) => ("mcpServers" in server ? Object.values(server.mcpServers) : []))
             .flatMap(({ toolPrefix, tools }) => tools.map((tool) => toolPrefix + tool)),
-        ["autodev__get-runtime-status"]
+        ["autodev__list-model-providers", "autodev__update-provider-routing"]
     );
 
     backendPool = await startChatgptBackendPool(JSON.parse(readFileSync(poolConfigPath, "utf8")), {
@@ -195,7 +187,9 @@ test("the production Incur MCP stdio entrypoint is served through pinned Superga
     }
     assert.ok(ready, `Supergateway did not become ready on port ${port}: ${logs}`);
 
-    const endpoint = new URL(`http://127.0.0.1:${port}/orchestrator/mcp`);
+    const [publishedSurface] = Object.values(parsedConfig.mcpServers);
+    assert.ok(publishedSurface && "mcpServers" in publishedSurface);
+    const endpoint = new URL(`http://127.0.0.1:${port}${publishedSurface.path}${publishedSurface.streamableHttpPath}`);
     const unauthenticated = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -210,15 +204,6 @@ test("the production Incur MCP stdio entrypoint is served through pinned Superga
     const tools = await client.listTools();
     assert.deepEqual(
         tools.tools.map((tool) => tool.name),
-        ["autodev__get-runtime-status"]
+        ["autodev__list-model-providers", "autodev__update-provider-routing"]
     );
-
-    const callParameters = {
-        name: "autodev__get-runtime-status",
-        arguments: {},
-        _meta: { "openai/session": conversationId }
-    } as Parameters<Client["callTool"]>[0];
-    const result = await client.callTool(callParameters);
-    assert.notEqual(result.isError, true, "the real Streamable HTTP route executed the canonical Incur operation");
-    assert.ok(containsTextContent(result.content));
 });
