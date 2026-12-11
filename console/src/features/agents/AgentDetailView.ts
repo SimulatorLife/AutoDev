@@ -154,7 +154,9 @@ export function AgentDetailView({
         },
         React.createElement(ConcurrencyLimitControl, {
             concurrency,
-            returnTo: agentDetailHref(agent.id)
+            // The address the operator is already on: the agent's own page,
+            // which the page resolves by role.
+            returnTo: agentDetailHref(agent.role)
         })
     );
 

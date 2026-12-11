@@ -246,6 +246,10 @@ test("an agent's skills and servers open their own pages", () => {
 
     assert.ok(markup.includes('href="/skills/code%20review"'), "the skill opens its own page");
     assert.ok(markup.includes('href="/mcps/filesystem%20server"'), "the MCP server opens its own page");
+    // The row shows the role and the link opens that role's page, so the
+    // address carries the identity the page resolves rather than a record id
+    // that only happens to spell the same string today.
+    assert.ok(markup.includes('href="/agents/orchestrator"'), "the role opens the agent's own page");
 });
 
 test("a hook event opens the page that holds it", () => {

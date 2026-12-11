@@ -68,7 +68,13 @@ export function AgentsView({
                     React.createElement(
                         NavigationLink,
                         {
-                            href: agentDetailHref(agent.id),
+                            // The agent's page is addressed by its role: the
+                            // detail page resolves the role out of the path, and
+                            // the name this row shows is the role. The record's
+                            // id happens to carry the same string today, but the
+                            // link should carry the identity the page resolves
+                            // rather than depend on that coincidence.
+                            href: agentDetailHref(agent.role),
                             className: `block min-h-6 font-semibold text-fg ${ENTITY_LINK_CLASS}`,
                             "aria-label": `Open agent ${agent.role} (${agent.kind})`,
                             title: `${agent.role} (${agent.kind})`
