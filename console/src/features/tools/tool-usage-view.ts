@@ -10,10 +10,10 @@ import { type ToolUsageState } from "./tool-usage.ts";
 const STACK_CLASS = "flex flex-col gap-2";
 const UNAVAILABLE_STATUS = "unavailable";
 
-function formatCount(value: number | null, partial: boolean): string {
+function formatCount(value: number | null, isPartial: boolean): string {
     if (value === null) return NOT_OBSERVED_LABEL;
     const count = new Intl.NumberFormat("en-US").format(value);
-    return partial ? `≥ ${count}` : count;
+    return isPartial ? `≥ ${count}` : count;
 }
 
 function formatDuration(value: number | null): React.ReactNode {

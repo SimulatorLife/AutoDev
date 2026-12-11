@@ -19,9 +19,9 @@ export interface GoalMcpActivityPanelProperties {
     readonly unavailableMessage?: string | null;
 }
 
-function displayCount(value: number, partial: boolean): string {
+function displayCount(value: number, isPartial: boolean): string {
     const count = COUNT_FORMATTER.format(value);
-    return partial ? `At least ${count}` : count;
+    return isPartial ? `At least ${count}` : count;
 }
 
 export function GoalMcpActivityPanel({ evidence, unavailableMessage }: GoalMcpActivityPanelProperties): React.JSX.Element {

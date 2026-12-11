@@ -35,6 +35,10 @@ export type AggregateLineMeasurementStatus = (typeof AGGREGATE_LINE_MEASUREMENT_
 export const CHANGE_CAPTURE_SOURCES = ["mcp_filesystem", "mcp_commands"] as const;
 export type ChangeCaptureSource = (typeof CHANGE_CAPTURE_SOURCES)[number];
 
+/**
+Coverage of the scoped attribution report. A readable ledger is still partial
+when capture paths are known to be missing or its bounded read dropped records.
+*/
 export const CHANGE_ATTRIBUTION_COVERAGE_STATUSES = ["observed", "partial", "unavailable"] as const;
 export type ChangeAttributionCoverageStatus = (typeof CHANGE_ATTRIBUTION_COVERAGE_STATUSES)[number];
 

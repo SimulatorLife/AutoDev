@@ -169,6 +169,19 @@ jobs:
           "real combined MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery"
           tests/chatgpt-supergateway.integration.test.ts
 
+      - name: Test portable Commands MCP task lifecycle on Linux
+        working-directory: runtime
+        run: >-
+          node
+          --import ./tests/support/isolate-autodev-state.ts
+          --test
+          --test-skip-pattern
+          '^\[host\] '
+          tests/command-task-store.test.ts
+          tests/command-workspace-lease.test.ts
+          tests/command-scheduler-admission.test.ts
+          tests/commands-mcp.test.ts
+
       - name: Test the container sandbox
         working-directory: runtime
         run: >-

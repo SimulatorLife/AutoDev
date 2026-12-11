@@ -20,7 +20,7 @@ function sampleReport(overrides?: Partial<SessionChangeAttributionReport>): Sess
     return {
         schema: CHANGE_ATTRIBUTION_REPORT_SCHEMA,
         coverage: {
-            status: "observed",
+            status: "partial",
             capturedPaths: ["mcp_filesystem (edit_file)", "mcp_commands (git_commit)"],
             gaps: ["direct_shell_outside_mcp_gateway"],
             observedAt: "2026-12-08T12:00:00.000Z",
@@ -130,7 +130,9 @@ test("ChangeAttributionPanel renders partial line semantics, lineage breakdown, 
             pageHrefFor: (offset) => `/usage?range=CUSTOM&changesOffset=${offset}`
         })
     );
-    assert.match(markup, /data-change-attribution-panel="observed"/u);
+    assert.match(markup, /data-change-attribution-panel="partial"/u);
+    assert.match(markup, /Partial coverage/u);
+    assert.match(markup, /≥ 1 commits/u);
     assert.match(markup, /Unavailable \(partial\)/u);
     assert.match(markup, /Direct \(this scope only\)/u);
     assert.match(markup, /Delegated \(verified descendants\)/u);

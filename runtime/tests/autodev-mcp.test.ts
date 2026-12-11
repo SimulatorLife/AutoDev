@@ -87,9 +87,7 @@ function operationNamesFromHelp(output: string): string[] {
     const marker = "Commands:\n";
     const markerIndex = output.indexOf(marker);
     assert.notEqual(markerIndex, -1, "Incur CLI help includes its operation inventory");
-    const commands = output
-        .slice(markerIndex + marker.length)
-        .split(/\r?\n\r?\n/u, 1)[0] ?? "";
+    const commands = output.slice(markerIndex + marker.length).split(/\r?\n\r?\n/u, 1)[0] ?? "";
     const names = commands
         .split(/\r?\n/u)
         .map((line) => /^ {2}([a-z][a-z0-9-]*)\s{2,}/u.exec(line)?.[1])
@@ -379,11 +377,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     assert.deepEqual(mcpOperationNames, httpOperationNames, "Incur publishes the same operation inventory over MCP and HTTP");
     assert.ok(mcpOperationNames.length > 0, "the first-party MCP surface has an operation inventory");
     const cliHelp = await runIncurCli(cli, ["--help"]);
-    assert.deepEqual(
-        operationNamesFromHelp(cliHelp),
-        mcpOperationNames,
-        "operator CLI help, MCP, and OpenAPI expose the same canonical inventory"
-    );
+    assert.deepEqual(operationNamesFromHelp(cliHelp), mcpOperationNames, "operator CLI help, MCP, and OpenAPI expose the same canonical inventory");
     for (const operation of OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS) {
         assert.ok(mcpOperationNames.includes(operation), `operator MCP exposes ${operation}`);
     }

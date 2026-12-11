@@ -36,9 +36,7 @@ function operationNamesFromHelp(output: string): string[] {
     const marker = "Commands:\n";
     const markerIndex = output.indexOf(marker);
     assert.notEqual(markerIndex, -1, "Incur CLI help includes its operation inventory");
-    const commands = output
-        .slice(markerIndex + marker.length)
-        .split(/\r?\n\r?\n/u, 1)[0] ?? "";
+    const commands = output.slice(markerIndex + marker.length).split(/\r?\n\r?\n/u, 1)[0] ?? "";
     const names = commands
         .split(/\r?\n/u)
         .map((line) => /^ {2}([a-z][a-z0-9-]*)\s{2,}/u.exec(line)?.[1])

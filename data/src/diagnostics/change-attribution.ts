@@ -805,10 +805,17 @@ export function queryChangeAttribution(query: ChangeAttributionQuery): SessionCh
     const limit = Math.min(Math.max(1, query.limit ?? CHANGE_ATTRIBUTION_PAGE_DEFAULT), CHANGE_ATTRIBUTION_PAGE_LIMIT);
     const offset = Math.max(0, query.offset ?? 0);
 
+    const gaps = [...CHANGE_ATTRIBUTION_KNOWN_GAPS, ...ledger.extraGaps];
+    const status: ChangeAttributionCoverage["status"] =
+        ledger.status === "unavailable"
+            ? "unavailable"
+            : ledger.status === "partial" || gaps.length > 0
+              ? "partial"
+              : "observed";
     const coverage: ChangeAttributionCoverage = {
-        status: ledger.status,
+        status,
         capturedPaths: [...CHANGE_ATTRIBUTION_CAPTURED_PATHS],
-        gaps: [...CHANGE_ATTRIBUTION_KNOWN_GAPS, ...ledger.extraGaps],
+        gaps,
         observedAt,
         truncated: ledger.truncated
     };

@@ -49,19 +49,30 @@ function formatCount(value: number): string {
     return COUNT_FORMATTER.format(value);
 }
 
+function formatCoverageCount(value: number, partial: boolean): string {
+    return `${partial ? "≥ " : ""}${formatCount(value)}`;
+}
+
+function withCoverageLowerBound(value: React.ReactNode, partial: boolean): React.ReactNode {
+    return partial ? React.createElement("span", null, "≥ ", value) : value;
+}
+
 /**
 The line totals, in the colours a diff's lines are read in.
 */
-function formatLineTotals(counts: ChangeAttributionScopeCounts): { readonly value: React.ReactNode; readonly detail: string } {
+function formatLineTotals(counts: ChangeAttributionScopeCounts, partial: boolean): { readonly value: React.ReactNode; readonly detail: string } {
     if (counts.lineMeasurementStatus === "complete" && counts.linesAdded !== null && counts.linesRemoved !== null) {
         return {
-            value: React.createElement(DiffCounts, {
-                parts: [
-                    { value: counts.linesAdded, tone: "added", label: "Added lines" },
-                    { value: counts.linesRemoved, tone: "removed", label: "Removed lines" }
-                ],
-                separator: " / "
-            }),
+            value: withCoverageLowerBound(
+                React.createElement(DiffCounts, {
+                    parts: [
+                        { value: counts.linesAdded, tone: "added", label: "Added lines" },
+                        { value: counts.linesRemoved, tone: "removed", label: "Removed lines" }
+                    ],
+                    separator: " / "
+                }),
+                partial
+            ),
             detail: "Complete text line measurement"
         };
     }
@@ -108,12 +119,12 @@ function lineageHref(range: string, customRange: UsageCustomRange | undefined, k
     return `/usage?${parameters.toString()}`;
 }
 
-function renderScopeSummaryRow(label: string, counts: ChangeAttributionScopeCounts): React.JSX.Element {
-    const lines = formatLineTotals(counts);
-    const commitsText = `${formatCount(counts.commits)} commits`;
-    const filesText = `${formatCount(counts.distinctFilesTouched)} distinct files`;
-    const eventsText = `${formatCount(counts.mutationEvents)} events`;
-    const commitSplitText = `Committed: ${formatCount(counts.committedFilesChanged)} · Uncommitted: ${formatCount(counts.uncommittedFilesTouched)}`;
+function renderScopeSummaryRow(label: string, counts: ChangeAttributionScopeCounts, partial: boolean): React.JSX.Element {
+    const lines = formatLineTotals(counts, partial);
+    const commitsText = `${formatCoverageCount(counts.commits, partial)} commits`;
+    const filesText = `${formatCoverageCount(counts.distinctFilesTouched, partial)} distinct files`;
+    const eventsText = `${formatCoverageCount(counts.mutationEvents, partial)} events`;
+    const commitSplitText = `Committed: ${formatCoverageCount(counts.committedFilesChanged, partial)} · Uncommitted: ${formatCoverageCount(counts.uncommittedFilesTouched, partial)}`;
     const metrics = React.createElement(
         "div",
         { className: "flex flex-wrap items-center gap-3 text-fg-secondary" },
@@ -232,29 +243,32 @@ function renderPanelHeader(title: string, report: SessionChangeAttributionReport
     );
 }
 
-function renderStatCards(totals: ChangeAttributionScopeCounts): React.JSX.Element {
-    const lineSummary = formatLineTotals(totals);
+function renderStatCards(totals: ChangeAttributionScopeCounts, partial: boolean): React.JSX.Element {
+    const lineSummary = formatLineTotals(totals, partial);
     const commitsSubtitle =
-        totals.partialCommits > 0 ? `${formatCount(totals.partialCommits)} partial commit diffs` : "Distinct commit objects created";
-    const breakdownValue = React.createElement(DiffCounts, {
-        parts: [
-            { value: totals.filesAdded, tone: "added", label: "Added files" },
-            { value: totals.filesModified, tone: "modified", label: "Modified files" },
-            { value: totals.filesDeleted, tone: "removed", label: "Deleted files" },
-            { value: totals.filesRenamed, tone: "renamed", label: "Renamed files" }
-        ]
-    });
-    const committedValue = `${formatCount(totals.committedFilesChanged)} / ${formatCount(totals.uncommittedFilesTouched)}`;
+        totals.partialCommits > 0 ? `${formatCoverageCount(totals.partialCommits, partial)} partial commit diffs` : "Distinct commit objects created";
+    const breakdownValue = withCoverageLowerBound(
+        React.createElement(DiffCounts, {
+            parts: [
+                { value: totals.filesAdded, tone: "added", label: "Added files" },
+                { value: totals.filesModified, tone: "modified", label: "Modified files" },
+                { value: totals.filesDeleted, tone: "removed", label: "Deleted files" },
+                { value: totals.filesRenamed, tone: "renamed", label: "Renamed files" }
+            ]
+        }),
+        partial
+    );
+    const committedValue = `${formatCoverageCount(totals.committedFilesChanged, partial)} / ${formatCoverageCount(totals.uncommittedFilesTouched, partial)}`;
 
     const commitsCard = React.createElement(StatCard, {
         title: "Commits",
-        value: formatCount(totals.commits),
+        value: formatCoverageCount(totals.commits, partial),
         subtitle: commitsSubtitle
     });
     const filesCard = React.createElement(StatCard, {
         title: "Distinct files touched",
-        value: formatCount(totals.distinctFilesTouched),
-        subtitle: `${formatCount(totals.mutationEvents)} verified mutation events`
+        value: formatCoverageCount(totals.distinctFilesTouched, partial),
+        subtitle: `${formatCoverageCount(totals.mutationEvents, partial)} verified mutation events`
     });
     const breakdownCard = React.createElement(StatCard, {
         title: "File breakdown",
@@ -275,13 +289,13 @@ function renderStatCards(totals: ChangeAttributionScopeCounts): React.JSX.Elemen
     return React.createElement(StatGrid, null, commitsCard, filesCard, breakdownCard, linesCard, commitSplitCard);
 }
 
-function renderLineageRows(report: SessionChangeAttributionReport): React.JSX.Element {
+function renderLineageRows(report: SessionChangeAttributionReport, partial: boolean): React.JSX.Element {
     return React.createElement(
         "div",
         { className: "flex flex-col gap-2" },
-        renderScopeSummaryRow("Direct (this scope only)", report.direct),
-        renderScopeSummaryRow("Delegated (verified descendants)", report.delegated),
-        renderScopeSummaryRow("Inclusive (deduplicated union)", report.inclusive)
+        renderScopeSummaryRow("Direct (this scope only)", report.direct, partial),
+        renderScopeSummaryRow("Delegated (verified descendants)", report.delegated, partial),
+        renderScopeSummaryRow("Inclusive (deduplicated union)", report.inclusive, partial)
     );
 }
 
@@ -339,7 +353,8 @@ export function ChangeAttributionPanel({
     const emptyNotice = hasActivity
         ? null
         : React.createElement("p", { className: MUTED_BODY_CLASS }, "Observed zero source-confirmed file mutations or commits in this scope.");
-    const lineage = showLineageBreakdown ? renderLineageRows(report) : null;
+    const isPartial = report.coverage.status === "partial";
+    const lineage = showLineageBreakdown ? renderLineageRows(report, isPartial) : null;
     const evidence = showEvidenceTable && report.eventsPage.items.length > 0 ? renderEvidenceSection(report, range, customRange, pageHrefFor) : null;
     const capturedPathsText = `Captured via ${report.coverage.capturedPaths.join("; ")}.`;
     const gapsText = report.coverage.gaps.length > 0 ? ` Uncovered surfaces: ${report.coverage.gaps.join(", ")}.` : "";
@@ -352,7 +367,7 @@ export function ChangeAttributionPanel({
             "div",
             { className: PANEL_STACK_CLASS },
             renderPanelHeader(title, report),
-            renderStatCards(totals),
+            renderStatCards(totals, isPartial),
             lineage,
             emptyNotice,
             evidence,

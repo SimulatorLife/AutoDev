@@ -131,7 +131,8 @@ test("queryChangeAttribution deduplicates direct vs delegated renames and pagina
             offset: 0
         });
         assert.equal(page1.schema, CHANGE_ATTRIBUTION_REPORT_SCHEMA);
-        assert.equal(page1.coverage.status, "observed");
+        assert.equal(page1.coverage.status, "partial");
+        assert.ok(page1.coverage.gaps.length > 0);
         // Direct touched old.ts, delegated renamed old.ts -> new.ts and committed it; inclusive deduplicates to 1 distinct file.
         assert.equal(page1.direct.distinctFilesTouched, 1);
         assert.equal(page1.delegated.distinctFilesTouched, 1);
