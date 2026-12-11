@@ -1,132 +1,130 @@
-export interface RouterProviderRuntimeStatus {
-    orchestratorEnabled?: boolean;
-    /**
-  Whether the provider can serve the orchestrator tier at all.
-  */
-    orchestratorCapable?: boolean;
-    subagentEnabled?: boolean;
-    status?: string;
-    orchestratorStatus?: string;
-    subagentStatus?: string;
-    routingPriority?: string;
-    active?: number;
-    inFlightRequests?: number;
-    failureStreak?: number;
-    probeFailureStreak?: number;
-    lastFailure?: { class?: string; status?: number } | null;
-    cooldownRemainingMs?: number;
-    cooldownResetsAt?: string | null;
-    cooldownKind?: string | null;
-    cooldownFailureClass?: string | null;
-    cooldownUntil?: string | null;
-    lastResortEligible?: boolean;
-    /**
-  The models of this provider that are cooling down on their own.
-  */
-    modelCooldowns?: Record<string, unknown>;
-    limits?: Record<string, unknown>;
-    effectiveLimits?: unknown;
-    effectiveLimit?: unknown;
-    liveLimits?: unknown;
-    liveLimit?: unknown;
-    rateLimit?: unknown;
-    configuredModels?: unknown;
-    capabilities?: unknown;
-}
+import { z } from "zod";
 
-export interface RouterRuntimeStatus {
-    schema?: string;
-    router?: string;
-    pid?: number;
-    routerInstanceId?: string;
-    startedAt?: string;
-    routing?: {
-        enabledOrchestratorProviders?: string[];
-        enabledSubagentProviders?: string[];
-        /**
-    Enabled for the orchestrator but unable to serve it.
-    */
-        incapableOrchestratorProviders?: string[];
-        disabledModels?: string[];
-        providerGroups?: Record<string, unknown[]>;
-        priorities?: Record<string, Record<string, unknown>>;
-    };
-    providers?: Record<string, RouterProviderRuntimeStatus>;
-    limits?: Record<string, unknown>;
-    concurrency?: Record<string, unknown>;
-    inFlightRequests?: Record<string, number>;
-    liveActivity?: number;
-    agents?: Record<string, unknown>;
-    error?: unknown;
-}
+const stringSchema = z.string();
+const numberSchema = z.number();
+const unknownSchema = z.unknown();
+const stringArraySchema = z.array(stringSchema);
+const unknownArraySchema = z.array(unknownSchema);
+const optionalUnknown = unknownSchema.optional();
+const unknownRecord = z.record(stringSchema, unknownSchema);
+const numberRecord = z.record(stringSchema, numberSchema);
 
-const RUNTIME_STATUS_KEYS = ["schema", "router", "pid", "routerInstanceId", "startedAt"] as const;
+const routerLastFailureSchema = z
+    .object({
+        class: z.string().optional(),
+        status: z.number().optional()
+    })
+    .strict()
+    .nullable();
 
-const ROUTING_KEYS = [
-    "enabledOrchestratorProviders",
-    "enabledSubagentProviders",
-    "incapableOrchestratorProviders",
-    "disabledModels",
-    "providerGroups",
-    "priorities"
-] as const;
+export const routerProviderRuntimeStatusSchema = z
+    .object({
+        orchestratorEnabled: z.boolean().optional(),
+        orchestratorCapable: z.boolean().optional(),
+        subagentEnabled: z.boolean().optional(),
+        status: z.string().optional(),
+        orchestratorStatus: z.string().optional(),
+        subagentStatus: z.string().optional(),
+        routingPriority: z.string().optional(),
+        active: z.number().optional(),
+        inFlightRequests: z.number().optional(),
+        failureStreak: z.number().optional(),
+        probeFailureStreak: z.number().optional(),
+        lastFailure: routerLastFailureSchema.optional(),
+        cooldownRemainingMs: z.number().optional(),
+        cooldownResetsAt: z.string().nullable().optional(),
+        cooldownKind: z.string().nullable().optional(),
+        cooldownFailureClass: z.string().nullable().optional(),
+        cooldownUntil: z.string().nullable().optional(),
+        lastResortEligible: z.boolean().optional(),
+        modelCooldowns: unknownRecord.optional(),
+        limits: unknownRecord.optional(),
+        effectiveLimits: optionalUnknown,
+        effectiveLimit: optionalUnknown,
+        liveLimits: optionalUnknown,
+        liveLimit: optionalUnknown,
+        rateLimit: optionalUnknown,
+        configuredModels: optionalUnknown,
+        capabilities: optionalUnknown
+    })
+    .strict();
 
-const PROVIDER_RUNTIME_KEYS = [
-    "orchestratorEnabled",
-    "orchestratorCapable",
-    "subagentEnabled",
-    "status",
-    "orchestratorStatus",
-    "subagentStatus",
-    "routingPriority",
-    "active",
-    "inFlightRequests",
-    "failureStreak",
-    "probeFailureStreak",
-    "lastFailure",
-    "cooldownRemainingMs",
-    "cooldownResetsAt",
-    "cooldownKind",
-    "cooldownFailureClass",
-    "cooldownUntil",
-    "lastResortEligible",
-    "modelCooldowns",
-    "limits",
-    "effectiveLimits",
-    "effectiveLimit",
-    "liveLimits",
-    "liveLimit",
-    "rateLimit",
-    "configuredModels",
-    "capabilities"
-] as const;
+const routerRoutingSchema = z
+    .object({
+        enabledOrchestratorProviders: stringArraySchema.optional(),
+        enabledSubagentProviders: stringArraySchema.optional(),
+        incapableOrchestratorProviders: stringArraySchema.optional(),
+        disabledModels: stringArraySchema.optional(),
+        providerGroups: z.record(stringSchema, unknownArraySchema).optional(),
+        priorities: z.record(stringSchema, unknownRecord).optional()
+    })
+    .strict();
 
-const CONCURRENCY_KEYS = [
-    "effectivePerSessionLimit",
-    "activeSessions",
-    "activeSubagentThreads",
-    "denials",
-    "denialsByReason",
-    "lastDenial",
-    "processFallbackEnforcement",
-    "processFallbackActiveThreads"
-] as const;
+const routerConcurrencySchema = z
+    .object({
+        effectivePerSessionLimit: optionalUnknown,
+        activeSessions: optionalUnknown,
+        activeSubagentThreads: optionalUnknown,
+        denials: optionalUnknown,
+        denialsByReason: unknownRecord.optional(),
+        lastDenial: unknownRecord.optional(),
+        processFallbackEnforcement: optionalUnknown,
+        processFallbackActiveThreads: optionalUnknown
+    })
+    .strict();
 
-const AGENT_RUNTIME_KEYS = [
-    "schema",
-    "canonicalLiveCount",
-    "byState",
-    "liveByKind",
-    "liveByRole",
-    "liveByOrigin",
-    "liveByProvider",
-    "liveByModel",
-    "liveByWorkspace",
-    "missingProvider",
-    "missingModel",
-    "slotVsAgent",
-    "reconciledWithConcurrency"
-] as const;
+const routerAgentRuntimeSchema = z
+    .object({
+        schema: optionalUnknown,
+        canonicalLiveCount: optionalUnknown,
+        byState: optionalUnknown,
+        liveByKind: optionalUnknown,
+        liveByRole: optionalUnknown,
+        liveByOrigin: optionalUnknown,
+        liveByProvider: optionalUnknown,
+        liveByModel: optionalUnknown,
+        liveByWorkspace: optionalUnknown,
+        missingProvider: optionalUnknown,
+        missingModel: optionalUnknown,
+        slotVsAgent: optionalUnknown,
+        reconciledWithConcurrency: optionalUnknown
+    })
+    .strict();
+
+const routerStatusErrorSchema = z
+    .object({
+        message: optionalUnknown,
+        code: optionalUnknown
+    })
+    .strict();
+
+export const routerRuntimeStatusSchema = z
+    .object({
+        schema: z.string().optional(),
+        router: z.string().optional(),
+        pid: z.number().optional(),
+        routerInstanceId: z.string().optional(),
+        startedAt: z.string().optional(),
+        routing: routerRoutingSchema.optional(),
+        providers: z.record(stringSchema, routerProviderRuntimeStatusSchema).optional(),
+        limits: unknownRecord.optional(),
+        concurrency: routerConcurrencySchema.optional(),
+        inFlightRequests: numberRecord.optional(),
+        liveActivity: z.number().optional(),
+        agents: routerAgentRuntimeSchema.optional(),
+        error: routerStatusErrorSchema.optional()
+    })
+    .strict();
+
+export type RouterProviderRuntimeStatus = z.output<typeof routerProviderRuntimeStatusSchema>;
+export type RouterRuntimeStatus = z.output<typeof routerRuntimeStatusSchema>;
+
+const RUNTIME_STATUS_KEYS = Object.keys(routerRuntimeStatusSchema.shape);
+const ROUTING_KEYS = Object.keys(routerRoutingSchema.shape);
+const PROVIDER_RUNTIME_KEYS = Object.keys(routerProviderRuntimeStatusSchema.shape);
+const CONCURRENCY_KEYS = Object.keys(routerConcurrencySchema.shape);
+const AGENT_RUNTIME_KEYS = Object.keys(routerAgentRuntimeSchema.shape);
+const ROUTER_STATUS_ERROR_KEYS = Object.keys(routerStatusErrorSchema.shape);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
     return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -197,7 +195,7 @@ export function parseRouterRuntimeStatus(value: unknown): RouterRuntimeStatus {
         status.liveActivity = source.liveActivity;
     }
     if (agents) status.agents = agents;
-    if (error) status.error = selectKeys(error, ["message", "code"]);
+    if (error) status.error = selectKeys(error, ROUTER_STATUS_ERROR_KEYS);
 
-    return status;
+    return routerRuntimeStatusSchema.parse(status);
 }

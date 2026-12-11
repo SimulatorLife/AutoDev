@@ -475,6 +475,50 @@ test("a ChatGPT session's header shows its observed activity instead of an unrep
     assert.match(headerText, /No tool call in flight/u);
 });
 
+test("native turn rows leave an unreported duration not observed", () => {
+    const turnKey = "native-turn-without-duration";
+    const report = {
+        ...sessionDiagnosticsReport(),
+        threads: [],
+        clientSurface: "chatgpt" as const,
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-10T12:00:00.000Z",
+            endedAt: null,
+            model: null,
+            workspace: null,
+            observedTurns: [
+                {
+                    turnKey,
+                    startedAt: "2026-12-10T11:59:00.000Z",
+                    endedAt: "2026-12-10T12:00:00.000Z",
+                    durationMs: null,
+                    interTurnMs: null,
+                    outcome: "completed" as const,
+                    goalId: null,
+                    continuationDispatchId: null,
+                    observedAt: "2026-12-10T12:00:00.000Z"
+                }
+            ]
+        }
+    };
+    const markup = render("overview", undefined, report);
+    const turnPosition = markup.indexOf(turnKey);
+    const rowStart = markup.lastIndexOf("<tr", turnPosition);
+    const rowEnd = markup.indexOf("</tr>", turnPosition);
+    assert.ok(rowStart >= 0 && rowEnd > rowStart);
+    const row = markup.slice(rowStart, rowEnd);
+    const cells = row
+        .split(/<td[^>]*>/u)
+        .slice(1)
+        .map((cell) => {
+            const cellEnd = cell.indexOf("</td>");
+            return cellEnd < 0 ? "" : cell.slice(0, cellEnd);
+        });
+    assert.match(cells[3] ?? "", /Not observed/u);
+    assert.doesNotMatch(row, /nulls/u);
+});
+
 test("a native session whose last tool_start is still being renewed reads as a tool call in flight", () => {
     const base = sessionDiagnosticsReport();
     const report = {
@@ -525,4 +569,165 @@ test("an OpenCLI worker reports its conversation and names the fields its browse
     const markup = ["overview", "children", "threads", "router"].map((tab) => render(tab, undefined, report)).join("");
     assert.match(markup, /Transport session/u);
     assert.match(markup, /6938f1a2-0000-8000-8000-000000000001/u);
+});
+
+test("SessionDiagnosticsView distinguishes unavailable, empty and partial linked goal evidence", () => {
+    const base = sessionDiagnosticsReport();
+    const unavailable = render("overview", undefined, { ...base, linkedGoalsStatus: "unavailable" });
+    assert.match(unavailable, /Goal association evidence is unavailable\./u);
+
+    const observedEmpty = render("overview", undefined, { ...base, linkedGoalsStatus: "observed" });
+    assert.match(observedEmpty, /No associated goal was recorded\./u);
+
+    const goalId = "01900000-0000-7000-8000-000000000001";
+    const partial = render("overview", undefined, {
+        ...base,
+        linkedGoalsStatus: "partial",
+        linkedGoals: [
+            {
+                goalId,
+                status: null,
+                workspace: null,
+                progressPercent: null,
+                stopCode: null,
+                createdAt: null,
+                updatedAt: null,
+                budget: {
+                    continuationsDispatched: null,
+                    maxContinuations: null,
+                    activeElapsedMs: null,
+                    maxWallTimeMinutes: null,
+                    consecutiveNoProgress: null,
+                    maxNoProgressContinuations: null
+                },
+                latestAttemptObserved: null,
+                latestAttempt: null,
+                verificationChecks: null
+            }
+        ]
+    });
+    assert.match(partial, /Some goal records could not be read\./u);
+    const goalPosition = partial.indexOf(goalId);
+    const rowStart = partial.lastIndexOf("<tr", goalPosition);
+    const rowEnd = partial.indexOf("</tr>", goalPosition);
+    assert.ok(rowStart >= 0 && rowEnd > rowStart);
+    const goalRow = partial.slice(rowStart, rowEnd);
+    const cells = goalRow
+        .split(/<td[^>]*>/u)
+        .slice(1)
+        .map((cell) => {
+            const cellEnd = cell.indexOf("</td>");
+            return cellEnd < 0 ? "" : cell.slice(0, cellEnd);
+        });
+    assert.equal(cells.length, 8);
+    for (const cell of cells.slice(1)) assert.match(cell, /Not observed/u);
+    assert.doesNotMatch(goalRow, /null%|>null</u);
+});
+
+test("SessionDiagnosticsView displays goal budget, continuation settlement and verification counts", () => {
+    const base = sessionDiagnosticsReport();
+    const goalId = "01900000-0000-7000-8000-000000000004";
+    const markup = render("overview", undefined, {
+        ...base,
+        linkedGoalsStatus: "observed",
+        linkedGoals: [
+            {
+                goalId,
+                status: "blocked",
+                workspace: "AutoDev",
+                progressPercent: 60,
+                stopCode: "provider_quota_or_rate_limit",
+                createdAt: "2026-12-10T11:00:00.000Z",
+                updatedAt: "2026-12-10T12:05:00.000Z",
+                budget: {
+                    continuationsDispatched: 2,
+                    maxContinuations: 8,
+                    activeElapsedMs: 450_000,
+                    maxWallTimeMinutes: 30,
+                    consecutiveNoProgress: 1,
+                    maxNoProgressContinuations: 3
+                },
+                latestAttemptObserved: true,
+                latestAttempt: {
+                    status: "acknowledged",
+                    mode: "automatic",
+                    requestedAt: "2026-12-10T12:01:00.000Z",
+                    claimedAt: "2026-12-10T12:01:05.000Z",
+                    settledAt: "2026-12-10T12:01:15.000Z",
+                    deliveryEvidence: "observed_turn"
+                },
+                verificationChecks: {
+                    total: 2,
+                    passed: 1,
+                    failed: 1,
+                    pending: 0,
+                    interrupted: 0,
+                    unavailable: 0,
+                    unknown: 0,
+                    blocked: 0,
+                    stale: 1
+                }
+            }
+        ]
+    });
+    assert.match(markup, /AutoDev/u);
+    assert.match(markup, /Continuations 2 \/ 8/u);
+    assert.match(markup, /Active 7m 30s \/ 30 min/u);
+    assert.match(markup, /No progress 1 \/ 3/u);
+    assert.match(markup, /acknowledged · automatic/u);
+    assert.match(markup, /observed turn/u);
+    assert.match(markup, /1 passed · 1 failed/u);
+    assert.match(markup, /1 stale/u);
+    assert.match(markup, /provider quota or rate limit/u);
+});
+
+test("SessionDiagnosticsView keeps native turn coverage and measured duration states distinct", () => {
+    const base = sessionDiagnosticsReport();
+    const observedEmpty = render("threads", undefined, {
+        ...base,
+        clientSurface: "chatgpt",
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-10T12:00:00.000Z",
+            endedAt: null,
+            model: null,
+            workspace: null,
+            observedTurnsStatus: "observed",
+            observedTurns: []
+        }
+    });
+    assert.match(observedEmpty, /No browser-observed native assistant turn was recorded/u);
+
+    const missingDuration = render("threads", undefined, {
+        ...base,
+        clientSurface: "chatgpt",
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-10T12:00:00.000Z",
+            endedAt: null,
+            model: null,
+            workspace: null,
+            observedTurnsStatus: "observed",
+            observedTurns: [
+                {
+                    turnKey: "turn-missing-duration",
+                    startedAt: "2026-12-10T11:59:00.000Z",
+                    endedAt: "2026-12-10T12:00:00.000Z",
+                    durationMs: null,
+                    interTurnMs: null,
+                    outcome: "completed",
+                    goalId: null,
+                    continuationDispatchId: null,
+                    observedAt: "2026-12-10T12:00:00.000Z"
+                }
+            ]
+        }
+    });
+    const turnPosition = missingDuration.indexOf("turn-missing-duration");
+    const rowStart = missingDuration.lastIndexOf("<tr", turnPosition);
+    const rowEnd = missingDuration.indexOf("</tr>", turnPosition);
+    assert.ok(rowStart >= 0 && rowEnd > rowStart);
+    const turnRow = missingDuration.slice(rowStart, rowEnd);
+    assert.match(turnRow, /Not observed/u);
+    assert.doesNotMatch(turnRow, />0s</u);
 });

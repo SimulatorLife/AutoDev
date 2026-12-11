@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    lstatSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    readlinkSync,
+    rmSync,
+    symlinkSync,
+    unlinkSync,
+    utimesSync,
+    writeFileSync
+} from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
@@ -21,13 +33,32 @@ import {
     resolveProtectedRuntimeGenerations
 } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
 
-import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../../runtime/src/shared/runtime-source-release.ts";
+import {
+    isRuntimeSourceGenerationName,
+    readVerifiedRuntimeRelease,
+    resolveRuntimeWorkerRelease,
+    runtimeSourceGenerationName,
+    runtimeSourceGenerationNameMatchesTree,
+    type RuntimeSourceTree
+} from "../../runtime/src/shared/runtime-source-release.ts";
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function codexHome(): string {
     return createRouterIngressTemporaryDirectory("gen-");
+}
+
+function makeCodexHomeWritable(directory: string): void {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (entry.isDirectory()) makeCodexHomeWritable(path.join(directory, entry.name));
+    }
+    chmodSync(directory, 0o755);
+}
+
+function removeCodexHome(home: string): void {
+    makeCodexHomeWritable(home);
+    rmSync(home, { recursive: true, force: true });
 }
 
 function tree(files: Record<string, string>, nodeModules = "/nonexistent/node_modules"): RuntimeSourceTree {
@@ -56,7 +87,7 @@ test("an install publishes the tree as a generation and points src at it", () =>
     assert.equal(currentRuntimeSourceGeneration(home), result.generation);
     assert.equal(readFileSync(path.join(home, "src", "router", "server.ts"), "utf8"), "export const v = 1;\n");
     assert.equal(readlinkSync(path.join(home, "src", "node_modules")), "/nonexistent/node_modules");
-    assert.equal(lstatSync(path.join(home, "src", "package.json")).mode & 0o777, 0o644);
+    assert.equal(lstatSync(path.join(home, "src", "package.json")).mode & 0o777, 0o444);
     assert.deepEqual(generations(home), [result.generation]);
 });
 
@@ -72,6 +103,62 @@ test("an install of the tree that is already current changes nothing", () => {
     assert.equal(second.swapped, false);
     assert.equal(lstatSync(path.join(home, "src")).ino, linkBefore.ino);
     assert.deepEqual(generations(home), [first.generation]);
+});
+
+test("a corrupt current generation is preserved while a verified incarnation is published", async () => {
+    const home = codexHome();
+    const dependencies = path.join(home, ".deps-0123456789abcdef", "node_modules");
+    mkdirSync(dependencies, { recursive: true });
+    const source = tree(
+        {
+            "router/ingress-main.ts": "export const ingress = true;\n",
+            "router/server.ts": "export const v = 1;\n",
+            "package.json": JSON.stringify({ name: "@simulatorlife/autodev-runtime", type: "module" }) + "\n"
+        },
+        dependencies
+    );
+    const published = materializeRuntimeSourceGeneration(home, source, 1000);
+    const serverFile = path.join(home, published.generation, "router", "server.ts");
+    assert.equal(lstatSync(serverFile).mode & 0o777, 0o444);
+    assert.equal(lstatSync(path.join(home, published.generation)).mode & 0o777, 0o555);
+    chmodSync(serverFile, 0o644);
+    writeFileSync(serverFile, "tampered\n");
+
+    const repaired = materializeRuntimeSourceGeneration(home, source, 2000);
+    assert.notEqual(repaired.generation, published.generation);
+    assert.match(repaired.generation, new RegExp("^" + published.generation + "-[a-f0-9]{16}$", "u"));
+    assert.equal(readFileSync(serverFile, "utf8"), "tampered\n");
+    assert.equal(readlinkSync(path.join(home, "src")), repaired.generation);
+    assert.equal(isRuntimeSourceGenerationName(repaired.generation), true);
+    assert.equal(runtimeSourceGenerationNameMatchesTree(repaired.generation, source), true);
+    const wrongContentName = published.generation.slice(0, -1) + (published.generation.endsWith("0") ? "1" : "0");
+    assert.equal(runtimeSourceGenerationNameMatchesTree(wrongContentName + "-0123456789abcdef", source), false);
+    const repeated = materializeRuntimeSourceGeneration(home, source, 3000);
+    assert.equal(repeated.generation, repaired.generation);
+    assert.equal(repeated.swapped, false);
+    assert.equal(checkRuntimeSourceGeneration(home, source).generation, true);
+
+    const release = await resolveRuntimeWorkerRelease(home, path.join(home, "src", "router", "server.ts"));
+    assert.equal(release.name, repaired.generation);
+    const verified = await readVerifiedRuntimeRelease(release);
+    assert.equal(runtimeSourceGenerationName(verified), published.generation);
+    assert.equal(verified.files.get("router/server.ts")?.toString(), "export const v = 1;\n");
+});
+
+test("an invalid unprotected generation is rebuilt under its content address", () => {
+    const home = codexHome();
+    const originalTree = tree({ "router/server.ts": "export const v = 1;\n", "package.json": "{}\n" });
+    const original = materializeRuntimeSourceGeneration(home, originalTree, 1000);
+    const current = materializeRuntimeSourceGeneration(home, tree({ "router/server.ts": "export const v = 2;\n", "package.json": "{}\n" }), 2000);
+    const serverFile = path.join(home, original.generation, "router", "server.ts");
+    chmodSync(serverFile, 0o644);
+    writeFileSync(serverFile, "tampered\n");
+
+    const repaired = materializeRuntimeSourceGeneration(home, originalTree, 3000, new Set([current.generation]));
+
+    assert.equal(repaired.generation, original.generation);
+    assert.equal(repaired.swapped, true);
+    assert.equal(readFileSync(path.join(home, "src", "router", "server.ts"), "utf8"), "export const v = 1;\n");
 });
 
 test("the generation name covers file paths, contents and the node_modules link", () => {
@@ -211,7 +298,7 @@ test("install-check verifies the generation symlink, package.json and node_modul
         },
         closure
     );
-    materializeRuntimeSourceGeneration(home, expected, 1000);
+    const published = materializeRuntimeSourceGeneration(home, expected, 1000);
 
     assert.deepEqual(checkRuntimeSourceGeneration(home, expected), {
         generation: true,
@@ -220,7 +307,9 @@ test("install-check verifies the generation symlink, package.json and node_modul
     });
 
     // Drifted package.json inside the current generation fails the manifest check.
-    writeFileSync(path.join(home, "src", "package.json"), "{}\n");
+    const packagePath = path.join(home, "src", "package.json");
+    chmodSync(packagePath, 0o644);
+    writeFileSync(packagePath, "{}\n");
     assert.deepEqual(checkRuntimeSourceGeneration(home, expected), {
         generation: true,
         manifest: false,
@@ -228,7 +317,8 @@ test("install-check verifies the generation symlink, package.json and node_modul
     });
 
     // Drifted node_modules link inside the current generation fails the link check.
-    writeFileSync(path.join(home, "src", "package.json"), '{\n  "name": "x"\n}\n');
+    writeFileSync(packagePath, '{\n  "name": "x"\n}\n');
+    chmodSync(path.join(home, published.generation), 0o755);
     unlinkSync(path.join(home, "src", "node_modules"));
     symlinkSync("/wrong/node_modules", path.join(home, "src", "node_modules"));
     assert.deepEqual(checkRuntimeSourceGeneration(home, expected), {
@@ -260,7 +350,7 @@ test("a process started through the generation symlink satisfies isEntryPoint", 
         const output = execFileSync(process.execPath, [path.join(home, "src", "router", "server.ts")], { encoding: "utf8" });
         assert.equal(output, "true");
     } finally {
-        rmSync(home, { recursive: true, force: true });
+        removeCodexHome(home);
     }
 });
 
@@ -289,7 +379,7 @@ test("protected live and rollback generations are never garbage-collected regard
         assert.deepEqual(later.collected, [second.generation]);
         assert.ok(readdirSync(home).includes(oldest.generation));
     } finally {
-        rmSync(home, { recursive: true, force: true });
+        removeCodexHome(home);
     }
 });
 
@@ -312,7 +402,7 @@ test("generation collection fails closed on an unreadable protection snapshot", 
         writeFileSync(stateFile, JSON.stringify({ protectedReleases: [current.generation] }), { mode: 0o600 });
         assert.deepEqual(materializeRuntimeSourceGeneration(home, currentTree, now).collected, [old.generation]);
     } finally {
-        rmSync(home, { recursive: true, force: true });
+        removeCodexHome(home);
     }
 });
 
@@ -338,7 +428,7 @@ test("ensureIngressControlSecret provisions mode 0700 dir, 0600 secret, and supp
         assert.equal(lstatSync(rotated.tokenFile).mode & 0o777, 0o600);
     } finally {
         rmSync(ingressSocketDirectory(home), { recursive: true, force: true });
-        rmSync(home, { recursive: true, force: true });
+        removeCodexHome(home);
     }
 });
 
@@ -357,6 +447,6 @@ test("ingress credential reads and rotation refuse a linked token file", async (
         assert.equal(readlinkSync(tokenFile), external);
     } finally {
         rmSync(ingressSocketDirectory(home), { recursive: true, force: true });
-        rmSync(home, { recursive: true, force: true });
+        removeCodexHome(home);
     }
 });

@@ -520,6 +520,64 @@ test("a report that matched no rollout or native observation says so instead of 
     assert.match(text, /No rollout or retained native lifecycle observation found/u);
 });
 
+test("native turn text labels an unobserved duration with a dash", () => {
+    const text = renderSessionDiagnosticsReport({
+        ...report(),
+        nativeSession: {
+            startedAt: null,
+            lastObservedAt: "2026-12-10T12:00:00.000Z",
+            endedAt: null,
+            model: null,
+            workspace: null,
+            observedTurns: [
+                {
+                    turnKey: "native-turn-without-duration",
+                    startedAt: "2026-12-10T11:59:00.000Z",
+                    endedAt: "2026-12-10T12:00:00.000Z",
+                    durationMs: null,
+                    interTurnMs: null,
+                    outcome: "completed",
+                    goalId: null,
+                    continuationDispatchId: null,
+                    observedAt: "2026-12-10T12:00:00.000Z"
+                }
+            ]
+        }
+    });
+    assert.match(text, /turn=native-turn-without-duration outcome=completed duration=- inter-turn=- goal=-/u);
+});
+
+test("linked goal text renders nested budget values without inventing missing observations", () => {
+    const text = renderSessionDiagnosticsReport({
+        ...report(),
+        linkedGoalsStatus: "partial",
+        linkedGoals: [
+            {
+                goalId: "01900000-0000-7000-8000-000000000001",
+                status: null,
+                workspace: null,
+                progressPercent: null,
+                stopCode: null,
+                createdAt: null,
+                updatedAt: null,
+                budget: {
+                    continuationsDispatched: null,
+                    maxContinuations: null,
+                    activeElapsedMs: null,
+                    maxWallTimeMinutes: null,
+                    consecutiveNoProgress: null,
+                    maxNoProgressContinuations: null
+                },
+                latestAttemptObserved: null,
+                latestAttempt: null,
+                verificationChecks: null
+            }
+        ]
+    });
+    assert.match(text, /progress=- continuations=- workspace=-/u);
+    assert.doesNotMatch(text, /null%|continuations=null/u);
+});
+
 test("the recent-sessions text lists the session and its thread count", () => {
     const text = renderRecentSessions(recentList());
     assert.match(text, /01a0ba14-d54c-78f2-9367-3f80e9a8f75f/u);

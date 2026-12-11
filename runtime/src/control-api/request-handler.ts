@@ -81,10 +81,6 @@ import {
     controlApiWorkspacePatchRequestSchema,
     type ControlApiWorkspacePatchResponse,
     type ControlApiWorkspacesResponse,
-    EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
-    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
-    externalWorkspaceAdmissionMutationSchema,
-    type ExternalWorkspaceAdmissionsStatus,
     type HookAction,
     type HookEvent,
     isAntigravityProvider,
@@ -192,8 +188,6 @@ import {
 } from "../mcp/chatgpt-goal-operator.ts";
 import { hasGoalContinuationWidget } from "../mcp/chatgpt-goal-ui.ts";
 import { summarizeGoalProgressEvidence } from "../mcp/chatgpt-goals.ts";
-import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
-import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
 import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
@@ -403,7 +397,11 @@ the alias Claude serves it under (`sonnet`), so a versioned id the operator
 assigned (`claude-sonnet-5-5`) is looked up under its alias when the catalog
 does not name it exactly.
 */
-function catalogReasoning(catalog: ReadonlyMap<string, ModelCatalogReasoningInfo>, provider: string, model: string): ModelCatalogReasoningInfo | undefined {
+function catalogReasoning(
+    catalog: ReadonlyMap<string, ModelCatalogReasoningInfo>,
+    provider: string,
+    model: string
+): ModelCatalogReasoningInfo | undefined {
     const exact = catalog.get(model);
     if (exact !== undefined || provider !== "claude") return exact;
     const alias = claudeModelAlias(model);
@@ -6198,117 +6196,6 @@ async function isChatgptTunnelRoute(
     return true;
 }
 
-function externalWorkspaceAdmissionsView(codexHome: string): ExternalWorkspaceAdmissionsStatus {
-    const state = readExternalWorkspaceState(codexHome);
-    return {
-        schema: EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
-        revision: state.revision,
-        bindings: state.bindings.map(toBindingView),
-        pending: state.pending
-    };
-}
-
-async function isExternalWorkspaceAdmissionsRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    method: string,
-    options: ControlApiRequestOptions
-): Promise<boolean> {
-    const home = process.env.HOME?.trim() || homedir();
-    const codexHome = options.codexHome ?? process.env.CODEX_HOME ?? path.join(home, ".codex");
-    if (method === "GET") {
-        try {
-            sendJson(response, 200, externalWorkspaceAdmissionsView(codexHome), {
-                "cache-control": "no-store",
-                vary: CONTROL_VARY_HEADER
-            });
-        } catch {
-            sendControlError(
-                response,
-                503,
-                "autodev_external_workspace_admissions_unavailable",
-                "External workspace admission state is unavailable or invalid."
-            );
-        }
-        return true;
-    }
-    if (method !== "POST") {
-        response.setHeader("allow", "GET, POST");
-        sendControlError(response, 405, "autodev_control_api_method_not_allowed", "External workspace admission controls require POST.");
-        return true;
-    }
-    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: "update_external_workspace_admissions",
-            resource: EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
-            outcome,
-            changes: null,
-            ...(reason && { reason })
-        });
-    if (actor.role !== "operator") {
-        audit("denied", "operator_required");
-        sendControlError(response, 403, "autodev_control_api_forbidden", "External workspace admission controls require an operator.");
-        return true;
-    }
-    const parsed = await readControlApiJsonObject(request, 32_768);
-    if (!parsed.ok) {
-        audit("error", parsed.code);
-        sendControlError(response, parsed.status, parsed.code, parsed.message);
-        return true;
-    }
-    const mutation = externalWorkspaceAdmissionMutationSchema.safeParse(parsed.body);
-    if (!mutation.success) {
-        audit("error", "invalid_body");
-        sendControlError(response, 400, "autodev_control_api_invalid_body", "Invalid external workspace admission mutation.");
-        return true;
-    }
-    try {
-        if (mutation.data.action === "admit") {
-            admitExternalWorkspace({
-                codexHome,
-                conversationKey: mutation.data.conversationKey,
-                role: mutation.data.role,
-                workspace: mutation.data.workspace,
-                admittedBy: actor.actor,
-                ...(mutation.data.rebind !== undefined && {
-                    rebind: mutation.data.rebind
-                }),
-                expectedRevision: mutation.data.expectedRevision
-            });
-        } else {
-            revokeExternalWorkspace({
-                codexHome,
-                conversationKey: mutation.data.conversationKey,
-                role: mutation.data.role,
-                expectedRevision: mutation.data.expectedRevision
-            });
-        }
-        audit("ok");
-        sendJson(response, 200, externalWorkspaceAdmissionsView(codexHome), {
-            "cache-control": "no-store",
-            vary: CONTROL_VARY_HEADER
-        });
-    } catch (error) {
-        if (error instanceof ExternalWorkspaceAdmissionError) {
-            audit("error", error.code);
-            const status = ["invalid_input", "workspace_refused"].includes(error.code)
-                ? 400
-                : ["already_bound", "revision_mismatch", "capacity_exceeded"].includes(error.code)
-                  ? 409
-                  : 503;
-            sendControlError(response, status, `autodev_external_workspace_${error.code}`, error.message);
-            return true;
-        }
-        audit("error", "admission_apply_failed");
-        sendControlError(response, 500, "autodev_external_workspace_admission_failed", "External workspace admission update failed.");
-    }
-    return true;
-}
-
 function installedGoalWidgetRoles(codexHome: string): string[] | null {
     try {
         const state = readMcpGatewayState(codexHome);
@@ -6740,9 +6627,10 @@ type CachedAutoDevelopmentCli = {
 
 const autoDevelopmentCliByCoordinator = new Map<string, CachedAutoDevelopmentCli>();
 
-function controlApiOperationsCli(environment: NodeJS.ProcessEnv): ReturnType<typeof createAutoDevelopmentCli> {
+function controlApiOperationsCli(environment: NodeJS.ProcessEnv, actor: ControlApiActor): ReturnType<typeof createAutoDevelopmentCli> {
     const coordinatorSession = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
-    if (!coordinatorSession) return createAutoDevelopmentCli({ environment });
+    const operatorActor = actor.role === "operator" ? actor.actor : null;
+    if (!coordinatorSession) return createAutoDevelopmentCli({ environment, operatorActor });
 
     const configuration = createHash("sha256")
         .update(
@@ -6753,14 +6641,16 @@ function controlApiOperationsCli(environment: NodeJS.ProcessEnv): ReturnType<typ
                 environment.CODEX_HOME ?? "",
                 environment.HOME ?? "",
                 environment.XACPX_ORCHESTRATION_SOCKET ?? "",
-                environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET ?? ""
+                environment.AUTODEV_XACPX_ORCHESTRATION_SOCKET ?? "",
+                actor.role,
+                actor.actor
             ])
         )
         .digest("hex");
     const cached = autoDevelopmentCliByCoordinator.get(coordinatorSession);
     if (cached?.configuration === configuration) return cached.cli;
 
-    const cli = createAutoDevelopmentCli({ environment });
+    const cli = createAutoDevelopmentCli({ environment, operatorActor });
     autoDevelopmentCliByCoordinator.set(coordinatorSession, { configuration, cli });
     return cli;
 }
@@ -6786,25 +6676,37 @@ export async function didHandleControlApiRequest(
             AUTODEV_INTERNAL_REPO_ROOT: repositoryRoot,
             AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
         };
-        const operations = controlApiOperationsCli(environment);
+        const operations = controlApiOperationsCli(environment, actor);
         return didHandleAutoDevelopmentOperationsRequest(request, response, pathname, actor, {
             cli: operations,
             fetch: (forwardedRequest) => operations.fetch(forwardedRequest),
-            audit: (record) =>
+            audit: (record) => {
+                const admissionsMutation = record.operation === "admit-external-workspace" || record.operation === "revoke-external-workspace";
+                const reason =
+                    record.reason ??
+                    (admissionsMutation
+                        ? record.outcome === "denied"
+                            ? "operator_required"
+                            : record.outcome === "error"
+                              ? "admission_apply_failed"
+                              : undefined
+                        : record.outcome !== "ok"
+                          ? record.outcome
+                          : undefined);
                 auditMutation({
                     actor: record.actor.actor,
                     actorVerified: true,
                     role: record.actor.role,
-                    action: "autodev_operation",
-                    resource: record.operation,
+                    action: admissionsMutation ? "update_external_workspace_admissions" : "autodev_operation",
+                    resource: admissionsMutation ? "/control/mcp-gateway/external-workspaces" : record.operation,
                     outcome: record.outcome,
-                    changes: record.outcome === "ok" ? { operation: record.operation } : null,
-                    ...(record.outcome !== "ok" && { reason: record.outcome })
-                })
+                    changes: admissionsMutation ? null : record.outcome === "ok" ? { operation: record.operation } : null,
+                    ...(reason !== undefined && { reason })
+                });
+            }
         });
     }
     if (pathname === CHATGPT_TUNNEL_CONTROL_PATH) return isChatgptTunnelRoute(request, response, actor, method, options);
-    if (pathname === EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH) return isExternalWorkspaceAdmissionsRoute(request, response, actor, method, options);
     if (pathname === CHATGPT_GOALS_CONTROL_PATH) return isChatgptGoalsRoute(request, response, actor, method, options);
     if (pathname === CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH) {
         return isChatgptConversationVerificationRoute(request, response, actor, method, options);

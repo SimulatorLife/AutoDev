@@ -9,7 +9,12 @@ import { CreateTaskResultSchema, LATEST_PROTOCOL_VERSION, TaskSchema } from "@mo
 import type { ChangeAttributionLedgerRecord } from "@simulatorlife/autodev-core";
 
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
-import { issueSessionGrant, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
+import {
+    issueSessionAttributionContext,
+    issueSessionGrant,
+    MCP_ATTRIBUTION_CONTEXT_META_KEY,
+    SESSION_GRANT_META_KEY
+} from "../src/mcp/session-grant.ts";
 import { changeAttributionLedgerPath, resetChangeAttributionCacheForTest } from "../src/telemetry/change-attribution-ledger.ts";
 import { readJsonRpcReply } from "./support/json-rpc-reply.ts";
 
@@ -260,6 +265,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                 admission: {
                     secret: ADMISSION_SECRET,
                     catalogueWorkspace: workspace,
+                    workspaceKey: (targetWorkspace) => path.basename(targetWorkspace),
                     provision: (server, _role, targetWorkspace) => ({
                         server,
                         command: process.execPath,
@@ -330,6 +336,22 @@ test("async task-backed filesystem mutations capture authenticated settlement on
             session: "sess-async-fs",
             runtimeSession: true
         });
+        const attributionContext = issueSessionAttributionContext(ADMISSION_SECRET, grant, {
+            provider: "minimax",
+            model: "MiniMax-M3"
+        });
+        assert.ok(attributionContext);
+        const otherGrant = issueSessionGrant(ADMISSION_SECRET, {
+            role: "coder",
+            workspace: f.workspace,
+            session: "sess-other-async-fs",
+            runtimeSession: true
+        });
+        const mismatchedAttributionContext = issueSessionAttributionContext(ADMISSION_SECRET, otherGrant, {
+            provider: "forged-provider",
+            model: "forged-model"
+        });
+        assert.ok(mismatchedAttributionContext);
 
         const createWrite = await f.rpc(
             route,
@@ -339,7 +361,10 @@ test("async task-backed filesystem mutations capture authenticated settlement on
                 name: "write_file",
                 arguments: { path: "notes.txt", content: "line-1\nline-2\n" },
                 task: {},
-                _meta: { [SESSION_GRANT_META_KEY]: grant }
+                _meta: {
+                    [SESSION_GRANT_META_KEY]: grant,
+                    [MCP_ATTRIBUTION_CONTEXT_META_KEY]: attributionContext
+                }
             },
             101
         );
@@ -370,6 +395,8 @@ test("async task-backed filesystem mutations capture authenticated settlement on
         assert.equal(writeRecord.lineStatus, "measured");
         assert.equal(writeRecord.sessionId, "sess-async-fs");
         assert.equal(writeRecord.role, "coder");
+        assert.equal(writeRecord.provider, "minimax");
+        assert.equal(writeRecord.model, "MiniMax-M3");
         assert.equal(writeRecord.clientSurface, "local");
         assert.equal(writeRecord.requestId, "101");
 
@@ -386,7 +413,10 @@ test("async task-backed filesystem mutations capture authenticated settlement on
                 name: "edit_file",
                 arguments: { path: "notes.txt", edits: [{ oldText: "line-2", newText: "line-2-edited\nline-3" }] },
                 task: {},
-                _meta: { [SESSION_GRANT_META_KEY]: grant }
+                _meta: {
+                    [SESSION_GRANT_META_KEY]: grant,
+                    [MCP_ATTRIBUTION_CONTEXT_META_KEY]: mismatchedAttributionContext
+                }
             },
             104
         );
@@ -402,6 +432,8 @@ test("async task-backed filesystem mutations capture authenticated settlement on
         assert.equal(editRecord.path, "notes.txt");
         assert.equal(editRecord.linesAdded, 2);
         assert.equal(editRecord.linesRemoved, 1);
+        assert.notEqual(editRecord.provider, "forged-provider");
+        assert.notEqual(editRecord.model, "forged-model");
         assert.equal(editRecord.lineStatus, "measured");
         assert.equal(editRecord.sessionId, "sess-async-fs");
     } finally {

@@ -20,9 +20,9 @@ import { evaluateFileSurfaceHook } from "../src/hooks/file-surface.ts";
 import { extractHookContext, extractHookToolCall } from "../src/hooks/hook-payload.ts";
 import { evaluateRoleSandboxHook } from "../src/hooks/role-sandbox.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
+import { MCP_ATTRIBUTION_CONTEXT_ENV, MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
 import { resolveMcpCommand } from "../src/mcp/launcher.ts";
-import { verifySessionGrant } from "../src/mcp/session-grant.ts";
+import { verifySessionAttributionContext, verifySessionGrant } from "../src/mcp/session-grant.ts";
 import { buildOpencliRoleTaskSpec, GITHUB_WORKER_ROLE, OpencliRoleTurnRejected } from "../src/providers/opencli-role.ts";
 import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
@@ -219,6 +219,12 @@ test("ACP sessions reach their role's MCP servers only through the gateway clien
         assert.deepEqual(server.args, [client, server.name]);
         assert.equal(JSON.stringify(server).includes("context7-secret"), false);
         const grant = server.env.find((entry) => entry.name === MCP_GRANT_ENV)?.value;
+        const attributionToken = server.env.find((entry) => entry.name === MCP_ATTRIBUTION_CONTEXT_ENV)?.value;
+        assert.ok(attributionToken);
+        const admissionSecret = readLocalAdmission(process.env.CODEX_HOME!)!.secret;
+        const attribution = verifySessionAttributionContext(admissionSecret, attributionToken, grant);
+        assert.equal(attribution?.provider, "claude");
+        assert.equal(attribution?.model, "sonnet");
         // The session's grant names its own workspace, role and session. A session
         // the Runtime issued is marked as its own, so telemetry can join it to the
         // AutoDev session rather than to a random client session.
@@ -303,7 +309,7 @@ test("ACP MCP tools are checked against canonical role permissions", () => {
     assert.deepEqual(resolveAcpPermissionResponse("worker", { ...request, options: [] }), { outcome: { outcome: "cancelled" } });
 });
 
-test("ACP provider profiles project canonical role capabilities, native mcpServers, and truthful isolation", () => {
+test("ACP provider profiles project canonical role capabilities, native mcpServers, bounded commit identity, and truthful isolation", () => {
     for (const provider of ACP_PROVIDER_IDS) {
         const model = provider === "copilot" ? "copilot" : `${provider}-model`;
         const spec = buildAcpProviderLaunchSpec({
@@ -315,6 +321,8 @@ test("ACP provider profiles project canonical role capabilities, native mcpServe
             sessionId: `sess-${provider}`
         });
         assert.equal(spec.compactionManagedByProvider, true);
+        assert.match(spec.env.GIT_COMMITTER_EMAIL ?? "", /^autodev-worker-[a-z0-9-]+@agents\.autodev\.local$/u);
+        assert.equal(spec.env.GIT_AUTHOR_EMAIL, spec.env.GIT_COMMITTER_EMAIL);
         assert.equal(spec.readOnly, false);
         assert.equal(spec.shell, true);
         assert.equal(spec.hooks, true);
@@ -351,6 +359,28 @@ test("ACP provider profiles project canonical role capabilities, native mcpServe
         assert.equal(browserSpec.env.AUTODEV_ROLE_SHELL_ENABLED, "0");
         assert.ok(browserSpec.acpMcpServers.some((server) => server.name === "playwright"));
     }
+
+    const sharedExecutorLaunch = buildAcpProviderLaunchSpec({
+        provider: "mcode",
+        routingProvider: "minimax",
+        role: "worker",
+        model: "MiniMax-M3",
+        cwd: REPO_ROOT,
+        systemPrompt: "Worker",
+        sessionId: "sess-routed-provider-identity"
+    });
+    assert.equal(sharedExecutorLaunch.env.GIT_COMMITTER_EMAIL, "autodev-worker-minimax@agents.autodev.local");
+    const routedMcpServer = sharedExecutorLaunch.acpMcpServers[0]!;
+    assert.ok("command" in routedMcpServer);
+    const routedGrant = routedMcpServer.env.find((entry) => entry.name === MCP_GRANT_ENV)?.value;
+    const routedAttributionToken = routedMcpServer.env.find((entry) => entry.name === MCP_ATTRIBUTION_CONTEXT_ENV)?.value;
+    const routedAttribution = verifySessionAttributionContext(
+        readLocalAdmission(process.env.CODEX_HOME!)!.secret,
+        routedAttributionToken,
+        routedGrant
+    );
+    assert.equal(routedAttribution?.provider, "minimax");
+    assert.equal(routedAttribution?.model, "MiniMax-M3");
 
     assert.throws(
         () =>

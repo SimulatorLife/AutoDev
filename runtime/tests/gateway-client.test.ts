@@ -9,8 +9,9 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
+import { ensureLocalAdmission, issueLaunchGrant } from "../src/mcp/gateway-admission.ts";
+import { MCP_ATTRIBUTION_CONTEXT_ENV, MCP_GRANT_ENV } from "../src/mcp/gateway-client.ts";
+import { MCP_ATTRIBUTION_CONTEXT_META_KEY, SESSION_GRANT_META_KEY } from "../src/mcp/session-grant.ts";
 
 test(
     "gateway adapter releases its HTTP session on stdin EOF and hides transport error bodies",
@@ -24,10 +25,21 @@ test(
         const workspace = path.join(home, "project");
         mkdirSync(workspace);
         ensureLocalAdmission(codexHome);
+        const clientEnvironment = { HOME: home, CODEX_HOME: codexHome, AUTODEV_HOME: path.join(home, ".autodev") };
+        const issued = issueLaunchGrant({
+            env: clientEnvironment,
+            launchDirectory: workspace,
+            role: "orchestrator",
+            session: "sess-gateway-client",
+            provider: "minimax",
+            model: "MiniMax-M3"
+        });
+        assert.ok(issued.attributionContext);
         const sentinel = "synthetic-private-upstream-error";
         const protocolVersions: Array<string | string[] | undefined> = [];
         let deleted = 0;
         let isAdmitted = false;
+        let receivedAttributionContext: unknown;
         const server = createServer((request, response) => {
             if (request.method === "DELETE") {
                 if (request.headers["mcp-session-id"] === "fixture-session") deleted += 1;
@@ -65,6 +77,7 @@ test(
                 } else if (message.method === "tools/call") {
                     protocolVersions.push(request.headers["mcp-protocol-version"]);
                     isAdmitted = typeof message.params._meta?.[SESSION_GRANT_META_KEY] === "string";
+                    receivedAttributionContext = message.params._meta?.[MCP_ATTRIBUTION_CONTEXT_META_KEY];
                     if (message.params.arguments?.fail) {
                         response.writeHead(503).end(sentinel);
                     } else {
@@ -89,9 +102,9 @@ test(
             args: [path.resolve(import.meta.dirname, "../src/mcp/gateway-client.ts"), "commands"],
             cwd: workspace,
             env: {
-                HOME: home,
-                CODEX_HOME: codexHome,
-                AUTODEV_HOME: path.join(home, ".autodev")
+                ...clientEnvironment,
+                [MCP_GRANT_ENV]: issued.grant,
+                [MCP_ATTRIBUTION_CONTEXT_ENV]: issued.attributionContext
             },
             stderr: "pipe"
         });
@@ -112,6 +125,7 @@ test(
                 (error: unknown) => error instanceof Error && error.message.includes("HTTP 503") && !error.message.includes(sentinel)
             );
             assert.ok(isAdmitted);
+            assert.equal(receivedAttributionContext, issued.attributionContext);
             assert.equal(protocolVersions.length, 2);
             assert.ok(protocolVersions[0]);
             assert.equal(protocolVersions[0], protocolVersions[1]);

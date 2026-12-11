@@ -13,7 +13,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { requiredRemoteSecretNames } from "../config/render-chatgpt-supergateway.ts";
-import { runtimeSourceGenerationName, type RuntimeSourceTree } from "../shared/runtime-source-release.ts";
+import { runtimeSourceGenerationNameMatchesTree, type RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { resolveRuntimeSourcePath } from "../shared/runtime-source-root.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { runCheckedCommandSync, runCommandSync } from "../shared/subprocess.ts";
@@ -246,7 +246,7 @@ function checkRulesAndSkills(
 }
 
 /**
-Verify that the installed Runtime source generation is the content-addressed
+Verify that the installed Runtime source generation names the content
 tree this checkout expects, and that its package manifest and `node_modules`
 link inside the generation match.
 */
@@ -258,7 +258,8 @@ export function checkRuntimeSourceGeneration(
     readonly manifest: boolean;
     readonly nodeModules: boolean;
 } {
-    const isGeneration = currentRuntimeSourceGeneration(codexHome) === runtimeSourceGenerationName(tree);
+    const generation = currentRuntimeSourceGeneration(codexHome);
+    const isGeneration = generation !== null && runtimeSourceGenerationNameMatchesTree(generation, tree);
     const manifestPath = path.join(codexHome, RUNTIME_SOURCE_LINK, "package.json");
     const expectedManifest = tree.files.get("package.json");
     let isManifest = false;

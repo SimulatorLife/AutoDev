@@ -376,9 +376,10 @@ function renderNativeSessionLines(report: SessionDiagnosticsReport): string[] {
     ];
     const observedTurns = native.observedTurns ?? [];
     for (const turn of observedTurns) {
+        const duration = turn.durationMs === null ? DASH : `${Math.round(turn.durationMs)}ms`;
         const interTurn = turn.interTurnMs === null ? DASH : `${Math.round(turn.interTurnMs)}ms`;
         lines.push(
-            `${INDENT}turn=${turn.turnKey} outcome=${turn.outcome} duration=${Math.round(turn.durationMs)}ms inter-turn=${interTurn} goal=${turn.goalId ?? DASH}`
+            `${INDENT}turn=${turn.turnKey} outcome=${turn.outcome} duration=${duration} inter-turn=${interTurn} goal=${turn.goalId ?? DASH}`
         );
     }
     return lines;
@@ -425,8 +426,10 @@ function renderDelegatedLineageSections(report: SessionDiagnosticsReport): strin
     if (report.linkedGoals && report.linkedGoals.length > 0) {
         lines.push("Linked goals:");
         for (const goal of report.linkedGoals) {
+            const progress = goal.progressPercent === null ? DASH : `${goal.progressPercent}%`;
+            const continuations = goal.budget.continuationsDispatched === null ? DASH : goal.budget.continuationsDispatched;
             lines.push(
-                `${INDENT}${goal.goalId} status=${goal.status} progress=${goal.progressPercent}% continuations=${goal.continuationsDispatched} workspace=${goal.workspace ?? DASH}`
+                `${INDENT}${goal.goalId} status=${goal.status} progress=${progress} continuations=${continuations} workspace=${goal.workspace ?? DASH}`
             );
         }
     }

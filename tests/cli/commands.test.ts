@@ -17,7 +17,6 @@ test("CLI dispatches router, provider, hook, and install through typed backends"
                 calls.push("router ensure");
                 return 12;
             },
-            status: () => ({ router: "running" }),
             rollback: () => Promise.resolve({ activeGenerationId: "a", retiringGenerationId: null })
         }
     });
@@ -147,42 +146,23 @@ test("runMain reads process arguments when argv is omitted", async () => {
     assert.deepEqual(calls, ["claude"]);
 });
 
-test("router status uses its typed status result", async () => {
+test("router status is exposed through canonical operations only", () => {
+    assert.throws(() => runMain(["router", "status"]), /unsupported router command/u);
+
     const output: string[] = [];
     const originalWrite = process.stdout.write;
-    // Command output goes to stdout through @simulatorlife/autodev-runtime/shared/output.
     process.stdout.write = ((chunk: string | Uint8Array) => {
         output.push(String(chunk).trimEnd());
         return true;
     }) as typeof process.stdout.write;
     try {
-        assert.equal(
-            await runMain(["router", "status"], {
-                router: {
-                    run: () => 0,
-                    ensure: () => 0,
-                    status: () => ({
-                        state: "running",
-                        endpoint: "http://127.0.0.1:4100",
-                        pid: 42
-                    }),
-                    rollback: () =>
-                        Promise.resolve({
-                            activeGenerationId: "a",
-                            retiringGenerationId: null
-                        })
-                }
-            }),
-            0
-        );
+        assert.equal(runMain(["--help"]), 0);
     } finally {
         process.stdout.write = originalWrite;
     }
-    assert.deepEqual(JSON.parse(output[0] ?? ""), {
-        state: "running",
-        endpoint: "http://127.0.0.1:4100",
-        pid: 42
-    });
+    const help = output.join("\n");
+    assert.match(help, /^ {2}router run\|ensure\|rollback$/mu);
+    assert.doesNotMatch(help, /^ {2}router .*status/mu);
 });
 
 test("unmigrated provider and hook backends fail clearly instead of invoking wrappers", async () => {

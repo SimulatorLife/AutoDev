@@ -1,18 +1,17 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
+import { EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
-import { dispatchGatewayCommand } from "../src/cli/gateway.ts";
-import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest, getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
@@ -34,7 +33,7 @@ import { issueSessionGrant } from "../src/mcp/session-grant.ts";
 import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";
-import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { errorCode, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "e".repeat(64);
@@ -735,7 +734,7 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     }
 });
 
-test("Control API external workspace admissions route enforces operator auth, revisions, and policy without leaking grants", async () => {
+test("external workspace admissions share canonical CLI, MCP, and authenticated HTTP operations", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-ext-api-"));
     const home = realpathSync(root.path);
     const codexHome = path.join(home, ".codex");
@@ -744,153 +743,236 @@ test("Control API external workspace admissions route enforces operator auth, re
     for (const directory of [codexHome, projectA, projectB]) mkdirSync(directory);
     ensureLocalAdmission(codexHome);
     const convDigest = digestFor("control-api-conv");
+    const environment: NodeJS.ProcessEnv = { ...process.env, HOME: home, CODEX_HOME: codexHome };
+    const operations = createAutoDevelopmentCli({ environment, operatorActor: OPERATOR_ACTOR });
 
-    const callApi = async (method: string, actor: string, body?: Record<string, unknown>) => {
-        const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-        const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-        const previousHome = process.env.HOME;
-        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-        process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
-        process.env.HOME = home;
-        try {
-            const payload = body ? JSON.stringify(body) : "";
-            const request = Object.assign(Readable.from(payload ? [payload] : []), {
-                method,
-                url: EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
-                headers: {
-                    host: "127.0.0.1",
-                    authorization: `Bearer ${SERVICE_TOKEN}`,
-                    "x-autodev-actor": actor,
-                    ...(payload && {
-                        "content-type": "application/json",
-                        "content-length": String(Buffer.byteLength(payload))
-                    })
-                }
-            }) as unknown as IncomingMessage;
-            const response = responseRecorder();
-            await didHandleControlApiRequest(request, response, EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH, {
-                repositoryRoot: REPOSITORY_ROOT,
-                codexHome
-            });
-            return { status: response.statusCode, body: responseBody(response) };
-        } finally {
-            if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-            else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-            if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-            else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-            if (previousHome === undefined) delete process.env.HOME;
-            else process.env.HOME = previousHome;
+    const directHttp = await operations.fetch(new Request("http://autodev.test/list-external-workspace-admissions"));
+    assert.equal(directHttp.status, 200);
+    const directHttpEnvelope = (await directHttp.json()) as { readonly data: Record<string, unknown> };
+    assert.equal(directHttpEnvelope.data.schema, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID);
+    assert.deepEqual(directHttpEnvelope.data.bindings, []);
+
+    const cliOutput: string[] = [];
+    let cliExitCode = 0;
+    await operations.serve(["list-external-workspace-admissions", "--json"], {
+        exit: (code) => {
+            cliExitCode = code;
+        },
+        stdout: (chunk) => {
+            cliOutput.push(chunk);
         }
+    });
+    assert.equal(cliExitCode, 0);
+    const cliEnvelope = JSON.parse(cliOutput.join("")) as { readonly data?: Record<string, unknown> };
+    assert.deepEqual(cliEnvelope.data ?? cliEnvelope, directHttpEnvelope.data);
+
+    const mcpRequest = async (id: number, method: string, params?: Record<string, unknown>) =>
+        operations.fetch(
+            new Request("http://autodev.test/mcp", {
+                method: "POST",
+                headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+                body: JSON.stringify({ jsonrpc: "2.0", id, method, ...(params && { params }) })
+            })
+        );
+    const toolsResponse = await mcpRequest(1, "tools/list");
+    const toolsEnvelope = (await toolsResponse.json()) as {
+        readonly result?: { readonly tools?: readonly { readonly name?: string }[] };
+    };
+    const toolNames = toolsEnvelope.result?.tools?.map((tool) => tool.name) ?? [];
+    assert.ok(toolNames.includes("admit-external-workspace"));
+    assert.ok(toolNames.includes("revoke-external-workspace"));
+
+    const mcpReadResponse = await mcpRequest(2, "tools/call", {
+        name: "list-external-workspace-admissions",
+        arguments: {}
+    });
+    const mcpReadEnvelope = (await mcpReadResponse.json()) as {
+        readonly result?: { readonly content?: readonly { readonly type?: string; readonly text?: string }[] };
+    };
+    const mcpText = mcpReadEnvelope.result?.content?.find((content) => content.type === "text")?.text;
+    assert.ok(mcpText);
+    assert.deepEqual(JSON.parse(mcpText), directHttpEnvelope.data);
+
+    const previousEnvironment = new Map<string, string | undefined>();
+    const controlApiEnvironment = {
+        AUTODEV_CONTROL_API_TOKEN: SERVICE_TOKEN,
+        AUTODEV_CONTROL_VIEWERS: VIEWER_ACTOR,
+        AUTODEV_CONTROL_OPERATORS: OPERATOR_ACTOR,
+        HOME: home
+    };
+    for (const [key, value] of Object.entries(controlApiEnvironment)) {
+        previousEnvironment.set(key, process.env[key]);
+        process.env[key] = value;
+    }
+    const callApi = async (operation: string, method: string, actor: string, body?: Record<string, unknown>) => {
+        const route = `${CONTROL_API_OPERATIONS_PATH}/${operation}`;
+        const request = makeRequest(method, route, body);
+        Object.assign(request.headers, {
+            authorization: `Bearer ${SERVICE_TOKEN}`,
+            "x-autodev-actor": actor,
+            ...(operation === "mcp" && { accept: "application/json, text/event-stream" })
+        });
+        const response = responseRecorder();
+        await didHandleControlApiRequest(request, response, route, {
+            repositoryRoot: REPOSITORY_ROOT,
+            codexHome
+        });
+        return { status: response.statusCode, headers: response.headers, body: responseBody(response) };
     };
 
-    // GET succeeds and returns schema + revision.
-    const initial = await callApi("GET", OPERATOR_ACTOR);
-    assert.equal(initial.status, 200);
-    assert.equal(initial.body?.schema, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID);
-    assert.deepEqual(initial.body?.bindings, []);
-    const initialRev = String(initial.body?.revision);
+    resetOperationHistoryForTests();
+    try {
+        const initial = await callApi("list-external-workspace-admissions", "GET", OPERATOR_ACTOR);
+        assert.equal(initial.status, 200);
+        const initialData = initial.body?.data as Record<string, unknown>;
+        assert.deepEqual(initialData, directHttpEnvelope.data);
+        assert.equal(initial.headers["cache-control"], "no-store");
+        assert.match(String(initial.headers.vary), /Authorization/u);
+        assert.deepEqual(getOperationHistory(), [], "read operations do not create audit records");
 
-    // Viewer cannot mutate (403).
-    const viewerAttempt = await callApi("POST", VIEWER_ACTOR, {
-        action: "admit",
-        expectedRevision: initialRev,
-        conversationKey: convDigest,
-        role: "orchestrator",
-        workspace: projectA
-    });
-    assert.equal(viewerAttempt.status, 403);
+        const initialRevision = String(initialData.revision);
+        const viewerAttempt = await callApi("admit-external-workspace", "POST", VIEWER_ACTOR, {
+            expectedRevision: initialRevision,
+            conversationKey: convDigest,
+            role: "orchestrator",
+            workspace: projectA
+        });
+        assert.equal(viewerAttempt.status, 403);
 
-    // Operator admits projectA (200) and response never leaks signed grant token.
-    const admitted = await callApi("POST", OPERATOR_ACTOR, {
-        action: "admit",
-        expectedRevision: initialRev,
-        conversationKey: convDigest,
-        role: "orchestrator",
-        workspace: projectA
-    });
-    assert.equal(admitted.status, 200);
-    const bindings = admitted.body?.bindings as Array<Record<string, unknown>>;
-    assert.equal(bindings.length, 1);
-    assert.equal(bindings[0]!.workspace, projectA);
-    assert.equal("grant" in bindings[0]!, false);
+        const viewerAudit = getOperationHistory("/control/mcp-gateway/external-workspaces")[0];
+        assert.equal(viewerAudit?.action, "update_external_workspace_admissions");
+        assert.equal(viewerAudit?.actor, VIEWER_ACTOR);
+        assert.equal(viewerAudit?.actorRole, "viewer");
+        assert.equal(viewerAudit?.outcome, "denied");
+        assert.equal(viewerAudit?.reason, "operator_required");
+        assert.equal(viewerAudit?.changes, null);
 
-    // Stale revision is rejected (409).
-    const stale = await callApi("POST", OPERATOR_ACTOR, {
-        action: "admit",
-        expectedRevision: initialRev,
-        conversationKey: convDigest,
-        role: "orchestrator",
-        workspace: projectB,
-        rebind: true
-    });
-    assert.equal(stale.status, 409);
+        const viewerTools = await callApi("mcp", "POST", VIEWER_ACTOR, {
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/list"
+        });
+        assert.equal(viewerTools.status, 200);
+        const viewerToolNames =
+            (viewerTools.body?.result as { readonly tools?: readonly { readonly name?: string }[] } | undefined)?.tools?.map((tool) => tool.name) ??
+            [];
+        assert.ok(viewerToolNames.includes("list-external-workspace-admissions"));
+        assert.ok(!viewerToolNames.includes("admit-external-workspace"));
+        assert.ok(!viewerToolNames.includes("revoke-external-workspace"));
 
-    // Protected home directory is rejected (400).
-    const nextRev = String(admitted.body?.revision);
-    const homeRejected = await callApi("POST", OPERATOR_ACTOR, {
-        action: "admit",
-        expectedRevision: nextRev,
-        conversationKey: convDigest,
-        role: "orchestrator",
-        workspace: home,
-        rebind: true
-    });
-    assert.equal(homeRejected.status, 400);
-
-    // Revoke succeeds (200) and empties bindings.
-    const revoked = await callApi("POST", OPERATOR_ACTOR, {
-        action: "revoke",
-        expectedRevision: nextRev,
-        conversationKey: convDigest,
-        role: "orchestrator"
-    });
-    assert.equal(revoked.status, 200);
-    assert.deepEqual(revoked.body?.bindings, []);
-});
-
-test("CLI gateway external subcommands dispatch list, admit, and revoke", async () => {
-    const calls: string[] = [];
-    const backend = {
-        checkTasks: async () => [],
-        checkTools: async () => [],
-        checkXacpx: async () => [],
-        externalList: () => {
-            calls.push("list");
-            return { revision: "a".repeat(64), bindings: [], pending: [] };
-        },
-        externalAdmit: (options: { conversationKey: string; role: string; workspace: string; rebind: boolean }) => {
-            calls.push(`admit:${options.conversationKey}:${options.role}:${options.workspace}:${String(options.rebind)}`);
-            return {
-                revision: "b".repeat(64),
-                rebound: options.rebind,
-                binding: {
-                    bindingId: "00000000-0000-4000-8000-000000000001",
-                    conversationKey: options.conversationKey,
-                    role: options.role,
-                    workspace: options.workspace,
-                    workspaceLabel: "proj",
-                    session: "session_12345678",
-                    admittedAt: "2026-12-01T00:00:00.000Z",
-                    expiresAt: "2026-12-01T12:00:00.000Z",
-                    admittedBy: "cli"
+        const viewerMcpMutation = await callApi("mcp", "POST", VIEWER_ACTOR, {
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: {
+                name: "admit-external-workspace",
+                arguments: {
+                    expectedRevision: initialRevision,
+                    conversationKey: convDigest,
+                    role: "orchestrator",
+                    workspace: projectA
                 }
-            };
-        },
-        externalRevoke: (options: { conversationKey: string; role: string }) => {
-            calls.push(`revoke:${options.conversationKey}:${options.role}`);
-            return { revision: "c".repeat(64), revoked: true };
+            }
+        });
+        assert.equal(viewerMcpMutation.status, 403);
+        const viewerMcpAudit = getOperationHistory("/control/mcp-gateway/external-workspaces").find(
+            (entry) => entry.outcome === "denied" && entry.actor === VIEWER_ACTOR
+        );
+        assert.equal(viewerMcpAudit?.action, "update_external_workspace_admissions");
+        assert.equal(viewerMcpAudit?.reason, "operator_required");
+
+        const wrongMethod = await callApi("admit-external-workspace", "GET", OPERATOR_ACTOR);
+        assert.equal(wrongMethod.status, 405);
+        assert.equal(wrongMethod.headers.allow, "POST");
+
+        const missingBody = await callApi("admit-external-workspace", "POST", OPERATOR_ACTOR);
+        assert.equal(missingBody.status, 415);
+        assert.equal(errorCode(missingBody.body), "autodev_control_api_content_type");
+
+        const invalidBody = await callApi("admit-external-workspace", "POST", OPERATOR_ACTOR, {
+            expectedRevision: initialRevision,
+            conversationKey: convDigest,
+            role: "orchestrator",
+            workspace: projectA,
+            action: "admit"
+        });
+        assert.equal(invalidBody.status, 400);
+
+        const admitted = await callApi("admit-external-workspace", "POST", OPERATOR_ACTOR, {
+            expectedRevision: initialRevision,
+            conversationKey: convDigest,
+            role: "orchestrator",
+            workspace: projectA
+        });
+        assert.equal(admitted.status, 200);
+        const admittedData = admitted.body?.data as Record<string, unknown>;
+        const bindings = admittedData.bindings as Array<Record<string, unknown>>;
+        assert.equal(bindings.length, 1);
+        assert.equal(bindings[0]!.workspace, projectA);
+        assert.equal(bindings[0]!.admittedBy, OPERATOR_ACTOR);
+        assert.equal("grant" in bindings[0]!, false);
+
+        const stale = await callApi("admit-external-workspace", "POST", OPERATOR_ACTOR, {
+            expectedRevision: initialRevision,
+            conversationKey: convDigest,
+            role: "orchestrator",
+            workspace: projectB,
+            rebind: true
+        });
+        assert.equal(stale.status, 409);
+        assert.equal(errorCode(stale.body), "autodev_external_workspace_revision_mismatch");
+
+        const currentRevision = String(admittedData.revision);
+        const homeRejected = await callApi("admit-external-workspace", "POST", OPERATOR_ACTOR, {
+            expectedRevision: currentRevision,
+            conversationKey: convDigest,
+            role: "orchestrator",
+            workspace: home,
+            rebind: true
+        });
+        assert.equal(homeRejected.status, 400);
+        assert.equal(errorCode(homeRejected.body), "autodev_external_workspace_workspace_refused");
+
+        const oversized = await callApi("admit-external-workspace", "POST", OPERATOR_ACTOR, {
+            expectedRevision: currentRevision,
+            conversationKey: convDigest,
+            role: "orchestrator",
+            workspace: "x".repeat(32_768)
+        });
+        assert.equal(oversized.status, 413);
+        assert.equal(errorCode(oversized.body), "autodev_control_api_payload_too_large");
+
+        const revoked = await callApi("revoke-external-workspace", "POST", OPERATOR_ACTOR, {
+            expectedRevision: currentRevision,
+            conversationKey: convDigest,
+            role: "orchestrator"
+        });
+        assert.equal(revoked.status, 200);
+        assert.deepEqual((revoked.body?.data as Record<string, unknown>).bindings, []);
+
+        const mutationAudits = getOperationHistory("/control/mcp-gateway/external-workspaces").filter(
+            (entry) => entry.action === "update_external_workspace_admissions"
+        );
+        const operatorSuccess = mutationAudits.find((entry) => entry.actor === OPERATOR_ACTOR && entry.outcome === "ok");
+        assert.equal(operatorSuccess?.actorRole, "operator");
+        assert.equal(operatorSuccess?.changes, null);
+        assert.ok(mutationAudits.some((entry) => entry.reason === "revision_mismatch"));
+        assert.ok(mutationAudits.some((entry) => entry.reason === "workspace_refused"));
+        assert.ok(mutationAudits.some((entry) => entry.reason === "autodev_control_api_payload_too_large"));
+
+        const legacyRoute = "/control/mcp-gateway/external-workspaces";
+        const legacyRequest = makeRequest("GET", legacyRoute);
+        Object.assign(legacyRequest.headers, {
+            authorization: `Bearer ${SERVICE_TOKEN}`,
+            "x-autodev-actor": OPERATOR_ACTOR
+        });
+        const legacyResponse = responseRecorder();
+        await didHandleControlApiRequest(legacyRequest, legacyResponse, legacyRoute, { repositoryRoot: REPOSITORY_ROOT, codexHome });
+        assert.equal(legacyResponse.statusCode, 404);
+    } finally {
+        for (const [key, value] of previousEnvironment) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
         }
-    };
-    const digest = digestFor("cli-conv");
-    assert.equal(await dispatchGatewayCommand("external", ["list"], backend), 0);
-    assert.equal(
-        await dispatchGatewayCommand(
-            "external",
-            ["admit", "--conversation", digest, "--role", "orchestrator", "--workspace", "/tmp/proj", "--rebind"],
-            backend
-        ),
-        0
-    );
-    assert.equal(await dispatchGatewayCommand("external", ["revoke", "--conversation", digest, "--role", "orchestrator"], backend), 0);
-    assert.deepEqual(calls, ["list", `admit:${digest}:orchestrator:/tmp/proj:true`, `revoke:${digest}:orchestrator`]);
+    }
 });

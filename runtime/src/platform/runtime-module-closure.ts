@@ -43,6 +43,12 @@ static imports and re-exports that survive type erasure, and dynamic
 `import()` calls with a literal specifier. The `TypeKeyword` import phase marks
 type-only declarations. Deferred imports still require their target modules.
 */
+function hasRuntimeExternalImportAnnotation(file: ts.SourceFile, expression: ts.Expression): boolean {
+    const leadingTrivia = file.text.slice(expression.getFullStart(), expression.getStart(file));
+    const comments = leadingTrivia.match(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu) ?? [];
+    return comments.some((comment) => /(?:^|[^A-Za-z0-9_-])@runtime-external-import(?:$|[^A-Za-z0-9_-])/u.test(comment));
+}
+
 function runtimeImportSpecifiers(modulePath: string, source: string): { specifiers: string[]; hasComputedImport: boolean } {
     const file = ts.createSourceFile(modulePath, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
     const specifiers: string[] = [];
@@ -66,7 +72,10 @@ function runtimeImportSpecifiers(modulePath: string, source: string): { specifie
 
     const visit = (node: ts.Node): void => {
         if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-            addSpecifier(node.arguments[0]);
+            const specifier = node.arguments[0];
+            if (specifier === undefined || ts.isStringLiteralLike(specifier) || !hasRuntimeExternalImportAnnotation(file, specifier)) {
+                addSpecifier(specifier);
+            }
         }
         const moduleUrl = runtimeModuleUrl(node);
         if (moduleUrl !== null) specifiers.push(moduleUrl);
@@ -86,9 +95,9 @@ export function relativeImportsFromSource(modulePath: string, source: string): s
 Compare the installed ingress's executable module closure, including its
 shared-state policy. Package self-imports resolve using each verified
 release's own exports map. The protected dependency link is a conservative
-boundary for external dependencies (including workspace packages). If a
-computed import prevents proving a narrow closure, include the whole source
-tree rather than silently ignoring it.
+boundary for external dependencies (including workspace packages). If an
+unannotated computed import prevents proving a narrow closure, include the whole
+source tree rather than silently ignoring it.
 */
 /**
 The Runtime package manifest the installed ingress resolves its own imports
@@ -191,7 +200,7 @@ function checkedRuntimeSource(root: string, modulePath: string, importer: string
 Resolve the installed source inventory from intentional entry points and
 assets, following executable imports (including package self-imports).
 Only regular files within Runtime source, or explicitly named external
-assets, may be copied. Computed imports cannot prove this closure.
+assets, may be copied. Unannotated computed imports cannot prove this closure.
 */
 export function resolveRuntimeModuleClosure(repositoryRoot: string, roots: readonly string[], runtimePackage: unknown): string[] {
     const manifest = parseIngressManifest(JSON.stringify(runtimePackage));

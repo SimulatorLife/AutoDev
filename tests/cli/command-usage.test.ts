@@ -3,8 +3,6 @@ import test from "node:test";
 
 import { runMain } from "@simulatorlife/autodev-runtime/cli";
 
-import { EXTERNAL_SUBCOMMANDS } from "../../runtime/src/cli/gateway.ts";
-
 /**
 What a caller is told when they get a command wrong.
 
@@ -119,13 +117,13 @@ test("a command invoked without its subcommand names the values it accepts", () 
         ["config", "config subcommand", "show, init, set, validate, or import"],
         ["workspaces", "workspaces subcommand", "list, discover, add, remove, enable, or disable"],
         ["render", "render target", "contract or mcp"],
-        ["router", "router command", "run, ensure, status, or rollback"],
+        ["router", "router command", "run, ensure, or rollback"],
         ["provider", "provider", "claude, mcode, copilot, or antigravity"],
         ["hook", "hook", "session-start or skill-read"],
         ["repo", "repo subcommand", "bootstrap"],
         ["playtest", "playtest subcommand", "init, check, or conformance"],
         ["lease", "lease subcommand", "list or release"],
-        ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, conversations, external, goals, or goal-tabs"],
+        ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, conversations, goals, or goal-tabs"],
         ["xacpx", "xacpx recovery command", "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"]
     ] as const) {
         assert.throws(
@@ -184,7 +182,7 @@ function acceptedList(command: string): string {
             return "contract or mcp";
         }
         case "router": {
-            return "run, ensure, status, or rollback";
+            return "run, ensure, or rollback";
         }
         case "provider": {
             return "claude, mcode, copilot, or antigravity";
@@ -202,7 +200,7 @@ function acceptedList(command: string): string {
             return "list or release";
         }
         case "gateway": {
-            return "check-tasks, check-tools, check-xacpx, conversations, external, goals, or goal-tabs";
+            return "check-tasks, check-tools, check-xacpx, conversations, goals, or goal-tabs";
         }
         case "xacpx": {
             return "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline";
@@ -219,7 +217,7 @@ test("an unknown command lists the families instead of blaming a migration", () 
         (error: unknown) => {
             assert.equal(
                 messageOf(error),
-                "unsupported command: definitely-not-a-command (expected one of: check, config, workspaces, render, router, provider, hook, repo, diagnostics, qualify, playtest, install, lease, gateway, or xacpx)"
+                "unsupported command: definitely-not-a-command (expected one of: check, operations, config, workspaces, render, router, provider, hook, repo, qualify, playtest, install, lease, gateway, or xacpx)"
             );
             return true;
         }
@@ -235,6 +233,7 @@ test("help advertises exactly what each command accepts", async () => {
     const rows = advertisedCommands(await capture(["--", "--help"]));
     assert.deepEqual(rows.keys().toArray(), [
         "check",
+        "operations",
         "config",
         "workspaces",
         "render",
@@ -242,7 +241,6 @@ test("help advertises exactly what each command accepts", async () => {
         "provider",
         "hook",
         "repo",
-        "diagnostics",
         "qualify",
         "playtest",
         "install",
@@ -268,10 +266,9 @@ test("help advertises exactly what each command accepts", async () => {
             // never an unsupported value, and it is never ignored in favour of the
             // family's own list of values.
             //
-            // A family inside a family -- `gateway external` -- may still ask for
-            // a further choice. That rejection names the family it belongs to, not
-            // the family it was reached through, and it is not a rejection of the
-            // value the help advertised.
+            // A nested command such as `gateway goals` may ask for a further choice.
+            // That rejection names the family it belongs to, not the value reached
+            // through it, and it is not a rejection of the value the help advertised.
             assert.doesNotMatch(message, /unsupported /u, `--help advertises '${command} ${choice}' but dispatch rejects it as unsupported`);
             assert.notEqual(message, bare, `--help advertises '${command} ${choice}' but dispatch ignored it`);
         }
@@ -309,15 +306,11 @@ test("help discloses the provider and hook vocabularies", async () => {
     assert.doesNotMatch(help, / {2}hook <name>/u);
 });
 
-test("help documents the gateway's external family", async () => {
-    // `external` is a family inside the gateway family: the row names it as a
-    // value of `gateway`, and the section names what that family accepts. The
-    // row alone would leave a reader guessing which of the two levels the
-    // subcommands belong to.
+test("the retired gateway external family is absent from help and dispatch", async () => {
     const help = await capture(["--", "--help"]);
-    assert.match(help, / {2}gateway check-tasks\|check-tools\|check-xacpx\|conversations\|external/u);
-    for (const subcommand of EXTERNAL_SUBCOMMANDS) assert.ok(help.includes(`external ${subcommand}`), `help omits gateway external ${subcommand}`);
-    for (const flag of ["--conversation", "--role", "--workspace", "--rebind"]) assert.ok(help.includes(flag), `help omits ${flag}`);
+    assert.doesNotMatch(help, /gateway[^\n]*external/u);
+    assert.doesNotMatch(help, /external (?:list|admit|revoke)/u);
+    assert.throws(() => runMain(["gateway", "external", "list"], STUBS), /unsupported gateway command: external/u);
 });
 
 test("goal recovery CLI requires a settlement note and reads the exact archived clear", async (t) => {

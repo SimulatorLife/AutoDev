@@ -1,0 +1,347 @@
+diff --git a/src/client/src/app/api/autodev/usage/goal/route.ts b/src/client/src/app/api/autodev/usage/goal/route.ts
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/src/client/src/app/api/autodev/usage/goal/route.ts
+@@ -0,0 +1,194 @@
++import {
++	getTelemetryAdapter,
++	resolveTelemetrySourceDescriptor,
++} from "@/lib/telemetry-source";
++import type { NormalizedFilter } from "@/lib/platform/connectors/datasource/types";
++import {
++	isUsageServiceRequestAuthorized,
++	parseUsageSelection,
++	usageTimeRange,
++} from "@/lib/autodev/usage-api";
++import { runUsageQuery } from "@/lib/autodev/usage-query-scheduler";
++
++export const runtime = "nodejs";
++
++const SERVICE_TOKEN = process.env.AUTODEV_OPENLIT_USAGE_TOKEN ?? "";
++const GOAL_USAGE_SCHEMA = "autodev-openlit-goal-usage-v1" as const;
++const MAX_REQUEST_BYTES = 16_384;
++const MAX_GROUP_ROWS = 16;
++const GOAL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
++const REQUEST_KEYS = ["goalId", "range", "customRange"] as const;
++
++type GoalCallKind = "diagnostic" | "operation" | "unclassified";
++
++interface GoalUsageResponse {
++	readonly schema: typeof GOAL_USAGE_SCHEMA;
++	readonly status: "observed" | "unavailable";
++	readonly partial?: boolean;
++	readonly calls?: number;
++	readonly diagnosticCalls?: number;
++	readonly operationCalls?: number;
++	readonly unclassifiedCalls?: number;
++	readonly errors?: number;
++}
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++	return value !== null && typeof value === "object" && !Array.isArray(value);
++}
++
++function response(
++	status: number,
++	body: GoalUsageResponse | { readonly error: { readonly code: string } },
++): Response {
++	return Response.json(body, {
++		status,
++		headers: { "Cache-Control": "no-store" },
++	});
++}
++
++function unavailable(): Response {
++	return response(503, {
++		schema: GOAL_USAGE_SCHEMA,
++		status: "unavailable",
++	});
++}
++
++function parseGoalId(value: unknown): string | null {
++	return typeof value === "string" && GOAL_ID_PATTERN.test(value) ? value : null;
++}
++
++function parseBody(value: unknown): {
++	readonly goalId: string;
++	readonly selection: NonNullable<ReturnType<typeof parseUsageSelection>>;
++} | null {
++	if (
++		!isRecord(value) ||
++		Object.keys(value).some((key) => !(REQUEST_KEYS as readonly string[]).includes(key))
++	) {
++		return null;
++	}
++	const goalId = parseGoalId(value.goalId);
++	const selection = parseUsageSelection({
++		range: value.range,
++		values: {},
++		...(Object.hasOwn(value, "customRange") && { customRange: value.customRange }),
++	});
++	return goalId && selection ? { goalId, selection } : null;
++}
++
++function aggregateCount(value: unknown): number | null {
++	const count =
++		typeof value === "number"
++			? value
++			: typeof value === "string" && value.trim()
++				? Number(value)
++				: Number.NaN;
++	return Number.isSafeInteger(count) && count >= 0 ? count : null;
++}
++
++function goalCallKind(value: unknown): GoalCallKind {
++	return value === "diagnostic" || value === "operation" ? value : "unclassified";
++}
++
++function isErrorStatus(value: unknown): boolean {
++	return (
++		typeof value === "string" &&
++		value.toUpperCase().replace(/^STATUS_CODE_/u, "") === "ERROR"
++	);
++}
++
++export async function POST(request: Request): Promise<Response> {
++	if (!SERVICE_TOKEN) return unavailable();
++	if (!isUsageServiceRequestAuthorized(request.headers.get("authorization"), SERVICE_TOKEN)) {
++		return response(401, { error: { code: "autodev_usage_unauthorized" } });
++	}
++
++	let body: unknown;
++	try {
++		const text = await request.text();
++		if (Buffer.byteLength(text, "utf8") > MAX_REQUEST_BYTES) {
++			return response(413, { error: { code: "autodev_usage_request_too_large" } });
++		}
++		body = JSON.parse(text);
++	} catch {
++		return response(400, { error: { code: "autodev_usage_request_invalid" } });
++	}
++	const parsed = parseBody(body);
++	if (!parsed) return response(400, { error: { code: "autodev_usage_goal_request_invalid" } });
++
++	try {
++		const descriptor = await resolveTelemetrySourceDescriptor({ signal: "traces" });
++		const adapter = await getTelemetryAdapter({ signal: "traces", sourceId: descriptor.id });
++		const filters: NormalizedFilter[] = [
++			{
++				target: "attribute",
++				scope: "resource",
++				key: "service.name",
++				op: "eq",
++				value: "autodev-chatgpt-mcp",
++			},
++			{
++				target: "attribute",
++				scope: "span",
++				key: "autodev.goal.id",
++				op: "eq",
++				value: parsed.goalId,
++			},
++			{
++				target: "attribute",
++				scope: "span",
++				key: "gen_ai.operation.name",
++				op: "eq",
++				value: "execute_tool",
++			},
++		];
++		const frame = await runUsageQuery(() =>
++			adapter.aggregateSpans({
++				signal: "traces",
++				timeRange: usageTimeRange(parsed.selection),
++				filters,
++				groupBy: ["span:autodev.goal.call.kind", "span:StatusCode"],
++				aggregations: [{ fn: "count", as: "calls" }],
++				limit: MAX_GROUP_ROWS,
++				aiSelector: false,
++			}),
++		);
++		if (!Array.isArray(frame.rows)) return unavailable();
++
++		const totals: Record<GoalCallKind, number> = {
++			diagnostic: 0,
++			operation: 0,
++			unclassified: 0,
++		};
++		let calls = 0;
++		let errors = 0;
++		let partial = Boolean(frame.meta?.truncated) || frame.rows.length >= MAX_GROUP_ROWS;
++		for (const row of frame.rows) {
++			if (!isRecord(row)) {
++				partial = true;
++				continue;
++			}
++			const count = aggregateCount(row.calls);
++			if (count === null) {
++				partial = true;
++				continue;
++			}
++			const kind = goalCallKind(row.g0);
++			totals[kind] += count;
++			calls += count;
++			if (isErrorStatus(row.g1)) errors += count;
++		}
++		return response(200, {
++			schema: GOAL_USAGE_SCHEMA,
++			status: "observed",
++			partial,
++			calls,
++			diagnosticCalls: totals.diagnostic,
++			operationCalls: totals.operation,
++			unclassifiedCalls: totals.unclassified,
++			errors,
++		});
++	} catch {
++		return unavailable();
++	}
++}
+diff --git a/src/client/src/__tests__/app/api/autodev/usage/goal/route.test.ts b/src/client/src/__tests__/app/api/autodev/usage/goal/route.test.ts
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/src/client/src/__tests__/app/api/autodev/usage/goal/route.test.ts
+@@ -0,0 +1,141 @@
++const mockResolveTelemetrySourceDescriptor = jest.fn();
++const mockGetTelemetryAdapter = jest.fn();
++const mockAggregateSpans = jest.fn();
++
++jest.mock("@/lib/telemetry-source", () => ({
++	resolveTelemetrySourceDescriptor: (...args: unknown[]) =>
++		mockResolveTelemetrySourceDescriptor(...args),
++	getTelemetryAdapter: (...args: unknown[]) =>
++		mockGetTelemetryAdapter(...args),
++}));
++
++const { POST } = require("@/app/api/autodev/usage/goal/route") as {
++	POST: (request: Request) => Promise<Response>;
++};
++
++const TOKEN = "private-service-token";
++const GOAL_ID = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
++
++function request(body: unknown, token = TOKEN): Request {
++	return new Request("http://openlit.local/api/autodev/usage/goal", {
++		method: "POST",
++		headers: {
++			Authorization: "Bearer " + token,
++			"Content-Type": "application/json",
++		},
++		body: JSON.stringify(body),
++	});
++}
++
++beforeEach(() => {
++	mockResolveTelemetrySourceDescriptor.mockReset();
++	mockResolveTelemetrySourceDescriptor.mockResolvedValue({ id: "source-1" });
++	mockGetTelemetryAdapter.mockReset();
++	mockAggregateSpans.mockReset();
++	mockAggregateSpans.mockResolvedValue({
++		rows: [],
++		meta: { truncated: false },
++	});
++	mockGetTelemetryAdapter.mockResolvedValue({
++		aggregateSpans: mockAggregateSpans,
++	});
++});
++
++describe("fixed AutoDev goal MCP Usage endpoint", () => {
++	it("requires the dedicated Usage bearer credential", async () => {
++		const result = await POST(request({ goalId: GOAL_ID, range: "24H" }, "wrong-token"));
++		expect(result.status).toBe(401);
++		expect(await result.json()).toEqual({
++			error: { code: "autodev_usage_unauthorized" },
++		});
++		expect(mockGetTelemetryAdapter).not.toHaveBeenCalled();
++	});
++
++	it("rejects malformed goal identities, ranges, and caller-selected fields", async () => {
++		for (const body of [
++			{ goalId: "private objective", range: "24H" },
++			{ goalId: GOAL_ID, range: "UNKNOWN" },
++			{ goalId: GOAL_ID, range: "24H", toolName: "private tool" },
++		]) {
++			const result = await POST(request(body));
++			expect(result.status).toBe(400);
++		}
++		expect(mockGetTelemetryAdapter).not.toHaveBeenCalled();
++	});
++
++	it("returns fixed counts for the exact goal and separates diagnostics from operations", async () => {
++		mockAggregateSpans.mockResolvedValue({
++			rows: [
++				{ g0: "diagnostic", g1: "STATUS_CODE_OK", calls: "3" },
++				{ g0: "operation", g1: "STATUS_CODE_ERROR", calls: "2" },
++				{ g0: null, g1: "STATUS_CODE_OK", calls: "1" },
++			],
++			meta: { truncated: false },
++		});
++		const result = await POST(request({ goalId: GOAL_ID, range: "7D" }));
++		const body = await result.json();
++		expect(result.status).toBe(200);
++		expect(body).toEqual({
++			schema: "autodev-openlit-goal-usage-v1",
++			status: "observed",
++			partial: false,
++			calls: 6,
++			diagnosticCalls: 3,
++			operationCalls: 2,
++			unclassifiedCalls: 1,
++			errors: 2,
++		});
++		expect(mockAggregateSpans).toHaveBeenCalledWith(
++			expect.objectContaining({
++				signal: "traces",
++				filters: [
++					expect.objectContaining({
++						key: "service.name",
++						value: "autodev-chatgpt-mcp",
++					}),
++					expect.objectContaining({
++						key: "autodev.goal.id",
++						value: GOAL_ID,
++					}),
++					expect.objectContaining({
++						key: "gen_ai.operation.name",
++						value: "execute_tool",
++					}),
++				],
++				groupBy: [
++					"span:autodev.goal.call.kind",
++					"span:StatusCode",
++				],
++				limit: 16,
++				aiSelector: false,
++			}),
++		);
++		expect(JSON.stringify(body)).not.toContain(GOAL_ID);
++		expect(JSON.stringify(body)).not.toContain("private-service-token");
++	});
++
++	it("reports successful empty query as measured zero and source failures as unavailable", async () => {
++		const empty = await POST(request({ goalId: GOAL_ID, range: "24H" }));
++		expect(empty.status).toBe(200);
++		expect(await empty.json()).toEqual({
++			schema: "autodev-openlit-goal-usage-v1",
++			status: "observed",
++			partial: false,
++			calls: 0,
++			diagnosticCalls: 0,
++			operationCalls: 0,
++			unclassifiedCalls: 0,
++			errors: 0,
++		});
++
++		mockAggregateSpans.mockRejectedValueOnce(new Error("private source failure"));
++		const failed = await POST(request({ goalId: GOAL_ID, range: "24H" }));
++		expect(failed.status).toBe(503);
++		const failedBody = await failed.json();
++		expect(failedBody).toEqual({
++			schema: "autodev-openlit-goal-usage-v1",
++			status: "unavailable",
++		});
++		expect(JSON.stringify(failedBody)).not.toContain("private source failure");
++	});
++});

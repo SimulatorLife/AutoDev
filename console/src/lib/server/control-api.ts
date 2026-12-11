@@ -127,7 +127,7 @@ import {
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
-    EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH,
+    type ExternalWorkspaceAdmissionMutation,
     type ExternalWorkspaceAdmissionsStatus,
     externalWorkspaceAdmissionsStatusSchema,
     isChatgptConversationLookup,
@@ -714,12 +714,9 @@ type IncurOperationResponse = {
     readonly data?: { readonly ok: true; readonly data: unknown } | undefined;
     readonly error?: unknown;
 };
-type IncurOperationRequest = (
-    client: AutoDevelopmentOperationsClient,
-    signal: AbortSignal
-) => Promise<IncurOperationResponse>;
+type IncurOperationRequest = (client: AutoDevelopmentOperationsClient, signal: AbortSignal) => Promise<IncurOperationResponse>;
 
-async function fetchIncurOperation(
+function fetchIncurOperation(
     request: IncurOperationRequest,
     config: ControlApiConfig,
     options: FetchControlApiOptions
@@ -1826,8 +1823,7 @@ export type ChangeAttributionFetchQuery = Omit<GeneratedChangeAttributionQuery, 
 };
 
 function filterParameter(value: string | readonly string[] | undefined): string | undefined {
-    if (value === undefined) return undefined;
-    return typeof value === "string" ? value : value.filter((entry) => entry.length > 0).join(",");
+    return value === undefined ? undefined : typeof value === "string" ? value : value.filter((entry) => entry.length > 0).join(",");
 }
 
 /**
@@ -1887,8 +1883,7 @@ export async function fetchChatgptConversationLookup(
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ChatgptConversationLookup>> {
     const result = await fetchIncurOperation(
-        (client, signal) =>
-            client.GET("/get-chatgpt-conversation-lookup", { params: { query: { conversationId } }, signal }),
+        (client, signal) => client.GET("/get-chatgpt-conversation-lookup", { params: { query: { conversationId } }, signal }),
         config,
         { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
     );
@@ -1982,13 +1977,51 @@ export async function fetchExternalWorkspaceAdmissions(
     config: ControlApiConfig,
     options?: FetchControlApiOptions
 ): Promise<ControlApiResult<ExternalWorkspaceAdmissionsStatus>> {
-    const result = await fetchControlApi<unknown>(EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH, config, options);
+    const result = await fetchIncurOperation(
+        (client, signal) => client.GET("/list-external-workspace-admissions", { signal }),
+        config,
+        options ?? {}
+    );
     if (result.kind !== "ok") return result;
     const parsed = externalWorkspaceAdmissionsStatusSchema.safeParse(result.data);
     if (!parsed.success) {
         return invalidResponse("ExternalWorkspaceAdmissions", "autodev-external-workspace-admissions-v1");
     }
     return { kind: "ok", data: parsed.data };
+}
+
+/**
+Send an operator mutation through the canonical Incur operation.
+*/
+export function changeExternalWorkspaceAdmission(
+    mutation: ExternalWorkspaceAdmissionMutation,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<unknown>> {
+    return fetchIncurOperation(
+        (client, signal) =>
+            mutation.action === "admit"
+                ? client.POST("/admit-external-workspace", {
+                      body: {
+                          expectedRevision: mutation.expectedRevision,
+                          conversationKey: mutation.conversationKey,
+                          role: mutation.role,
+                          workspace: mutation.workspace,
+                          ...(mutation.rebind !== undefined && { rebind: mutation.rebind })
+                      },
+                      signal
+                  })
+                : client.POST("/revoke-external-workspace", {
+                      body: {
+                          expectedRevision: mutation.expectedRevision,
+                          conversationKey: mutation.conversationKey,
+                          role: mutation.role
+                      },
+                      signal
+                  }),
+        config,
+        { ...options, maxRetries: 0 }
+    );
 }
 
 export async function fetchChatgptGoals(config: ControlApiConfig, options?: FetchControlApiOptions): Promise<ControlApiResult<ChatgptGoalsStatus>> {

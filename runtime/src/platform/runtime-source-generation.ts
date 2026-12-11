@@ -9,8 +9,11 @@ subpath or symbol the update imported (`ERR_PACKAGE_PATH_NOT_EXPORTED:
 finished. No ordering of per-file writes closes that window.
 
 So the tree a process can load is never written in place. Each install
-builds a complete tree at `$CODEX_HOME/.src-<hash>`, named by its content,
-and then repoints the `$CODEX_HOME/src` symlink at it with one `rename`.
+builds a complete, read-only tree at `$CODEX_HOME/.src-<hash>`, named by its
+content, and then repoints the `$CODEX_HOME/src` symlink at it with one
+`rename`. If a protected generation at the canonical name is corrupt, the
+replacement gets a unique incarnation suffix so the old path remains intact
+while its workers still hold it.
 Node resolves a module's realpath, and every later import -- a lazy
 `import()` included -- relative to that, so a process stays on the
 generation it started on for its whole life. Generations are siblings at the
@@ -22,10 +25,15 @@ A replaced generation is kept for {@link GENERATION_RETENTION_MS} after it
 stops being current: long-lived Codex sessions and the MCP servers they
 started still import from it.
 */
+import { randomBytes } from "node:crypto";
 import {
+    chmodSync,
     closeSync,
+    constants,
+    fstatSync,
     lstatSync,
     mkdirSync,
+    openSync,
     readdirSync,
     readFileSync,
     readlinkSync,
@@ -42,6 +50,7 @@ import {
     isRuntimeSourceGenerationName,
     RUNTIME_SOURCE_GENERATION_PREFIX,
     runtimeSourceGenerationName,
+    runtimeSourceGenerationNameMatchesTree,
     type RuntimeSourceTree
 } from "../shared/runtime-source-release.ts";
 import { ingressGenerationsStateFile } from "./install-state.ts";
@@ -101,11 +110,14 @@ export function materializeRuntimeSourceGeneration(
     now = Date.now(),
     protectedGenerations: ReadonlySet<string> = resolveProtectedRuntimeGenerations(codexHome)
 ): RuntimeSourceGenerationResult {
-    const generation = runtimeSourceGenerationName(tree);
+    const contentName = runtimeSourceGenerationName(tree);
+    const generation = generationForTree(codexHome, contentName, tree, protectedGenerations);
     const previous = currentRuntimeSourceGeneration(codexHome);
     let isSwapped = false;
-    if (previous !== generation) {
+    if (!prepareExistingGeneration(codexHome, generation, tree, protectedGenerations)) {
         publishGeneration(codexHome, generation, tree);
+    }
+    if (previous !== generation) {
         const lease = tryAcquireRuntimeDirectoryLease(path.join(codexHome, generation), "shared");
         if (lease === null) {
             throw new Error("Runtime release is unavailable for publication: " + generation);
@@ -160,24 +172,187 @@ export function resolveProtectedRuntimeGenerations(codexHome: string): Set<strin
 Build the tree beside its final name and rename it into place, so a
 generation directory only ever exists complete.
 */
+function generationForTree(codexHome: string, contentName: string, tree: RuntimeSourceTree, protectedGenerations: ReadonlySet<string>): string {
+    const target = path.join(codexHome, contentName);
+    if (runtimeGenerationMatchesTree(target, tree)) return contentName;
+
+    const current = currentRuntimeSourceGeneration(codexHome);
+    if (current !== null && current !== contentName && runtimeSourceGenerationNameMatchesTree(current, tree)) {
+        if (runtimeGenerationMatchesTree(path.join(codexHome, current), tree)) return current;
+    }
+    const incarnations = readdirSync(codexHome)
+        .filter((name) => name !== current && name !== contentName && runtimeSourceGenerationNameMatchesTree(name, tree))
+        .sort();
+    for (const incarnation of incarnations) {
+        if (runtimeGenerationMatchesTree(path.join(codexHome, incarnation), tree)) return incarnation;
+    }
+    if (!doesFileExist(target) || !isProtectedGeneration(codexHome, contentName, protectedGenerations)) return contentName;
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+        const generation = contentName + "-" + randomBytes(8).toString("hex");
+        if (!doesFileExist(path.join(codexHome, generation))) return generation;
+    }
+    throw new Error("Could not allocate a protected Runtime source generation incarnation for " + contentName);
+}
+
+function prepareExistingGeneration(
+    codexHome: string,
+    generation: string,
+    tree: RuntimeSourceTree,
+    protectedGenerations: ReadonlySet<string>
+): boolean {
+    const target = path.join(codexHome, generation);
+    if (!doesFileExist(target)) return false;
+    if (runtimeGenerationMatchesTree(target, tree)) {
+        protectRuntimeGeneration(target);
+        return true;
+    }
+
+    const targetStat = lstatSync(target, { throwIfNoEntry: false });
+    if (!targetStat?.isDirectory() || targetStat.isSymbolicLink()) {
+        throw new Error("Runtime source generation path is not a directory: " + generation);
+    }
+    if (isProtectedGeneration(codexHome, generation, protectedGenerations)) {
+        throw new Error("Refusing to replace protected Runtime source generation with mismatched content: " + generation);
+    }
+
+    const lease = tryAcquireRuntimeDirectoryLease(target, "exclusive");
+    if (lease === null) {
+        throw new Error("Runtime source generation is in use and cannot be repaired: " + generation);
+    }
+    try {
+        if (runtimeGenerationMatchesTree(target, tree)) {
+            protectRuntimeGeneration(target);
+            return true;
+        }
+        if (isProtectedGeneration(codexHome, generation, protectedGenerations)) {
+            throw new Error("Refusing to replace protected Runtime source generation with mismatched content: " + generation);
+        }
+        removeRuntimeGeneration(target);
+        return false;
+    } finally {
+        closeSync(lease);
+    }
+}
+
+function isProtectedGeneration(codexHome: string, generation: string, protectedGenerations: ReadonlySet<string>): boolean {
+    return (
+        protectedGenerations.has(generation) ||
+        currentRuntimeSourceGeneration(codexHome) === generation ||
+        resolveProtectedRuntimeGenerations(codexHome).has(generation)
+    );
+}
+
+function protectRuntimeGeneration(directory: string): void {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const entryPath = path.join(directory, entry.name);
+        if (entry.isDirectory()) protectRuntimeGeneration(entryPath);
+        else if (entry.isFile()) chmodSync(entryPath, 0o444);
+        else if (!entry.isSymbolicLink()) throw new Error("Unexpected file in Runtime source generation: " + entry.name);
+    }
+    chmodSync(directory, 0o555);
+}
+
+function makeRuntimeGenerationWritable(directory: string): void {
+    const info = lstatSync(directory, { throwIfNoEntry: false });
+    if (!info?.isDirectory() || info.isSymbolicLink()) return;
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (entry.isDirectory()) makeRuntimeGenerationWritable(path.join(directory, entry.name));
+    }
+    chmodSync(directory, 0o755);
+}
+
+function removeRuntimeGeneration(directory: string): void {
+    makeRuntimeGenerationWritable(directory);
+    rmSync(directory, { recursive: true, force: true });
+}
+
+function runtimeGenerationMatchesTree(directory: string, tree: RuntimeSourceTree): boolean {
+    try {
+        const directoryStat = lstatSync(directory);
+        if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) return false;
+        const nodeModulesPath = path.join(directory, "node_modules");
+        const nodeModulesStat = lstatSync(nodeModulesPath);
+        if (!nodeModulesStat.isSymbolicLink() || readlinkSync(nodeModulesPath) !== tree.nodeModules) return false;
+
+        const actualFiles = new Map<string, Buffer>();
+        if (!readGenerationFiles(directory, "", actualFiles) || actualFiles.size !== tree.files.size) return false;
+        for (const [relativePath, expectedContent] of tree.files) {
+            const actualContent = actualFiles.get(relativePath);
+            if (!actualContent || !actualContent.equals(Buffer.from(expectedContent))) return false;
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function readGenerationFiles(directory: string, relative: string, files: Map<string, Buffer>): boolean {
+    try {
+        const entries = readdirSync(path.join(directory, relative), { withFileTypes: true });
+        for (const entry of entries) {
+            if (relative === "" && entry.name === "node_modules") continue;
+            const child = path.join(relative, entry.name);
+            const childPath = path.join(directory, child);
+            if (entry.isDirectory()) {
+                const info = lstatSync(childPath, { throwIfNoEntry: false });
+                if (!info?.isDirectory() || info.isSymbolicLink() || !readGenerationFiles(directory, child, files)) return false;
+            } else if (entry.isFile()) {
+                const content = readGenerationFile(childPath);
+                if (content === null) return false;
+                files.set(child, content);
+            } else {
+                return false;
+            }
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function readGenerationFile(filePath: string): Buffer | null {
+    let descriptor: number | null = null;
+    try {
+        descriptor = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const info = fstatSync(descriptor);
+        if (!info.isFile() || info.nlink !== 1) return null;
+        return readFileSync(descriptor);
+    } catch {
+        return null;
+    } finally {
+        if (descriptor !== null) closeSync(descriptor);
+    }
+}
+
 function publishGeneration(codexHome: string, generation: string, tree: RuntimeSourceTree): void {
     const target = path.join(codexHome, generation);
-    if (doesFileExist(target)) return;
+    if (doesFileExist(target)) {
+        if (runtimeGenerationMatchesTree(target, tree)) {
+            protectRuntimeGeneration(target);
+            return;
+        }
+        throw new Error("Runtime source generation target changed during publication: " + generation);
+    }
     const build = `${target}${BUILD_MARKER}${process.pid}`;
-    rmSync(build, { recursive: true, force: true });
+    removeRuntimeGeneration(build);
     for (const [relativePath, content] of tree.files) {
         const filePath = path.join(build, relativePath);
         mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o755 });
         writeFileSync(filePath, content, { mode: 0o644 });
     }
     symlinkSync(tree.nodeModules, path.join(build, "node_modules"));
+    protectRuntimeGeneration(build);
     try {
         renameSync(build, target);
     } catch (error) {
         // A concurrent install published the same content first.
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
-        rmSync(build, { recursive: true, force: true });
+        removeRuntimeGeneration(build);
+    }
+    if (!runtimeGenerationMatchesTree(target, tree)) {
+        throw new Error("Published Runtime source generation did not match its content address: " + generation);
     }
 }
 
@@ -225,7 +400,7 @@ function collectGenerations(codexHome: string, current: string, now: number, pro
         if (abandoned) {
             const abandonedPid = Number(name.slice(name.lastIndexOf("-") + 1));
             if (isProcessAlive(abandonedPid)) continue;
-            rmSync(entry, { recursive: true, force: true });
+            removeRuntimeGeneration(entry);
         } else if (
             name === current ||
             !name.startsWith(RUNTIME_SOURCE_GENERATION_PREFIX) ||
@@ -248,7 +423,7 @@ function didCollectExpiredGeneration(codexHome: string, name: string, now: numbe
         if (now - lstatSync(directory).mtimeMs < GENERATION_RETENTION_MS || resolveProtectedRuntimeGenerations(codexHome).has(name)) {
             return false;
         }
-        rmSync(directory, { recursive: true, force: true });
+        removeRuntimeGeneration(directory);
         return true;
     } finally {
         closeSync(lease);

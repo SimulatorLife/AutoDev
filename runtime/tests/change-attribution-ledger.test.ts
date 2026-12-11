@@ -257,7 +257,7 @@ test("ledger persistence rejects symlinks/hardlinks and rotates privately while 
 
         // Explicit capture gaps are published for unsupported surfaces.
         assert.ok(CHANGE_ATTRIBUTION_KNOWN_GAPS.includes("workspace_mutation_commands_without_file_proof"));
-        assert.ok(CHANGE_ATTRIBUTION_KNOWN_GAPS.includes("async_task_backed_mcp_calls"));
+        assert.ok(!(CHANGE_ATTRIBUTION_KNOWN_GAPS as readonly string[]).includes("async_task_backed_mcp_calls"));
         assert.ok(CHANGE_ATTRIBUTION_KNOWN_GAPS.includes("git_commit_output_without_object_proof"));
     } finally {
         cleanupRepository();

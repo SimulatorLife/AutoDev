@@ -3,11 +3,14 @@ import test from "node:test";
 
 import {
     CHANGE_ATTRIBUTION_REPORT_SCHEMA,
+    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
     emptyChangeAttributionScopeCounts
 } from "@simulatorlife/autodev-core";
 import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, hookDenialsResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
 import {
+    changeExternalWorkspaceAdmission,
     fetchChangeAttribution,
+    fetchExternalWorkspaceAdmissions,
     fetchChatgptConversationLookup,
     fetchDelegatedTaskLookup,
     fetchFleetSessionScan,
@@ -40,6 +43,69 @@ function stubbedFetch(body: unknown, status = 200): { readonly fetchImpl: typeof
 function incurSuccess(data: unknown): Record<string, unknown> {
     return { ok: true, data, meta: { operation: "test" } };
 }
+
+test("external workspace admissions use the generated list, admit and revoke operations", async () => {
+    const admissions = {
+        schema: EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
+        revision: "a".repeat(64),
+        bindings: [],
+        pending: []
+    };
+
+    const listFetch = stubbedFetch(incurSuccess(admissions));
+    const listed = await fetchExternalWorkspaceAdmissions(CONFIG, { fetchImpl: listFetch.fetchImpl });
+    assert.equal(listed.kind, "ok");
+    assert.deepEqual(listed, { kind: "ok", data: admissions });
+    const listRequest = listFetch.requests[0]!.request;
+    assert.equal(new URL(listRequest.url).pathname, "/control/operations/list-external-workspace-admissions");
+    assert.equal(listRequest.method, "GET");
+
+    const admitFetch = stubbedFetch(incurSuccess(admissions));
+    const admitted = await changeExternalWorkspaceAdmission(
+        {
+            action: "admit",
+            expectedRevision: admissions.revision,
+            conversationKey: "0123456789abcdef01234567",
+            role: "orchestrator",
+            workspace: "/Users/operator/Projects/other-repo",
+            rebind: true
+        },
+        CONFIG,
+        { fetchImpl: admitFetch.fetchImpl }
+    );
+    assert.equal(admitted.kind, "ok");
+    const admitRequest = admitFetch.requests[0]!.request;
+    assert.equal(new URL(admitRequest.url).pathname, "/control/operations/admit-external-workspace");
+    assert.equal(admitRequest.method, "POST");
+    assert.deepEqual(JSON.parse(await admitRequest.clone().text()), {
+        expectedRevision: admissions.revision,
+        conversationKey: "0123456789abcdef01234567",
+        role: "orchestrator",
+        workspace: "/Users/operator/Projects/other-repo",
+        rebind: true
+    });
+
+    const revokeFetch = stubbedFetch(incurSuccess(admissions));
+    const revoked = await changeExternalWorkspaceAdmission(
+        {
+            action: "revoke",
+            expectedRevision: admissions.revision,
+            conversationKey: "0123456789abcdef01234567",
+            role: "orchestrator"
+        },
+        CONFIG,
+        { fetchImpl: revokeFetch.fetchImpl }
+    );
+    assert.equal(revoked.kind, "ok");
+    const revokeRequest = revokeFetch.requests[0]!.request;
+    assert.equal(new URL(revokeRequest.url).pathname, "/control/operations/revoke-external-workspace");
+    assert.equal(revokeRequest.method, "POST");
+    assert.deepEqual(JSON.parse(await revokeRequest.clone().text()), {
+        expectedRevision: admissions.revision,
+        conversationKey: "0123456789abcdef01234567",
+        role: "orchestrator"
+    });
+});
 
 test("diagnostics reads use generated Incur paths and defer defaults to the Runtime schema", async () => {
     const scanFetch = stubbedFetch(incurSuccess(fleetScanResponse()));

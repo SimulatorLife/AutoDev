@@ -164,6 +164,43 @@ jobs:
           tests/playtesting-docker-sandbox.test.ts
           tests/playtesting-generic-adapter-episode.test.ts
 
+  operations-latest-node:
+    # The primary platform jobs use the pinned minimum Node version. This
+    # portable surface suite also runs on the latest supported Node 26 release
+    # across both documented AutoDev platforms.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup latest supported Node 26
+        uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install AutoDev dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test Incur operation surfaces on latest Node 26
+        working-directory: runtime
+        run: >-
+          node
+          --import ./tests/support/isolate-autodev-state.ts
+          --test
+          tests/autodev-mcp.test.ts
+          tests/autodev-operations-cli.test.ts
+          tests/control-api-operations.test.ts
+
   windows:
     # Incur's generated CLI, MCP, and HTTP adapters must work in AutoDev's
     # native Windows runtime as well as the Unix CI lanes.

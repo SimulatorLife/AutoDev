@@ -26,6 +26,29 @@ import { publishRouterWorker, routerWorkerTree } from "./support/router-worker-r
 
 const TOKEN = "isolated-ingress-management-secret-0123456789";
 
+async function makeTestDirectoryWritable(directory: string): Promise<void> {
+    let entries;
+    try {
+        entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw error;
+    }
+    for (const entry of entries) if (entry.isDirectory()) await makeTestDirectoryWritable(path.join(directory, entry.name));
+    await chmod(directory, 0o755);
+}
+
+async function removeTestDirectory(directory: string): Promise<void> {
+    await makeTestDirectoryWritable(directory);
+    await chmod(directory, 0o700);
+    await rm(directory, { recursive: true, force: true });
+}
+
+async function makePublishedEntryWritable(entry: string): Promise<void> {
+    await chmod(entry, 0o644);
+    await chmod(path.dirname(entry), 0o755);
+}
+
 setTelemetryExporter(new InMemorySpanExporter());
 
 /**
@@ -225,7 +248,7 @@ test("XACPX recovery uses authenticated control IPC and never claims an unknown 
         assert.equal(ingress.getStatus().generations[0]?.inFlight, 0);
     } finally {
         await close();
-        await rm(directory, { recursive: true, force: true });
+        await removeTestDirectory(directory);
     }
 });
 
@@ -347,7 +370,7 @@ test("private control API spawns verified releases and rejects arbitrary endpoin
             ingress.server.closeAllConnections();
             ingress.server.close((error) => (error ? reject(error) : resolve()));
         });
-        await rm(directory, { recursive: true, force: true });
+        await removeTestDirectory(directory);
     }
 });
 
@@ -362,7 +385,7 @@ test("a worker's running delegated executions hold its retirement until they set
         try {
             await handle.close();
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
     const activate = async (id: string) => {
@@ -426,7 +449,7 @@ test("activation and rollback reject changed releases and preserve the active wo
         try {
             await handle.close();
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
     for (const [id, entry] of [
@@ -448,6 +471,7 @@ test("activation and rollback reject changed releases and preserve the active wo
     assert.equal(escaped.status, 422);
     assert.match(String(escaped.body.message), /protected dependency closure/u);
 
+    await makePublishedEntryWritable(prior);
     await writeFile(prior, worker + "\n// Modified after publication");
     const altered = await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
         id: "altered",
@@ -509,7 +533,7 @@ test("collection retains an old release while its worker is starting", { timeout
             await writeFile(gate, "continue");
             await handle.close();
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
 
@@ -545,7 +569,7 @@ test("collection reclaims the release of a worker that fails before readiness", 
         try {
             await handle.close();
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
 
@@ -592,13 +616,13 @@ test("three overlapping releases stay protected until the oldest worker exits", 
         assert.equal(await (await fetch(handle.base)).text(), "generation-new");
     } finally {
         await handle.close();
-        await rm(directory, { recursive: true, force: true });
+        await removeTestDirectory(directory);
     }
 });
 
 test("the installed ingress keeps its release after its initial worker retires", { timeout: 20_000 }, async (t) => {
     const home = await realpath(createShortTemporaryDirectory("adi-", DAEMON_SOCKET_RESERVED_BYTES));
-    t.after(() => rm(home, { recursive: true, force: true }));
+    t.after(() => removeTestDirectory(home));
     const socket = ingressControlSocketPath(home);
     const repositoryRoot = path.resolve(import.meta.dirname, "../..");
     const { nodeModules } = routerWorkerTree(home, "");
@@ -708,7 +732,7 @@ test("an invalid Control API listener is refused before the ingress listens on a
         // Nothing was left listening behind the refusal.
         await assert.rejects(stat(controlSocket), { code: "ENOENT" });
     } finally {
-        await rm(directory, { recursive: true, force: true });
+        await removeTestDirectory(directory);
     }
 });
 
@@ -740,7 +764,7 @@ test("control socket refuses to bind in a directory others can reach", async () 
             code: "ENOENT"
         });
     } finally {
-        await rm(directory, { recursive: true, force: true });
+        await removeTestDirectory(directory);
     }
 });
 
@@ -760,7 +784,7 @@ test("ingress restart restores the committed release and its rollback", async (t
         try {
             await Promise.all(opened.map((server) => server.close()));
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
 
@@ -827,6 +851,7 @@ test("ingress restart restores the committed release and its rollback", async (t
     assert.equal(restored.body.rollbackGenerationId, resumed.activeGenerationId);
 
     await afterRollback.close();
+    await makePublishedEntryWritable(prior);
     await writeFile(prior, workerSource() + "\n// Changed after rollback");
     const afterCorruption = await start(boot);
     const unavailable = await queryIngressStatus(afterCorruption.socket, TOKEN);
@@ -850,7 +875,7 @@ test("an unavailable session history prevents fresh admission until writes recov
         try {
             await ingress.close();
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
 
@@ -884,7 +909,7 @@ test("a cutover with an unwritable selection record leaves the active worker ser
         try {
             await handle.close();
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
     const first = await controlRequest(handle.socket, "POST", "/v1/generations", TOKEN, {
@@ -997,7 +1022,7 @@ test("an active worker crash flips readiness, restarts its release, and rollback
         );
     } finally {
         await ingress.close();
-        await rm(directory, { recursive: true, force: true });
+        await removeTestDirectory(directory);
     }
 });
 
@@ -1030,7 +1055,7 @@ test("a crash-looping release ends in explicit unavailability instead of restart
         assert.equal((await fetch(ingress.base + "/_autodev/ingress/readiness")).status, 503);
     } finally {
         await ingress.close();
-        await rm(directory, { recursive: true, force: true });
+        await removeTestDirectory(directory);
     }
 });
 
@@ -1063,7 +1088,7 @@ test("control API stays unavailable until initial worker startup finishes", { ti
             }
             await handle?.close();
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
 
@@ -1127,7 +1152,7 @@ test("transient resume failure triggers automatic background recovery once the r
         try {
             await Promise.all(opened.map((server) => server.close()));
         } finally {
-            await rm(directory, { recursive: true, force: true });
+            await removeTestDirectory(directory);
         }
     });
 

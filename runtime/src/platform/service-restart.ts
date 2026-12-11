@@ -378,8 +378,8 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
                     return RESTART_REQUIRED;
                 }
             } catch (error) {
-                writeErrorLine(`Cannot verify Router ingress release compatibility; keeping the running ingress: ${errorText(error)}`);
-                return "failed";
+                writeErrorLine(`Cannot verify the serving Router release; restarting from the verified publication: ${errorText(error)}`);
+                return RESTART_REQUIRED;
             }
             if (status.ready && status.activeReleaseName === release.name) {
                 writeErrorLine(`Router generation ${status.activeGenerationId} already active on zero-downtime ingress.`);

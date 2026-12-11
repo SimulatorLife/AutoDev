@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-import { EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
 
 import * as route from "../app/api/mcp-gateway/external-workspaces/route.ts";
@@ -57,11 +56,12 @@ async function withMockedControlApi<T>(
     process.env.AUTODEV_CONTROL_API_URL = "http://127.0.0.1:4101";
     const sent: SentRequest[] = [];
     const fetchMock = mock.method(globalThis, "fetch", (async (input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const request = new Request(input, init);
+        const bodyText = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
         sent.push({
-            url,
-            method: init?.method ?? "GET",
-            body: typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+            url: request.url,
+            method: request.method,
+            body: bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {}
         });
         return respond();
     }) as typeof fetch);
@@ -81,9 +81,9 @@ async function withMockedControlApi<T>(
     }
 }
 
-test("external-workspaces Console route forwards valid admit, rebind, and revoke mutations to Control API", async () => {
+test("external-workspaces Console route forwards valid admit, rebind, and revoke operations", async () => {
     const admitRun = await withMockedControlApi(
-        () => Response.json({ ok: true }, { status: 200 }),
+        () => Response.json({ ok: true, data: {} }, { status: 200 }),
         () =>
             route.POST(
                 formRequest([
@@ -98,10 +98,9 @@ test("external-workspaces Console route forwards valid admit, rebind, and revoke
     assert.equal(admitRun.result.status, 303);
     assert.equal(admitRun.result.headers.get("location"), "/mcps?external=ok");
     assert.equal(admitRun.sent.length, 1);
-    assert.equal(admitRun.sent[0]!.url, `http://127.0.0.1:4101${EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH}`);
+    assert.equal(admitRun.sent[0]!.url, "http://127.0.0.1:4101/control/operations/admit-external-workspace");
     assert.equal(admitRun.sent[0]!.method, "POST");
     assert.deepEqual(admitRun.sent[0]!.body, {
-        action: "admit",
         expectedRevision: REVISION,
         conversationKey: CONVERSATION,
         role: "orchestrator",
@@ -109,7 +108,7 @@ test("external-workspaces Console route forwards valid admit, rebind, and revoke
     });
 
     const rebindRun = await withMockedControlApi(
-        () => Response.json({ ok: true }, { status: 200 }),
+        () => Response.json({ ok: true, data: {} }, { status: 200 }),
         () =>
             route.POST(
                 formRequest([
@@ -123,8 +122,8 @@ test("external-workspaces Console route forwards valid admit, rebind, and revoke
             )
     );
     assert.equal(rebindRun.result.headers.get("location"), "/mcps?external=ok");
+    assert.equal(rebindRun.sent[0]!.url, "http://127.0.0.1:4101/control/operations/admit-external-workspace");
     assert.deepEqual(rebindRun.sent[0]!.body, {
-        action: "admit",
         expectedRevision: REVISION,
         conversationKey: CONVERSATION,
         role: "orchestrator",
@@ -133,7 +132,7 @@ test("external-workspaces Console route forwards valid admit, rebind, and revoke
     });
 
     const revokeRun = await withMockedControlApi(
-        () => Response.json({ ok: true }, { status: 200 }),
+        () => Response.json({ ok: true, data: {} }, { status: 200 }),
         () =>
             route.POST(
                 formRequest([
@@ -145,8 +144,8 @@ test("external-workspaces Console route forwards valid admit, rebind, and revoke
             )
     );
     assert.equal(revokeRun.result.headers.get("location"), "/mcps?external=ok");
+    assert.equal(revokeRun.sent[0]!.url, "http://127.0.0.1:4101/control/operations/revoke-external-workspace");
     assert.deepEqual(revokeRun.sent[0]!.body, {
-        action: "revoke",
         expectedRevision: REVISION,
         conversationKey: CONVERSATION,
         role: "orchestrator"

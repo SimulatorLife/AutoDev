@@ -135,6 +135,8 @@ const METRIC_LOGICAL_REQUEST_COUNT = "autodev.router.logical_requests";
 const METRIC_LOGICAL_REQUEST_DURATION = "autodev.router.logical_request.duration";
 const METRIC_CACHE_READ_TOKENS = "autodev.gen_ai.cache_read.input_tokens";
 const METRIC_SKILL_EVENTS = "autodev.skill.events";
+/** Completed context compactions explicitly reported by an ACP agent. */
+export const METRIC_CONTEXT_COMPACTIONS = "autodev.context.compactions";
 /**
 Agent launch attempts by stage: one point per stage an attempt reached.
 */
@@ -223,6 +225,7 @@ interface RouterMetricInstruments {
     genAiTokenUsage: ReturnType<Meter["createHistogram"]>;
     cacheReadTokens: ReturnType<Meter["createHistogram"]>;
     skillEvents: ReturnType<Meter["createCounter"]>;
+    contextCompactions: ReturnType<Meter["createCounter"]>;
     agentLaunches: ReturnType<Meter["createCounter"]>;
     gitCommits: ReturnType<Meter["createCounter"]>;
     gitFilesChanged: ReturnType<Meter["createCounter"]>;
@@ -349,6 +352,10 @@ function createMetricInstruments(meter: Meter): RouterMetricInstruments {
         skillEvents: meter.createCounter(METRIC_SKILL_EVENTS, {
             description: "Accepted AutoDev skill lifecycle observations; skill names are intentionally excluded from metric dimensions.",
             unit: "{event}"
+        }),
+        contextCompactions: meter.createCounter(METRIC_CONTEXT_COMPACTIONS, {
+            description: "Completed context compactions explicitly reported by an ACP agent.",
+            unit: "{compaction}"
         }),
         agentLaunches: meter.createCounter(METRIC_AGENT_LAUNCHES, {
             description: "Root and child agent launch attempts by stage; each attempt reaches each stage at most once.",
@@ -557,18 +564,10 @@ function hasProhibitedIdPrefixWithDigit(value: string): boolean {
 }
 
 /**
-Source-supported enumerations for the `autodev.context.compactions` metric
-dimensions. `sanitizeCategoricalLabel` only bounds the shape and length of
-a string, not its cardinality, so an untrusted `x-codex-turn-metadata`
-header could otherwise multiply series with one safe 64-character label
-per `trigger`/`reason`/`implementation`/`phase`/`strategy` value. The
-router collapses any value outside the matching allowlist onto the
-single `COMPACTION_DIMENSION_OTHER` bucket, so the counter still
-increments for a source-confirmed compaction but the cardinality of
-each dimension is bounded by the size of its allowlist plus one.
-
-To add a new value, extend the matching allowlist explicitly. Hidden
-aliasing or a competing source of truth is intentionally avoided.
+Sanitize source-supplied category labels before attaching them to Router
+telemetry. The shape and length checks reject values that look like opaque
+identifiers; a caller that accepts an open vocabulary must still own a
+separate cardinality bound.
 */
 export function sanitizeCategoricalLabel(value: unknown): string | null {
     if (typeof value !== "string") return null;
@@ -981,6 +980,24 @@ export interface ContextCompactionSpanOptions {
 }
 
 /**
+Build the metric dimensions for a completed compaction from source-confirmed,
+bounded workspace, role, requested-model and provider values. Session and
+compaction identities remain span-only.
+*/
+function contextCompactionMetricAttributes(options: ContextCompactionSpanOptions): Record<string, string> {
+    const attributes: Record<string, string> = {};
+    const workspace = safeAutoDevWorkspaceKey(options.workspace?.key);
+    if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
+    const role = metricRole(options.role);
+    if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
+    const requestedModel = safeModelName(options.requestedModel);
+    if (requestedModel) attributes["autodev.requested_model"] = requestedModel;
+    const provider = safeProviderName(options.provider);
+    if (provider) attributes["autodev.compaction.provider"] = provider;
+    return attributes;
+}
+
+/**
 Publish one context compaction the agent reported.
 
 A compaction is not a request the Runtime routed: the agent owns the context
@@ -988,9 +1005,10 @@ it compacts and reports the compaction through its session. It therefore gets
 a span of its own, and never a logical-request span: a compaction counted as
 a routed request would inflate the request total it happened inside of.
 
-The summary is published as its size and never as its content: a compaction's
-summary is the agent's own context. The failure text the agent may report
-stays out too; its status is the fact that matters.
+The completed-compaction counter increments only after the agent reports a
+completed compaction. The summary is published as its size and never as its
+content: a compaction's summary is the agent's own context. The failure text
+the agent may report stays out too; its status is the fact that matters.
 */
 export function recordContextCompaction(options: ContextCompactionSpanOptions): void {
     try {
@@ -1019,6 +1037,14 @@ export function recordContextCompaction(options: ContextCompactionSpanOptions): 
         const durationMs = typeof startedAtMs === "number" && typeof endedAtMs === "number" ? endedAtMs - startedAtMs : null;
         if (durationMs !== null && Number.isFinite(durationMs) && durationMs >= 0) {
             attributes["autodev.compaction.duration_ms"] = durationMs;
+        }
+
+        if (status === "completed") {
+            try {
+                routerInstruments.current?.contextCompactions.add(1, contextCompactionMetricAttributes(options));
+            } catch {
+                logTelemetryError("context_compaction_metric_recording_failed");
+            }
         }
 
         const span = state.tracer.startSpan(

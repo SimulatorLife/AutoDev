@@ -20,6 +20,7 @@ import {
     type UsageFilterSelection,
     type UsageGitChangeMetrics,
     type UsageGitChangeUnsupportedFilter,
+    type UsageGoalMcpCallEvidence,
     type UsageMcpServerCallCount,
     type UsageMetricsData,
     type UsageProviderHopUnsupportedFilter,
@@ -49,7 +50,9 @@ const TRAILING_SLASHES = /\/+$/u;
 const USAGE_API_PATH = "/api/autodev/usage";
 const TRACE_DETAIL_API_PATH = "/api/autodev/usage/span";
 const SESSION_USAGE_API_PATH = "/api/autodev/usage/session";
+const GOAL_USAGE_API_PATH = "/api/autodev/usage/goal";
 const SESSION_USAGE_SCHEMA = "autodev-openlit-session-usage-v5";
+const GOAL_USAGE_SCHEMA = "autodev-openlit-goal-usage-v1";
 const MAX_SESSION_SPANS = 200;
 const DEFAULT_SESSION_SPAN_LIMIT = 50;
 const MAX_SESSION_SPAN_OFFSET = 100_000;
@@ -247,6 +250,14 @@ export type OpenLITSessionResult =
     | { readonly kind: "unauthorized"; readonly status: number }
     | { readonly kind: typeof OPENLIT_HTTP_ERROR_KIND; readonly status: number };
 
+export type OpenLITGoalUsageResult =
+    | { readonly kind: "ok"; readonly data: UsageGoalMcpCallEvidence }
+    | { readonly kind: "invalid-goal-id" }
+    | { readonly kind: typeof OPENLIT_INVALID_RESPONSE_KIND }
+    | { readonly kind: "unavailable" }
+    | { readonly kind: "unauthorized"; readonly status: number }
+    | { readonly kind: typeof OPENLIT_HTTP_ERROR_KIND; readonly status: number };
+
 export class OpenLITUsageClient {
     readonly baseUrl: string;
     readonly serviceToken: string;
@@ -372,6 +383,53 @@ export class OpenLITUsageClient {
                 return response.ok ? { kind: OPENLIT_INVALID_RESPONSE_KIND } : { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
             }
             const parsed = parseOpenLITSessionUsage(body, page);
+            if (parsed?.status === "unavailable") return { kind: "unavailable" };
+            if (!response.ok) return { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
+            if (!parsed) return { kind: OPENLIT_INVALID_RESPONSE_KIND };
+            return { kind: "ok", data: parsed.data };
+        } catch {
+            return { kind: "unavailable" };
+        }
+    }
+
+    async queryGoal(
+        goalId: unknown,
+        selection: UsageSessionQuerySelection,
+        options?: OpenLITUsageRequestOptions
+    ): Promise<OpenLITGoalUsageResult> {
+        if (typeof goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(goalId)) return { kind: "invalid-goal-id" };
+
+        try {
+            const response = await this.fetchWithTimeout(
+                `${this.baseUrl}${GOAL_USAGE_API_PATH}`,
+                {
+                    method: "POST",
+                    headers: {
+                        Authorization: `Bearer ${this.serviceToken}`,
+                        Accept: "application/json",
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        goalId,
+                        range: selection.range,
+                        ...(selection.range === "CUSTOM" && {
+                            customRange: selection.customRange
+                        })
+                    }),
+                    cache: "no-store"
+                },
+                options
+            );
+            if (response.status === 401 || response.status === 403) {
+                return { kind: "unauthorized", status: response.status };
+            }
+            let body: unknown;
+            try {
+                body = await response.json();
+            } catch {
+                return response.ok ? { kind: OPENLIT_INVALID_RESPONSE_KIND } : { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
+            }
+            const parsed = parseOpenLITGoalUsage(body);
             if (parsed?.status === "unavailable") return { kind: "unavailable" };
             if (!response.ok) return { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
             if (!parsed) return { kind: OPENLIT_INVALID_RESPONSE_KIND };
@@ -758,6 +816,62 @@ function parseOpenLITSessionUsage(value: unknown, requestedPage: ReturnType<type
             spans,
             toolCalls,
             skillReads
+        }
+    };
+}
+
+type ParsedGoalUsage = { readonly status: "unavailable" } | { readonly status: "observed"; readonly data: UsageGoalMcpCallEvidence };
+
+const GOAL_USAGE_RESPONSE_KEYS = new Set([
+    "schema",
+    "status",
+    "partial",
+    "calls",
+    "diagnosticCalls",
+    "operationCalls",
+    "unclassifiedCalls",
+    "errors"
+]);
+const UNAVAILABLE_GOAL_USAGE_KEYS = new Set(["schema", "status"]);
+
+function parseOpenLITGoalUsage(value: unknown): ParsedGoalUsage | null {
+    if (!isRecord(value) || value.schema !== GOAL_USAGE_SCHEMA || (value.status !== "observed" && value.status !== "unavailable")) return null;
+    const keys = new Set(Object.keys(value));
+    const expectedKeys = value.status === "unavailable" ? UNAVAILABLE_GOAL_USAGE_KEYS : GOAL_USAGE_RESPONSE_KEYS;
+    if (keys.size !== expectedKeys.size || [...keys].some((key) => !expectedKeys.has(key))) return null;
+    if (value.status === "unavailable") return { status: "unavailable" };
+    if (typeof value.partial !== "boolean") return null;
+    const calls = sessionNumber(value.calls, true);
+    const diagnosticCalls = sessionNumber(value.diagnosticCalls, true);
+    const operationCalls = sessionNumber(value.operationCalls, true);
+    const unclassifiedCalls = sessionNumber(value.unclassifiedCalls, true);
+    const errors = sessionNumber(value.errors, true);
+    if (
+        calls === undefined ||
+        calls === null ||
+        diagnosticCalls === undefined ||
+        diagnosticCalls === null ||
+        operationCalls === undefined ||
+        operationCalls === null ||
+        unclassifiedCalls === undefined ||
+        unclassifiedCalls === null ||
+        errors === undefined ||
+        errors === null ||
+        diagnosticCalls + operationCalls + unclassifiedCalls !== calls ||
+        errors > calls
+    ) {
+        return null;
+    }
+    return {
+        status: "observed",
+        data: {
+            status: "observed",
+            partial: value.partial,
+            calls,
+            diagnosticCalls,
+            operationCalls,
+            unclassifiedCalls,
+            errors
         }
     };
 }

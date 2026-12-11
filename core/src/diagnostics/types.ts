@@ -513,13 +513,15 @@ export interface NativeObservedTurn {
     readonly turnKey: string;
     readonly startedAt: string;
     readonly endedAt: string;
-    readonly durationMs: number;
+    readonly durationMs: number | null;
     readonly interTurnMs: number | null;
     readonly outcome: "completed" | "cancelled";
     readonly goalId: string | null;
     readonly continuationDispatchId: string | null;
     readonly observedAt: string;
 }
+
+export type NativeObservedTurnsStatus = "observed" | "partial" | "unavailable";
 
 /**
 Bounded lifecycle evidence; no claim of native transcript or token coverage.
@@ -533,6 +535,7 @@ export interface NativeSessionEvidence {
     readonly model: string | null;
     readonly workspace: string | null;
     readonly workspaceHistory?: readonly string[];
+    readonly observedTurnsStatus?: NativeObservedTurnsStatus;
     readonly observedTurns?: readonly NativeObservedTurn[];
 }
 
@@ -576,16 +579,50 @@ export interface SessionPeerRequestEvidence {
 Read-only summary of a ChatGPT goal linked to this conversation via its
 authoritative conversation digest. Never carries tokens or private receipts.
 */
+export type SessionLinkedGoalsStatus = "observed" | "partial" | "unavailable";
+
+export interface SessionLinkedGoalBudgetEvidence {
+    readonly continuationsDispatched: number | null;
+    readonly maxContinuations: number | null;
+    readonly activeElapsedMs: number | null;
+    readonly maxWallTimeMinutes: number | null;
+    readonly consecutiveNoProgress: number | null;
+    readonly maxNoProgressContinuations: number | null;
+}
+
+export interface SessionLinkedGoalAttemptEvidence {
+    readonly status: string | null;
+    readonly mode: string | null;
+    readonly requestedAt: string | null;
+    readonly claimedAt: string | null;
+    readonly settledAt: string | null;
+    readonly deliveryEvidence: string | null;
+}
+
+export interface SessionLinkedGoalVerificationChecks {
+    readonly total: number | null;
+    readonly passed: number | null;
+    readonly failed: number | null;
+    readonly pending: number | null;
+    readonly interrupted: number | null;
+    readonly unavailable: number | null;
+    readonly unknown: number | null;
+    readonly blocked: number | null;
+    readonly stale: number | null;
+}
+
 export interface SessionLinkedGoalEvidence {
     readonly goalId: string;
-    readonly status: string;
-    readonly title: string;
+    readonly status: string | null;
     readonly workspace: string | null;
-    readonly progressPercent: number;
-    readonly continuationsDispatched: number;
+    readonly progressPercent: number | null;
     readonly stopCode: string | null;
-    readonly createdAt: string;
-    readonly updatedAt: string;
+    readonly createdAt: string | null;
+    readonly updatedAt: string | null;
+    readonly budget: SessionLinkedGoalBudgetEvidence;
+    readonly latestAttemptObserved: boolean | null;
+    readonly latestAttempt: SessionLinkedGoalAttemptEvidence | null;
+    readonly verificationChecks: SessionLinkedGoalVerificationChecks | null;
 }
 
 /**
@@ -656,6 +693,10 @@ export interface SessionDiagnosticsReport {
     readonly delegatedTasks?: readonly SessionDelegatedTaskEvidence[];
     readonly peerRequests?: readonly SessionPeerRequestEvidence[];
     readonly linkedGoals?: readonly SessionLinkedGoalEvidence[];
+    /**
+  Coverage of the private goal store read for an identified ChatGPT session.
+  */
+    readonly linkedGoalsStatus?: SessionLinkedGoalsStatus;
     readonly changeAttribution?: SessionChangeAttributionReport;
     readonly threads: readonly SessionThreadTrace[];
     readonly router: readonly SessionRouterSummary[];
@@ -1189,7 +1230,7 @@ const nativeObservedTurnSchema = z.object({
     turnKey: z.string(),
     startedAt: z.string(),
     endedAt: z.string(),
-    durationMs: finiteNumberSchema,
+    durationMs: nullableFiniteNumberSchema,
     interTurnMs: nullableFiniteNumberSchema,
     outcome: z.enum(["completed", "cancelled"]),
     goalId: nullableStringSchema,
@@ -1206,6 +1247,7 @@ const nativeSessionEvidenceSchema = z.object({
     model: nullableStringSchema,
     workspace: nullableStringSchema,
     workspaceHistory: stringListSchema.optional(),
+    observedTurnsStatus: z.enum(["observed", "partial", "unavailable"]).optional(),
     observedTurns: z.array(nativeObservedTurnSchema).optional()
 });
 
@@ -1237,17 +1279,59 @@ const sessionPeerRequestEvidenceSchema = z.object({
     goalId: nullableStringSchema
 });
 
-const sessionLinkedGoalEvidenceSchema = z.object({
-    goalId: z.string(),
-    status: z.string(),
-    title: z.string(),
-    workspace: nullableStringSchema,
-    progressPercent: finiteNumberSchema,
-    continuationsDispatched: finiteNumberSchema,
-    stopCode: nullableStringSchema,
-    createdAt: z.string(),
-    updatedAt: z.string()
-});
+const sessionLinkedGoalsStatusSchema = z.enum(["observed", "partial", "unavailable"]);
+
+const sessionLinkedGoalBudgetEvidenceSchema = z
+    .object({
+        continuationsDispatched: nullableFiniteNumberSchema,
+        maxContinuations: nullableFiniteNumberSchema,
+        activeElapsedMs: nullableFiniteNumberSchema,
+        maxWallTimeMinutes: nullableFiniteNumberSchema,
+        consecutiveNoProgress: nullableFiniteNumberSchema,
+        maxNoProgressContinuations: nullableFiniteNumberSchema
+    })
+    .strict();
+
+const sessionLinkedGoalAttemptEvidenceSchema = z
+    .object({
+        status: nullableStringSchema,
+        mode: nullableStringSchema,
+        requestedAt: nullableStringSchema,
+        claimedAt: nullableStringSchema,
+        settledAt: nullableStringSchema,
+        deliveryEvidence: nullableStringSchema
+    })
+    .strict();
+
+const sessionLinkedGoalVerificationChecksSchema = z
+    .object({
+        total: nullableFiniteNumberSchema,
+        passed: nullableFiniteNumberSchema,
+        failed: nullableFiniteNumberSchema,
+        pending: nullableFiniteNumberSchema,
+        interrupted: nullableFiniteNumberSchema,
+        unavailable: nullableFiniteNumberSchema,
+        unknown: nullableFiniteNumberSchema,
+        blocked: nullableFiniteNumberSchema,
+        stale: nullableFiniteNumberSchema
+    })
+    .strict();
+
+const sessionLinkedGoalEvidenceSchema = z
+    .object({
+        goalId: z.string(),
+        status: nullableStringSchema,
+        workspace: nullableStringSchema,
+        progressPercent: nullableFiniteNumberSchema,
+        stopCode: nullableStringSchema,
+        createdAt: nullableStringSchema,
+        updatedAt: nullableStringSchema,
+        budget: sessionLinkedGoalBudgetEvidenceSchema,
+        latestAttemptObserved: z.boolean().nullable(),
+        latestAttempt: sessionLinkedGoalAttemptEvidenceSchema.nullable(),
+        verificationChecks: sessionLinkedGoalVerificationChecksSchema.nullable()
+    })
+    .strict();
 
 const sessionDiagnosticsScopeSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("session"), id: z.string() }).strict(),
@@ -1279,6 +1363,7 @@ export const sessionDiagnosticsReportSchema = z.object({
     delegatedTasks: z.array(sessionDelegatedTaskEvidenceSchema).optional(),
     peerRequests: z.array(sessionPeerRequestEvidenceSchema).optional(),
     linkedGoals: z.array(sessionLinkedGoalEvidenceSchema).optional(),
+    linkedGoalsStatus: sessionLinkedGoalsStatusSchema.optional(),
     changeAttribution: sessionChangeAttributionReportSchema.optional(),
     threads: z.array(sessionThreadTraceSchema),
     router: z.array(sessionRouterSummarySchema),

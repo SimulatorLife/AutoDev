@@ -25,12 +25,21 @@ import path from "node:path";
 import test from "node:test";
 
 import { AGENT_METHODS, AgentApp, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
-import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
+import {
+    flushTelemetryMetrics,
+    getFinishedSpans,
+    METRIC_CONTEXT_COMPACTIONS,
+    recordContextCompaction,
+    resetTelemetryExporter,
+    setTelemetryExporter,
+    setTelemetryMetricExporterForTest
+} from "../src/router/telemetry.ts";
 import { AcpCompactionCollector, type AcpCompactionUpdate } from "../src/xacpx/compaction.ts";
 import { workspaceTelemetryKey } from "../src/telemetry/workspace-identity.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
@@ -63,11 +72,30 @@ The telemetry exporter is installed once for the file: the SDK's tracer
 provider is initialized by the first span, and the exporter cannot be
 replaced after that. Each case clears the recorded spans instead.
 */
+const metricExporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+setTelemetryMetricExporterForTest(metricExporter);
 const exporter = new InMemorySpanExporter();
 setTelemetryExporter(exporter);
 
 function compactionUpdate(update: Record<string, unknown>): AcpCompactionUpdate {
     return update as unknown as AcpCompactionUpdate;
+}
+
+interface ContextCompactionMetricPoint {
+    readonly attributes: Readonly<Record<string, unknown>>;
+    readonly value: number;
+}
+
+async function contextCompactionMetricPoints(): Promise<ContextCompactionMetricPoint[]> {
+    await flushTelemetryMetrics();
+    const points = metricExporter
+        .getMetrics()
+        .flatMap((resource) => resource.scopeMetrics)
+        .flatMap((scope) => scope.metrics)
+        .filter((metric) => metric.descriptor.name === METRIC_CONTEXT_COMPACTIONS)
+        .flatMap((metric) => metric.dataPoints as unknown as readonly ContextCompactionMetricPoint[]);
+    metricExporter.reset();
+    return points;
 }
 
 test("a compaction is collected once, when the agent says how it ended", () => {
@@ -132,6 +160,26 @@ test("a summary the agent clears is not counted as one", () => {
 test("a compaction the agent never finished is not published as a compaction", () => {
     const collector = new AcpCompactionCollector(() => 1000);
     assert.equal(collector.observe(compactionUpdate({ sessionUpdate: "compaction_update", compactionId: "cmp-4", status: "in_progress" })), null);
+});
+
+test("failed and cancelled reports do not increment the completed-compaction counter", async () => {
+    const before = (await contextCompactionMetricPoints()).reduce((total, point) => total + point.value, 0);
+    for (const status of ["failed", "cancelled"] as const) {
+        recordContextCompaction({
+            provider: "claude",
+            requestedModel: "sonnet",
+            role: "worker",
+            workspace: { key: "acme/compaction-fixture" },
+            sessionId: "child-worker-failed-compaction",
+            compactionId: `cmp-${status}`,
+            status,
+            startedAtMs: 1000,
+            endedAtMs: 1200,
+            summaryChars: null
+        });
+    }
+    const after = (await contextCompactionMetricPoints()).reduce((total, point) => total + point.value, 0);
+    assert.equal(after, before);
 });
 
 /**
@@ -214,8 +262,9 @@ test("the client asks for the compaction capability, so the agent reports its co
     );
 });
 
-test("the compaction the agent reported reaches the telemetry as a compaction of its own", async () => {
+test("the compaction the agent reported reaches its span and bounded counter exactly once", async () => {
     resetTelemetryExporter();
+    const before = (await contextCompactionMetricPoints()).reduce((total, point) => total + point.value, 0);
     await withIsolatedAdmissionHome(async () => {
         const manager = new XacpxSessionManager({
             policy: seededRoutingPolicy(),
@@ -270,6 +319,24 @@ test("the compaction the agent reported reaches the telemetry as a compaction of
     );
     assert.equal(compaction.attributes["autodev.session.id"], "child-worker-compaction-turn");
     assert.equal(compaction.attributes["autodev.compaction.summary_chars"], "the earlier conversation".length);
+
+    const metricPoints = await contextCompactionMetricPoints();
+    assert.equal(metricPoints.length, 1, "one completed compaction creates one metric series");
+    const metricPoint = metricPoints[0];
+    assert.ok(metricPoint);
+    assert.equal(metricPoint.value - before, 1, "only the completed agent report increments the counter");
+    const requestedModel = compaction.attributes["autodev.requested_model"];
+    const provider = compaction.attributes["autodev.compaction.provider"];
+    assert.equal(typeof requestedModel, "string");
+    assert.equal(typeof provider, "string");
+    assert.deepEqual(metricPoint.attributes, {
+        "autodev.workspace": compaction.attributes["autodev.workspace"],
+        "autodev.agent.role": "worker",
+        "autodev.requested_model": requestedModel,
+        "autodev.compaction.provider": provider
+    });
+    assert.equal(Object.hasOwn(metricPoint.attributes, "autodev.session.id"), false);
+    assert.equal(Object.hasOwn(metricPoint.attributes, "autodev.compaction.id"), false);
 
     // A compaction is not a request the Runtime routed: it never becomes a
     // logical request, so the request count stays the count of requests.

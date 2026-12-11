@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import openapiTS, { astToString } from "openapi-typescript";
+import { format, resolveConfig } from "prettier";
 
 import { createAutoDevelopmentCli } from "../runtime/src/operations/autodev.ts";
 import { toMultilineBlockComments } from "./operation-types-formatting.ts";
@@ -15,9 +16,17 @@ if (!response.ok) {
 }
 
 const specification = (await response.json()) as Parameters<typeof openapiTS>[0];
-const generated = `// Generated from Incur's OpenAPI document. Do not edit directly.\n\n${toMultilineBlockComments(astToString(await openapiTS(specification)))}`;
+const generatedTypes = await openapiTS(specification);
+const generatedComments = toMultilineBlockComments(astToString(generatedTypes));
+const formattingConfig = (await resolveConfig(outputPath)) ?? {};
+const generated = await format(`// Generated from Incur's OpenAPI document. Do not edit directly.\n\n${generatedComments}`, {
+    ...formattingConfig,
+    filepath: outputPath
+});
 
-if (process.argv.includes("--check")) {
+if (process.argv.includes("--stdout")) {
+    process.stdout.write(generated);
+} else if (process.argv.includes("--check")) {
     let current: string;
     try {
         current = await readFile(outputPath, "utf8");

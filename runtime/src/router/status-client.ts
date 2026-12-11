@@ -1,9 +1,10 @@
-import { parseRouterRuntimeStatus, type RouterRuntimeStatus } from "@simulatorlife/autodev-runtime/router/status";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
-export async function fetchRouterStatus(): Promise<RouterRuntimeStatus> {
-    const host = process.env.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
-    const port = process.env.CODEX_MODEL_ROUTER_PORT ?? "4100";
+import { parseRouterRuntimeStatus, type RouterRuntimeStatus } from "./status.ts";
+
+export async function fetchRouterStatus(environment: NodeJS.ProcessEnv = process.env): Promise<RouterRuntimeStatus> {
+    const host = environment.CODEX_MODEL_ROUTER_HOST ?? "127.0.0.1";
+    const port = environment.CODEX_MODEL_ROUTER_PORT ?? "4100";
     const endpoint = `http://${host}:${port}/status`;
 
     let response: Response;

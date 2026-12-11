@@ -21,6 +21,7 @@ import {
     formatClientSurface,
     isNativeToolCallInFlight,
     type NativeObservedTurn,
+    type NativeObservedTurnsStatus,
     type SessionDelegatedTaskEvidence,
     type SessionDiagnosticsReport,
     type SessionLinkedGoalEvidence,
@@ -1140,6 +1141,7 @@ function renderOverview(
     const delegatedTasks = report.delegatedTasks ?? [];
     const peerRequests = report.peerRequests ?? [];
     const linkedGoals = report.linkedGoals ?? [];
+    const linkedGoalsStatus = report.linkedGoalsStatus;
     const childUsageById = new Map((childUsage?.children ?? []).map((entry) => [entry.sessionId, entry]));
     const sessionThreadColumns = threadColumns(state, report.router);
     const skillRows = sessionSkillUsage(report);
@@ -1313,63 +1315,174 @@ function renderOverview(
             : null;
 
     const linkedGoalsPanel =
-        linkedGoals.length > 0
+        linkedGoalsStatus === "unavailable"
             ? panel(
                   "Associated goals",
-                  React.createElement<DataTableProperties<SessionLinkedGoalEvidence>>(DataTable, {
-                      data: linkedGoals,
-                      columns: [
-                          {
-                              id: "goalId",
-                              header: "Goal",
-                              cell: ({ row: { original: goal } }) =>
-                                  React.createElement(
-                                      NavigationLink,
-                                      {
-                                          href: `/usage?${new URLSearchParams({ goalId: goal.goalId })}`,
-                                          className: ACTION_LINK_CLASS
-                                      },
-                                      goal.goalId
-                                  ),
-                              meta: { weight: 220, align: "tokens" }
-                          },
-                          {
-                              id: "title",
-                              header: "Title",
-                              cell: ({ row: { original: goal } }) => goal.title,
-                              meta: { weight: 220, align: "tokens" }
-                          },
-                          {
-                              id: "status",
-                              header: "Status",
-                              cell: ({ row: { original: goal } }) => React.createElement(Tag, { children: goal.status.replaceAll("_", " ") }),
-                              meta: { weight: 120, align: "tokens" }
-                          },
-                          {
-                              id: "progress",
-                              header: "Progress",
-                              cell: ({ row: { original: goal } }) => `${goal.progressPercent}%`,
-                              meta: { weight: 90, align: "tokens" }
-                          },
-                          {
-                              id: "continuations",
-                              header: "Continuations",
-                              cell: ({ row: { original: goal } }) => String(goal.continuationsDispatched),
-                              meta: { weight: 110, align: "tokens" }
-                          },
-                          {
-                              id: "updated",
-                              header: "Updated",
-                              cell: ({ row: { original: goal } }) => React.createElement(InstantDisplay, { value: goal.updatedAt, label: "Updated" }),
-                              meta: { weight: 160, align: "tokens" }
-                          }
-                      ],
-                      keyExtractor: (goal) => goal.goalId,
-                      emptyMessage: "No associated goal was observed.",
-                      label: "Associated goals"
-                  })
+                  React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, "Goal association evidence is unavailable.")
               )
-            : null;
+            : linkedGoalsStatus === "observed" && linkedGoals.length === 0
+              ? panel("Associated goals", React.createElement("p", { className: MUTED_BODY_CLASS }, "No associated goal was recorded."))
+              : linkedGoalsStatus === "partial" && linkedGoals.length === 0
+                ? panel(
+                      "Associated goals",
+                      React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, "Goal association evidence is partial.")
+                  )
+                : linkedGoals.length > 0
+                  ? panel(
+                        "Associated goals",
+                        React.createElement(
+                            React.Fragment,
+                            null,
+                            linkedGoalsStatus === "partial" &&
+                                React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, "Some goal records could not be read."),
+                            React.createElement<DataTableProperties<SessionLinkedGoalEvidence>>(DataTable, {
+                                data: linkedGoals,
+                                columns: [
+                                    {
+                                        id: "goalId",
+                                        header: "Goal",
+                                        cell: ({ row: { original: goal } }) =>
+                                            React.createElement(
+                                                NavigationLink,
+                                                {
+                                                    href: `/usage?${new URLSearchParams({ goalId: goal.goalId })}`,
+                                                    className: ACTION_LINK_CLASS
+                                                },
+                                                goal.goalId
+                                            ),
+                                        meta: { weight: 220, align: "tokens" }
+                                    },
+                                    {
+                                        id: "workspace",
+                                        header: "Workspace",
+                                        cell: ({ row: { original: goal } }) => goal.workspace ?? NOT_OBSERVED_VALUE,
+                                        meta: { weight: 150, align: "tokens" }
+                                    },
+                                    {
+                                        id: "status",
+                                        header: "Status",
+                                        cell: ({ row: { original: goal } }) => {
+                                            const stopReason =
+                                                goal.stopCode?.replaceAll("_", " ") ??
+                                                (goal.status === "open" || goal.status === "completed" ? "Not applicable" : NOT_OBSERVED_LABEL);
+                                            return React.createElement(
+                                                "div",
+                                                { className: "flex flex-col gap-1" },
+                                                React.createElement(Tag, { children: goal.status?.replaceAll("_", " ") ?? NOT_OBSERVED_LABEL }),
+                                                React.createElement("span", { className: MUTED_META_CLASS }, `Stop: ${stopReason}`)
+                                            );
+                                        },
+                                        meta: { weight: 150, align: "tokens" }
+                                    },
+                                    {
+                                        id: "progress",
+                                        header: "Progress",
+                                        cell: ({ row: { original: goal } }) =>
+                                            goal.progressPercent === null ? NOT_OBSERVED_VALUE : `${goal.progressPercent}%`,
+                                        meta: { weight: 90, align: "tokens" }
+                                    },
+                                    {
+                                        id: "budget",
+                                        header: "Budget use",
+                                        cell: ({ row: { original: goal } }) =>
+                                            [
+                                                `Continuations ${goal.budget.continuationsDispatched ?? NOT_OBSERVED_LABEL} / ${goal.budget.maxContinuations ?? NOT_OBSERVED_LABEL}`,
+                                                `Active ${goal.budget.activeElapsedMs === null ? NOT_OBSERVED_LABEL : formatDurationMs(goal.budget.activeElapsedMs)} / ${goal.budget.maxWallTimeMinutes === null ? NOT_OBSERVED_LABEL : `${String(goal.budget.maxWallTimeMinutes)} min`}`,
+                                                `No progress ${goal.budget.consecutiveNoProgress ?? NOT_OBSERVED_LABEL} / ${goal.budget.maxNoProgressContinuations ?? NOT_OBSERVED_LABEL}`
+                                            ].join(" · "),
+                                        meta: { weight: 230, align: "tokens" }
+                                    },
+                                    {
+                                        id: "latestAttempt",
+                                        header: "Latest continuation",
+                                        cell: ({ row: { original: goal } }) => {
+                                            if (goal.latestAttemptObserved !== true) return NOT_OBSERVED_VALUE;
+                                            const attempt = goal.latestAttempt;
+                                            if (!attempt) return "No continuation attempt was observed.";
+                                            return React.createElement(
+                                                "div",
+                                                { className: "space-y-1" },
+                                                React.createElement(Tag, {
+                                                    children: [attempt.status, attempt.mode].filter(Boolean).map((value) => value?.replaceAll("_", " ")).join(" · ")
+                                                }),
+                                                React.createElement(
+                                                    "div",
+                                                    { className: MUTED_META_CLASS },
+                                                    "Requested: ",
+                                                    attempt.requestedAt
+                                                        ? React.createElement(InstantDisplay, { value: attempt.requestedAt, label: "Continuation requested" })
+                                                        : NOT_OBSERVED_VALUE,
+                                                    " · Claimed: ",
+                                                    attempt.claimedAt
+                                                        ? React.createElement(InstantDisplay, { value: attempt.claimedAt, label: "Continuation claimed" })
+                                                        : NOT_OBSERVED_VALUE,
+                                                    " · Settled: ",
+                                                    attempt.settledAt
+                                                        ? React.createElement(InstantDisplay, { value: attempt.settledAt, label: "Continuation settled" })
+                                                        : NOT_OBSERVED_VALUE,
+                                                    " · Delivery: ",
+                                                    attempt.deliveryEvidence?.replaceAll("_", " ") ?? NOT_OBSERVED_LABEL
+                                                )
+                                            );
+                                        },
+                                        meta: { weight: 300, align: "tokens" }
+                                    },
+                                    {
+                                        id: "verificationChecks",
+                                        header: "Gateway checks",
+                                        cell: ({ row: { original: goal } }) => {
+                                            const checks = goal.verificationChecks;
+                                            if (!checks) return NOT_OBSERVED_VALUE;
+                                            const other =
+                                                checks.interrupted === null || checks.unavailable === null || checks.unknown === null
+                                                    ? NOT_OBSERVED_LABEL
+                                                    : String(checks.interrupted + checks.unavailable + checks.unknown);
+                                            return [
+                                                `${checks.total ?? NOT_OBSERVED_LABEL} total`,
+                                                `${checks.passed ?? NOT_OBSERVED_LABEL} passed`,
+                                                `${checks.failed ?? NOT_OBSERVED_LABEL} failed`,
+                                                `${checks.pending ?? NOT_OBSERVED_LABEL} pending`,
+                                                `${checks.blocked ?? NOT_OBSERVED_LABEL} blocked`,
+                                                `${other} other`,
+                                                `${checks.stale ?? NOT_OBSERVED_LABEL} stale`
+                                            ].join(" · ");
+                                        },
+                                        meta: { weight: 260, align: "tokens" }
+                                    },
+                                    {
+                                        id: "lifecycle",
+                                        header: "Lifecycle",
+                                        cell: ({ row: { original: goal } }) =>
+                                            React.createElement(
+                                                "div",
+                                                { className: "flex flex-col gap-1" },
+                                                React.createElement(
+                                                    "span",
+                                                    null,
+                                                    "Created: ",
+                                                    goal.createdAt
+                                                        ? React.createElement(InstantDisplay, { value: goal.createdAt, label: "Goal created" })
+                                                        : NOT_OBSERVED_VALUE
+                                                ),
+                                                React.createElement(
+                                                    "span",
+                                                    null,
+                                                    "Updated: ",
+                                                    goal.updatedAt
+                                                        ? React.createElement(InstantDisplay, { value: goal.updatedAt, label: "Goal updated" })
+                                                        : NOT_OBSERVED_VALUE
+                                                )
+                                            ),
+                                        meta: { weight: 190, align: "tokens" }
+                                    }
+                                ],
+                                keyExtractor: (goal) => goal.goalId,
+                                emptyMessage: "No associated goal was recorded.",
+                                label: "Associated goals"
+                            })
+                        )
+                    )
+                  : null;
 
     return [
         React.createElement(
@@ -1798,80 +1911,89 @@ function renderSelectedThreadPanels(
     return React.createElement("div", { className: PAGE_SECTION_STACK_CLASS }, threadDetailPanel, turnsPanel, gapsPanel, rolloutItemsPanel);
 }
 
-function renderNativeObservedTurnsPanel(turns: readonly NativeObservedTurn[] | undefined): React.JSX.Element {
+function renderNativeObservedTurnsPanel(
+    turns: readonly NativeObservedTurn[] | undefined,
+    status: NativeObservedTurnsStatus | undefined
+): React.JSX.Element {
     if (!turns || turns.length === 0) {
-        return panel(
-            "Native turns",
-            React.createElement(
-                "p",
-                { className: MUTED_BODY_CLASS },
-                "Native assistant turns were not observed for this session. Turn timing is recorded only when an authorized browser lifecycle observer is active; MCP tool calls are not equated to assistant turns."
-            )
-        );
+        const message =
+            status === "observed"
+                ? "No browser-observed native assistant turn was recorded for this session."
+                : status === "partial"
+                  ? "The browser-observed native turn history is partial; some records could not be read."
+                  : "Native turn history is unavailable. Turn timing is recorded only when an authorized browser lifecycle observer is active; MCP tool calls are not equated to assistant turns.";
+        return panel("Native turns", React.createElement("p", { className: status === "partial" ? CALLOUT_WARNING_CLASS : MUTED_BODY_CLASS, role: status === "partial" ? "status" : undefined }, message));
     }
     return panel(
         "Browser-observed native turns",
-        React.createElement<DataTableProperties<NativeObservedTurn>>(DataTable, {
-            data: turns,
-            columns: [
-                {
-                    id: "turnKey",
-                    header: "Turn",
-                    cell: ({ row: { original: turn } }) => turn.turnKey,
-                    meta: { weight: 210, align: "tokens" }
-                },
-                {
-                    id: "started",
-                    header: "Started",
-                    cell: ({ row: { original: turn } }) => React.createElement(InstantDisplay, { value: turn.startedAt, label: "Started" }),
-                    meta: { weight: 160, align: "tokens" }
-                },
-                {
-                    id: "ended",
-                    header: "Ended",
-                    cell: ({ row: { original: turn } }) => React.createElement(InstantDisplay, { value: turn.endedAt, label: "Ended" }),
-                    meta: { weight: 160, align: "tokens" }
-                },
-                {
-                    id: "duration",
-                    header: "Duration",
-                    cell: ({ row: { original: turn } }) => `${Math.round(turn.durationMs / 100) / 10}s`,
-                    meta: { weight: 90, align: "tokens" }
-                },
-                {
-                    id: "interTurn",
-                    header: "Inter-turn",
-                    cell: ({ row: { original: turn } }) =>
-                        turn.interTurnMs === null ? NOT_OBSERVED_VALUE : `${Math.round(turn.interTurnMs / 100) / 10}s`,
-                    meta: { weight: 100, align: "tokens" }
-                },
-                {
-                    id: "outcome",
-                    header: "Outcome",
-                    cell: ({ row: { original: turn } }) => React.createElement(Tag, { children: turn.outcome }),
-                    meta: { weight: 110, align: "tokens" }
-                },
-                {
-                    id: "goal",
-                    header: "Goal",
-                    cell: ({ row: { original: turn } }) =>
-                        turn.goalId
-                            ? React.createElement(
-                                  NavigationLink,
-                                  {
-                                      href: `/usage?${new URLSearchParams({ goalId: turn.goalId })}`,
-                                      className: ACTION_LINK_CLASS
-                                  },
-                                  turn.goalId.slice(0, 8)
-                              )
-                            : NOT_OBSERVED_VALUE,
-                    meta: { weight: 100, align: "tokens" }
-                }
-            ],
-            keyExtractor: (turn) => turn.turnKey,
-            emptyMessage: "No browser-observed native turn was recorded.",
-            label: "Browser-observed native turns"
-        })
+        React.createElement(
+            "div",
+            { className: PANEL_CONTENT_STACK_CLASS },
+            status === "partial" &&
+                React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, "Some browser-observed turn records could not be read."),
+            React.createElement<DataTableProperties<NativeObservedTurn>>(DataTable, {
+                data: turns,
+                columns: [
+                    {
+                        id: "turnKey",
+                        header: "Turn",
+                        cell: ({ row: { original: turn } }) => turn.turnKey,
+                        meta: { weight: 210, align: "tokens" }
+                    },
+                    {
+                        id: "started",
+                        header: "Started",
+                        cell: ({ row: { original: turn } }) => React.createElement(InstantDisplay, { value: turn.startedAt, label: "Started" }),
+                        meta: { weight: 160, align: "tokens" }
+                    },
+                    {
+                        id: "ended",
+                        header: "Ended",
+                        cell: ({ row: { original: turn } }) => React.createElement(InstantDisplay, { value: turn.endedAt, label: "Ended" }),
+                        meta: { weight: 160, align: "tokens" }
+                    },
+                    {
+                        id: "duration",
+                        header: "Duration",
+                        cell: ({ row: { original: turn } }) =>
+                            turn.durationMs === null ? NOT_OBSERVED_VALUE : `${Math.round(turn.durationMs / 100) / 10}s`,
+                        meta: { weight: 90, align: "tokens" }
+                    },
+                    {
+                        id: "interTurn",
+                        header: "Inter-turn",
+                        cell: ({ row: { original: turn } }) =>
+                            turn.interTurnMs === null ? NOT_OBSERVED_VALUE : `${Math.round(turn.interTurnMs / 100) / 10}s`,
+                        meta: { weight: 100, align: "tokens" }
+                    },
+                    {
+                        id: "outcome",
+                        header: "Outcome",
+                        cell: ({ row: { original: turn } }) => React.createElement(Tag, { children: turn.outcome }),
+                        meta: { weight: 110, align: "tokens" }
+                    },
+                    {
+                        id: "goal",
+                        header: "Goal",
+                        cell: ({ row: { original: turn } }) =>
+                            turn.goalId
+                                ? React.createElement(
+                                      NavigationLink,
+                                      {
+                                          href: `/usage?${new URLSearchParams({ goalId: turn.goalId })}`,
+                                          className: ACTION_LINK_CLASS
+                                      },
+                                      turn.goalId.slice(0, 8)
+                                  )
+                                : NOT_OBSERVED_VALUE,
+                        meta: { weight: 100, align: "tokens" }
+                    }
+                ],
+                keyExtractor: (turn) => turn.turnKey,
+                emptyMessage: "No browser-observed native turn was recorded.",
+                label: "Browser-observed native turns"
+            })
+        )
     );
 }
 
@@ -1915,7 +2037,7 @@ function renderThreads(report: SessionDiagnosticsReport, state: SessionDiagnosti
     return React.createElement(
         "div",
         { className: PAGE_SECTION_STACK_CLASS },
-        report.nativeSession ? renderNativeObservedTurnsPanel(report.nativeSession.observedTurns) : null,
+        report.nativeSession ? renderNativeObservedTurnsPanel(report.nativeSession.observedTurns, report.nativeSession.observedTurnsStatus) : null,
         report.threads.length > 0
             ? React.createElement("nav", { "aria-label": "Thread filter", className: "flex flex-wrap gap-3" }, ...threadLinks)
             : null,

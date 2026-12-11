@@ -18,6 +18,7 @@ import {
     type SessionDiagnosticsAggregates,
     type SessionDiagnosticsReport,
     type SessionLinkedGoalEvidence,
+    type SessionLinkedGoalsStatus,
     type SessionPagedSlice,
     type SessionRouterEventRow,
     type SessionRouterProviderStats,
@@ -485,6 +486,7 @@ function resolveLineageSeeds(
 interface ResolvedNativeContext {
     readonly native: (ObservedNativeSession & { readonly observedTurns?: readonly NativeObservedTurn[] }) | undefined;
     readonly linkedGoals: readonly SessionLinkedGoalEvidence[];
+    readonly linkedGoalsStatus?: SessionLinkedGoalsStatus;
     readonly hasNativeChatgptEvidence: boolean;
 }
 
@@ -524,8 +526,10 @@ function resolveNativeContext(input: {
     const bindingWorkspace = nativeLookupId === null ? null : workspaceLabelForNativeChatgpt(nativeLookupId, input.chatgptBindings);
     const bindingWorkspaceHistory = nativeLookupId === null ? [] : workspaceHistoryForNativeChatgpt(nativeLookupId, input.chatgptBindings);
     const bindingStamps = nativeLookupId === null ? null : bindingTimestampsForNativeChatgpt(nativeLookupId, input.chatgptBindings);
-    const linkedGoals = readLinkedChatgptGoals(input.codexHome, nativeLookupId);
-    const observedTurns = readObservedChatgptTurns(input.codexHome, nativeLookupId);
+    const linkedGoalsRead = nativeLookupId === null ? null : readLinkedChatgptGoals(input.codexHome, nativeLookupId);
+    const linkedGoals = linkedGoalsRead?.goals ?? [];
+    const observedTurnsRead = readObservedChatgptTurns(input.codexHome, nativeLookupId);
+    const observedTurns = observedTurnsRead.turns;
     const mergedWorkspaceHistory = [...new Set([...(observedNative?.workspaceHistory ?? []), ...bindingWorkspaceHistory])];
     const fallbackLastObservedAt =
         [
@@ -567,7 +571,8 @@ function resolveNativeContext(input: {
             firstObservedAt: fallbackFirstObservedAt ?? observedNative.firstObservedAt ?? null,
             workspace: observedNative.workspace ?? bindingWorkspace,
             ...(mergedWorkspaceHistory.length > 0 && { workspaceHistory: mergedWorkspaceHistory }),
-            ...(observedTurns.length > 0 && { observedTurns })
+            observedTurnsStatus: observedTurnsRead.status,
+            observedTurns
         };
     } else if (hasNativeChatgptEvidence && fallbackLastObservedAt !== null && input.resolvedNativeParentId !== null) {
         native = {
@@ -581,10 +586,16 @@ function resolveNativeContext(input: {
             model: null,
             workspace: bindingWorkspace,
             ...(mergedWorkspaceHistory.length > 0 && { workspaceHistory: mergedWorkspaceHistory }),
-            ...(observedTurns.length > 0 && { observedTurns })
+            observedTurnsStatus: observedTurnsRead.status,
+            observedTurns
         };
     }
-    return { native, linkedGoals, hasNativeChatgptEvidence };
+    return {
+        native,
+        linkedGoals,
+        ...(linkedGoalsRead && { linkedGoalsStatus: linkedGoalsRead.status }),
+        hasNativeChatgptEvidence
+    };
 }
 
 function resolveRootIdentity(input: {
@@ -633,7 +644,8 @@ function serializeNativeSession(native: ResolvedNativeContext["native"]): Sessio
         model: native.model,
         workspace: native.workspace,
         ...(native.workspaceHistory && native.workspaceHistory.length > 0 && { workspaceHistory: native.workspaceHistory }),
-        ...(native.observedTurns && native.observedTurns.length > 0 && { observedTurns: native.observedTurns })
+        ...(native.observedTurnsStatus !== undefined && { observedTurnsStatus: native.observedTurnsStatus }),
+        ...(native.observedTurns !== undefined && { observedTurns: native.observedTurns })
     };
 }
 
@@ -864,7 +876,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         ...standalonePins.map((pin) => summarizeRouterForPin(pin, rows, options.includeEvents))
     ];
     const { liveResult, efficiency } = await resolveMachineContext(options, taskScope);
-    const { native, linkedGoals, hasNativeChatgptEvidence } = resolveNativeContext({
+    const { native, linkedGoals, linkedGoalsStatus, hasNativeChatgptEvidence } = resolveNativeContext({
         codexHome: options.codexHome,
         routerLog: options.routerLog,
         requestedId: options.id,
@@ -927,6 +939,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         ...(delegatedTasks.length > 0 && { delegatedTasks }),
         ...(peerRequests.length > 0 && { peerRequests }),
         ...(linkedGoals.length > 0 && { linkedGoals }),
+        ...(linkedGoalsStatus && { linkedGoalsStatus }),
         changeAttribution,
         threads,
         router,

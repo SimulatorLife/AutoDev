@@ -876,13 +876,40 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                         {
                             goalId,
                             status: "completed",
-                            title: "Ship ChatGPT diagnostics",
                             workspace: "ProjectA",
                             progressPercent: 100,
                             continuationsDispatched: 1,
                             stopCode: null,
                             createdAt: "2026-12-07T15:01:00.000Z",
-                            updatedAt: "2026-12-07T15:38:00.000Z"
+                            updatedAt: "2026-12-07T15:38:00.000Z",
+                            budget: {
+                                continuationsDispatched: 1,
+                                maxContinuations: 5,
+                                activeElapsedMs: 60_000,
+                                maxWallTimeMinutes: 120,
+                                consecutiveNoProgress: 0,
+                                maxNoProgressContinuations: 3
+                            },
+                            latestAttemptObserved: true,
+                            latestAttempt: {
+                                status: "acknowledged",
+                                mode: "automatic",
+                                requestedAt: "2026-12-07T15:37:00.000Z",
+                                claimedAt: "2026-12-07T15:37:01.000Z",
+                                settledAt: "2026-12-07T15:37:30.000Z",
+                                deliveryEvidence: "acknowledgment"
+                            },
+                            verificationChecks: {
+                                total: 2,
+                                passed: 2,
+                                failed: 0,
+                                pending: 0,
+                                interrupted: 0,
+                                unavailable: 0,
+                                unknown: 0,
+                                blocked: 0,
+                                stale: 0
+                            }
                         }
                     ]
                 });

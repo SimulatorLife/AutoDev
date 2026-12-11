@@ -1,4 +1,5 @@
 diff --git a/src/Cli.ts b/src/Cli.ts
+index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b2d7f692e 100644
 --- a/src/Cli.ts
 +++ b/src/Cli.ts
 @@ -2494,4 +2494,10 @@
@@ -15,7 +16,31 @@ diff --git a/src/Cli.ts b/src/Cli.ts
 +    }
 +  } else {
      try {
+@@ -2560,7 +2566,22 @@
+   const { command, path, rest } = resolved
++  if (req.method === 'GET') {
++    const optionsSchema = options.globals
++      ? z.object({ ...command.options?.shape, ...options.globals.schema.shape })
++      : command.options
++    const properties = optionsSchema
++      ? Schema.toJsonSchema(optionsSchema, { io: 'input' }).properties
++      : undefined
++    if (isRecord(properties)) {
++      for (const [key, schema] of Object.entries(properties)) {
++        if (isRecord(schema) && schema.type === 'array' && typeof inputOptions[key] === 'string') {
++          inputOptions[key] = [inputOptions[key]]
++        }
++      }
++    }
++  }
+   const groupMiddlewares = 'middlewares' in resolved ? resolved.middlewares : []
+   return executeCommand(path, command, rest, inputOptions, req, start, {
+     ...options,
+     groupMiddlewares,
+   })
+ }
 diff --git a/src/Openapi.ts b/src/Openapi.ts
+index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b353010f47e482 100644
 --- a/src/Openapi.ts
 +++ b/src/Openapi.ts
 @@ -210,2 +210,2 @@
@@ -24,6 +49,7 @@ diff --git a/src/Openapi.ts b/src/Openapi.ts
 +  const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined
 +  const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined
 diff --git a/dist/Cli.js b/dist/Cli.js
+index 4d6e56ccdac24cccb70980b3cd01ab19edce2280..da51ef8bec73bb7c56bb0dfb4a1ceeac3e4a88e9 100644
 --- a/dist/Cli.js
 +++ b/dist/Cli.js
 @@ -1778,6 +1778,14 @@
@@ -46,7 +72,31 @@ diff --git a/dist/Cli.js b/dist/Cli.js
 +    }
 +    else {
          try {
+@@ -1832,7 +1840,22 @@
+     const { command, path, rest } = resolved;
++    if (req.method === 'GET') {
++        const optionsSchema = options.globals
++            ? z.object({ ...command.options?.shape, ...options.globals.schema.shape })
++            : command.options;
++        const properties = optionsSchema
++            ? Schema.toJsonSchema(optionsSchema, { io: 'input' }).properties
++            : undefined;
++        if (isRecord(properties)) {
++            for (const [key, schema] of Object.entries(properties)) {
++                if (isRecord(schema) && schema.type === 'array' && typeof inputOptions[key] === 'string') {
++                    inputOptions[key] = [inputOptions[key]];
++                }
++            }
++        }
++    }
+     const groupMiddlewares = 'middlewares' in resolved ? resolved.middlewares : [];
+     return executeCommand(path, command, rest, inputOptions, req, start, {
+         ...options,
+         groupMiddlewares,
+     });
+ }
 diff --git a/dist/Openapi.js b/dist/Openapi.js
+index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d681ec2a8 100644
 --- a/dist/Openapi.js
 +++ b/dist/Openapi.js
 @@ -53,2 +53,2 @@

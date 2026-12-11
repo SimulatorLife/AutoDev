@@ -10,6 +10,7 @@ export const CONTROL_API_MCP_APPLIED_SCHEMA_ID = "autodev-control-mcp-applied-v3
 export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID = "autodev-control-mcp-server-patch-v2" as const;
 export const CHATGPT_TUNNEL_SCHEMA_ID = "autodev-chatgpt-tunnel-v2" as const;
 export const EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID = "autodev-external-workspace-admissions-v1" as const;
+export const EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH = "/control/mcp-gateway/external-workspaces";
 export const CHATGPT_GOALS_SCHEMA_ID = "autodev-chatgpt-goals-v1" as const;
 
 /**
@@ -498,26 +499,23 @@ export const externalWorkspaceAdmissionsStatusSchema = z
     })
     .readonly();
 
-export const externalWorkspaceAdmissionMutationSchema = z.discriminatedUnion("action", [
-    z
-        .object({
-            action: z.literal("admit"),
-            expectedRevision: controlApiRevisionSchema,
-            conversationKey: externalConversationDigestSchema,
-            role: externalRoleSchema,
-            workspace: z.string().min(1).max(4096),
-            rebind: z.boolean().optional()
-        })
-        .strict(),
-    z
-        .object({
-            action: z.literal("revoke"),
-            expectedRevision: controlApiRevisionSchema,
-            conversationKey: externalConversationDigestSchema,
-            role: externalRoleSchema
-        })
-        .strict()
-]);
+export const externalWorkspaceAdmissionInputSchema = z
+    .object({
+        expectedRevision: controlApiRevisionSchema,
+        conversationKey: externalConversationDigestSchema,
+        role: externalRoleSchema,
+        workspace: z.string().min(1).max(4096),
+        rebind: z.boolean().optional()
+    })
+    .strict();
+
+export const externalWorkspaceRevocationInputSchema = z
+    .object({
+        expectedRevision: controlApiRevisionSchema,
+        conversationKey: externalConversationDigestSchema,
+        role: externalRoleSchema
+    })
+    .strict();
 
 const chatgptGoalRecordKeySchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const chatgptGoalStatusViewSchema = z.enum(["open", "paused", "blocked", "completed", "cancelled"]);

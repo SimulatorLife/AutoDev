@@ -40,7 +40,7 @@ import {
     resolveSelectedExternalWorkspace,
     selectExternalWorkspace
 } from "./external-workspace-state.ts";
-import { admitWorkspace, issueSessionGrant, newGrantSession, type SessionGrantClaims } from "./session-grant.ts";
+import { admitWorkspace, issueSessionAttributionContext, issueSessionGrant, newGrantSession, type SessionGrantClaims } from "./session-grant.ts";
 
 /**
 The role and server name shapes a local surface URL is built from.
@@ -117,7 +117,9 @@ export function issueLaunchGrant(options: {
     readonly session?: string;
     readonly runtimeSession?: boolean;
     readonly parentCoordinator?: string;
-}): { grant: string; renew(): string } {
+    readonly provider?: string | null;
+    readonly model?: string | null;
+}): { grant: string; attributionContext?: string; renew(): string } {
     const home = options.env.HOME?.trim() || homedir();
     const codexHome = options.env.CODEX_HOME?.trim() || path.join(home, ".codex");
     const admission = readLocalAdmission(codexHome);
@@ -141,7 +143,12 @@ export function issueLaunchGrant(options: {
             : { session: newGrantSession() })
     };
     const renew = () => issueSessionGrant(admission.secret, claims);
-    return { grant: renew(), renew };
+    const grant = renew();
+    const attributionContext = issueSessionAttributionContext(admission.secret, grant, {
+        ...(options.provider !== undefined && { provider: options.provider }),
+        ...(options.model !== undefined && { model: options.model })
+    });
+    return { grant, ...(attributionContext && { attributionContext }), renew };
 }
 
 export interface GatewayAdmissionContext {

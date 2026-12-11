@@ -4,7 +4,6 @@ import path from "node:path";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { ensureModelRouter, ingressControlSocketPath, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
 import { startRouterServer } from "@simulatorlife/autodev-runtime/router/server";
-import type { RouterRuntimeStatus } from "@simulatorlife/autodev-runtime/router/status";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
     type IngressActivationResponse,
@@ -14,17 +13,15 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
 import { isChoice, unsupportedChoice } from "./command-choice.ts";
-import { fetchRouterStatus } from "./router-status-client.ts";
 
 /**
 The router vocabulary, owned here and consumed by validation, help, and errors.
 */
-export const ROUTER_COMMANDS = ["run", "ensure", "status", "rollback"] as const;
+export const ROUTER_COMMANDS = ["run", "ensure", "rollback"] as const;
 
 export interface RouterCommandBackend {
     run(): number;
     ensure(): number | Promise<number>;
-    status(): RouterRuntimeStatus | Promise<RouterRuntimeStatus>;
     rollback(): Promise<IngressActivationResponse>;
 }
 
@@ -58,7 +55,6 @@ const defaultRouterBackend: RouterCommandBackend = {
         }
         return result.exitCode;
     },
-    status: fetchRouterStatus,
     rollback: () => rollbackRouterGeneration()
 };
 
@@ -68,7 +64,7 @@ export function dispatchRouterCommand(command: string, backend: RouterCommandBac
     }
     if (command === "run") return backend.run();
     if (command === "ensure") return backend.ensure();
-    return printReport(command === "status" ? backend.status() : backend.rollback());
+    return printReport(backend.rollback());
 }
 
 async function printReport(report: unknown): Promise<number> {

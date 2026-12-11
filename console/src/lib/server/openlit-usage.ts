@@ -21,7 +21,13 @@ import {
     type UsageTimeRange,
     type UsageVariableId
 } from "@simulatorlife/autodev-core";
-import { type OpenLITSessionResult, type OpenLITTraceResult, OpenLITUsageClient, type OpenLITUsageResult } from "@simulatorlife/autodev-data/usage";
+import {
+    type OpenLITGoalUsageResult,
+    type OpenLITSessionResult,
+    type OpenLITTraceResult,
+    OpenLITUsageClient,
+    type OpenLITUsageResult
+} from "@simulatorlife/autodev-data/usage";
 
 import { readSecretFromFile } from "./secret-file.ts";
 
@@ -42,6 +48,10 @@ export type ConsoleUsageResult = OpenLITUsageResult | { readonly kind: "not-conf
 export type ConsoleTraceResult = OpenLITTraceResult | { readonly kind: "not-configured" };
 
 export type ConsoleSessionUsageResult = OpenLITSessionResult | { readonly kind: "not-configured" };
+
+export type ConsoleGoalMcpUsageResult =
+    | OpenLITGoalUsageResult
+    | { readonly kind: "not-configured" };
 
 export interface UsageEndpointFailureDescription {
     readonly title: string;
@@ -151,6 +161,16 @@ export function loadOpenLITSessionUsage(
     const config = readOpenLITUsageConfig(environment);
     if (!config) return Promise.resolve({ kind: NOT_CONFIGURED_KIND });
     return new OpenLITUsageClient(config).querySession(sessionId, selection, pagination);
+}
+
+export function loadOpenLITGoalUsage(
+    goalId: unknown,
+    selection: UsageSessionQuerySelection,
+    environment: OpenLITUsageEnvironment = process.env
+): Promise<ConsoleGoalMcpUsageResult> {
+    const config = readOpenLITUsageConfig(environment);
+    if (!config) return Promise.resolve({ kind: NOT_CONFIGURED_KIND });
+    return new OpenLITUsageClient(config).queryGoal(goalId, selection);
 }
 
 export function loadOpenLITTrace(spanId: string, environment: OpenLITUsageEnvironment = process.env): Promise<ConsoleTraceResult> {

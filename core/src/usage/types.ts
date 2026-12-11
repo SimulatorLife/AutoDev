@@ -672,6 +672,25 @@ export interface UsageSessionEvidence {
 }
 
 /**
+A fixed summary of MCP calls the gateway correlated with one goal incarnation.
+
+These are tool invocations, not proof of committed goal transitions or native
+message delivery. Unclassified calls retain older spans that had a goal ID
+but predate diagnostic/operation classification.
+*/
+export type UsageGoalMcpCallEvidence =
+    | { readonly status: "unavailable" }
+    | {
+          readonly status: "observed";
+          readonly partial: boolean;
+          readonly calls: number;
+          readonly diagnosticCalls: number;
+          readonly operationCalls: number;
+          readonly unclassifiedCalls: number;
+          readonly errors: number;
+      };
+
+/**
 Safe, bounded trace activity for the Usage history table.
 */
 export interface UsageTraceAttempt {

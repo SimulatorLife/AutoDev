@@ -96,7 +96,7 @@ export function createEntryLoader(
     const boundary = path.resolve(checkoutRoot);
     return async ({ entry, factory }) => {
         const resolved = resolveEntryModule(integrationDirectory, boundary, entry);
-        const module: unknown = await import(pathToFileURL(resolved).href);
+        const module: unknown = await import(/* @runtime-external-import */ pathToFileURL(resolved).href);
         if (typeof module !== "object" || module === null) {
             throw new TypeError("The entry module did not export an object.");
         }

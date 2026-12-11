@@ -12,7 +12,7 @@ request in backends confined to that workspace. A grant is an HMAC over its
 claims with the gateway's private admission secret, so a holder can neither
 widen its role nor move it to another workspace or session.
 */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -34,7 +34,15 @@ gateway that predates it ignores it instead of refusing the grant.
 */
 export const HOST_SKILL_READS_META_KEY = "autodev/host-skill-reads";
 
+/**
+A signed per-call observation hint carrying the Runtime-selected provider and model.
+It stays separate from admission claims and is bound to one exact session grant.
+*/
+export const MCP_ATTRIBUTION_CONTEXT_META_KEY = "autodev/attribution-context";
+
 const GRANT_VERSION = "v1";
+const ATTRIBUTION_CONTEXT_VERSION = "mcp-attribution-v1";
+const ATTRIBUTION_VALUE_MAX_LENGTH = 64;
 // Long enough for a working session; the adapter renews long before expiry.
 export const SESSION_GRANT_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -73,6 +81,79 @@ The grant's claims, or null for a forged, malformed or expired grant.
 */
 export function verifySessionGrant(secret: string, token: unknown, now: number = Date.now()): SessionGrantClaims | null {
     return verifySignedToken(secret, GRANT_VERSION, claimsSchema, token, now);
+}
+
+const attributionContextSchema = z
+    .object({
+        grantDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+        workspace: z.string().refine(path.isAbsolute),
+        role: z.string().regex(/^[a-z0-9-]+$/u),
+        session: z.string().regex(/^[A-Za-z0-9_.:-]{8,128}$/u),
+        provider: z.string().min(1).max(ATTRIBUTION_VALUE_MAX_LENGTH).optional(),
+        model: z.string().min(1).max(ATTRIBUTION_VALUE_MAX_LENGTH).optional(),
+        expiresAt: z.number().int().positive()
+    })
+    .strict()
+    .refine((claims) => claims.provider !== undefined || claims.model !== undefined);
+export type SessionAttributionContextClaims = z.infer<typeof attributionContextSchema>;
+
+function digestGrant(grant: string): string {
+    return createHash("sha256").update(grant).digest("hex");
+}
+
+/**
+Issue provider/model observation context for a Runtime-owned session grant.
+The signed context is bound to the exact grant and expires with it.
+*/
+export function issueSessionAttributionContext(
+    secret: string,
+    grantToken: string,
+    context: { readonly provider?: string | null; readonly model?: string | null }
+): string | null {
+    const grant = verifySessionGrant(secret, grantToken);
+    if (!grant || grant.runtimeSession !== true) return null;
+    const provider = typeof context.provider === "string" ? context.provider.trim() : "";
+    const model = typeof context.model === "string" ? context.model.trim() : "";
+    const invalidProvider = context.provider != null && (provider.length === 0 || provider.length > ATTRIBUTION_VALUE_MAX_LENGTH);
+    const invalidModel = context.model != null && (model.length === 0 || model.length > ATTRIBUTION_VALUE_MAX_LENGTH);
+    if (invalidProvider || invalidModel) return null;
+    if (!provider && !model) return null;
+    return issueSignedToken(secret, ATTRIBUTION_CONTEXT_VERSION, attributionContextSchema, {
+        grantDigest: digestGrant(grantToken),
+        workspace: grant.workspace,
+        role: grant.role,
+        session: grant.session,
+        ...(provider && { provider }),
+        ...(model && { model }),
+        expiresAt: grant.expiresAt
+    });
+}
+
+/**
+Return signed Runtime-owned observation facts only when they match the exact
+verified grant carried by the same request.
+*/
+export function verifySessionAttributionContext(
+    secret: string,
+    token: unknown,
+    grantToken: unknown,
+    now: number = Date.now()
+): SessionAttributionContextClaims | null {
+    if (typeof grantToken !== "string") return null;
+    const grant = verifySessionGrant(secret, grantToken, now);
+    if (!grant || grant.runtimeSession !== true) return null;
+    const context = verifySignedToken(secret, ATTRIBUTION_CONTEXT_VERSION, attributionContextSchema, token, now);
+    if (
+        !context ||
+        context.grantDigest !== digestGrant(grantToken) ||
+        context.workspace !== grant.workspace ||
+        context.role !== grant.role ||
+        context.session !== grant.session ||
+        context.expiresAt !== grant.expiresAt
+    ) {
+        return null;
+    }
+    return context;
 }
 
 /**

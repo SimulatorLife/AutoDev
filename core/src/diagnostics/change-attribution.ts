@@ -57,7 +57,6 @@ authorship without per-operation object or file proof.
 export const CHANGE_ATTRIBUTION_KNOWN_GAPS = [
     "direct_shell_outside_mcp_gateway",
     "workspace_mutation_commands_without_file_proof",
-    "async_task_backed_mcp_calls",
     "cross_process_mutation_overlap_without_operation_proof",
     "git_commit_output_without_object_proof"
 ] as const;

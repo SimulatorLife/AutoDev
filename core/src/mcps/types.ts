@@ -1,4 +1,13 @@
+import type { z } from "zod";
+
 import type { AgentRole } from "../agents/types.ts";
+import type {
+    externalWorkspaceAdmissionInputSchema,
+    externalWorkspaceAdmissionsStatusSchema,
+    externalWorkspaceRevocationInputSchema,
+    externalWorkspaceBindingViewSchema,
+    pendingExternalWorkspaceRequestSchema
+} from "../control-api/mcps.ts";
 import type { RuleSyncValidationIssue } from "../validation/types.ts";
 
 export interface McpServerConfig {
@@ -204,51 +213,12 @@ export type ChatgptTunnelMutation =
 Operator-controlled external conversation workspace admissions for the shared
 MCP gateway. Never carries signed session grants or raw platform session IDs.
 */
-export const EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH = "/control/mcp-gateway/external-workspaces";
-
-export interface ExternalWorkspaceBindingView {
-    readonly bindingId: string;
-    readonly conversationKey: string;
-    readonly role: string;
-    readonly workspace: string;
-    readonly workspaceLabel: string;
-    readonly session: string;
-    readonly admittedAt: string;
-    readonly expiresAt: string;
-    readonly admittedBy: string;
-}
-
-export interface PendingExternalWorkspaceRequest {
-    readonly conversationKey: string;
-    readonly role: string;
-    readonly firstSeenAt: string;
-    readonly lastSeenAt: string;
-    readonly expiresAt: string;
-    readonly nominatedProject?: string | undefined;
-}
-
-export interface ExternalWorkspaceAdmissionsStatus {
-    readonly schema: "autodev-external-workspace-admissions-v1";
-    readonly revision: string;
-    readonly bindings: readonly ExternalWorkspaceBindingView[];
-    readonly pending: readonly PendingExternalWorkspaceRequest[];
-}
-
+export type ExternalWorkspaceBindingView = z.infer<typeof externalWorkspaceBindingViewSchema>;
+export type PendingExternalWorkspaceRequest = z.infer<typeof pendingExternalWorkspaceRequestSchema>;
+export type ExternalWorkspaceAdmissionsStatus = z.infer<typeof externalWorkspaceAdmissionsStatusSchema>;
 export type ExternalWorkspaceAdmissionMutation =
-    | {
-          action: "admit";
-          expectedRevision: string;
-          conversationKey: string;
-          role: string;
-          workspace: string;
-          rebind?: boolean;
-      }
-    | {
-          action: "revoke";
-          expectedRevision: string;
-          conversationKey: string;
-          role: string;
-      };
+    | ({ readonly action: "admit" } & z.infer<typeof externalWorkspaceAdmissionInputSchema>)
+    | ({ readonly action: "revoke" } & z.infer<typeof externalWorkspaceRevocationInputSchema>);
 
 /**
 Operator-initiated diagnostics-only ChatGPT conversation identity verification.

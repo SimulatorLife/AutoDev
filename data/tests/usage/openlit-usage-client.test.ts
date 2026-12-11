@@ -1750,3 +1750,86 @@ test("Agent launch Usage keeps root and child separate and enforces pre-selectio
     assert.equal(skillFiltered.data.metrics.agentLaunches.notApplicableReason, "unsupported-filter");
     assert.deepEqual(skillFiltered.data.metrics.agentLaunches.unsupportedFilters, ["skill"]);
 });
+
+
+test("OpenLITUsageClient reads fixed, goal-scoped MCP counts and keeps unknown classifications visible", async () => {
+    const goalId = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
+    let requestUrl = "";
+    let requestInit: RequestInit | undefined;
+    const client = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "goal-usage-secret",
+        fetchImpl: async (input, init) => {
+            requestUrl = String(input);
+            requestInit = init;
+            return response({
+                schema: "autodev-openlit-goal-usage-v1",
+                status: "observed",
+                partial: true,
+                calls: 9,
+                diagnosticCalls: 2,
+                operationCalls: 5,
+                unclassifiedCalls: 2,
+                errors: 1
+            });
+        }
+    });
+
+    const result = await client.queryGoal(goalId, {
+        range: "CUSTOM",
+        customRange: { startDate: "2026-12-01", endDate: "2026-12-10" }
+    });
+    assert.equal(result.kind, "ok");
+    assert.equal(requestUrl, "http://openlit.local/api/autodev/usage/goal");
+    assert.equal(requestInit?.method, "POST");
+    assert.deepEqual(JSON.parse(String(requestInit?.body)), {
+        goalId,
+        range: "CUSTOM",
+        customRange: { startDate: "2026-12-01", endDate: "2026-12-10" }
+    });
+    assert.equal(requestInit?.cache, "no-store");
+    assert.deepEqual(requestInit?.headers, {
+        Authorization: "Bearer goal-usage-secret",
+        Accept: "application/json",
+        "Content-Type": "application/json"
+    });
+    if (result.kind !== "ok") return;
+    assert.deepEqual(result.data, {
+        status: "observed",
+        partial: true,
+        calls: 9,
+        diagnosticCalls: 2,
+        operationCalls: 5,
+        unclassifiedCalls: 2,
+        errors: 1
+    });
+    assert.equal(Object.hasOwn(result.data, "goalId"), false);
+});
+
+test("OpenLIT goal usage rejects malformed identities and inconsistent fixed summaries", async () => {
+    let fetches = 0;
+    let responseBody: unknown = {
+        schema: "autodev-openlit-goal-usage-v1",
+        status: "observed",
+        partial: false,
+        calls: 4,
+        diagnosticCalls: 1,
+        operationCalls: 2,
+        unclassifiedCalls: 0,
+        errors: 0
+    };
+    const client = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "goal-usage-secret",
+        fetchImpl: async () => {
+            fetches += 1;
+            return response(responseBody);
+        }
+    });
+    assert.deepEqual(await client.queryGoal("private objective", { range: "24H" }), { kind: "invalid-goal-id" });
+    assert.equal(fetches, 0);
+
+    assert.deepEqual(await client.queryGoal("45ea1579-ef8a-4706-a3d9-b251e65fccd3", { range: "24H" }), { kind: "invalid-response" });
+    responseBody = { schema: "autodev-openlit-goal-usage-v1", status: "unavailable" };
+    assert.deepEqual(await client.queryGoal("45ea1579-ef8a-4706-a3d9-b251e65fccd3", { range: "24H" }), { kind: "unavailable" });
+});

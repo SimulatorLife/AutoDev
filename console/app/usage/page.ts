@@ -24,6 +24,7 @@ import { ACTION_LINK_CLASS, MUTED_BODY_CLASS } from "../../src/components/ui/tex
 import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import { ChangeAttributionPanel } from "../../src/features/usage/ChangeAttributionPanel.ts";
 import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
+import { GoalMcpActivityPanel } from "../../src/features/usage/GoalMcpActivityPanel.ts";
 import {
     type SessionChildUsageEntry,
     type SessionChildUsageSummary,
@@ -52,7 +53,9 @@ import {
 } from "../../src/lib/server/control-api.ts";
 import {
     changeAttributionWindowForSelection,
+    type ConsoleGoalMcpUsageResult,
     type ConsoleSessionUsageResult,
+    loadOpenLITGoalUsage,
     loadOpenLITSessionUsage,
     loadOpenLITTrace,
     type UsageSearchParameters,
@@ -463,18 +466,42 @@ function goalChangesHref(goalId: string, selection: UsageFilterSelection, offset
     return `/usage?${parameters.toString()}`;
 }
 
+function goalMcpUsageFailure(result: Exclude<ConsoleGoalMcpUsageResult, { readonly kind: "ok" }>): string {
+    switch (result.kind) {
+        case "not-configured":
+            return "OpenLIT Usage is not configured for this Console.";
+        case "unavailable":
+            return "OpenLIT could not read the goal MCP call summary.";
+        case "unauthorized":
+            return "OpenLIT did not authorize the goal MCP call read.";
+        case "http-error":
+            return `OpenLIT returned HTTP ${result.status} for the goal MCP call read.`;
+        case "invalid-goal-id":
+            return "The goal ID did not pass exact UUID validation.";
+        case "invalid-response":
+            return "OpenLIT returned data outside the fixed goal usage contract.";
+    }
+}
+
 async function renderGoalDetail(
     goalId: string,
     goal: ChatgptGoalOperatorView,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
-    const changeResult = config ? await fetchChangeAttribution({ goalId, offset: state.changesOffset }, config) : null;
+    const [changeResult, goalMcpResult] = await Promise.all([
+        config ? fetchChangeAttribution({ goalId, offset: state.changesOffset }, config) : Promise.resolve(null),
+        loadOpenLITGoalUsage(goalId, sessionQuerySelection(state.selection))
+    ]);
     const range = sessionRange(state.selection);
     return React.createElement(
         "div",
         { className: "flex flex-col gap-4" },
         React.createElement(ChatgptGoalDetail, { goal }),
+        React.createElement(GoalMcpActivityPanel, {
+            evidence: goalMcpResult.kind === "ok" ? goalMcpResult.data : null,
+            unavailableMessage: goalMcpResult.kind === "ok" ? null : goalMcpUsageFailure(goalMcpResult)
+        }),
         React.createElement(ChangeAttributionPanel, {
             report: changeResult?.kind === "ok" ? changeResult.data : null,
             unavailableMessage:
@@ -508,8 +535,8 @@ async function loadFleetChangeAttribution(
             role: state.selection.values.agent,
             provider: state.selection.values.provider,
             model: state.selection.values.model,
-            since: window.since,
-            until: window.until,
+            ...(window.since !== undefined ? { since: window.since } : {}),
+            ...(window.until !== undefined ? { until: window.until } : {}),
             offset: state.changesOffset
         },
         config

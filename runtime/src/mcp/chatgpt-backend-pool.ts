@@ -143,11 +143,19 @@ import {
 import type * as McpTelemetry from "./mcp-telemetry.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
-import { HOST_SKILL_READS_META_KEY, SESSION_GRANT_META_KEY, type SessionGrantClaims, verifySessionGrant } from "./session-grant.ts";
+import {
+    HOST_SKILL_READS_META_KEY,
+    MCP_ATTRIBUTION_CONTEXT_META_KEY,
+    SESSION_GRANT_META_KEY,
+    type SessionGrantClaims,
+    verifySessionAttributionContext,
+    verifySessionGrant
+} from "./session-grant.ts";
 import {
     activateEnrolledGoal,
     continuationBridgeOutputSchema,
     createWorkspaceControlServer,
+    goalControlCallKind,
     goalControlCorrelationId,
     type InspectWorkspaceScopeActivity,
     nominatedWorkspacePaths,
@@ -3020,18 +3028,22 @@ class PooledBackendController {
                             correlation = { ...correlation, workspace: path.basename(binding.workspace) };
                             const scope = { conversationKey: conversation, role: this.spec.role, ...binding };
                             if (GOAL_CONTROL_CONTEXT_TOOLS.has(toolName)) {
+                                const arguments_ = parameters?.arguments;
+                                const goalId = goalControlCorrelationId(this.workspaceControl.goals.get(scope), toolName, arguments_);
                                 correlation = {
                                     ...correlation,
-                                    goalId: goalControlCorrelationId(this.workspaceControl.goals.get(scope), toolName, parameters?.arguments)
+                                    goalId,
+                                    ...(goalId !== null && { goalCallKind: goalControlCallKind(toolName, arguments_) })
                                 };
-                            } else if (isGoalMutation && toolName !== "set_goal") {
-                                // Failed current-revision mutations belong to the admitted goal;
-                                // never attach a stale mutation to a replacement incarnation.
+                            } else if (isGoalMutation) {
+                                // Capture the current incarnation only for a current-revision
+                                // mutation. A successful registration may replace it with the
+                                // owning result's incarnation after the call settles.
                                 const current = this.workspaceControl.goals.get(scope);
                                 const arguments_ = parameters?.arguments;
-                                if (isRecord(arguments_) && arguments_.expectedRevision === current.revision) {
-                                    correlation = { ...correlation, goalId: current.goal?.id ?? null };
-                                }
+                                const goalId =
+                                    isRecord(arguments_) && arguments_.expectedRevision === current.revision ? (current.goal?.id ?? null) : null;
+                                correlation = { ...correlation, goalId, goalCallKind: "operation" };
                             }
                         }
                     } catch {
@@ -3922,6 +3934,8 @@ async function beginChangeAttributionCapture(
         sessionId: resolution.correlation?.sessionId ?? externalSessionId ?? null,
         goalId: goalId ?? resolution.delegatedGoalId ?? null,
         role: resolution.correlation?.role ?? null,
+        provider: resolution.correlation?.provider ?? null,
+        model: resolution.correlation?.model ?? null,
         requestId: requestIdText,
         operationId,
         clientSurface: resolution.clientSurface ?? null
@@ -4525,10 +4539,14 @@ function admitted(
             // external route is forwarded to the backend.
             // Nor is a caller-supplied execution context: only the gateway
             // issues one, below, for an admitted delegation.
+            const attributionContext = !isExternal
+                ? verifySessionAttributionContext(admission.secret, meta[MCP_ATTRIBUTION_CONTEXT_META_KEY], meta[SESSION_GRANT_META_KEY])
+                : null;
             const {
                 [SESSION_GRANT_META_KEY]: _grant,
                 [EXECUTION_CONTEXT_META_KEY]: _context,
                 [HOST_SKILL_READS_META_KEY]: hostSkillReads,
+                [MCP_ATTRIBUTION_CONTEXT_META_KEY]: _attributionContext,
                 ...forwardedMeta
             } = meta;
             const { workspace, session, role, runtimeSession } = claims;
@@ -4555,6 +4573,8 @@ function admitted(
                     role,
                     workspace: admission.workspaceKey(workspace),
                     sessionId: !isExternal && runtimeSession ? session : null,
+                    ...(attributionContext?.provider && { provider: attributionContext.provider }),
+                    ...(attributionContext?.model && { model: attributionContext.model }),
                     ...(!isExternal && hostSkillReads === true && { hostObservesSkillReads: true })
                 },
                 ...(isExternal &&

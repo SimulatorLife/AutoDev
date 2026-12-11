@@ -226,9 +226,9 @@ overrides:
   quota-axi>@toon-format/toon: ^2.3.1
 
 patchedDependencies:
-  incur@0.11.0: fcf2fd17231b932bcf3b9f44a895a24850da1a12310c7d8ab1f466b01911169e
   '@ganglion/xacpx@0.24.10': befd3d0f9a73036d4b041b3bb65a0a7d9d08e96715b9ba14a27bb01ecc514d3d
   '@jackwener/opencli@2.0.3': 91ee8b0eba7f12008939a4f02b40c7ce76dab9252a95433f92363263e186d5e8
+  incur@0.11.0: 0f27c41153c2ede780efa08f5bb0c2387f701e613b36a1784c2a6b8dd7a0d1cb
   supergateway@4.4.0: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
   zod@3.25.76: cb9e5439444816fe787af573a161ccd944a7fc2fe530929493bae426c567139e
 
@@ -532,7 +532,7 @@ importers:
         version: 2.1.1
       incur:
         specifier: 0.11.0
-        version: 0.11.0(patch_hash=fcf2fd17231b932bcf3b9f44a895a24850da1a12310c7d8ab1f466b01911169e)
+        version: 0.11.0(patch_hash=0f27c41153c2ede780efa08f5bb0c2387f701e613b36a1784c2a6b8dd7a0d1cb)
       lsp-mcp-server:
         specifier: ^1.1.28
         version: 1.1.28(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)
@@ -8322,7 +8322,7 @@ snapshots:
 
   imurmurhash@0.1.4: {}
 
-  incur@0.11.0(patch_hash=fcf2fd17231b932bcf3b9f44a895a24850da1a12310c7d8ab1f466b01911169e):
+  incur@0.11.0(patch_hash=0f27c41153c2ede780efa08f5bb0c2387f701e613b36a1784c2a6b8dd7a0d1cb):
     dependencies:
       '@cfworker/json-schema': 4.1.8
       '@modelcontextprotocol/server': 2.4.0

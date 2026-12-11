@@ -6,11 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import {
-    CHANGE_ATTRIBUTION_PAGE_DEFAULT,
-    SESSION_EVENTS_PAGE_DEFAULT,
-    SESSION_ITEMS_PAGE_DEFAULT
-} from "@simulatorlife/autodev-core";
+import { CHANGE_ATTRIBUTION_PAGE_DEFAULT, SESSION_EVENTS_PAGE_DEFAULT, SESSION_ITEMS_PAGE_DEFAULT } from "@simulatorlife/autodev-core";
 import type { AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
@@ -284,6 +280,25 @@ test("Router provider settings persist one combined change and leave an idempote
     assert.equal(mutationCount, 2);
 });
 
+test("operator-only external workspace mutations are omitted from ordinary MCP instances", async () => {
+    const cli = createAutoDevelopmentCli();
+    const response = await cli.fetch(
+        new Request("http://autodev.test/mcp", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+        })
+    );
+    assert.equal(response.status, 200);
+    const envelope = (await response.json()) as {
+        readonly result?: { readonly tools?: readonly { readonly name?: string }[] };
+    };
+    const names = envelope.result?.tools?.map((tool) => tool.name) ?? [];
+    assert.ok(names.includes("list-external-workspace-admissions"));
+    assert.ok(!names.includes("admit-external-workspace"));
+    assert.ok(!names.includes("revoke-external-workspace"));
+});
+
 test("Incur derives AutoDev MCP tools and validated results from the operation definitions", async (t) => {
     const temporaryDirectory = createShortTemporaryDirectory("autodev-mcp-", DAEMON_SOCKET_RESERVED_BYTES);
     const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
@@ -300,6 +315,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
 
     const diagnosticQueries: AutoDevelopmentDiagnosticsQuery[] = [];
     const cli = createAutoDevelopmentCli({
+        operatorActor: "test-operator",
         environment: {
             ...process.env,
             AUTODEV_AGENT_ROLE: "orchestrator",
@@ -472,16 +488,10 @@ test("canonical diagnostics operations have CLI, MCP, and HTTP execution and val
         );
 
         const query = new URLSearchParams(operation.query).toString();
-        const response = await cli.fetch(
-            new Request(`http://autodev.test/${operation.name}${query.length > 0 ? `?${query}` : ""}`)
-        );
+        const response = await cli.fetch(new Request(`http://autodev.test/${operation.name}${query.length > 0 ? `?${query}` : ""}`));
         assert.equal(response.status, 200, `${operation.name} HTTP execution succeeds`);
         const httpEnvelope = (await response.json()) as { readonly data?: unknown };
-        assert.deepEqual(
-            comparableOperationResult(operation.name, httpEnvelope.data),
-            expected,
-            `${operation.name} HTTP output matches MCP`
-        );
+        assert.deepEqual(comparableOperationResult(operation.name, httpEnvelope.data), expected, `${operation.name} HTTP output matches MCP`);
     }
 
     const invalidMcp = await mcpToolCall(client, "get-delegated-task-lookup", { taskId: "not-a-task" });
@@ -496,6 +506,7 @@ test("canonical diagnostics operations have CLI, MCP, and HTTP execution and val
 test("Incur generates the HTTP API and OpenAPI contract from the operation definitions", async () => {
     const diagnosticQueries: AutoDevelopmentDiagnosticsQuery[] = [];
     const cli = createAutoDevelopmentCli({
+        operatorActor: "test-operator",
         environment: {
             ...process.env,
             AUTODEV_AGENT_ROLE: "orchestrator",

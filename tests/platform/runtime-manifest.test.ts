@@ -189,6 +189,14 @@ test("new relative, self-export and lazy dependencies are materialized without r
         assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /Unsupported ingress self-import/u);
         writeFileSync(join(root, entry), "void import(process.env.FIXTURE_MODULE!);\n");
         assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /Computed Runtime import/u);
+        writeFileSync(join(root, entry), "void import(/* ordinary comment */ process.env.FIXTURE_MODULE!);\n");
+        assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /Computed Runtime import/u);
+        writeFileSync(join(root, entry), "void import(/* @runtime-external-imported */ process.env.FIXTURE_MODULE!);\n");
+        assert.throws(() => resolveRuntimeModuleClosure(root, [entry], manifest), /Computed Runtime import/u);
+        writeFileSync(join(root, entry), "void import(/* @runtime-external-import */ process.env.FIXTURE_MODULE!);\n");
+        assert.deepEqual(resolveRuntimeModuleClosure(root, [entry], manifest), [entry]);
+        writeFileSync(join(root, entry), 'void import(/* @runtime-external-import */ "./policy.ts");\n');
+        assert.deepEqual(resolveRuntimeModuleClosure(root, [entry], manifest), [entry, "runtime/src/policy.ts"]);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

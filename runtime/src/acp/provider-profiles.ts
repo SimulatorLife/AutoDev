@@ -28,13 +28,14 @@ import {
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { findClaudeBinary, findCodexBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { roleContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { managedToolchainPath } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import type { ModelApiSpec } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { COPILOT_DECLARED_MODEL_IDS, COPILOT_DEFAULT_MODEL } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
 import { issueLaunchGrant } from "../mcp/gateway-admission.ts";
-import { MCP_GRANT_ENV } from "../mcp/gateway-client.ts";
+import { MCP_ATTRIBUTION_CONTEXT_ENV, MCP_GRANT_ENV } from "../mcp/gateway-client.ts";
 import { claudeAcpAuthEnvironment } from "../providers/claude-credential.ts";
 
 export type AcpIsolationEnforcement = "enforced" | "runtime_permission_guard" | "unverified_gap";
@@ -159,8 +160,10 @@ function executorHostEnvironment(environment: NodeJS.ProcessEnv, program: string
 
 function sharedIsolationEnvironment(options: AcpProfileOptions, contract: ReturnType<typeof roleContract>, program: string): Record<string, string> {
     const homeDirectory = autodevHome(options.env);
+    const routingProvider = options.routingProvider?.trim() || options.provider;
     return {
         ...executorHostEnvironment(options.env ?? process.env, program),
+        ...gitCommitIdentityEnvironment({ role: options.role, provider: routingProvider }),
         AUTODEV_HOME: homeDirectory,
         AUTODEV_AGENT_ROLE: options.role,
         AUTODEV_PROVIDER: options.provider,
@@ -188,11 +191,13 @@ a remote URL or a backend credential.
 */
 function buildAcpMcpServers(options: AcpProfileOptions, contract: ReturnType<typeof roleContract>): McpServer[] {
     if (contract.mcp.length === 0) return [];
-    const { grant } = issueLaunchGrant({
+    const { grant, attributionContext } = issueLaunchGrant({
         env: options.env ?? process.env,
         launchDirectory: options.cwd,
         role: options.role,
         session: options.sessionId,
+        provider: options.routingProvider?.trim() || options.provider,
+        model: options.model,
         ...(options.parentCoordinator && { parentCoordinator: options.parentCoordinator })
     });
     const client = resolveGatewayClientPath();
@@ -200,6 +205,7 @@ function buildAcpMcpServers(options: AcpProfileOptions, contract: ReturnType<typ
     const home = environment.HOME?.trim() || homedir();
     const handedOver = [
         { name: MCP_GRANT_ENV, value: grant },
+        ...(attributionContext ? [{ name: MCP_ATTRIBUTION_CONTEXT_ENV, value: attributionContext }] : []),
         { name: "HOME", value: home },
         {
             name: "CODEX_HOME",

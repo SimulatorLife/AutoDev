@@ -1,6 +1,25 @@
 // Generated from Incur's OpenAPI document. Do not edit directly.
 
 export interface paths {
+    "/get-router-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read current operational Router status without historical telemetry or routing event bodies.
+        */
+        get: operations["getGetRouterStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/list-model-providers": {
         parameters: {
             query?: never;
@@ -210,6 +229,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/list-external-workspace-admissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the current external conversation workspace bindings and pending admission requests.
+        */
+        get: operations["getListExternalWorkspaceAdmissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admit-external-workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Admit a verified external conversation digest to an authorized workspace. Requires an operator and the current admission revision.
+        */
+        post: operations["postAdmitExternalWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/revoke-external-workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Revoke an external conversation workspace binding. Requires an operator and the current admission revision.
+        */
+        post: operations["postRevokeExternalWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -222,6 +298,188 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getGetRouterStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            schema?: string;
+                            router?: string;
+                            pid?: number;
+                            routerInstanceId?: string;
+                            startedAt?: string;
+                            routing?: {
+                                enabledOrchestratorProviders?: string[];
+                                enabledSubagentProviders?: string[];
+                                incapableOrchestratorProviders?: string[];
+                                disabledModels?: string[];
+                                providerGroups?: {
+                                    [key: string]: unknown[];
+                                };
+                                priorities?: {
+                                    [key: string]: {
+                                        [key: string]: unknown;
+                                    };
+                                };
+                            };
+                            providers?: {
+                                [key: string]: {
+                                    orchestratorEnabled?: boolean;
+                                    orchestratorCapable?: boolean;
+                                    subagentEnabled?: boolean;
+                                    status?: string;
+                                    orchestratorStatus?: string;
+                                    subagentStatus?: string;
+                                    routingPriority?: string;
+                                    active?: number;
+                                    inFlightRequests?: number;
+                                    failureStreak?: number;
+                                    probeFailureStreak?: number;
+                                    lastFailure?: {
+                                        class?: string;
+                                        status?: number;
+                                    } | null;
+                                    cooldownRemainingMs?: number;
+                                    cooldownResetsAt?: string | null;
+                                    cooldownKind?: string | null;
+                                    cooldownFailureClass?: string | null;
+                                    cooldownUntil?: string | null;
+                                    lastResortEligible?: boolean;
+                                    modelCooldowns?: {
+                                        [key: string]: unknown;
+                                    };
+                                    limits?: {
+                                        [key: string]: unknown;
+                                    };
+                                    effectiveLimits?: unknown;
+                                    effectiveLimit?: unknown;
+                                    liveLimits?: unknown;
+                                    liveLimit?: unknown;
+                                    rateLimit?: unknown;
+                                    configuredModels?: unknown;
+                                    capabilities?: unknown;
+                                };
+                            };
+                            limits?: {
+                                [key: string]: unknown;
+                            };
+                            concurrency?: {
+                                effectivePerSessionLimit?: unknown;
+                                activeSessions?: unknown;
+                                activeSubagentThreads?: unknown;
+                                denials?: unknown;
+                                denialsByReason?: {
+                                    [key: string]: unknown;
+                                };
+                                lastDenial?: {
+                                    [key: string]: unknown;
+                                };
+                                processFallbackEnforcement?: unknown;
+                                processFallbackActiveThreads?: unknown;
+                            };
+                            inFlightRequests?: {
+                                [key: string]: number;
+                            };
+                            liveActivity?: number;
+                            agents?: {
+                                schema?: unknown;
+                                canonicalLiveCount?: unknown;
+                                byState?: unknown;
+                                liveByKind?: unknown;
+                                liveByRole?: unknown;
+                                liveByOrigin?: unknown;
+                                liveByProvider?: unknown;
+                                liveByModel?: unknown;
+                                liveByWorkspace?: unknown;
+                                missingProvider?: unknown;
+                                missingModel?: unknown;
+                                slotVsAgent?: unknown;
+                                reconciledWithConcurrency?: unknown;
+                            };
+                            error?: {
+                                message?: unknown;
+                                code?: unknown;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     getListModelProviders: {
         parameters: {
             query?: {
@@ -565,25 +823,38 @@ export interface operations {
                             found: boolean;
                             requestedId: string;
                             rootSessionId: string | null;
-                            clientSurface: ("codex_desktop" | "codex_cli" | "codex_exec" | "codex_vscode" | "claude_code" | "minimax_code" | "chatgpt" | "other") | null;
-                            scope?: {
-                                /**
+                            clientSurface:
+                                | (
+                                      | "codex_desktop"
+                                      | "codex_cli"
+                                      | "codex_exec"
+                                      | "codex_vscode"
+                                      | "claude_code"
+                                      | "minimax_code"
+                                      | "chatgpt"
+                                      | "other"
+                                  )
+                                | null;
+                            scope?:
+                                | {
+                                      /**
                                 @constant
                                 */
-                                kind: "session";
-                                id: string;
-                            } | {
-                                /**
+                                      kind: "session";
+                                      id: string;
+                                  }
+                                | {
+                                      /**
                                 @constant
                                 */
-                                kind: "task";
-                                id: string;
-                                parentSessionId: string;
-                                workerSession: string;
-                                startedAt: string | null;
-                                endedAt: string | null;
-                                sharedWorker: boolean;
-                            };
+                                      kind: "task";
+                                      id: string;
+                                      parentSessionId: string;
+                                      workerSession: string;
+                                      startedAt: string | null;
+                                      endedAt: string | null;
+                                      sharedWorker: boolean;
+                                  };
                             nativeSession?: {
                                 firstObservedAt?: string | null;
                                 startedAt: string | null;
@@ -593,11 +864,15 @@ export interface operations {
                                 model: string | null;
                                 workspace: string | null;
                                 workspaceHistory?: string[];
+                                /**
+                                @enum {string}
+                                */
+                                observedTurnsStatus?: "observed" | "partial" | "unavailable";
                                 observedTurns?: {
                                     turnKey: string;
                                     startedAt: string;
                                     endedAt: string;
-                                    durationMs: number;
+                                    durationMs: number | null;
                                     interTurnMs: number | null;
                                     /**
                                     @enum {string}
@@ -655,15 +930,45 @@ export interface operations {
                             }[];
                             linkedGoals?: {
                                 goalId: string;
-                                status: string;
-                                title: string;
+                                status: string | null;
                                 workspace: string | null;
-                                progressPercent: number;
-                                continuationsDispatched: number;
+                                progressPercent: number | null;
                                 stopCode: string | null;
-                                createdAt: string;
-                                updatedAt: string;
+                                createdAt: string | null;
+                                updatedAt: string | null;
+                                budget: {
+                                    continuationsDispatched: number | null;
+                                    maxContinuations: number | null;
+                                    activeElapsedMs: number | null;
+                                    maxWallTimeMinutes: number | null;
+                                    consecutiveNoProgress: number | null;
+                                    maxNoProgressContinuations: number | null;
+                                };
+                                latestAttemptObserved: boolean | null;
+                                latestAttempt: {
+                                    status: string | null;
+                                    mode: string | null;
+                                    requestedAt: string | null;
+                                    claimedAt: string | null;
+                                    settledAt: string | null;
+                                    deliveryEvidence: string | null;
+                                } | null;
+                                verificationChecks: {
+                                    total: number | null;
+                                    passed: number | null;
+                                    failed: number | null;
+                                    pending: number | null;
+                                    interrupted: number | null;
+                                    unavailable: number | null;
+                                    unknown: number | null;
+                                    blocked: number | null;
+                                    stale: number | null;
+                                } | null;
                             }[];
+                            /**
+                            @enum {string}
+                            */
+                            linkedGoalsStatus?: "observed" | "partial" | "unavailable";
                             changeAttribution?: {
                                 /**
                                 @constant
@@ -875,7 +1180,18 @@ export interface operations {
                                 model: string | null;
                                 modelProvider: string | null;
                                 cliVersion: string | null;
-                                clientSurface: ("codex_desktop" | "codex_cli" | "codex_exec" | "codex_vscode" | "claude_code" | "minimax_code" | "chatgpt" | "other") | null;
+                                clientSurface:
+                                    | (
+                                          | "codex_desktop"
+                                          | "codex_cli"
+                                          | "codex_exec"
+                                          | "codex_vscode"
+                                          | "claude_code"
+                                          | "minimax_code"
+                                          | "chatgpt"
+                                          | "other"
+                                      )
+                                    | null;
                                 cwd: string | null;
                                 file: string;
                                 start: string | null;
@@ -907,7 +1223,17 @@ export interface operations {
                                     /**
                                     @enum {string}
                                     */
-                                    category?: "pretooluse-hook" | "json-wrap-syntax" | "syntax-error" | "apply-patch" | "spawn-limit" | "delegation-unavailable" | "missing-tool" | "transport-closed" | "aborted" | "other";
+                                    category?:
+                                        | "pretooluse-hook"
+                                        | "json-wrap-syntax"
+                                        | "syntax-error"
+                                        | "apply-patch"
+                                        | "spawn-limit"
+                                        | "delegation-unavailable"
+                                        | "missing-tool"
+                                        | "transport-closed"
+                                        | "aborted"
+                                        | "other";
                                     input?: string;
                                 }[];
                                 anomalies?: {
@@ -1284,7 +1610,18 @@ export interface operations {
                                 lastWrite: string;
                                 threads: number;
                                 cwd: string | null;
-                                clientSurface: ("codex_desktop" | "codex_cli" | "codex_exec" | "codex_vscode" | "claude_code" | "minimax_code" | "chatgpt" | "other") | null;
+                                clientSurface:
+                                    | (
+                                          | "codex_desktop"
+                                          | "codex_cli"
+                                          | "codex_exec"
+                                          | "codex_vscode"
+                                          | "claude_code"
+                                          | "minimax_code"
+                                          | "chatgpt"
+                                          | "other"
+                                      )
+                                    | null;
                             }[];
                         };
                         meta: {
@@ -1383,7 +1720,18 @@ export interface operations {
                                 started: string;
                                 lastWrite: string;
                                 cwd: string | null;
-                                clientSurface: ("codex_desktop" | "codex_cli" | "codex_exec" | "codex_vscode" | "claude_code" | "minimax_code" | "chatgpt" | "other") | null;
+                                clientSurface:
+                                    | (
+                                          | "codex_desktop"
+                                          | "codex_cli"
+                                          | "codex_exec"
+                                          | "codex_vscode"
+                                          | "claude_code"
+                                          | "minimax_code"
+                                          | "chatgpt"
+                                          | "other"
+                                      )
+                                    | null;
                                 threads: number;
                                 totalTokens: number;
                                 inputTokens: number;
@@ -1394,7 +1742,20 @@ export interface operations {
                                 maxSkillsLoaded: number;
                                 toolFailures: number;
                                 preToolUseBlocks: number;
-                                topFailureCategory: ("pretooluse-hook" | "json-wrap-syntax" | "syntax-error" | "apply-patch" | "spawn-limit" | "delegation-unavailable" | "missing-tool" | "transport-closed" | "aborted" | "other") | null;
+                                topFailureCategory:
+                                    | (
+                                          | "pretooluse-hook"
+                                          | "json-wrap-syntax"
+                                          | "syntax-error"
+                                          | "apply-patch"
+                                          | "spawn-limit"
+                                          | "delegation-unavailable"
+                                          | "missing-tool"
+                                          | "transport-closed"
+                                          | "aborted"
+                                          | "other"
+                                      )
+                                    | null;
                                 routerRequests: number;
                                 routerFailures: number;
                                 routerSkipped: {
@@ -1410,7 +1771,18 @@ export interface operations {
                                 lastWrite: string;
                                 threads: number;
                                 cwd: string | null;
-                                clientSurface: ("codex_desktop" | "codex_cli" | "codex_exec" | "codex_vscode" | "claude_code" | "minimax_code" | "chatgpt" | "other") | null;
+                                clientSurface:
+                                    | (
+                                          | "codex_desktop"
+                                          | "codex_cli"
+                                          | "codex_exec"
+                                          | "codex_vscode"
+                                          | "claude_code"
+                                          | "minimax_code"
+                                          | "chatgpt"
+                                          | "other"
+                                      )
+                                    | null;
                             }[];
                             totals: {
                                 sessions: number;
@@ -1650,7 +2022,15 @@ export interface operations {
                                 /**
                                 @enum {string}
                                 */
-                                recoveryState: "none" | "active_cleanup" | "recoverable_interruption" | "provider_failure" | "missing_evidence" | "failed_process_observation" | "legacy_recovery_state" | "genuinely_unresolved";
+                                recoveryState:
+                                    | "none"
+                                    | "active_cleanup"
+                                    | "recoverable_interruption"
+                                    | "provider_failure"
+                                    | "missing_evidence"
+                                    | "failed_process_observation"
+                                    | "legacy_recovery_state"
+                                    | "genuinely_unresolved";
                                 readonly blockingScopes: {
                                     /**
                                     @enum {string}
@@ -1800,60 +2180,82 @@ export interface operations {
                         @constant
                         */
                         ok: true;
-                        data: {
-                            /**
+                        data:
+                            | {
+                                  /**
                             @constant
                             */
-                            status: "resolved";
-                            task: {
-                                taskId: string;
-                                agent: string;
-                                role: string;
-                                /**
+                                  status: "resolved";
+                                  task: {
+                                      taskId: string;
+                                      agent: string;
+                                      role: string;
+                                      /**
                                 @enum {string}
                                 */
-                                status: "needs_confirmation" | "queued" | "running" | "blocked" | "waiting_for_human" | "completed" | "failed" | "cancelled";
-                                coordinatorSession: string;
-                                workerSession: string;
-                                workspace: string | null;
-                                groupId: string | null;
-                                goalId: string | null;
-                                admittedAt: string | null;
-                                /**
+                                      status:
+                                          | "needs_confirmation"
+                                          | "queued"
+                                          | "running"
+                                          | "blocked"
+                                          | "waiting_for_human"
+                                          | "completed"
+                                          | "failed"
+                                          | "cancelled";
+                                      coordinatorSession: string;
+                                      workerSession: string;
+                                      workspace: string | null;
+                                      groupId: string | null;
+                                      goalId: string | null;
+                                      admittedAt: string | null;
+                                      /**
                                 Format: date-time
                                 */
-                                createdAt: string;
-                                /**
+                                      createdAt: string;
+                                      /**
                                 Format: date-time
                                 */
-                                updatedAt: string;
-                                endedAt: string | null;
-                                durationMs: number | null;
-                                sharedWorker: boolean;
-                                events: {
-                                    seq: number;
-                                    /**
+                                      updatedAt: string;
+                                      endedAt: string | null;
+                                      durationMs: number | null;
+                                      sharedWorker: boolean;
+                                      events: {
+                                          seq: number;
+                                          /**
                                     Format: date-time
                                     */
-                                    at: string;
-                                    /**
+                                          at: string;
+                                          /**
                                     @enum {string}
                                     */
-                                    type: "created" | "progress" | "status_changed" | "attention_required" | "cancel_requested";
-                                    status: ("needs_confirmation" | "queued" | "running" | "blocked" | "waiting_for_human" | "completed" | "failed" | "cancelled") | null;
-                                }[];
-                            };
-                        } | {
-                            /**
+                                          type: "created" | "progress" | "status_changed" | "attention_required" | "cancel_requested";
+                                          status:
+                                              | (
+                                                    | "needs_confirmation"
+                                                    | "queued"
+                                                    | "running"
+                                                    | "blocked"
+                                                    | "waiting_for_human"
+                                                    | "completed"
+                                                    | "failed"
+                                                    | "cancelled"
+                                                )
+                                              | null;
+                                      }[];
+                                  };
+                              }
+                            | {
+                                  /**
                             @constant
                             */
-                            status: "unresolved";
-                        } | {
-                            /**
+                                  status: "unresolved";
+                              }
+                            | {
+                                  /**
                             @constant
                             */
-                            status: "conflict";
-                        };
+                                  status: "conflict";
+                              };
                         meta: {
                             command: string;
                             duration: string;
@@ -2236,23 +2638,26 @@ export interface operations {
                         @constant
                         */
                         ok: true;
-                        data: {
-                            /**
+                        data:
+                            | {
+                                  /**
                             @constant
                             */
-                            status: "resolved";
-                            sessionId: string;
-                        } | {
-                            /**
+                                  status: "resolved";
+                                  sessionId: string;
+                              }
+                            | {
+                                  /**
                             @constant
                             */
-                            status: "unresolved";
-                        } | {
-                            /**
+                                  status: "unresolved";
+                              }
+                            | {
+                                  /**
                             @constant
                             */
-                            status: "conflict";
-                        };
+                                  status: "conflict";
+                              };
                         meta: {
                             command: string;
                             duration: string;
@@ -2375,6 +2780,351 @@ export interface operations {
                                     mean: number | null;
                                 };
                             };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListExternalWorkspaceAdmissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-external-workspace-admissions-v1";
+                            revision: string;
+                            readonly bindings: {
+                                bindingId: string;
+                                conversationKey: string;
+                                role: string;
+                                workspace: string;
+                                workspaceLabel: string;
+                                session: string;
+                                admittedAt: string;
+                                expiresAt: string;
+                                admittedBy: string;
+                            }[];
+                            readonly pending: {
+                                conversationKey: string;
+                                role: string;
+                                firstSeenAt: string;
+                                lastSeenAt: string;
+                                expiresAt: string;
+                                nominatedProject?: string;
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postAdmitExternalWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedRevision: string;
+                    conversationKey: string;
+                    role: string;
+                    workspace: string;
+                    rebind?: boolean;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-external-workspace-admissions-v1";
+                            revision: string;
+                            readonly bindings: {
+                                bindingId: string;
+                                conversationKey: string;
+                                role: string;
+                                workspace: string;
+                                workspaceLabel: string;
+                                session: string;
+                                admittedAt: string;
+                                expiresAt: string;
+                                admittedBy: string;
+                            }[];
+                            readonly pending: {
+                                conversationKey: string;
+                                role: string;
+                                firstSeenAt: string;
+                                lastSeenAt: string;
+                                expiresAt: string;
+                                nominatedProject?: string;
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postRevokeExternalWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedRevision: string;
+                    conversationKey: string;
+                    role: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-external-workspace-admissions-v1";
+                            revision: string;
+                            readonly bindings: {
+                                bindingId: string;
+                                conversationKey: string;
+                                role: string;
+                                workspace: string;
+                                workspaceLabel: string;
+                                session: string;
+                                admittedAt: string;
+                                expiresAt: string;
+                                admittedBy: string;
+                            }[];
+                            readonly pending: {
+                                conversationKey: string;
+                                role: string;
+                                firstSeenAt: string;
+                                lastSeenAt: string;
+                                expiresAt: string;
+                                nominatedProject?: string;
+                            }[];
                         };
                         meta: {
                             command: string;

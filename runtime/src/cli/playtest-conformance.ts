@@ -331,7 +331,7 @@ function createConformanceEntryLoader(
 ): (input: { entry: string; factory: string }) => Promise<Record<string, unknown>> {
     return async ({ entry, factory }) => {
         const resolved = resolveEntryModule(integrationDirectory, checkoutRoot, entry);
-        const module: unknown = await import(/* @vite-ignore */ pathToFileURL(resolved).href);
+        const module: unknown = await import(/* @runtime-external-import @vite-ignore */ pathToFileURL(resolved).href);
         const create = (module as Record<string, unknown>)[factory];
         if (typeof create !== "function") {
             throw new TypeError(`The entry module does not export a factory named ${factory}.`);

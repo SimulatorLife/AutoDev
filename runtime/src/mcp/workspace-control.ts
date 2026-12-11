@@ -317,6 +317,25 @@ admission. Rejected stale revisions and foreign dispatch IDs remain
 session-scoped rather than contaminating a replacement goal's telemetry.
 This is an observation, not authorization or proof of a committed transition.
 */
+export type GoalControlCallKind = "diagnostic" | "operation";
+
+/**
+Classify an already goal-correlated call without exposing its arguments.
+Calls to get_goal without a continuation dispatch are diagnostic lookups; a
+lookup authorized for a current dispatch and all goal mutations/continuation
+controls are goal operations.
+*/
+export function goalControlCallKind(tool: string, arguments_: unknown): GoalControlCallKind | null {
+    if (tool === "get_goal") {
+        const input = chatgptGoalLookupInputSchema.safeParse(arguments_ === undefined ? {} : arguments_);
+        if (!input.success || input.data.enrollmentChallenge !== undefined) return null;
+        return input.data.dispatchId === undefined ? "diagnostic" : "operation";
+    }
+    if (tool === GOAL_CONTINUE_TOOL) return requestContinuationInputSchema.safeParse(arguments_).success ? "operation" : null;
+    if (tool === GOAL_CONTINUE_BRIDGE_TOOL) return continuationBridgeActionSchema.safeParse(arguments_).success ? "operation" : null;
+    return null;
+}
+
 export function goalControlCorrelationId(
     current: {
         readonly revision: number;

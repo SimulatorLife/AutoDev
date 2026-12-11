@@ -148,9 +148,18 @@ capabilities produce unavailable filters rather than fabricated options.
 Filter-option discovery is bounded to the selected time window and scoped to
 the AutoDev service(s) that emit each attribute; it never scans unrelated
 OpenLIT services for dropdown values. Trace attempts are bounded observations;
-selecting one resolves detail through the fixed read-only span route. The retained OpenLIT app is configured for
-request-time rendering because its telemetry pages consume URL search state;
-image builds must not prerender those pages.
+selecting one resolves detail through the fixed read-only span route.
+
+POST /api/autodev/usage/goal accepts one exact goal UUID and the bounded
+historical range. It reads only shared-gateway MCP spans carrying that goal
+incarnation, and returns fixed invocation, diagnostic, operation, unclassified,
+and error counts. It accepts no tool selector or raw query and returns no goal
+identity, tool name, argument, or receipt. Goal IDs remain trace filters and
+never become metric dimensions.
+
+The retained OpenLIT app is configured for request-time rendering because its
+telemetry pages consume URL search state; image builds must not prerender those
+pages.
 
 ## Memory ownership
 

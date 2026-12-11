@@ -43,18 +43,20 @@ attributes.
 
 Per-call correlation: a shared gateway serves many roles, workspaces and
 sessions from one process, so its resource cannot name them. The caller
-that verified a call's admission passes that call's role, workspace key and
-AutoDev session as `McpToolCallCorrelation`; they become span attributes
-(`autodev.agent.role`, `autodev.workspace`, `autodev.session.id`), never
-metric dimensions, and only after the same `safeAutoDev*` validation the
-router applies. A value that is absent or fails validation is left off the
-span -- Not observed -- rather than replaced by a placeholder.
+that verified a call's admission passes its role, workspace key and
+AutoDev session; managed ACP calls also carry the Router-selected provider
+and model in a separately signed context bound to the exact grant. These
+become span attributes, never metric dimensions, and only after the same
+bounded validation used by the owning telemetry producers. A value that is
+absent or fails validation is left off the span -- Not observed -- rather
+than replaced by a placeholder.
 
 Privacy contract (mirrors docs/autodev-console-target-state.md):
 - Tool names are bounded and appear only on this MCP operation span;
   arguments, results, prompts, request IDs, conversation IDs, raw
-  workspace paths and JSON-RPC ids are never attached. The only session
-  identity is a validated, caller-verified AutoDev session ID.
+  workspace paths and JSON-RPC ids are never attached. Session identity
+  is a validated, caller-verified AutoDev session ID; provider/model identity
+  is included only when a managed Runtime signed it for the session grant.
 - Errors use categorical `error.type` values only; raw messages,
   bridge URLs, HTTP status, and tool content are not exported.
 - If tracer setup or export fails, the MCP callback still runs exactly
@@ -118,6 +120,8 @@ const ATTR_AUTODEV_MCP_SERVER = "autodev.mcp.server" as const;
 const ATTR_MCP_METHOD_NAME = "mcp.method.name" as const;
 const ATTR_GEN_AI_TOOL_NAME = "gen_ai.tool.name" as const;
 const ATTR_GEN_AI_OPERATION_NAME = "gen_ai.operation.name" as const;
+const ATTR_GEN_AI_PROVIDER_NAME = "gen_ai.provider.name" as const;
+const ATTR_GEN_AI_REQUEST_MODEL = "gen_ai.request.model" as const;
 
 export const MCP_SEMCONV_GENAI_REVISION = "bcc7f9c2856fa7f4feb753f54d4ebba9455cc3dc" as const;
 
@@ -620,9 +624,19 @@ export interface McpToolCallCorrelation {
   */
     readonly sessionId?: string | null;
     /**
+    Provider and model selected by the Runtime and verified against its session grant.
+    */
+    readonly provider?: string | null;
+    readonly model?: string | null;
+    /**
     Verified goal incarnation at admission; trace context only.
     */
     readonly goalId?: string | null;
+    /**
+    Whether an associated goal call reads diagnostics or operates on goal state.
+    Trace context only; attached only alongside a verified goal incarnation.
+    */
+    readonly goalCallKind?: "diagnostic" | "operation" | null;
     /**
     The client's host reports this call's skill reads itself, so the gateway
     does not (see `CODEX_MCP_CLIENT_ENV`).
@@ -640,8 +654,15 @@ function correlationAttributes(correlation: McpToolCallCorrelation | undefined):
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
     const sessionId = safeAutoDevelopmentSessionId(correlation?.sessionId);
     if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
+    const provider = safeTrim(correlation?.provider);
+    if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
+    const model = safeTrim(correlation?.model);
+    if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
     if (typeof correlation?.goalId === "string" && GOAL_ID_PATTERN.test(correlation.goalId)) {
         attributes[ATTR_AUTODEV_GOAL_ID] = correlation.goalId;
+        if (correlation.goalCallKind === "diagnostic" || correlation.goalCallKind === "operation") {
+            attributes["autodev.goal.call.kind"] = correlation.goalCallKind;
+        }
     }
     return attributes;
 }
@@ -753,7 +774,8 @@ own error handling remains the single owner of caller-visible
 failure semantics.
 */
 function mcpMetricAttributes(outcome: ToolCallOutcome, correlation?: McpToolCallCorrelation): Record<string, string> {
-    // Strictly bounded dimensions: never include tool names, session IDs,
+    // Strictly bounded dimensions: per-call workspace and role belong on the
+    // span, never the metric point. Never include tool names, session IDs,
     // arguments, results, or paths.
     const attributes: Record<string, string> = {
         "autodev.mcp.outcome": outcome.status
@@ -763,10 +785,6 @@ function mcpMetricAttributes(outcome: ToolCallOutcome, correlation?: McpToolCall
     }
     const server = safeTrim(correlation?.server ?? externalTelemetryState.value?.server);
     if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
-    const role = safeAutoDevelopmentAgentRole(correlation?.role);
-    if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-    const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
-    if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
     if (outcome.status === "error") {
         const errorType = safeTrim(outcome.errorType);
         if (errorType) attributes[ATTR_ERROR_TYPE] = errorType;
@@ -823,6 +841,9 @@ export async function recordToolCallSpan(
         if (outcome.status === "ok" && typeof outcome.resultGoalId === "string" && GOAL_ID_PATTERN.test(outcome.resultGoalId)) {
             try {
                 span.setAttribute(ATTR_AUTODEV_GOAL_ID, outcome.resultGoalId);
+                if (correlation?.goalCallKind === "diagnostic" || correlation?.goalCallKind === "operation") {
+                    span.setAttribute("autodev.goal.call.kind", correlation.goalCallKind);
+                }
             } catch {
                 // Attribute failure must not change the MCP result.
             }

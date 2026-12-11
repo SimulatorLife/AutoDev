@@ -18,13 +18,18 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import path from "node:path";
 
 import {
+    CHATGPT_GOAL_DELIVERY_EVIDENCE,
     compareStrings,
     extractCoordinatorThreadId,
     isRecord,
     type NativeObservedTurn,
+    type NativeObservedTurnsStatus,
     safeAutoDevelopmentSessionId,
     type SessionDelegatedTaskEvidence,
+    type SessionLinkedGoalAttemptEvidence,
     type SessionLinkedGoalEvidence,
+    type SessionLinkedGoalVerificationChecks,
+    type SessionLinkedGoalsStatus,
     type SessionPeerRequestEvidence
 } from "@simulatorlife/autodev-core";
 
@@ -329,55 +334,165 @@ export function readSessionXacpxEvidence(
     };
 }
 
-function parseLinkedGoalFile(raw: unknown, expectedConversation: string): SessionLinkedGoalEvidence | null {
+function safeNonnegativeInteger(value: unknown): number | null {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function safePositiveInteger(value: unknown, maximum: number): number | null {
+    const integer = safeNonnegativeInteger(value);
+    return integer !== null && integer > 0 && integer <= maximum ? integer : null;
+}
+
+function goalActiveElapsedMs(goal: Record<string, unknown>, observedUsage: Record<string, unknown> | null, now: number): number | null {
+    const accumulated = safeNonnegativeInteger(observedUsage?.activeElapsedMs);
+    if (accumulated === null) return null;
+    if (goal.status !== "open" && goal.status !== "completion_requested") return accumulated;
+    const resumedAt = safeIso(observedUsage?.lastResumedAt) ?? safeIso(goal.createdAt);
+    if (!resumedAt || !Number.isFinite(now)) return null;
+    const startedAtMs = Date.parse(resumedAt);
+    return Number.isFinite(startedAtMs) ? accumulated + Math.max(0, Math.floor(now - startedAtMs)) : null;
+}
+
+const GOAL_DISPATCH_STATUSES = new Set(["pending", "claimed", "acknowledged", "ambiguous", "denied", "expired", "cancelled"]);
+const GOAL_DISPATCH_MODES = new Set(["user_confirmed", "automatic"]);
+const GOAL_CHECK_OUTCOMES = ["passed", "failed", "pending", "interrupted", "unavailable", "unknown", "blocked"] as const;
+
+function parseLinkedGoalAttempt(value: unknown): SessionLinkedGoalAttemptEvidence | null {
+    if (!isRecord(value) || typeof value.status !== "string" || !GOAL_DISPATCH_STATUSES.has(value.status)) return null;
+    if (typeof value.mode !== "string" || !GOAL_DISPATCH_MODES.has(value.mode)) return null;
+    const requestedAt = safeIso(value.requestedAt);
+    if (!requestedAt) return null;
+    const deliveryEvidence =
+        typeof value.deliveryEvidence === "string" &&
+        (CHATGPT_GOAL_DELIVERY_EVIDENCE as readonly string[]).includes(value.deliveryEvidence)
+            ? value.deliveryEvidence
+            : null;
+    return {
+        status: value.status,
+        mode: value.mode,
+        requestedAt,
+        claimedAt: safeIso(value.claimedAt),
+        settledAt: safeIso(value.settledAt),
+        deliveryEvidence
+    };
+}
+
+function linkedGoalLatestAttempt(
+    goal: Record<string, unknown>
+): { readonly observed: boolean | null; readonly attempt: SessionLinkedGoalAttemptEvidence | null } {
+    const dispatchesObserved = Array.isArray(goal.recentDispatches);
+    const inFlightObserved = Object.hasOwn(goal, "inFlightDispatch");
+    if (!dispatchesObserved && !inFlightObserved) return { observed: null, attempt: null };
+
+    const rawAttempts: unknown[] = Array.isArray(goal.recentDispatches) ? [...goal.recentDispatches] : [];
+    if (inFlightObserved && goal.inFlightDispatch !== null && goal.inFlightDispatch !== undefined) {
+        rawAttempts.push(goal.inFlightDispatch);
+    }
+    const attempts = rawAttempts.map(parseLinkedGoalAttempt);
+    if (attempts.some((attempt) => attempt === null)) return { observed: null, attempt: null };
+    const latest = attempts
+        .filter((attempt): attempt is SessionLinkedGoalAttemptEvidence => attempt !== null)
+        .toSorted((left, right) => compareStrings(left.requestedAt ?? "", right.requestedAt ?? ""))
+        .at(-1);
+    return { observed: true, attempt: latest ?? null };
+}
+
+function linkedGoalVerificationChecks(value: unknown): SessionLinkedGoalVerificationChecks | null {
+    if (!Array.isArray(value) || value.length > 16) return null;
+    const counts = Object.fromEntries(GOAL_CHECK_OUTCOMES.map((outcome) => [outcome, 0])) as Record<(typeof GOAL_CHECK_OUTCOMES)[number], number>;
+    let staleCount = 0;
+    let staleObserved = true;
+    for (const check of value) {
+        if (!isRecord(check) || typeof check.outcome !== "string" || !GOAL_CHECK_OUTCOMES.includes(check.outcome as (typeof GOAL_CHECK_OUTCOMES)[number])) {
+            return null;
+        }
+        counts[check.outcome as (typeof GOAL_CHECK_OUTCOMES)[number]] += 1;
+        if (typeof check.stale === "boolean") {
+            if (check.stale) staleCount += 1;
+        } else {
+            staleObserved = false;
+        }
+    }
+    return {
+        total: value.length,
+        passed: counts.passed,
+        failed: counts.failed,
+        pending: counts.pending,
+        interrupted: counts.interrupted,
+        unavailable: counts.unavailable,
+        unknown: counts.unknown,
+        blocked: counts.blocked,
+        stale: staleObserved ? staleCount : null
+    };
+}
+
+function parseLinkedGoalFile(raw: unknown, expectedConversation: string, now: number): SessionLinkedGoalEvidence | null {
     if (!isRecord(raw) || raw.conversationDigest !== expectedConversation || !isRecord(raw.goal)) return null;
     const goal = raw.goal;
     if (typeof goal.id !== "string" || !UUID_PATTERN.test(goal.id)) return null;
-    const createdAt = safeIso(goal.createdAt);
-    const updatedAt = safeIso(goal.updatedAt);
-    if (!createdAt || !updatedAt) return null;
     const observedUsage = isRecord(goal.observedUsage) ? goal.observedUsage : null;
+    const budget = isRecord(goal.budget) ? goal.budget : null;
     const stopReason = isRecord(goal.stopReason) ? goal.stopReason : null;
+    const progressPercent = safeNonnegativeInteger(goal.progressPercent);
+    const latestAttempt = linkedGoalLatestAttempt(goal);
     return {
         goalId: goal.id.toLowerCase(),
-        status: typeof goal.status === "string" ? goal.status : "unknown",
-        title: typeof goal.title === "string" && goal.title.trim() ? goal.title.trim().slice(0, 160) : "Goal",
+        status: typeof goal.status === "string" && goal.status.trim() ? goal.status.trim() : null,
         workspace: safeWorkspaceLabel(raw.workspaceLabel ?? raw.workspace),
-        progressPercent: typeof goal.progressPercent === "number" && Number.isFinite(goal.progressPercent) ? goal.progressPercent : 0,
-        continuationsDispatched:
-            typeof observedUsage?.continuationsDispatched === "number" && Number.isFinite(observedUsage.continuationsDispatched)
-                ? observedUsage.continuationsDispatched
-                : 0,
-        stopCode: typeof stopReason?.code === "string" ? stopReason.code : null,
-        createdAt,
-        updatedAt
+        progressPercent: progressPercent !== null && progressPercent <= 100 ? progressPercent : null,
+        stopCode: typeof stopReason?.code === "string" && stopReason.code.trim() ? stopReason.code.trim() : null,
+        createdAt: safeIso(goal.createdAt),
+        updatedAt: safeIso(goal.updatedAt),
+        budget: {
+            continuationsDispatched: safeNonnegativeInteger(observedUsage?.continuationsDispatched),
+            maxContinuations: safePositiveInteger(budget?.maxContinuations, 100),
+            activeElapsedMs: goalActiveElapsedMs(goal, observedUsage, now),
+            maxWallTimeMinutes: safePositiveInteger(budget?.maxWallTimeMinutes, 1440),
+            consecutiveNoProgress: safeNonnegativeInteger(observedUsage?.consecutiveNoProgress),
+            maxNoProgressContinuations: safePositiveInteger(budget?.maxNoProgressContinuations, 10)
+        },
+        latestAttemptObserved: latestAttempt.observed,
+        latestAttempt: latestAttempt.attempt,
+        verificationChecks: linkedGoalVerificationChecks(goal.observedChecks)
     };
 }
 
 /**
 Read linked ChatGPT goal summaries for a `native:chatgpt:<digest>` session from
-the gateway's private goal directory.
+the gateway's private goal directory and report whether the bounded scan was
+complete.
 */
-export function readLinkedChatgptGoals(codexHome: string, nativeChatgptSessionId: string | null): SessionLinkedGoalEvidence[] {
+export function readLinkedChatgptGoals(
+    codexHome: string,
+    nativeChatgptSessionId: string | null,
+    now: number = Date.now()
+): { readonly status: SessionLinkedGoalsStatus; readonly goals: SessionLinkedGoalEvidence[] } {
     const digest = nativeChatgptSessionId ? chatgptDigestFromNativeSessionId(nativeChatgptSessionId) : null;
-    if (!digest) return [];
+    if (!digest) return { status: "unavailable", goals: [] };
     const expectedConversation = goalConversationHash(digest);
     const goalsDirectory = path.join(codexHome, "mcp-gateway", "goals");
-    if (!isPrivateDirectory(goalsDirectory)) return [];
-    let files: string[];
+    if (!isPrivateDirectory(goalsDirectory)) return { status: "unavailable", goals: [] };
+    let names: string[];
     try {
-        files = readdirSync(goalsDirectory)
-            .filter((name) => GOAL_FILE_PATTERN.test(name))
-            .slice(0, MAX_GOAL_FILES);
+        names = readdirSync(goalsDirectory).filter((name) => GOAL_FILE_PATTERN.test(name));
     } catch {
-        return [];
+        return { status: "unavailable", goals: [] };
     }
+    let partial = names.length > MAX_GOAL_FILES;
     const linked: SessionLinkedGoalEvidence[] = [];
-    for (const name of files) {
-        const parsed = parseLinkedGoalFile(readPrivateJsonFile(path.join(goalsDirectory, name), MAX_GOAL_FILE_BYTES), expectedConversation);
+    for (const name of names.slice(0, MAX_GOAL_FILES)) {
+        const raw = readPrivateJsonFile(path.join(goalsDirectory, name), MAX_GOAL_FILE_BYTES);
+        if (!isRecord(raw) || typeof raw.conversationDigest !== "string") {
+            partial = true;
+            continue;
+        }
+        if (raw.conversationDigest !== expectedConversation) continue;
+        const parsed = parseLinkedGoalFile(raw, expectedConversation, now);
         if (parsed) linked.push(parsed);
+        else partial = true;
     }
-    return linked.sort((a, b) => compareStrings(b.updatedAt, a.updatedAt));
+    linked.sort((a, b) => compareStrings(b.updatedAt ?? "", a.updatedAt ?? ""));
+    return { status: partial ? "partial" : "observed", goals: linked };
 }
 
 function parseObservedTurnEntry(entry: unknown, digest: string): NativeObservedTurn | null {
@@ -391,7 +506,10 @@ function parseObservedTurnEntry(entry: unknown, digest: string): NativeObservedT
         turnKey: entry.turnKey,
         startedAt,
         endedAt,
-        durationMs: typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) && entry.durationMs >= 0 ? entry.durationMs : 0,
+        durationMs:
+            typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) && entry.durationMs >= 0
+                ? entry.durationMs
+                : null,
         interTurnMs: typeof entry.interTurnMs === "number" && Number.isFinite(entry.interTurnMs) && entry.interTurnMs >= 0 ? entry.interTurnMs : null,
         outcome,
         goalId: typeof entry.goalId === "string" && UUID_PATTERN.test(entry.goalId) ? entry.goalId.toLowerCase() : null,
@@ -407,17 +525,33 @@ function parseObservedTurnEntry(entry: unknown, digest: string): NativeObservedT
 Read content-free browser-observed terminal native ChatGPT turns for a
 `native:chatgpt:<digest>` session from `goals/browser-turn-history.json`.
 */
-export function readObservedChatgptTurns(codexHome: string, nativeChatgptSessionId: string | null): NativeObservedTurn[] {
+export function readObservedChatgptTurns(
+    codexHome: string,
+    nativeChatgptSessionId: string | null
+): { readonly status: NativeObservedTurnsStatus; readonly turns: NativeObservedTurn[] } {
     const digest = nativeChatgptSessionId ? chatgptDigestFromNativeSessionId(nativeChatgptSessionId) : null;
-    if (!digest) return [];
+    if (!digest) return { status: "unavailable", turns: [] };
     const goalsDirectory = path.join(codexHome, "mcp-gateway", "goals");
-    if (!isPrivateDirectory(goalsDirectory)) return [];
+    if (!isPrivateDirectory(goalsDirectory)) return { status: "unavailable", turns: [] };
     const raw = readPrivateJsonFile(path.join(goalsDirectory, "browser-turn-history.json"), MAX_TURN_HISTORY_BYTES);
-    if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.turns)) return [];
+    if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.turns)) return { status: "unavailable", turns: [] };
     const turns: NativeObservedTurn[] = [];
+    let partial = false;
     for (const entry of raw.turns) {
+        if (!isRecord(entry)) {
+            partial = true;
+            continue;
+        }
+        if (entry.conversationKey !== digest) {
+            if (typeof entry.conversationKey !== "string") partial = true;
+            continue;
+        }
         const parsed = parseObservedTurnEntry(entry, digest);
         if (parsed) turns.push(parsed);
+        else partial = true;
     }
-    return turns.sort((a, b) => compareStrings(a.startedAt, b.startedAt));
+    return {
+        status: partial ? "partial" : "observed",
+        turns: turns.sort((a, b) => compareStrings(a.startedAt, b.startedAt))
+    };
 }
