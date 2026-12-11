@@ -214,7 +214,8 @@ async function verifyListedMcpInventory(
     }
     const resources = capabilities?.resources;
     if (!approvedResource) {
-        if (resources !== undefined) throw new ApprovedMcpInventoryError("unreviewed_resource_capability", "Unreviewed MCP resource capability is exposed");
+        if (resources !== undefined)
+            throw new ApprovedMcpInventoryError("unreviewed_resource_capability", "Unreviewed MCP resource capability is exposed");
     } else if (!isDeepStrictEqual(resources, {})) {
         throw new ApprovedMcpInventoryError("resource_capability_shape_mismatch", "Expected only the approved static MCP resource capability");
     }
@@ -225,7 +226,10 @@ async function verifyListedMcpInventory(
     const toolNames = tools.map((tool) => tool.name).sort(compareStrings);
     if (!isDeepStrictEqual(toolNames, [...expectedTools].sort(compareStrings))) {
         const missing = expectedTools.filter((tool) => !toolNames.includes(tool));
-        throw new ApprovedMcpInventoryError("tool_inventory_mismatch", `Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`);
+        throw new ApprovedMcpInventoryError(
+            "tool_inventory_mismatch",
+            `Discovered MCP tools do not match reviewed grants (missing: ${missing.join(", ") || "none"})`
+        );
     }
 
     if (!approvedResource) return;
@@ -711,23 +715,26 @@ function safePreflightSourceLocation(error: Error): string {
 function safeZodIssueSummary(error: Error): string {
     const issues = (error as Error & { issues?: unknown }).issues;
     if (!Array.isArray(issues)) return "";
-    return issues.slice(0, 4).map((entry: unknown) => {
-        if (!entry || typeof entry !== "object") return "validation";
-        const issue = entry as { code?: unknown; path?: unknown };
-        const code = typeof issue.code === "string" && SAFE_ZOD_ISSUE_CODES.has(issue.code) ? issue.code : "validation";
-        const path = Array.isArray(issue.path)
-            ? issue.path.slice(0, 6).reduce<string>((result, segment: unknown) => {
-                  const part =
-                      typeof segment === "number" && Number.isSafeInteger(segment) && segment >= 0
-                          ? `[${segment}]`
-                          : typeof segment === "string" && SAFE_ZOD_PATH_FIELDS.has(segment)
-                            ? segment
-                            : "<key>";
-                  return result ? (part.startsWith("[") ? `${result}${part}` : `${result}.${part}`) : part;
-              }, "")
-            : "";
-        return path ? `${code}@${path}` : code;
-    }).join(",");
+    return issues
+        .slice(0, 4)
+        .map((entry: unknown) => {
+            if (!entry || typeof entry !== "object") return "validation";
+            const issue = entry as { code?: unknown; path?: unknown };
+            const code = typeof issue.code === "string" && SAFE_ZOD_ISSUE_CODES.has(issue.code) ? issue.code : "validation";
+            const path = Array.isArray(issue.path)
+                ? issue.path.slice(0, 6).reduce<string>((result, segment: unknown) => {
+                      const part =
+                          typeof segment === "number" && Number.isSafeInteger(segment) && segment >= 0
+                              ? `[${segment}]`
+                              : typeof segment === "string" && SAFE_ZOD_PATH_FIELDS.has(segment)
+                                ? segment
+                                : "<key>";
+                      return result ? (part.startsWith("[") ? `${result}${part}` : `${result}.${part}`) : part;
+                  }, "")
+                : "";
+            return path ? `${code}@${path}` : code;
+        })
+        .join(",");
 }
 
 export function preflightFailureKind(error: unknown): string {

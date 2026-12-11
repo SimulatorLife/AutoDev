@@ -25,7 +25,13 @@ const countPayloads: ReadonlyArray<{
         payload: (count) => ({
             schema: USAGE_API_SCHEMA,
             scope: "tool-usage",
-            source: { kind: "available", callsByTool: [{ tool: "exec", count }] }
+            source: {
+                kind: "available",
+                callsByServerAndTool: [{ server: "filesystem", tool: "exec", calls: count, p95DurationMs: null }],
+                callsPartial: false,
+                errorsByServerAndTool: [{ server: "filesystem", tool: "exec", errors: count }],
+                errorsPartial: false
+            }
         })
     },
     {

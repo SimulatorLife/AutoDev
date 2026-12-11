@@ -9,7 +9,6 @@ import {
     patchProviderEnabled,
     patchProviderLimits,
     patchProviderRole,
-    patchWorkspace,
     postWorkspacePlaytestApproval,
     postWorkspacePlaytestRevocation,
     resetProviderSettings
@@ -117,12 +116,6 @@ test("Control API mutation fetchers fail closed when Runtime responses drift fro
             fetchImpl: stubFetch({
                 schema: "autodev-control-mcp-server-patch-v2",
                 name: "github"
-            })
-        }),
-        patchWorkspace("SimulatorLife", "AutoDev", { expectedRevision: "a".repeat(64), enabled: true }, CONFIG, {
-            fetchImpl: stubFetch({
-                schema: "autodev-control-workspace-patch-v2",
-                id: "SimulatorLife/AutoDev"
             })
         }),
         postWorkspacePlaytestApproval("SimulatorLife/AutoDev", { approved: true }, CONFIG, {

@@ -95,10 +95,7 @@ export function parseQualifyArguments(arguments_: readonly string[]): QualifyCom
 /**
 Run the qualification and report it.
 */
-export async function dispatchQualifyCommand(
-    arguments_: readonly string[],
-    backend: QualifyCommandBackend = defaultQualifyBackend
-): Promise<number> {
+export async function dispatchQualifyCommand(arguments_: readonly string[], backend: QualifyCommandBackend = defaultQualifyBackend): Promise<number> {
     const options = parseQualifyArguments(arguments_);
     const run = await backend.qualify(options);
     if (options.json) {

@@ -28,7 +28,6 @@ const isSingleProcess = process.env.AUTODEV_ACCEPTANCE_SINGLE_PROCESS === "1";
 // acceptance opens a batch of pages in parallel, so the batch is one page
 // there. The multi-process browser holds the default batch of four.
 
-
 /**
 How long a page may take to answer with its heading.
 

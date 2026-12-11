@@ -26,7 +26,8 @@ import {
 import {
     PROVIDER_PHASES_FIELD,
     providerPhasesFromResponse,
-    type ProviderPhaseTiming} from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
+    type ProviderPhaseTiming
+} from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
 import { z } from "zod";
 
 import {

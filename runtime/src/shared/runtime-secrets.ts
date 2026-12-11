@@ -124,12 +124,7 @@ Store or update a generic-password secret in macOS Keychain via `security -i`
 so the secret never appears in process arguments, trusting `/usr/bin/security`
 for unattended LaunchAgent retrieval without interactive prompts.
 */
-export function writeKeychainSecret(
-    service: string,
-    value: string,
-    environment: NodeJS.ProcessEnv,
-    dependencies: KeychainDependencies = {}
-): void {
+export function writeKeychainSecret(service: string, value: string, environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): void {
     if (!isKeychainAvailable(environment, dependencies)) {
         throw new Error(`macOS Keychain is unavailable for storing ${service}`);
     }

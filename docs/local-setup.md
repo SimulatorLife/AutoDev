@@ -1346,10 +1346,18 @@ available model quota. If a command reports an authentication gate, human
 verification, or unavailable composer, inspect the normal browser and complete
 the site's requirements yourself; AutoDev must not replay an uncertain turn.
 
-**Native input requires a visible browser page.** OpenCLI's own visibility
-guard remains authoritative. If it refuses native input, inspect the automation
-tab and ensure its window is visible; do not spoof visibility or retry a possibly
-submitted turn.
+**Provider turns do not need a visible tab.** A managed turn runs in a
+background tab of the automation window, and nobody has to be looking at it.
+The patched ChatGPT adapter chooses the model, reasoning level, tool and app by
+pressing the site's own controls from inside the page. It dispatches the
+pointer, mouse and key events a person's input would, at the point a native
+click would land, and the page handles them whether or not its tab is shown.
+OpenCLI's native-input guard still refuses CDP input on a hidden page. It is
+neither spoofed nor bypassed; the selections no longer use native input.
+Typing the prompt already fell back from native typing to the page's own
+editing commands. If a turn still reports "Native input requires a visible
+browser page", it came from a command outside this path; do not retry a
+possibly submitted turn.
 
 **What an OpenCLI change has to refresh.** The site adapters come from the
 pinned Runtime dependency. Its upstream daemon and extension are shared by

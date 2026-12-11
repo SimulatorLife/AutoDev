@@ -117,9 +117,7 @@ export const GOALS_FIXTURE: ChatgptGoalsStatus = {
             delegatedWork: {
                 totalTasks: 1,
                 unobservedTasks: 0,
-                tasks: [
-                    { taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: FIXTURE_OBSERVED_AT }
-                ],
+                tasks: [{ taskId: "task-9", agent: "explorer", role: "explorer", status: "waiting_for_human", updatedAt: FIXTURE_OBSERVED_AT }],
                 peers: {
                     total: 2,
                     unobserved: 1,

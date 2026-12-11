@@ -7,11 +7,7 @@ import { fileURLToPath } from "node:url";
 import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
-import {
-    didLoadRouterState,
-    persistRouterStateNow,
-    scheduleRouterStatePersist
-} from "@simulatorlife/autodev-runtime/router/persistence";
+import { didLoadRouterState, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";

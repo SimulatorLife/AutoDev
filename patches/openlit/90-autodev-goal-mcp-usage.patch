@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/src/client/src/app/api/autodev/usage/goal/route.ts
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,222 @@
 +import {
 +	getTelemetryAdapter,
 +	resolveTelemetrySourceDescriptor,
@@ -23,7 +23,9 @@ index 0000000..0000000
 +const MAX_REQUEST_BYTES = 16_384;
 +const MAX_GROUP_ROWS = 16;
 +const GOAL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-+const REQUEST_KEYS = ["goalId", "range", "customRange"] as const;
++const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
++const RESERVED_SESSION_IDS = new Set(["process-fallback", "process-scope"]);
++const REQUEST_KEYS = ["goalId", "sessionId", "range", "customRange"] as const;
 +
 +type GoalCallKind = "diagnostic" | "operation" | "unclassified";
 +
@@ -63,8 +65,14 @@ index 0000000..0000000
 +	return typeof value === "string" && GOAL_ID_PATTERN.test(value) ? value : null;
 +}
 +
++function parseSessionId(value: unknown): string | null {
++	if (typeof value !== "string" || !SESSION_ID_PATTERN.test(value)) return null;
++	return RESERVED_SESSION_IDS.has(value.toLowerCase()) ? null : value;
++}
++
 +function parseBody(value: unknown): {
 +	readonly goalId: string;
++	readonly sessionId?: string;
 +	readonly selection: NonNullable<ReturnType<typeof parseUsageSelection>>;
 +} | null {
 +	if (
@@ -74,12 +82,14 @@ index 0000000..0000000
 +		return null;
 +	}
 +	const goalId = parseGoalId(value.goalId);
++	const sessionId = Object.hasOwn(value, "sessionId") ? parseSessionId(value.sessionId) : undefined;
++	if (Object.hasOwn(value, "sessionId") && !sessionId) return null;
 +	const selection = parseUsageSelection({
 +		range: value.range,
 +		values: {},
 +		...(Object.hasOwn(value, "customRange") && { customRange: value.customRange }),
 +	});
-+	return goalId && selection ? { goalId, selection } : null;
++	return goalId && selection ? { goalId, selection, ...(sessionId && { sessionId }) } : null;
 +}
 +
 +function aggregateCount(value: unknown): number | null {
@@ -94,6 +104,11 @@ index 0000000..0000000
 +
 +function goalCallKind(value: unknown): GoalCallKind {
 +	return value === "diagnostic" || value === "operation" ? value : "unclassified";
++}
++
++function addCount(current: number, increment: number): number | null {
++	const total = current + increment;
++	return Number.isSafeInteger(total) ? total : null;
 +}
 +
 +function isErrorStatus(value: unknown): boolean {
@@ -140,6 +155,15 @@ index 0000000..0000000
 +				op: "eq",
 +				value: parsed.goalId,
 +			},
++			...(parsed.sessionId
++				? [{
++						target: "attribute" as const,
++						scope: "span" as const,
++						key: "autodev.session.id",
++						op: "eq" as const,
++						value: parsed.sessionId,
++					}]
++				: []),
 +			{
 +				target: "attribute",
 +				scope: "span",
@@ -180,9 +204,13 @@ index 0000000..0000000
 +				continue;
 +			}
 +			const kind = goalCallKind(row.g0);
-+			totals[kind] += count;
-+			calls += count;
-+			if (isErrorStatus(row.g1)) errors += count;
++			const nextKindTotal = addCount(totals[kind], count);
++			const nextCalls = addCount(calls, count);
++			const nextErrors = isErrorStatus(row.g1) ? addCount(errors, count) : errors;
++			if (nextKindTotal === null || nextCalls === null || nextErrors === null) return unavailable();
++			totals[kind] = nextKindTotal;
++			calls = nextCalls;
++			errors = nextErrors;
 +		}
 +		return response(200, {
 +			schema: GOAL_USAGE_SCHEMA,
@@ -203,7 +231,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/src/client/src/__tests__/app/api/autodev/usage/goal/route.test.ts
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,175 @@
 +const mockResolveTelemetrySourceDescriptor = jest.fn();
 +const mockGetTelemetryAdapter = jest.fn();
 +const mockAggregateSpans = jest.fn();
@@ -221,6 +249,7 @@ index 0000000..0000000
 +
 +const TOKEN = "private-service-token";
 +const GOAL_ID = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
++const SESSION_ID = "native:chatgpt:0123456789abcdef01234567";
 +
 +function request(body: unknown, token = TOKEN): Request {
 +	return new Request("http://openlit.local/api/autodev/usage/goal", {
@@ -262,6 +291,7 @@ index 0000000..0000000
 +			{ goalId: "private objective", range: "24H" },
 +			{ goalId: GOAL_ID, range: "UNKNOWN" },
 +			{ goalId: GOAL_ID, range: "24H", toolName: "private tool" },
++			{ goalId: GOAL_ID, sessionId: "process-fallback", range: "24H" },
 +		]) {
 +			const result = await POST(request(body));
 +			expect(result.status).toBe(400);
@@ -318,6 +348,38 @@ index 0000000..0000000
 +		);
 +		expect(JSON.stringify(body)).not.toContain(GOAL_ID);
 +		expect(JSON.stringify(body)).not.toContain("private-service-token");
++	});
++
++	it("narrows goal call counts to the validated session when requested", async () => {
++		const result = await POST(request({ goalId: GOAL_ID, sessionId: SESSION_ID, range: "24H" }));
++		expect(result.status).toBe(200);
++		expect(mockAggregateSpans).toHaveBeenCalledWith(
++			expect.objectContaining({
++				filters: expect.arrayContaining([
++					expect.objectContaining({ key: "autodev.goal.id", value: GOAL_ID }),
++					expect.objectContaining({ key: "autodev.session.id", value: SESSION_ID }),
++				]),
++			}),
++		);
++		const body = await result.json();
++		expect(JSON.stringify(body)).not.toContain(GOAL_ID);
++		expect(JSON.stringify(body)).not.toContain(SESSION_ID);
++	});
++
++	it("keeps aggregate totals within safe integer precision", async () => {
++		mockAggregateSpans.mockResolvedValue({
++			rows: [
++				{ g0: "operation", g1: "STATUS_CODE_OK", calls: Number.MAX_SAFE_INTEGER },
++				{ g0: "operation", g1: "STATUS_CODE_OK", calls: 1 },
++			],
++			meta: { truncated: false },
++		});
++		const result = await POST(request({ goalId: GOAL_ID, range: "24H" }));
++		expect(result.status).toBe(503);
++		expect(await result.json()).toEqual({
++			schema: "autodev-openlit-goal-usage-v1",
++			status: "unavailable",
++		});
 +	});
 +
 +	it("reports successful empty query as measured zero and source failures as unavailable", async () => {

@@ -169,8 +169,7 @@ function assertGatewayBackendsRegistered(servers: Record<string, unknown>, backe
 }
 
 export function renderBridgeMcpCatalogue(source: string): string {
-    const { servers, backends } =
-        source.endsWith(".jsonc") || source.endsWith(".json") ? readJsoncMcpSource(source) : readTomlMcpSource(source);
+    const { servers, backends } = source.endsWith(".jsonc") || source.endsWith(".json") ? readJsoncMcpSource(source) : readTomlMcpSource(source);
     const catalogue = buildCatalogue(servers, backends);
     assertGatewayBackendsRegistered(servers, backends);
     return `${JSON.stringify(catalogue, null, 2)}\n`;

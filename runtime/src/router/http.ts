@@ -58,7 +58,8 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory, parseTurnMetadataJson, WORKSPACE_KEYS } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-import { didHandleControlApiRequest, setControlApiLiveAgentCountsSource, setControlApiProviderHealthSource } from "../control-api/request-handler.ts";
+import { didHandleControlApiRequest, setControlApiProviderHealthSource } from "../control-api/request-handler.ts";
+import { setControlApiLiveAgentCountsSource } from "../control-api/live-agent-source.ts";
 import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPersistenceSnapshot } from "../providers/model-discovery.ts";
 import { providerCapabilities } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";

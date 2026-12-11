@@ -65,7 +65,10 @@ export const nativeSessionObservationSchema = z
     .refine((event) => nativeSessionIdentity(event) !== null)
     .refine((event) =>
         event.client === "chatgpt"
-            ? isChatgptConversationDigest(event.sessionId) && (event.event === "tool_start" || event.event === "tool_stop") && event.model === null && event.provider === null
+            ? isChatgptConversationDigest(event.sessionId) &&
+              (event.event === "tool_start" || event.event === "tool_stop") &&
+              event.model === null &&
+              event.provider === null
             : event.event !== "tool_start" && event.event !== "tool_stop"
     );
 

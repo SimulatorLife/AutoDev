@@ -1,7 +1,7 @@
 import {
     externalWorkspaceAdmissionInputSchema,
-    externalWorkspaceRevocationInputSchema,
-    type ExternalWorkspaceAdmissionMutation
+    type ExternalWorkspaceAdmissionMutation,
+    externalWorkspaceRevocationInputSchema
 } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 

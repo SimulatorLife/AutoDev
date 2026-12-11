@@ -2206,13 +2206,10 @@ test("pnpm dependency installs can be scoped to selected workspaces and their de
                 argv: ["install", "--no-frozen-lockfile"],
                 selection: null
             });
-            assert.deepEqual(
-                resolveCommandInvocation(commands.install_dependencies!, { workspaces: ["@fixture/app"] }, workspace),
-                {
-                    argv: ["install", "--no-frozen-lockfile", "--filter=./app..."],
-                    selection: { workspaces: ["app"] }
-                }
-            );
+            assert.deepEqual(resolveCommandInvocation(commands.install_dependencies!, { workspaces: ["@fixture/app"] }, workspace), {
+                argv: ["install", "--no-frozen-lockfile", "--filter=./app..."],
+                selection: { workspaces: ["app"] }
+            });
         } finally {
             rmSync(workspace, { recursive: true, force: true });
         }

@@ -68,8 +68,7 @@ export function assertPlaytestStdioSessionBinding(
     const isPrivilegedControlRole = PRIVILEGED_CONTROL_ROLES.has(config.role);
     if (
         !isPrivilegedControlRole &&
-        (!configuredRoles.has(config.role) ||
-            (workspace.agentRoles !== null && !workspace.agentRoles.includes(config.role)))
+        (!configuredRoles.has(config.role) || (workspace.agentRoles !== null && !workspace.agentRoles.includes(config.role)))
     ) {
         throw new Error("The configured playtesting role is invalid for this workspace.");
     }

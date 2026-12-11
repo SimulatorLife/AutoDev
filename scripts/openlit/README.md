@@ -145,16 +145,27 @@ The Console server reads the same secret from its server environment as
 The endpoint only reports metrics for successful individual widget queries.
 Query errors remain explicitly unobserved, and unsupported distinct-value
 capabilities produce unavailable filters rather than fabricated options.
+MCP tool calls and P95 gateway duration, plus MCP errors, are grouped by the
+same span-only pair: the admitted backend server and raw backend tool name.
+The Data client reconciles those rows against global call/error totals; spans
+without the new tool identity or capped groups leave the breakdown partial,
+so the Console shows known counts as lower bounds and never turns a missing
+tool row into zero until coverage is complete. Tool identity stays off metric
+dimensions. The server/role breakdown is reconciled against the same global
+call total; malformed identities, truncation, or a mismatch make its visible
+counts and role lists lower bounds, while an absent server stays Not observed.
 Filter-option discovery is bounded to the selected time window and scoped to
 the AutoDev service(s) that emit each attribute; it never scans unrelated
 OpenLIT services for dropdown values. Trace attempts are bounded observations;
 selecting one resolves detail through the fixed read-only span route.
 
-POST /api/autodev/usage/goal accepts one exact goal UUID and the bounded
-historical range. It reads only shared-gateway MCP spans carrying that goal
-incarnation, and returns fixed invocation, diagnostic, operation, unclassified,
-and error counts. It accepts no tool selector or raw query and returns no goal
-identity, tool name, argument, or receipt. Goal IDs remain trace filters and
+POST /api/autodev/usage/goal accepts one exact goal UUID, the bounded
+historical range, and an optional exact AutoDev session ID. It reads only
+shared-gateway MCP spans carrying the goal incarnation; when a session ID is
+supplied, spans must also carry that recorded session identity. It returns
+fixed invocation, diagnostic, operation, unclassified, and error counts. It
+accepts no tool selector or raw query and returns no goal or session identity,
+tool name, argument, or receipt. Goal and session IDs remain trace filters and
 never become metric dimensions.
 
 The retained OpenLIT app is configured for request-time rendering because its

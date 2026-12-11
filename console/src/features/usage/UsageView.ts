@@ -13,6 +13,8 @@ import {
     type UsageFilterSelection,
     type UsageGitChangeMetrics,
     type UsageMcpServerCallCount,
+    type UsageMcpToolCallCount,
+    type UsageMcpToolErrorCount,
     type UsageMetricsData,
     type UsageTraceAttempt,
     type UsageTraceDetail,
@@ -35,7 +37,13 @@ import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
 import { gridRowClass, StatGrid } from "../../components/panels/DetailGrid.ts";
 import { SourceValidationIssues } from "../../components/status/SourceValidationIssues.ts";
-import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, NOT_OBSERVED_VALUE, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
+import {
+    NOT_OBSERVED_LABEL,
+    NOT_OBSERVED_STATUS,
+    NOT_OBSERVED_VALUE,
+    StatusBadge,
+    type StatusBadgeVariant
+} from "../../components/status/StatusBadge.ts";
 import { chipList } from "../../components/tables/Chips.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";
@@ -1499,6 +1507,8 @@ interface UsageMcpServerRow {
     null when the durable source did not answer for this server.
     */
     readonly rangeToolCalls: number | null;
+    /** True when a displayed historical count is a lower bound. */
+    readonly rangeToolCallsPartial: boolean;
     /**
     The calls the live gateway ledger accumulated since it started, or
     null when the Runtime published no observations at all.
@@ -1522,11 +1532,22 @@ interface UsageMcpDurableEvidence {
     */
     readonly callsByServer: readonly UsageMcpServerCallCount[] | null;
     /**
-    True when the durable source's own row limit truncated the
-    breakdown, so a server missing from it is not reported rather than
-    measured at zero.
+    True when the source did not answer completely, grouped rows were
+    malformed or truncated, or their total does not reconcile with MCP calls.
+    Shown counts and role lists are then lower bounds; an absent server is
+    not reported as a measured zero.
     */
     readonly partial: boolean;
+}
+
+interface UsageMcpToolActivityRow {
+    readonly server: string;
+    readonly tool: string;
+    readonly calls: number | null;
+    readonly errors: number | null;
+    readonly p95DurationMs: number | null;
+    readonly callsPartial: boolean;
+    readonly errorsPartial: boolean;
 }
 
 function observedRoles(observation: ControlApiMcpRuntimeResponse["servers"][number] | undefined): readonly string[] {
@@ -1541,8 +1562,11 @@ A server missing from a complete breakdown made no calls. A server
 missing from a truncated one is simply not reported, and calling that a
 measured zero would report a number the source never measured.
 */
-function durableCallsFor(evidence: UsageMcpDurableEvidence, server: string): { readonly calls: number | null; readonly roles: readonly string[] } {
-    if (evidence.callsByServer === null) return { calls: null, roles: [] };
+function durableCallsFor(
+    evidence: UsageMcpDurableEvidence,
+    server: string
+): { readonly calls: number | null; readonly roles: readonly string[]; readonly partial: boolean } {
+    if (evidence.callsByServer === null) return { calls: null, roles: [], partial: evidence.partial };
     const roles = new Set<string>();
     let calls = 0;
     for (const row of evidence.callsByServer) {
@@ -1550,9 +1574,9 @@ function durableCallsFor(evidence: UsageMcpDurableEvidence, server: string): { r
         calls += row.count;
         if (row.role !== null) roles.add(row.role);
     }
-    if (calls > 0) return { calls, roles: [...roles] };
-    if (evidence.partial) return { calls: null, roles: [] };
-    return { calls: 0, roles: [] };
+    if (calls > 0) return { calls, roles: [...roles], partial: evidence.partial };
+    if (evidence.partial) return { calls: null, roles: [], partial: true };
+    return { calls: 0, roles: [], partial: false };
 }
 
 /**
@@ -1574,7 +1598,7 @@ the durable telemetry can say that nobody called it.
 */
 function unobservedMcpRow(
     server: McpServerResource,
-    durableEvidence: { readonly calls: number | null; readonly roles: readonly string[] }
+    durableEvidence: { readonly calls: number | null; readonly roles: readonly string[]; readonly partial: boolean }
 ): UsageMcpServerRow {
     return {
         name: server.name,
@@ -1585,6 +1609,7 @@ function unobservedMcpRow(
         defaultState: mcpDefaultState(server, "Enabled", "Disabled"),
         usageState: MCP_USAGE_NOT_OBSERVED,
         rangeToolCalls: durableEvidence.calls,
+        rangeToolCallsPartial: durableEvidence.partial,
         toolCalls: null,
         failures: null
     };
@@ -1636,9 +1661,10 @@ function buildUsageMcpRows(
             roles: server.roles,
             usedByRoles: rolesWhenRead(durableEvidence, usedByRoles),
             enabled: server.enabled,
-        defaultState: mcpDefaultState(server, "Enabled", "Disabled"),
+            defaultState: mcpDefaultState(server, "Enabled", "Disabled"),
             usageState: mcpUsageState(server, observation, durableEvidence),
             rangeToolCalls: durableEvidence.calls,
+            rangeToolCallsPartial: durableEvidence.partial,
             toolCalls,
             failures
         };
@@ -1657,6 +1683,7 @@ function buildUsageMcpRows(
                 defaultState: { status: "unavailable", label: "Not declared" },
                 usageState: observed.health === "stale" ? "stale" : "observed-unconfigured",
                 rangeToolCalls: durableEvidence.calls,
+                rangeToolCallsPartial: durableEvidence.partial,
                 toolCalls: observed.toolCalls,
                 failures: observed.failures
             });
@@ -1709,6 +1736,13 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
         { className: `${MUTED_META_CLASS} mb-3` },
         "Inventory from Control API (/control/mcps). Calls in the selected range come from the durable MCP telemetry (OpenLIT), which keeps the calls the shared gateway served before its last restart. Calls since start come from the Runtime's live gateway ledger (/control/mcp-runtime). A server counts as used when either source observed a call for it."
     );
+    const coverageNote = durable.partial
+        ? React.createElement(
+              "p",
+              { className: `${MUTED_META_CLASS} mb-3`, role: "status" },
+              "Historical server coverage is incomplete. Range counts marked ≥ and listed used roles are lower bounds; a server missing from this breakdown is Not observed."
+          )
+        : null;
 
     if (mcpInventory === undefined || mcpInventory.kind === "unavailable") {
         const code = mcpInventory === undefined ? "autodev_control_api_unavailable" : mcpInventory.code;
@@ -1790,8 +1824,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
         {
             id: "enabled",
             header: "Enabled",
-            cell: ({ row: { original: server } }) =>
-                React.createElement(StatusBadge, server.defaultState),
+            cell: ({ row: { original: server } }) => React.createElement(StatusBadge, server.defaultState),
             meta: { weight: 155 }
         },
         {
@@ -1803,7 +1836,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
         {
             id: "rangeCalls",
             header: "Calls (in range)",
-            cell: ({ row: { original: server } }) => formatCount(server.rangeToolCalls),
+            cell: ({ row: { original: server } }) => formatCountWithPartial(server.rangeToolCalls, server.rangeToolCallsPartial),
             meta: { weight: 115 }
         },
         {
@@ -1867,6 +1900,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
         { "data-mcp-inventory-status": isRuntimeObserved ? "observed" : "runtime-unavailable" },
         heading,
         windowNote,
+        coverageNote,
         validationIssues,
         runtimeNotice,
         table
@@ -1881,8 +1915,6 @@ type UsageChartDatum = Readonly<{
 }>;
 
 type UsageChartPalette = (typeof CHART_PALETTE)[keyof typeof CHART_PALETTE];
-
-const MCP_TOOL_CHART_LIMIT = 20;
 
 function usageBreakdownData<Item extends Readonly<{ count: number }>>(
     rows: readonly Item[] | null | undefined,
@@ -2158,6 +2190,122 @@ function renderSkillActivity(metrics: UsageMetricsData): React.JSX.Element {
     );
 }
 
+function mcpToolActivityRows(metrics: UsageMetricsData): readonly UsageMcpToolActivityRow[] {
+    const calls = metrics.mcpToolCallsByServerAndTool;
+    const errors = metrics.mcpToolErrorsByServerAndTool;
+    const callsByPair = new Map<string, UsageMcpToolCallCount>();
+    const errorsByPair = new Map<string, UsageMcpToolErrorCount>();
+    const pairs = new Map<string, { readonly server: string; readonly tool: string }>();
+    const pairKey = (server: string, tool: string): string => JSON.stringify([server, tool]);
+
+    for (const row of calls ?? []) {
+        const key = pairKey(row.server, row.tool);
+        callsByPair.set(key, row);
+        pairs.set(key, { server: row.server, tool: row.tool });
+    }
+    for (const row of errors ?? []) {
+        const key = pairKey(row.server, row.tool);
+        errorsByPair.set(key, row);
+        pairs.set(key, { server: row.server, tool: row.tool });
+    }
+
+    return [...pairs.entries()]
+        .map(([key, pair]) => {
+            const callRow = callsByPair.get(key);
+            const errorRow = errorsByPair.get(key);
+            const callCount = calls === null ? null : (callRow?.calls ?? (metrics.mcpToolCallsByServerAndToolPartial ? null : 0));
+            const errorCount = errors === null ? null : (errorRow?.errors ?? (metrics.mcpToolErrorsByServerAndToolPartial ? null : 0));
+            return {
+                ...pair,
+                calls: callCount,
+                errors: errorCount,
+                p95DurationMs: metrics.mcpToolCallsByServerAndToolPartial ? null : (callRow?.p95DurationMs ?? null),
+                callsPartial: callCount !== null && metrics.mcpToolCallsByServerAndToolPartial,
+                errorsPartial: errorCount !== null && metrics.mcpToolErrorsByServerAndToolPartial
+            };
+        })
+        .sort((left, right) => {
+            const callsDifference = (right.calls ?? -1) - (left.calls ?? -1);
+            return callsDifference || left.server.localeCompare(right.server) || left.tool.localeCompare(right.tool);
+        });
+}
+
+function formatCountWithPartial(value: number | null, partial: boolean): string {
+    const count = formatCount(value);
+    return value === null || !partial ? count : `≥ ${count}`;
+}
+
+function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
+    const callRows = metrics.mcpToolCallsByServerAndTool;
+    const errorRows = metrics.mcpToolErrorsByServerAndTool;
+    const rows = mcpToolActivityRows(metrics);
+    const callsPartial = metrics.mcpToolCallsByServerAndToolPartial;
+    const errorsPartial = metrics.mcpToolErrorsByServerAndToolPartial;
+    const callsObserved = callRows !== null;
+    const errorsObserved = errorRows !== null;
+    const columns: ColumnDef<DataTableFeatures, UsageMcpToolActivityRow>[] = [
+        {
+            id: "server",
+            header: "Server",
+            cell: ({ row: { original } }) => React.createElement("span", { className: "font-mono" }, original.server),
+            meta: { weight: 120 }
+        },
+        {
+            id: "tool",
+            header: "Backend tool",
+            cell: ({ row: { original } }) => React.createElement("span", { className: "font-mono" }, original.tool),
+            meta: { weight: 170 }
+        },
+        {
+            id: "calls",
+            header: "Calls",
+            cell: ({ row: { original } }) => formatCountWithPartial(original.calls, original.callsPartial),
+            meta: { align: "tokens", weight: 95 }
+        },
+        {
+            id: "errors",
+            header: "Errors",
+            cell: ({ row: { original } }) => formatCountWithPartial(original.errors, original.errorsPartial),
+            meta: { align: "tokens", weight: 95 }
+        },
+        {
+            id: "p95",
+            header: "P95 gateway duration",
+            cell: ({ row: { original } }) => formatLatency(original.p95DurationMs),
+            meta: { align: "tokens", weight: 135 }
+        }
+    ];
+    const tableProperties: DataTableProperties<UsageMcpToolActivityRow> = {
+        data: rows,
+        columns,
+        keyExtractor: (row) => JSON.stringify([row.server, row.tool]),
+        emptyMessage:
+            !callsObserved && !errorsObserved
+                ? "Per-tool telemetry was not observed."
+                : callsPartial || errorsPartial
+                  ? "No verified server/tool rows are available; the source remains partial."
+                  : "No MCP tool calls were observed in this range.",
+        label: "MCP calls, errors, and P95 by server and backend tool"
+    };
+    const callNote = !callsObserved
+        ? "The per-tool call breakdown was not observed."
+        : callsPartial
+          ? "Call counts marked ≥ are lower bounds; per-tool P95 is unobserved until call coverage is complete."
+          : "Calls use the exact admitted server/tool pair; P95 is gateway span round-trip duration.";
+    const errorNote = !errorsObserved
+        ? "The per-tool error breakdown was not observed."
+        : errorsPartial
+          ? "Error counts marked ≥ are lower bounds."
+          : "Errors are grouped by the same admitted server/tool pair.";
+    return React.createElement(
+        "section",
+        { "data-mcp-tool-breakdown": callsObserved || errorsObserved ? (callsPartial || errorsPartial ? "partial" : "observed") : "not-observed" },
+        React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Calls by server and backend tool"),
+        React.createElement("p", { className: `${MUTED_META_CLASS} mb-3` }, `${callNote} ${errorNote}`),
+        React.createElement(DataTable<UsageMcpToolActivityRow>, tableProperties)
+    );
+}
+
 function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcpInventory | undefined): React.JSX.Element {
     const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "MCP tool activity");
     const calls = React.createElement(StatCard, {
@@ -2176,22 +2324,12 @@ function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcp
         subtitle: "Errored MCP tool calls"
     });
     const summary = React.createElement(StatGrid, { columns: 3 }, calls, duration, errors);
-    // The read returns every tool called in the range, most-called first, so a
-    // tool's own page can find its count; the chart shows the leading tools.
-    const data = usageBreakdownData(metrics.callsByTool?.slice(0, MCP_TOOL_CHART_LIMIT), (item) => item.tool);
-    const toolChart = usageBarChartPanel(
-        "MCP Calls by Tool Name",
-        data,
-        "MCP calls by tool name",
-        "Tool-call telemetry not observed.",
-        "No MCP tool calls were observed in this time range.",
-        CHART_PALETTE.series3
-    );
+    const toolBreakdown = renderMcpToolBreakdown(metrics);
     const servers = renderMcpServersPanel(mcpInventory, {
         callsByServer: metrics.mcpCallsByServer,
         partial: metrics.mcpCallsByServerPartial
     });
-    return React.createElement(React.Fragment, null, heading, summary, toolChart, servers);
+    return React.createElement(React.Fragment, null, heading, summary, toolBreakdown, servers);
 }
 
 function renderHistoricalMetrics(
@@ -2309,7 +2447,8 @@ function areUsageMetricsObserved(metrics: UsageMetricsData | undefined): boolean
         metrics.requestsByModel,
         metrics.attemptsByProvider,
         metrics.attemptsByModel,
-        metrics.callsByTool
+        metrics.mcpToolCallsByServerAndTool,
+        metrics.mcpToolErrorsByServerAndTool
     ];
     return metrics.gitChanges.status === "observed" || metrics.agentLaunches.status === "observed" || signals.some((value) => value !== null);
 }

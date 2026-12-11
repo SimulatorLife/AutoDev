@@ -55,6 +55,24 @@ export function turnMetadataFrom(headerValue: unknown, clientMetadata: unknown):
     return parseTurnMetadataJson(embedded);
 }
 
+/**
+The Codex session an MCP request's turn metadata names.
+
+Codex attaches the same turn metadata it sends the Responses API to every MCP
+request, under `_meta["x-codex-turn-metadata"]` (`session_id`, `thread_id`,
+`turn_id`; codex-cli 0.175.0). A launcher Codex shares across its threads
+carries no session of its own, so this is the only per-call evidence of which
+session made the call. The session wins over the thread, as it does for the
+Router, so a subagent thread's calls land on the session its tree belongs to.
+*/
+export function codexTurnSessionId(meta: JsonObject): string | null {
+    const turnMetadata = turnMetadataFrom(undefined, meta);
+    for (const value of [turnMetadata?.session_id, turnMetadata?.thread_id]) {
+        if (typeof value === "string" && value.trim()) return value.trim();
+    }
+    return null;
+}
+
 function workspacePathFromEntry(entry: unknown): string | null {
     if (typeof entry === "string") return entry;
     if (entry && typeof entry === "object") {

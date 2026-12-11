@@ -27,14 +27,6 @@ The request metadata key that carries a grant to the gateway.
 export const SESSION_GRANT_META_KEY = "autodev/grant";
 
 /**
-The request metadata key a local client sets when its host's own hooks report
-the call's skill reads (an enrolled Codex root). It is an observation hint,
-not an admission fact, so it travels beside the grant rather than in it: a
-gateway that predates it ignores it instead of refusing the grant.
-*/
-export const HOST_SKILL_READS_META_KEY = "autodev/host-skill-reads";
-
-/**
 A signed per-call observation hint carrying the Runtime-selected provider and model.
 It stays separate from admission claims and is bound to one exact session grant.
 */

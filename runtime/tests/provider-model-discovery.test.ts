@@ -194,20 +194,24 @@ const REPOSITORY_ROOT = join(import.meta.dirname, "..", "..");
 
 test("model-API discovery reads the account's listing from the provider's endpoint", async () => {
     const requests: Array<{ url: string; authorization: string | undefined }> = [];
-    const models = await discoverModelApiModels(latticeRoute(), { LATTICE_API_KEY: "lattice-fixture-token" } as NodeJS.ProcessEnv, async (input, init) => {
-        requests.push({
-            url: String(input),
-            authorization: new Headers(init?.headers).get("authorization") ?? undefined
-        });
-        return Response.json({
-            object: "list",
-            data: [
-                { id: "lattice-auto", object: "model", owned_by: "lattice-auto", route: "local", cache_policy: "disabled" },
-                { id: "gemma-4-12b", object: "model", owned_by: "lattice", route: "local" },
-                { id: "embeddings-gemma2-multimodal", object: "model", output_modalities: ["embedding"] }
-            ]
-        });
-    });
+    const models = await discoverModelApiModels(
+        latticeRoute(),
+        { LATTICE_API_KEY: "lattice-fixture-token" } as NodeJS.ProcessEnv,
+        async (input, init) => {
+            requests.push({
+                url: String(input),
+                authorization: new Headers(init?.headers).get("authorization") ?? undefined
+            });
+            return Response.json({
+                object: "list",
+                data: [
+                    { id: "lattice-auto", object: "model", owned_by: "lattice-auto", route: "local", cache_policy: "disabled" },
+                    { id: "gemma-4-12b", object: "model", owned_by: "lattice", route: "local" },
+                    { id: "embeddings-gemma2-multimodal", object: "model", output_modalities: ["embedding"] }
+                ]
+            });
+        }
+    );
     assert.deepEqual(models, [
         { id: "lattice-auto", displayName: null },
         { id: "gemma-4-12b", displayName: null },
@@ -236,7 +240,10 @@ test("model-API discovery registers the routeable listing with the MiniMax Code 
     const adapter = modelApiModelAdapter(latticeRoute(), env, async () => Response.json({ data: ids.map((id) => ({ id })) }));
     const signal = new AbortController().signal;
     assert.equal(adapter.exhaustive, true);
-    assert.deepEqual(await adapter.discover(signal), ids.map((id) => ({ id, displayName: null })));
+    assert.deepEqual(
+        await adapter.discover(signal),
+        ids.map((id) => ({ id, displayName: null }))
+    );
     const registered = () => parse(readFileSync(config, "utf8")) as Record<string, any>;
     const lattice = () => registered().custom_provider.lattice;
     assert.deepEqual(Object.keys(lattice().models), ["gemma-4-12b", "fresh-chat-model"], "embedding models are not registered");

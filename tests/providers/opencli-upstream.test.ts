@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, wri
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import test, { mock } from "node:test";
+import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { geminiModelLimit, OpencliCommandError } from "@simulatorlife/autodev-runtime/providers/opencli-turn";
@@ -48,6 +48,7 @@ The patched ChatGPT adapter, as the installed package carries it.
 async function chatgptAdapter(): Promise<{
     uploadChatGPTFiles: (page: unknown, filePaths: readonly string[]) => Promise<UploadResult>;
     selectChatGPTModel: (page: unknown, model: string) => Promise<{ Status: string; Model: string }>;
+    selectChatGPTApp: (page: unknown, app: string) => Promise<{ Status: string; App: string }>;
 } | null> {
     let entry: string;
     try {
@@ -60,6 +61,7 @@ async function chatgptAdapter(): Promise<{
     return (await import(pathToFileURL(file).href)) as {
         uploadChatGPTFiles: (page: unknown, filePaths: readonly string[]) => Promise<UploadResult>;
         selectChatGPTModel: (page: unknown, model: string) => Promise<{ Status: string; Model: string }>;
+        selectChatGPTApp: (page: unknown, app: string) => Promise<{ Status: string; App: string }>;
     };
 }
 
@@ -165,75 +167,89 @@ test("inputs that all refuse the file are not waited on like a page still render
 });
 
 /**
-A page whose tab is not the visible one: the browser can read it, but it
-cannot click it.
+A ChatGPT composer whose page the browser keeps hidden -- a background tab,
+or a covered or minimized window, which is how a machine runs when nobody
+is watching it. Its controls behave like the site's: the "+" menu and the
+reasoning control open on `pointerdown`, an app row attaches its app as a
+mention in the composer on `click`, and the reasoning slider moves on the
+arrow keys.
 */
-function fakeBackgroundTab(before: string, after: string) {
-    const calls = { nativeClick: 0, api: 0 };
-    let model = before;
-    const page = {
-        async evaluate(script: string): Promise<unknown> {
-            if (script.includes("ambiguousReasoning")) return { model, label: model, ambiguousReasoning: false };
-            if (script.includes("hasComposer")) return { hasComposer: true, isLoggedIn: true, hasLoginGate: false };
-            if (script.includes("aria-expanded")) return { found: true, open: false, x: 10, y: 10 };
-            if (script.includes("oai-last-model-config")) {
-                // The site's own settings API was told the level.
-                model = after;
-                return true;
-            }
-            if (script.includes("window.location.href")) return "https://chatgpt.com/c/6af38b5e-0900-83e9-b45a-b06db95875e1";
-            return true;
-        },
-        async nativeClick(): Promise<void> {
-            calls.nativeClick += 1;
-            throw new Error("Native input requires a visible browser page; input was not dispatched.");
-        },
-        async nativeKeyPress(): Promise<void> {
-            throw new Error("Native input requires a visible browser page; input was not dispatched.");
-        },
-        async getCookies(): Promise<Array<{ name: string; value: string; domain: string }>> {
-            return [
-                {
-                    name: "__Secure-next-auth.session-token",
-                    value: "session-token",
-                    domain: "chatgpt.com"
-                }
-            ];
-        },
-        async goto(): Promise<void> {},
-        async wait(): Promise<void> {},
-        async sleep(): Promise<void> {}
-    };
-    return { page, calls };
-}
+const HIDDEN_CHATGPT_COMPOSER = `<!doctype html><html><body>
+<form data-chatgpt-composer>
+  <div id="prompt-textarea" contenteditable="true" role="textbox"></div>
+  <button id="plus" type="button" aria-label="Add files and more">+</button>
+  <button id="effort" type="button" data-selected-reasoning-effort="high" aria-expanded="false">High</button>
+</form>
+<div id="menu" data-mention-list-scroll-area hidden><button id="app" type="button" data-list-navigation-item>AutoDev</button></div>
+<div id="reasoning" hidden><div id="slider" data-reasoning-slider="true" tabindex="0"><div role="slider" style="width:80px;height:8px"></div></div></div>
+<script>
+  Object.defineProperty(document, "visibilityState", { get: () => "hidden" });
+  const order = ["low", "medium", "high", "xhigh"];
+  const effort = document.getElementById("effort");
+  const reasoning = document.getElementById("reasoning");
+  const close = () => { reasoning.hidden = true; effort.setAttribute("aria-expanded", "false"); };
+  document.getElementById("plus").addEventListener("pointerdown", () => { document.getElementById("menu").hidden = false; });
+  document.getElementById("app").addEventListener("click", () => {
+    document.getElementById("menu").hidden = true;
+    const mention = document.createElement("span");
+    mention.contentEditable = "false";
+    mention.setAttribute("app-mention-name", "autodev");
+    mention.textContent = "AutoDev";
+    document.getElementById("prompt-textarea").append(mention);
+  });
+  effort.addEventListener("pointerdown", () => {
+    const open = effort.getAttribute("aria-expanded") !== "true";
+    effort.setAttribute("aria-expanded", String(open));
+    reasoning.hidden = !open;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") return close();
+    if (document.activeElement !== document.getElementById("slider")) return;
+    const index = order.indexOf(effort.dataset.selectedReasoningEffort);
+    const next = event.key === "ArrowLeft" ? index - 1 : event.key === "ArrowRight" ? index + 1 : index;
+    effort.dataset.selectedReasoningEffort = order[Math.max(0, Math.min(order.length - 1, next))];
+  });
+</script></body></html>`;
 
-test("the model is switched through the site's own API when the picker cannot be clicked", async () => {
+test("the model and the app are chosen on a page the browser keeps hidden, without native input", async () => {
     const adapter = await chatgptAdapter();
     if (adapter === null) return;
-    const { selectChatGPTModel } = adapter;
-    const site = fakeBackgroundTab("balanced", "advanced");
-    const fetchMock = mock.method(globalThis, "fetch", (async (input: unknown) => {
-        const url = String(input);
-        if (url.includes("/api/auth/session"))
-            return {
-                ok: true,
-                status: 200,
-                json: async () => ({ accessToken: "access-token" })
-            };
-        site.calls.api += 1;
-        return {
-            ok: true,
-            status: 200,
-            json: async () => ({ success: true })
-        };
-    }) as typeof globalThis.fetch);
+    const browser = await headlessChromium();
+    if (browser === null) return;
     try {
-        const result = await selectChatGPTModel(site.page, "advanced");
-        assert.equal(result.Status, "Success");
-        assert.equal(site.calls.nativeClick, 1, "the picker was tried before the site's own API");
-        assert.equal(site.calls.api, 1, "the level was set through the site's settings API");
+        const page = await browser.newPage();
+        // Served locally: nothing reaches chatgpt.com.
+        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: HIDDEN_CHATGPT_COMPOSER }));
+        await page.goto("https://chatgpt.com/new");
+        const native = { calls: 0 };
+        const refuseNativeInput = async (): Promise<never> => {
+            native.calls += 1;
+            throw new Error("Native input requires a visible browser page; input was not dispatched.");
+        };
+        const adapterPage = {
+            async evaluate(script: string): Promise<unknown> {
+                // The sign-in probe reads the real site's markup; this page is signed in.
+                if (script.includes("hasComposer")) return { hasComposer: true, isLoggedIn: true, hasLoginGate: false };
+                return page.evaluate(script);
+            },
+            async goto(): Promise<void> {},
+            wait: () => page.waitForTimeout(50),
+            sleep: () => page.waitForTimeout(50),
+            nativeClick: refuseNativeInput,
+            nativeKeyPress: refuseNativeInput
+        };
+
+        assert.deepEqual(await adapter.selectChatGPTModel(adapterPage, "balanced"), { Status: "Success", Model: "Balanced" });
+        assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
+        assert.equal(await page.isHidden("#reasoning"), true, "the reasoning control was closed again");
+
+        assert.deepEqual(await adapter.selectChatGPTApp(adapterPage, "AutoDev"), { Status: "Success", App: "AutoDev" });
+        assert.equal(await page.locator("#prompt-textarea [app-mention-name]").count(), 1);
+
+        assert.equal(native.calls, 0, "no selection needed native input");
+        assert.equal(await page.evaluate("document.visibilityState"), "hidden");
     } finally {
-        fetchMock.mock.restore();
+        await browser.close();
     }
 });
 

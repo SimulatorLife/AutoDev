@@ -35,8 +35,9 @@ export type UsageWidgetId =
     | "mcp-calls"
     | "mcp-duration"
     | "mcp-errors"
-    | "mcp-by-tool"
     | "mcp-by-server"
+    | "mcp-tool-calls-by-server-and-tool"
+    | "mcp-tool-errors-by-server-and-tool"
     | "attempt-errors-by-provider"
     | "context-compactions"
     | "context-compactions-over-time"
@@ -126,6 +127,27 @@ export interface UsageMcpServerCallCount {
     readonly server: string;
     readonly role: string | null;
     readonly count: number;
+}
+
+/**
+One MCP tool's source-owned calls and gateway round-trip P95, joined by the
+server and tool identities verified at admission. The percentile is null
+when the source had calls but no duration measurement.
+*/
+export interface UsageMcpToolCallCount {
+    readonly server: string;
+    readonly tool: string;
+    readonly calls: number;
+    readonly p95DurationMs: number | null;
+}
+
+/**
+One MCP tool's source-owned failures, joined by the same server/tool pair.
+*/
+export interface UsageMcpToolErrorCount {
+    readonly server: string;
+    readonly tool: string;
+    readonly errors: number;
 }
 
 /**
@@ -422,15 +444,22 @@ export interface UsageMetricsData {
     */
     readonly mcpCallsByServer: readonly UsageMcpServerCallCount[] | null;
     /**
-    True when the source's own row limit truncated the per-server
-    breakdown.
+    True when the grouped breakdown is truncated, has malformed or missing
+    server/role identity, or does not reconcile with the global MCP call total.
 
-    It decides what an *absent* server means: a server missing from a
-    complete breakdown made no calls, while a server missing from a
-    truncated one is simply not reported, and reading the second as the
-    first would report a measured zero the source never measured.
+    It decides what an *absent* server means and whether shown values are
+    lower bounds: a server missing from a complete breakdown made no calls,
+    while a server missing from an incomplete one is simply not reported.
     */
     readonly mcpCallsByServerPartial: boolean;
+    /** MCP calls grouped by the gateway-verified server and backend tool. */
+    readonly mcpToolCallsByServerAndTool: readonly UsageMcpToolCallCount[] | null;
+    /** True when canonical tool identity is missing or the grouped result truncates. */
+    readonly mcpToolCallsByServerAndToolPartial: boolean;
+    /** MCP call failures grouped by the gateway-verified server and backend tool. */
+    readonly mcpToolErrorsByServerAndTool: readonly UsageMcpToolErrorCount[] | null;
+    /** True when error identity is missing or the grouped result truncates. */
+    readonly mcpToolErrorsByServerAndToolPartial: boolean;
     readonly failedAttempts: number | null;
     readonly attemptErrorsByProvider: readonly { readonly provider: string; readonly count: number }[] | null;
     readonly contextCompactions: number | null;
@@ -524,7 +553,6 @@ export interface UsageMetricsData {
   `gen_ai.response.model` never falls back to `gen_ai.request.model`.
   */
     readonly attemptsByModel: readonly { readonly model: string; readonly count: number }[] | null;
-    readonly callsByTool: readonly { readonly tool: string; readonly count: number }[] | null;
 }
 
 export interface UsageSnapshot {
@@ -672,7 +700,7 @@ export interface UsageSessionEvidence {
 }
 
 /**
-A fixed summary of MCP calls the gateway correlated with one goal incarnation.
+A fixed summary of MCP calls the gateway correlated with one goal incarnation, optionally narrowed to one session.
 
 These are tool invocations, not proof of committed goal transitions or native
 message delivery. Unclassified calls retain older spans that had a goal ID

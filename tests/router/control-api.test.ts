@@ -27,13 +27,13 @@ import {
     type ControlApiRequestOptions,
     didHandleControlApiRequest,
     githubWorkflowsView,
-    setControlApiLiveAgentCountsSource,
     setControlApiProviderCheckSource,
     setControlApiProviderHealthSource,
     setControlApiProviderModelDiscoverySource,
     setControlApiProviderQuotaAxiSource,
     setGithubActionsAdapterForTests
 } from "@simulatorlife/autodev-runtime/control-api";
+import { setControlApiLiveAgentCountsSource } from "@simulatorlife/autodev-runtime/control-api/live-agent-source";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { type RouterPersistence, setDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";

@@ -378,9 +378,7 @@ function renderNativeSessionLines(report: SessionDiagnosticsReport): string[] {
     for (const turn of observedTurns) {
         const duration = turn.durationMs === null ? DASH : `${Math.round(turn.durationMs)}ms`;
         const interTurn = turn.interTurnMs === null ? DASH : `${Math.round(turn.interTurnMs)}ms`;
-        lines.push(
-            `${INDENT}turn=${turn.turnKey} outcome=${turn.outcome} duration=${duration} inter-turn=${interTurn} goal=${turn.goalId ?? DASH}`
-        );
+        lines.push(`${INDENT}turn=${turn.turnKey} outcome=${turn.outcome} duration=${duration} inter-turn=${interTurn} goal=${turn.goalId ?? DASH}`);
     }
     return lines;
 }

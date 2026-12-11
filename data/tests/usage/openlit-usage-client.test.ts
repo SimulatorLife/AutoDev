@@ -135,25 +135,20 @@ const partialPayload = {
             xAxis: "g0",
             yAxis: "attempts"
         }),
-        makeWidget("mcp-calls"),
+        makeWidget("mcp-calls", {
+            observed: true,
+            rows: [{ calls: "22" }],
+            valuePath: "0.calls"
+        }),
         makeWidget("mcp-duration", {
             observed: true,
             rows: [{ p95_seconds: "0.042" }],
             valuePath: "0.p95_seconds"
         }),
-        makeWidget("mcp-errors"),
-        makeWidget("mcp-by-tool", {
+        makeWidget("mcp-errors", {
             observed: true,
-            rows: [
-                { tool: "orchestrator.xacpx__task_list", calls: "5" },
-                { tool: "worker.xacpx__task_list", calls: "2" },
-                { tool: "xacpx__task_list", calls: "1" },
-                { tool: "orchestrator.filesystem__read_text_file", calls: "9" },
-                { tool: "local.orchestrator.filesystem__read_text_file", calls: "4" },
-                { tool: "orchestrator.playtest__playtest.readEpisode", calls: "1" }
-            ],
-            xAxis: "tool",
-            yAxis: "calls"
+            rows: [{ errors: "3" }],
+            valuePath: "0.errors"
         }),
         makeWidget("mcp-by-server", {
             observed: true,
@@ -164,6 +159,27 @@ const partialPayload = {
             ],
             xAxis: "g0",
             yAxis: "calls",
+            groupAxes: ["g0", "g1"]
+        }),
+        makeWidget("mcp-tool-calls-by-server-and-tool", {
+            observed: true,
+            rows: [
+                { g0: "filesystem", g1: "read_text_file", calls: "13", p95_seconds: "0.055" },
+                { g0: "xacpx", g1: "task_list", calls: "8", p95_seconds: "0.015" },
+                { g0: "playtest", g1: "playtest.readEpisode", calls: "1", p95_seconds: "0.1" }
+            ],
+            xAxis: "g0",
+            yAxis: "calls",
+            groupAxes: ["g0", "g1"]
+        }),
+        makeWidget("mcp-tool-errors-by-server-and-tool", {
+            observed: true,
+            rows: [
+                { g0: "filesystem", g1: "read_text_file", errors: "2" },
+                { g0: "xacpx", g1: "task_list", errors: "1" }
+            ],
+            xAxis: "g0",
+            yAxis: "errors",
             groupAxes: ["g0", "g1"]
         }),
         makeWidget("attempt-errors-by-provider", {
@@ -454,14 +470,20 @@ test("OpenLITUsageClient sends typed URL filter state with server credentials", 
         { server: "filesystem", role: "worker", count: 3 },
         { server: "lsp", role: null, count: 1 }
     ]);
-    assert.equal(result.data.metrics.mcpCallsByServerPartial, false);
-    // One tool called under several admitted scopes, hosted or through a
-    // local bridge, is one row; a dotted tool name keeps its own dots.
-    assert.deepEqual(result.data.metrics.callsByTool, [
-        { tool: "filesystem__read_text_file", count: 13 },
-        { tool: "xacpx__task_list", count: 8 },
-        { tool: "playtest__playtest.readEpisode", count: 1 }
+    // The server/role rows account for 16 of 22 global calls, so they
+    // remain useful lower bounds but cannot claim complete coverage.
+    assert.equal(result.data.metrics.mcpCallsByServerPartial, true);
+    assert.deepEqual(result.data.metrics.mcpToolCallsByServerAndTool, [
+        { server: "filesystem", tool: "read_text_file", calls: 13, p95DurationMs: 55 },
+        { server: "xacpx", tool: "task_list", calls: 8, p95DurationMs: 15 },
+        { server: "playtest", tool: "playtest.readEpisode", calls: 1, p95DurationMs: 100 }
     ]);
+    assert.equal(result.data.metrics.mcpToolCallsByServerAndToolPartial, false);
+    assert.deepEqual(result.data.metrics.mcpToolErrorsByServerAndTool, [
+        { server: "filesystem", tool: "read_text_file", errors: 2 },
+        { server: "xacpx", tool: "task_list", errors: 1 }
+    ]);
+    assert.equal(result.data.metrics.mcpToolErrorsByServerAndToolPartial, false);
     assert.deepEqual(result.data.metrics.skillEventsByEvent, [{ event: "used", count: 4 }]);
     assert.equal(result.data.metrics.estimatedCostUsd, 0.0081);
     assert.deepEqual(result.data.metrics.gitChanges, {
@@ -493,6 +515,55 @@ test("OpenLITUsageClient sends typed URL filter state with server credentials", 
     assert.deepEqual(result.data.filterOptions.agent, []);
     assert.deepEqual(result.data.filterOptions.skill, ["agent-skill"]);
     assert.deepEqual(result.data.traceList, { kind: "unavailable" });
+});
+
+test("OpenLITUsageClient retains valid MCP groups and reconciles server rows with global calls", async () => {
+    const payload = structuredClone(partialPayload);
+    const callsWidget = payload.widgets.find((candidate) => candidate.key === "mcp-tool-calls-by-server-and-tool");
+    const serverWidget = payload.widgets.find((candidate) => candidate.key === "mcp-by-server");
+    const totalCallsWidget = payload.widgets.find((candidate) => candidate.key === "mcp-calls");
+    assert.ok(callsWidget);
+    assert.ok(serverWidget);
+    assert.ok(totalCallsWidget);
+    callsWidget.rows.push({ g0: "filesystem", g1: "", calls: "2", p95_seconds: "0.04" });
+    serverWidget.rows.push({ g0: "", g1: "orchestrator", calls: "2" });
+    totalCallsWidget.rows = [{ calls: "24" }];
+
+    const client = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "secret",
+        fetchImpl: async () => response(payload)
+    });
+    const result = await client.query(supportedSelection);
+    assert.equal(result.kind, "ok");
+    if (result.kind !== "ok") return;
+
+    assert.deepEqual(result.data.metrics.mcpToolCallsByServerAndTool, [
+        { server: "filesystem", tool: "read_text_file", calls: 13, p95DurationMs: 55 },
+        { server: "xacpx", tool: "task_list", calls: 8, p95DurationMs: 15 },
+        { server: "playtest", tool: "playtest.readEpisode", calls: 1, p95DurationMs: 100 }
+    ]);
+    assert.equal(result.data.metrics.mcpToolCallsByServerAndToolPartial, true);
+    assert.deepEqual(result.data.metrics.mcpCallsByServer, [
+        { server: "filesystem", role: "orchestrator", count: 12 },
+        { server: "filesystem", role: "worker", count: 3 },
+        { server: "lsp", role: null, count: 1 }
+    ]);
+    assert.equal(result.data.metrics.mcpCallsByServerPartial, true);
+
+    const completePayload = structuredClone(partialPayload);
+    const completeTotal = completePayload.widgets.find((candidate) => candidate.key === "mcp-calls");
+    assert.ok(completeTotal);
+    completeTotal.rows = [{ calls: "16" }];
+    const completeClient = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "secret",
+        fetchImpl: async () => response(completePayload)
+    });
+    const completeResult = await completeClient.query(supportedSelection);
+    assert.equal(completeResult.kind, "ok");
+    if (completeResult.kind !== "ok") return;
+    assert.equal(completeResult.data.metrics.mcpCallsByServerPartial, false);
 });
 
 test("OpenLITUsageClient maps unobserved and empty model breakdowns honestly without fallback", async () => {
@@ -1751,7 +1822,6 @@ test("Agent launch Usage keeps root and child separate and enforces pre-selectio
     assert.deepEqual(skillFiltered.data.metrics.agentLaunches.unsupportedFilters, ["skill"]);
 });
 
-
 test("OpenLITUsageClient reads fixed, goal-scoped MCP counts and keeps unknown classifications visible", async () => {
     const goalId = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
     let requestUrl = "";
@@ -1775,10 +1845,13 @@ test("OpenLITUsageClient reads fixed, goal-scoped MCP counts and keeps unknown c
         }
     });
 
-    const result = await client.queryGoal(goalId, {
-        range: "CUSTOM",
-        customRange: { startDate: "2026-12-01", endDate: "2026-12-10" }
-    });
+    const result = await client.queryGoal(
+        { goalId },
+        {
+            range: "CUSTOM",
+            customRange: { startDate: "2026-12-01", endDate: "2026-12-10" }
+        }
+    );
     assert.equal(result.kind, "ok");
     assert.equal(requestUrl, "http://openlit.local/api/autodev/usage/goal");
     assert.equal(requestInit?.method, "POST");
@@ -1806,6 +1879,35 @@ test("OpenLITUsageClient reads fixed, goal-scoped MCP counts and keeps unknown c
     assert.equal(Object.hasOwn(result.data, "goalId"), false);
 });
 
+test("OpenLIT goal usage can be narrowed to a validated session", async () => {
+    const goalId = "45ea1579-ef8a-4706-a3d9-b251e65fccd3";
+    const sessionId = "native:chatgpt:0123456789abcdef01234567";
+    let requestBody = "";
+    const client = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "goal-usage-secret",
+        fetchImpl: async (_input, init) => {
+            requestBody = String(init?.body);
+            return response({
+                schema: "autodev-openlit-goal-usage-v1",
+                status: "observed",
+                partial: false,
+                calls: 1,
+                diagnosticCalls: 0,
+                operationCalls: 1,
+                unclassifiedCalls: 0,
+                errors: 0
+            });
+        }
+    });
+
+    const result = await client.queryGoal({ goalId, sessionId }, { range: "24H" });
+    assert.equal(result.kind, "ok");
+    assert.deepEqual(JSON.parse(requestBody), { goalId, sessionId, range: "24H" });
+    if (result.kind !== "ok") return;
+    assert.equal(Object.hasOwn(result.data, "sessionId"), false);
+});
+
 test("OpenLIT goal usage rejects malformed identities and inconsistent fixed summaries", async () => {
     let fetches = 0;
     let responseBody: unknown = {
@@ -1826,10 +1928,13 @@ test("OpenLIT goal usage rejects malformed identities and inconsistent fixed sum
             return response(responseBody);
         }
     });
-    assert.deepEqual(await client.queryGoal("private objective", { range: "24H" }), { kind: "invalid-goal-id" });
+    assert.deepEqual(await client.queryGoal({ goalId: "private objective" }, { range: "24H" }), { kind: "invalid-goal-id" });
+    assert.deepEqual(await client.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3", sessionId: "process-fallback" }, { range: "24H" }), {
+        kind: "invalid-session-id"
+    });
     assert.equal(fetches, 0);
 
-    assert.deepEqual(await client.queryGoal("45ea1579-ef8a-4706-a3d9-b251e65fccd3", { range: "24H" }), { kind: "invalid-response" });
+    assert.deepEqual(await client.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" }, { range: "24H" }), { kind: "invalid-response" });
     responseBody = { schema: "autodev-openlit-goal-usage-v1", status: "unavailable" };
-    assert.deepEqual(await client.queryGoal("45ea1579-ef8a-4706-a3d9-b251e65fccd3", { range: "24H" }), { kind: "unavailable" });
+    assert.deepEqual(await client.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" }, { range: "24H" }), { kind: "unavailable" });
 });

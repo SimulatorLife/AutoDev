@@ -209,10 +209,7 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
             if (text) return text.slice(0, 512);
         }
         if ("labels" in element) {
-            const labels = Array.from(
-                (element as HTMLInputElement).labels ?? [],
-                (label) => label.textContent ?? ""
-            )
+            const labels = Array.from((element as HTMLInputElement).labels ?? [], (label) => label.textContent ?? "")
                 .join(" ")
                 .trim();
             if (labels) return labels.slice(0, 512);
@@ -298,7 +295,8 @@ export function pageReadInBrowser<Role extends string>(input: PageReadInput<Role
     } => {
         const element = document.querySelector('[role="progressbar"],progress');
         const isBusy =
-            globalThis.document?.body?.getAttribute("aria-busy") === "true" || globalThis.document?.documentElement?.getAttribute("aria-busy") === "true";
+            globalThis.document?.body?.getAttribute("aria-busy") === "true" ||
+            globalThis.document?.documentElement?.getAttribute("aria-busy") === "true";
         if (element === null) {
             return { progress: null, loading: isBusy };
         }

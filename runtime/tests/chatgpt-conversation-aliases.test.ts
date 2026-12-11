@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,9 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH, chatgptConversationVerificationResponseSchema } from "@simulatorlife/autodev-core";
-
-import { dispatchGatewayCommand } from "../src/cli/gateway.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { type ChatgptBrowserTabDriver, createBrowserTurnHistoryStore } from "../src/mcp/chatgpt-browser-turns.ts";
@@ -32,7 +29,11 @@ import { makeRequest, responseBody, responseRecorder } from "./support/control-a
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-async function runIncurOperation(codexHome: string, arguments_: string[]): Promise<{ readonly status: number; readonly output: string }> {
+async function runIncurOperation(
+    codexHome: string,
+    arguments_: string[],
+    options: { readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver } = {}
+): Promise<{ readonly status: number; readonly output: string }> {
     const chunks: string[] = [];
     let status = 0;
     const cli = createAutoDevelopmentCli({
@@ -43,7 +44,9 @@ async function runIncurOperation(codexHome: string, arguments_: string[]): Promi
             AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
             AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-chatgpt-diagnostics-test",
             CODEX_HOME: codexHome
-        }
+        },
+        operatorActor: "test-operator",
+        ...options
     });
     await cli.serve(arguments_, {
         exit: (code) => {
@@ -56,9 +59,13 @@ async function runIncurOperation(codexHome: string, arguments_: string[]): Promi
     return { status, output: chunks.join("") };
 }
 
-function cliResult(output: string): Record<string, unknown> {
+function cliValue(output: string): unknown {
     const envelope = JSON.parse(output) as { readonly data?: unknown };
-    const result = envelope.data ?? envelope;
+    return envelope.data ?? envelope;
+}
+
+function cliResult(output: string): Record<string, unknown> {
+    const result = cliValue(output);
     assert.ok(typeof result === "object" && result !== null && !Array.isArray(result));
     return result as Record<string, unknown>;
 }
@@ -66,6 +73,53 @@ function cliResult(output: string): Record<string, unknown> {
 function uuidForIndex(index: number): string {
     const tail = index.toString(16).padStart(12, "0");
     return `6b16ca76-a258-43ea-8f02-${tail}`;
+}
+
+function createVerificationDriver(expectedUuid: string, sent: string[], onUnbind: () => void): ChatgptBrowserTabDriver {
+    return {
+        async rebindConversation(session, uuid) {
+            assert.equal(uuid, expectedUuid);
+            const state = await this.observe({ openCliSession: session, contextId: "test-profile", pageId: "cdp-page-303" });
+            assert.ok("conversationId" in state);
+            return { url: `https://chatgpt.com/c/${expectedUuid}`, pageId: "cdp-page-303", contextId: "test-profile", state };
+        },
+        async observe() {
+            return {
+                host: "chatgpt.com",
+                conversationId: expectedUuid,
+                unitCount: 2,
+                userUnitCount: 1,
+                assistantUnitCount: 1,
+                lastRole: "assistant",
+                lastAssistantFinal: true,
+                lastUserPromptId: "msg-1",
+                composerReady: true,
+                composerHasDraft: false,
+                generating: false,
+                journal: {
+                    instanceId: uuidForIndex(999),
+                    installedAt: Date.now() - 20_000,
+                    generating: false,
+                    generationStartedAt: Date.now() - 15_000,
+                    generationEndedAt: Date.now() - 10_000,
+                    generations: 1,
+                    lastMutationAt: Date.now() - 10_000,
+                    stopActivatedAt: null,
+                    humanSubmitAt: null,
+                    humanInputAt: null,
+                    automatedInput: false
+                },
+                observedAt: Date.now()
+            };
+        },
+        async send(_target, text) {
+            sent.push(text);
+            return true;
+        },
+        async unbind() {
+            onUnbind();
+        }
+    };
 }
 
 test("durable alias store retains more than 64 conversations independently of goal-tab enrollment eviction and revocation", () => {
@@ -230,50 +284,9 @@ test("explicit diagnostics verification submits single-use prompt and immediatel
     const sent: string[] = [];
     let unboundCount = 0;
 
-    const driver: ChatgptBrowserTabDriver = {
-        async rebindConversation(session, expectedUuid) {
-            assert.equal(expectedUuid, uuid);
-            const state = await this.observe({ openCliSession: session, contextId: "test-profile", pageId: "cdp-page-303" });
-            assert.ok("conversationId" in state);
-            return { url: `https://chatgpt.com/c/${uuid}`, pageId: "cdp-page-303", contextId: "test-profile", state };
-        },
-        async observe() {
-            return {
-                host: "chatgpt.com",
-                conversationId: uuid,
-                unitCount: 2,
-                userUnitCount: 1,
-                assistantUnitCount: 1,
-                lastRole: "assistant",
-                lastAssistantFinal: true,
-                lastUserPromptId: "msg-1",
-                composerReady: true,
-                composerHasDraft: false,
-                generating: false,
-                journal: {
-                    instanceId: uuidForIndex(999),
-                    installedAt: Date.now() - 20_000,
-                    generating: false,
-                    generationStartedAt: Date.now() - 15_000,
-                    generationEndedAt: Date.now() - 10_000,
-                    generations: 1,
-                    lastMutationAt: Date.now() - 10_000,
-                    stopActivatedAt: null,
-                    humanSubmitAt: null,
-                    humanInputAt: null,
-                    automatedInput: false
-                },
-                observedAt: Date.now()
-            };
-        },
-        async send(_target, text) {
-            sent.push(text);
-            return true;
-        },
-        async unbind() {
-            unboundCount += 1;
-        }
-    };
+    const driver = createVerificationDriver(uuid, sent, () => {
+        unboundCount += 1;
+    });
 
     const result = await verifyChatgptConversation({ aliases, driver, expectedUuid: uuid });
     assert.equal(result.submitted, true);
@@ -377,7 +390,7 @@ test("workspace switch and revocation archive prior bindings in external-workspa
     assert.equal(afterRevoke.history[1]?.endReason, "revoked");
 });
 
-test("Control API conversation-verification route enforces operator auth and returns a validated single-use challenge", async () => {
+test("Control API conversation verification uses the canonical operator-scoped Incur operation", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-api-verify-"));
     const codexHome = root.path;
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -390,30 +403,30 @@ test("Control API conversation-verification route enforces operator auth and ret
     process.env.AUTODEV_CONTROL_OPERATORS = "autodev-local";
     try {
         const uuid = uuidForIndex(505);
-        const authedRequest = (method: string, headers: Record<string, string>, body?: Record<string, unknown>) => {
-            const request = makeRequest(method, CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH, body);
+        const operationPath = `${CONTROL_API_OPERATIONS_PATH}/begin-chatgpt-conversation-verification`;
+        const authedRequest = (method: string, route: string, headers: Record<string, string>, body?: Record<string, unknown>) => {
+            const request = makeRequest(method, route, body);
             Object.assign(request.headers, { host: "127.0.0.1", ...headers });
             return request;
         };
 
-        // GET is rejected with 405.
         const getResponse = responseRecorder();
         await didHandleControlApiRequest(
-            authedRequest("GET", {
+            authedRequest("GET", operationPath, {
                 authorization: `Bearer ${operatorToken}`,
                 "x-autodev-actor": "autodev-local"
             }),
             getResponse,
-            CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
+            operationPath,
             { codexHome }
         );
-        assert.equal(getResponse.statusCode, 405);
+        assert.equal(getResponse.statusCode, 405, "Incur OpenAPI defines this operation as POST");
 
-        // Viewer role is forbidden (403).
         const viewerResponse = responseRecorder();
         await didHandleControlApiRequest(
             authedRequest(
                 "POST",
+                operationPath,
                 {
                     authorization: `Bearer ${operatorToken}`,
                     "x-autodev-actor": "autodev-viewer"
@@ -421,16 +434,46 @@ test("Control API conversation-verification route enforces operator auth and ret
                 { conversationId: uuid }
             ),
             viewerResponse,
-            CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
+            operationPath,
             { codexHome }
         );
-        assert.equal(viewerResponse.statusCode, 403);
+        assert.equal(viewerResponse.statusCode, 403, "viewer policy is enforced at the authenticated gateway");
 
-        // Operator POST succeeds and issues a valid challenge.
+        const aliasesPath = `${CONTROL_API_OPERATIONS_PATH}/list-chatgpt-conversation-aliases`;
+        const viewerAliasesResponse = responseRecorder();
+        await didHandleControlApiRequest(
+            authedRequest("GET", aliasesPath, {
+                authorization: `Bearer ${operatorToken}`,
+                "x-autodev-actor": "autodev-viewer"
+            }),
+            viewerAliasesResponse,
+            aliasesPath,
+            { codexHome }
+        );
+        assert.equal(viewerAliasesResponse.statusCode, 403, "conversation aliases remain operator-scoped even though listing is read-only");
+
+        const invalidResponse = responseRecorder();
+        await didHandleControlApiRequest(
+            authedRequest(
+                "POST",
+                operationPath,
+                {
+                    authorization: `Bearer ${operatorToken}`,
+                    "x-autodev-actor": "autodev-local"
+                },
+                { conversationId: "https://evil.example/c/not-a-conversation" }
+            ),
+            invalidResponse,
+            operationPath,
+            { codexHome }
+        );
+        assert.equal(invalidResponse.statusCode, 400, "the canonical Incur schema rejects unsupported conversation references");
+
         const okResponse = responseRecorder();
         await didHandleControlApiRequest(
             authedRequest(
                 "POST",
+                operationPath,
                 {
                     authorization: `Bearer ${operatorToken}`,
                     "x-autodev-actor": "autodev-local"
@@ -438,13 +481,29 @@ test("Control API conversation-verification route enforces operator auth and ret
                 { conversationId: uuid }
             ),
             okResponse,
-            CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
+            operationPath,
             { codexHome }
         );
         assert.equal(okResponse.statusCode, 200);
-        const parsed = chatgptConversationVerificationResponseSchema.parse(responseBody(okResponse));
-        assert.equal(parsed.browserConversationId, uuid);
-        assert.equal(parsed.prompt, diagnosticsVerificationPrompt(parsed.challenge));
+        const envelope = responseBody(okResponse) as { readonly data: Record<string, unknown> };
+        const result = envelope.data;
+        assert.equal(result.mode, "manual");
+        assert.equal(result.browserConversationId, uuid);
+        assert.equal(result.prompt, diagnosticsVerificationPrompt(String(result.challenge)));
+
+        const legacyPath = "/control/mcp-gateway/conversation-verification";
+        const legacyRequest = authedRequest(
+            "POST",
+            legacyPath,
+            {
+                authorization: `Bearer ${operatorToken}`,
+                "x-autodev-actor": "autodev-local"
+            },
+            { conversationId: uuid }
+        );
+        const legacyResponse = responseRecorder();
+        assert.equal(await didHandleControlApiRequest(legacyRequest, legacyResponse, legacyPath, { codexHome }), true);
+        assert.equal(legacyResponse.statusCode, 404, "the superseded route is removed");
     } finally {
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
@@ -454,7 +513,6 @@ test("Control API conversation-verification route enforces operator auth and ret
         else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
     }
 });
-
 test("browser turn history store deduplicates by turnKey and computes inter-turn timing cleanly", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-browser-turns-"));
     const store = createBrowserTurnHistoryStore(root.path);
@@ -575,22 +633,36 @@ test("canonical Incur CLI resolves ChatGPT conversation references before readin
     assert.equal(diagnostics.status, 0, diagnostics.output);
     assert.equal(cliResult(diagnostics.output).found, true);
 
-    // Verify gateway conversations list/verify dispatch cleanly.
-    const listExit = await dispatchGatewayCommand("conversations", ["list"], {
-        checkTasks: async () => [],
-        checkTools: async () => [],
-        checkXacpx: async () => [],
-        conversationsList: () => [
-            {
-                browserConversationId: uuid,
-                conversationKey: key,
-                provenance: "diagnostics_verification",
-                role: "orchestrator",
-                verifiedAt: "2026-12-07T14:00:00.000Z",
-                sessionId: nativeId
-            }
-        ]
-    });
-    assert.equal(listExit, 0);
-    assert.equal(createHash("sha256").update(key, "utf8").digest("hex").length, 64);
+    const aliasListing = await runIncurOperation(codexHome, ["list-chatgpt-conversation-aliases", "--json"]);
+    assert.equal(aliasListing.status, 0, aliasListing.output);
+    const listedAliases = cliValue(aliasListing.output);
+    assert.ok(Array.isArray(listedAliases));
+    assert.equal(listedAliases.length, 1);
+    assert.equal((listedAliases[0] as Record<string, unknown>).sessionId, nativeId);
+
+    const manual = await runIncurOperation(codexHome, ["begin-chatgpt-conversation-verification", "--conversation-id", uuid, "--json"]);
+    assert.equal(manual.status, 0, manual.output);
+    const manualResult = cliResult(manual.output);
+    assert.equal(manualResult.mode, "manual");
+    assert.equal(manualResult.browserConversationId, uuid);
+    assert.equal(manualResult.prompt, diagnosticsVerificationPrompt(String(manualResult.challenge)));
+
+    const submitted: string[] = [];
+    let unboundCount = 0;
+    const explicit = await runIncurOperation(
+        codexHome,
+        ["begin-chatgpt-conversation-verification", "--conversation-id", uuid, "--submit", "true", "--json"],
+        {
+            chatgptBrowserTabDriver: () =>
+                createVerificationDriver(uuid, submitted, () => {
+                    unboundCount += 1;
+                })
+        }
+    );
+    assert.equal(explicit.status, 0, explicit.output);
+    assert.equal(cliResult(explicit.output).mode, "explicit_tab");
+    assert.equal((cliResult(explicit.output) as Record<string, unknown>).submitted, true);
+    assert.equal(submitted.length, 1);
+    assert.match(submitted[0] ?? "", /\[AutoDev session verification\]/u);
+    assert.equal(unboundCount, 1, "the explicit browser tab lease is released after submission");
 });

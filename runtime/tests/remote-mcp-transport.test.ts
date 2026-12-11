@@ -181,6 +181,7 @@ test("the warm MCP pool redacts upstream HTTP and JSON-RPC diagnostics", { timeo
                 admission: {
                     secret: ADMISSION_SECRET,
                     catalogueWorkspace: process.cwd(),
+                    workspaceKey: () => null,
                     provision: () => {
                         throw new Error("a remote backend provisions no workspace");
                     }
@@ -234,6 +235,7 @@ test("a remote backend refuses a call that does not carry its role's grant", { t
                 admission: {
                     secret: ADMISSION_SECRET,
                     catalogueWorkspace: process.cwd(),
+                    workspaceKey: () => null,
                     provision: () => {
                         throw new Error("a remote backend provisions no workspace");
                     }
@@ -313,6 +315,7 @@ test("a published remote backend refuses a call with no conversation binding", {
                 admission: {
                     secret: ADMISSION_SECRET,
                     catalogueWorkspace: process.cwd(),
+                    workspaceKey: () => null,
                     provision: () => {
                         throw new Error("a remote backend provisions no workspace");
                     },
@@ -379,6 +382,7 @@ test("the gateway's ledger attributes a remote call to the backend's role", { ti
                 admission: {
                     secret: ADMISSION_SECRET,
                     catalogueWorkspace: process.cwd(),
+                    workspaceKey: () => null,
                     provision: () => {
                         throw new Error("a remote backend provisions no workspace");
                     }
@@ -451,6 +455,7 @@ test("a remote backend's missing credential is named by the server, not the pool
                 admission: {
                     secret: ADMISSION_SECRET,
                     catalogueWorkspace: process.cwd(),
+                    workspaceKey: () => null,
                     provision: () => {
                         throw new Error("a remote backend provisions no workspace");
                     }

@@ -4,63 +4,14 @@ Read this only for Codex-specific probes or historical rollout/router/bridge rec
 
 ## 1. Build the evidence report
 
-`$SKILL_DIR` is this skill's directory.
-
-Every diagnostics answer comes from **one** engine: AutoDev's diagnostics
-engine (`@simulatorlife/autodev-data/diagnostics`), which reads the Codex
-rollouts, the router's rotated logs and the hook log. The
-Control API (`GET /control/diagnostics/*`), the `pnpm autodev -- diagnostics`
-CLI, this script and the Console's `/usage?sessionId=<id>` view are four
-faces of that one engine -- there is no second parser to keep in sync.
-
-```bash
-node "$SKILL_DIR/scripts/session-trace.ts" --recent            # no id given: newest sessions (active + archived)
-node "$SKILL_DIR/scripts/session-trace.ts" --scan-recent [N]   # cross-session fleet efficiency & failure/skip scan
-node "$SKILL_DIR/scripts/session-trace.ts" --hooks [--since D] # PreToolUse denial summary from hooks.log (default 7d)
-node "$SKILL_DIR/scripts/session-trace.ts" <id>                # session or thread id
-node "$SKILL_DIR/scripts/session-trace.ts" <id> --failures     # include paired call input on TOOL FAILED lines (2/category cap)
-node "$SKILL_DIR/scripts/session-trace.ts" <id> --all-failures # list every failure without the per-category cap
-node "$SKILL_DIR/scripts/session-trace.ts" <id> --efficiency   # per-thread tokens/cache/compaction/skills + router state & MCP exposure
-node "$SKILL_DIR/scripts/session-trace.ts" <id> --items        # plus every item, truncated
-node "$SKILL_DIR/scripts/session-trace.ts" <id> --events       # plus every router event
-```
-
-The same commands exist on the Runtime CLI, which needs no skill:
+Use the current [session diagnostics workflow](../SKILL.md) for targeted session details and comparisons. Start with the session or thread ID and the summary. If the diagnostics MCP is unavailable, use the Runtime CLI against the same diagnostics engine:
 
 ```bash
 pnpm autodev -- diagnostics <id> --efficiency --failures
 pnpm autodev -- diagnostics --recent 10
-pnpm autodev -- diagnostics --scan-recent 15
-pnpm autodev -- diagnostics --hooks --since 7
 ```
 
-This script asks the Control API (`http://127.0.0.1:4101/control/diagnostics/…`,
-read-only, `Authorization: Bearer <token>` + `X-AutoDev-Actor: autodev-local`)
-so it sees the live router state; with `--offline`, `--codex-home` or
-`--router-log` -- or when the API is not running -- it runs the same engine
-through the CLI in the checkout. `--control-api-url URL` points it at another
-Control API.
-
-A Codex App "Session" id is the root thread; a "Thread" id may be a subagent.
-Either finds the whole session. To compare investigation metrics across tool-surface changes, save two `--json` reports, then run `node "$SKILL_DIR/scripts/investigation-compare.ts" before.json after.json`. Inputs must be the JSON object emitted by `session-trace --json`, with a top-level `threads` array; every array entry must be an object with an `investigation` object containing boolean `observed`. Metric fields (`toolCalls`, `tokens`, `filesRead`, `repeatedReads`, `searches`, `repeatedSearches`, and `context.ccc`/`cgc`/`lsp`) may be omitted; present counts must be finite numbers, and `tokens` may also be null. The report gives per-period totals/means, metric-specific observed/missing counts, separate unavailable-thread counts, and after-minus-before deltas. It is descriptive only and does not establish causation. Each thread gets turn outcomes, `GAP`s of 60s+ inside a turn, tool calls by name (MCP tools called inside `exec` counted as `mcp__<server>__<tool>`), grouped `TOOL FAILURES` + `TOOL FAILED` lines (capped at 2 samples per failure category unless `--all-failures` is passed so noisy repeated errors do not truncate the report), and the router's requests: per-provider counts, `ROUTER SKIPPED` (`probe_unavailable`, `quota_exhausted`, etc.), `ROUTER RETRIES` (`retries`, `transport_errors`, `exhaustion_waits`), `ROUTER FAILURE`s, `PROVIDER HOPS`, and the `upstream models` that served the thread (provider model ids, not the `autodev/<role>` alias Codex requested). With `--efficiency` (and always in `--json`), each thread also reports cumulative `token_count` usage (`cached` %, `reasoning` %, peak input, >50% cache drops), compaction count & max `replacement_history` items/bytes/images, and initial developer-prompt bytes + loaded skills grouped by source root alongside observed `SKILL.md` reads.
-Each thread also gets an `investigation` line: what it did before its first
-file change (the whole thread if it never edited). It reports tool calls,
-tokens, unique files read, repeated reads, searches and repeated searches, and
-CocoIndex/CodeGraphContext/LSP calls (`ccc`/`cgc`/`lsp`). These come from
-Codex's own `item_completed` records (`FileChange`, `McpToolCall`,
-`CommandExecution.parsed_cmd`), not from matching `exec` scripts. `tokens=?`
-means no provider reported usage, and `investigation unavailable` means the
-rollout has no item records; neither is a zero.
-Router matching says `thread` (exact) or `model-window` (older events without a
-thread id: same-model threads interleave).
-
-The `live now` section compares the router's live-agent count with the threads
-whose turn is still open (a recently written thread may already be finished), lists router/bridge processes with their start times, the
-installed runtime files that differ from the checkout (`DRIFT`), and running
-provider CLIs and MCP servers. `--offline` skips it; `--json` for scripting.
-
-Read the summary lines, not a hand-filtered event dump: a `grep -v` once hid
-every event and looked like "the router logged nothing".
+Use the AutoDev MCP comparison operation when you have two identified sessions. Keep provider versions, session origins, and observation coverage comparable. Missing token, tool-call, or investigation metrics are unknown. Historical router events without thread IDs may only support a model/window match, where same-model threads can interleave.
 
 ## 2. Evidence map
 
@@ -77,12 +28,12 @@ every event and looked like "the router logged nothing".
 | Did work happen despite an empty thread?       | the thread's `cwd`: `git status`, mtimes vs the timeline; running CLIs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Did Codex load the command rules?              | `node "$SKILL_DIR/scripts/rule-loading-probe.ts" --codex "$(command -v codex)"` — a real Codex run against an isolated `CODEX_HOME`; `ls -l "$CODEX_HOME/rules/default.rules"` must show a regular file, and `bash scripts/install.sh --check` reports a symlink or stale copy as drift                                                                                                                                                                                                                                                                 |
 | Can this session write to `.git`?              | `node "$SKILL_DIR/scripts/git-write-access-probe.ts" --codex "$(command -v codex)"` — the same real-Codex harness against a throwaway Git repository, staging one file through each command form and reporting which forms keep the write access                                                                                                                                                                                                                                                                                                        |
-| What `PreToolUse` hooks blocked?               | `$CODEX_HOME/hooks/hooks.log` (`event="PreToolUse"`, `decision="deny"`, `policy`, `role`, `reason`, `commandHead`); summarize via `node "$SKILL_DIR/scripts/session-trace.ts" --hooks --since 7`, or scan historical rollouts via `--scan-recent [N]`                                                                                                                                                                                                                                                                                                   |
+| What `PreToolUse` hooks blocked? | Use the hook-denial report in the [session diagnostics workflow](../SKILL.md). Historical `$CODEX_HOME/hooks/hooks.log` records can corroborate individual events when available. |
 | Did a skill get read?                          | Rollout tool inputs reading `SKILL.md` give exact skill names; the live Runtime counts hook-observed reads per workspace in `/status` `usage.byWorkspace[*].skillUses`                                                                                                                                                                                                                                                                                                                                                                                  |
 
 ## 3. Historical diagnosis procedure
 
-1. **Name the threads**: role, parent, model (`autodev/<role>`). Run `node "$SKILL_DIR/scripts/session-trace.ts" <id>` summary first before `--items` or `--events` so large rollouts do not truncate output into manual JSONL grep/script passes. Historical sessions may contain per-request routing; current sessions are pinned. Use the recorded identity for the applicable architecture.
+1. **Identify the threads** by role, parent, and recorded model. Read the identified session summary before requesting event or item detail. Historical sessions may use per-request routing. Current managed sessions are pinned.
 2. **Read each failing thread**: gaps, reasoning-only responses, aborted turns,
    `TOOL FAILED`, `ROUTER FAILURE`, `PROVIDER HOPS`.
 3. **Check the provider side**: bridge log, live CLIs outliving their request,
@@ -92,7 +43,7 @@ every event and looked like "the router logged nothing".
    change after reinstall and restart (see `DRIFT` and service start times);
    the MCP launcher resolves into the checkout and applies on the next server
    start.
-5. **Size it**: run `node "$SKILL_DIR/scripts/session-trace.ts" --scan-recent 15` and `--hooks --since 7`, or scan `sessions/` + `archived_sessions/` for the error string or item pattern, to tell a one-off from a systemic bug.
+5. **Check recurrence** with a bounded recent-session or hook-denial report from the [session diagnostics workflow](../SKILL.md).
 6. **Trace to code** in `src/router/`, `src/providers/<bridge>.ts`, or
    `runtime/src/mcp/`, and fix it there, not downstream.
 

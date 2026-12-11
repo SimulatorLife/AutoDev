@@ -54,7 +54,7 @@ const roleSchema = z.string().regex(/^[a-z0-9-]+$/u);
 const CHATGPT_ALIAS_PROVENANCE = ["browser_enrollment", "diagnostics_verification"] as const;
 type ChatgptAliasProvenance = (typeof CHATGPT_ALIAS_PROVENANCE)[number];
 
-const verifiedAliasSchema = z.strictObject({
+export const verifiedAliasSchema = z.strictObject({
     browserConversationId: uuidSchema,
     conversationKey: conversationKeySchema,
     provenance: z.enum(CHATGPT_ALIAS_PROVENANCE),

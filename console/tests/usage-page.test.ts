@@ -113,6 +113,22 @@ const traceResponse = {
     ]
 };
 
+function requestUrl(input: RequestInfo | URL): string {
+    return input instanceof Request ? input.url : String(input);
+}
+
+function isControlOperationRequest(url: string, operation: string, query: Readonly<Record<string, string>> = {}): boolean {
+    const requestUrl = new URL(url);
+    return (
+        requestUrl.pathname === `/control/operations/${operation}` &&
+        Object.entries(query).every(([key, value]) => requestUrl.searchParams.get(key) === value)
+    );
+}
+
+function incurSuccessResponse(data: unknown): Response {
+    return Response.json({ ok: true, data });
+}
+
 function withUsageConfig(): () => void {
     const oldToken = process.env.AUTODEV_OPENLIT_USAGE_TOKEN;
     const oldUrl = process.env.AUTODEV_OPENLIT_USAGE_URL;
@@ -178,7 +194,7 @@ test("UsagePage commits a cold-cache navigation as pending and renders the snaps
     try {
         const requests: { url: string; init: RequestInit | undefined }[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
+            const url = requestUrl(input);
             requests.push({ url, init });
             if (url === "http://openlit.test/api/autodev/usage") {
                 return Response.json(usageResponse);
@@ -346,10 +362,10 @@ test("a session id in the top bar scopes the whole page to that session", async 
     try {
         const requests: string[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
+            const url = requestUrl(input);
             requests.push(url);
-            if (url.startsWith("http://control.test/control/diagnostics/sessions/")) {
-                return Response.json(diagnosticsReport);
+            if (isControlOperationRequest(url, "get-session-diagnostics")) {
+                return incurSuccessResponse(diagnosticsReport);
             }
             if (url === "http://openlit.test/api/autodev/usage/session") {
                 const body = JSON.parse(String(init?.body)) as { limit: number };
@@ -365,12 +381,12 @@ test("a session id in the top bar scopes the whole page to that session", async 
         );
 
         assert.ok(
-            requests.some((url) => url.startsWith("http://control.test/control/diagnostics/sessions/")),
+            requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId })),
             "the session's diagnostics are read from the Control API"
         );
         assert.ok(requests.includes("http://openlit.test/api/autodev/usage/session"), "the session's spans are read from the telemetry store");
         assert.equal(
-            requests.some((url) => url.includes("resolve-chatgpt")),
+            requests.some((url) => isControlOperationRequest(url, "get-chatgpt-conversation-lookup")),
             false,
             "an observed exact UUID takes precedence"
         );
@@ -397,9 +413,9 @@ test("the session page does not narrate how the typed id matched", async (t) => 
     const restoreControl = withControlApiConfig();
     try {
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
-            if (url.startsWith("http://control.test/control/diagnostics/sessions/")) {
-                return Response.json(diagnosticsReport);
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "get-session-diagnostics")) {
+                return incurSuccessResponse(diagnosticsReport);
             }
             if (url === "http://openlit.test/api/autodev/usage/session") {
                 const body = JSON.parse(String(init?.body)) as { limit: number };
@@ -432,9 +448,9 @@ test("a session id that matched nothing shows a blank page instead of zeroed met
     try {
         const unknown = "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511";
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
-            if (url.startsWith("http://control.test/control/diagnostics/sessions/")) {
-                return Response.json({
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "get-session-diagnostics")) {
+                return incurSuccessResponse({
                     ...diagnosticsReport,
                     found: false,
                     requestedId: unknown,
@@ -476,16 +492,16 @@ test("a bare UUID with no exact session evidence resolves through verified enrol
         const requests: string[] = [];
         const sessionIdsRead: string[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
+            const url = requestUrl(input);
             requests.push(url);
-            if (new URL(url).pathname.endsWith(`/sessions/${uuid}`) && new URL(url).searchParams.get("includeEfficiency") === "1") {
-                return Response.json({ ...diagnosticsReport, found: false });
+            if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: uuid })) {
+                return incurSuccessResponse({ ...diagnosticsReport, found: false });
             }
-            if (url.endsWith(`/sessions/resolve-chatgpt?conversationId=${uuid}`)) {
-                return Response.json({ status: "resolved", sessionId: nativeId });
+            if (isControlOperationRequest(url, "get-chatgpt-conversation-lookup", { conversationId: uuid })) {
+                return incurSuccessResponse({ status: "resolved", sessionId: nativeId });
             }
-            if (url.includes(`/sessions/${encodeURIComponent(nativeId)}?`)) {
-                return Response.json(diagnosticsReport);
+            if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: nativeId })) {
+                return incurSuccessResponse(diagnosticsReport);
             }
             if (url === "http://openlit.test/api/autodev/usage/session") {
                 const body = JSON.parse(String(init?.body)) as { limit: number; sessionId: string };
@@ -503,11 +519,11 @@ test("a bare UUID with no exact session evidence resolves through verified enrol
 
         assert.deepEqual(sessionIdsRead, [uuid, nativeId], "empty exact telemetry evidence allows the verified alias lookup");
         assert.ok(
-            requests.some((url) => url.includes(`/sessions/${uuid}?`)),
+            requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId: uuid })),
             "exact UUID evidence is checked first"
         );
-        assert.ok(requests.some((url) => url.endsWith(`/sessions/resolve-chatgpt?conversationId=${uuid}`)));
-        assert.ok(requests.some((url) => url.includes(encodeURIComponent(nativeId))));
+        assert.ok(requests.some((url) => isControlOperationRequest(url, "get-chatgpt-conversation-lookup", { conversationId: uuid })));
+        assert.ok(requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId: nativeId })));
         assert.equal(
             requests.some((url) => url === "http://openlit.test/api/autodev/usage/session" && url.includes(uuid)),
             false
@@ -531,11 +547,10 @@ test("a host session id is read for the identity the session was recorded under"
         const sessionIdsRead: string[] = [];
         const diagnosticsRead: string[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
-            const path = new URL(url).pathname;
-            if (path.startsWith("/control/diagnostics/sessions/")) {
-                diagnosticsRead.push(path);
-                return Response.json({
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "get-session-diagnostics")) {
+                diagnosticsRead.push(url);
+                return incurSuccessResponse({
                     ...diagnosticsReport,
                     found: true,
                     requestedId: hostId,
@@ -569,11 +584,11 @@ test("a host session id is read for the identity the session was recorded under"
         // for the text the operator pasted.
         assert.deepEqual(sessionIdsRead, [recordedId]);
         assert.ok(
-            diagnosticsRead.some((path) => path.endsWith(`/sessions/${hostId}`)),
+            diagnosticsRead.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId: hostId })),
             "the diagnostics are read for the id the operator pasted"
         );
         assert.ok(
-            diagnosticsRead.every((path) => !path.endsWith(`/sessions/${encodeURIComponent(recordedId)}`)),
+            diagnosticsRead.every((url) => !isControlOperationRequest(url, "get-session-diagnostics", { sessionId: recordedId })),
             "the resolved identity needs no second diagnostics read"
         );
         // The page is about the session, under the identity it is recorded
@@ -595,12 +610,12 @@ test("a host session id with no observed evidence says no session matched", asyn
     try {
         const hostId = "06549874-b574-4153-9f4d-3d4cf1954dff";
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
-            if (new URL(url).pathname.endsWith(`/sessions/${hostId}`)) {
-                return Response.json({ ...diagnosticsReport, found: false, requestedId: hostId, rootSessionId: null });
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: hostId })) {
+                return incurSuccessResponse({ ...diagnosticsReport, found: false, requestedId: hostId, rootSessionId: null });
             }
-            if (url.endsWith(`/sessions/resolve-chatgpt?conversationId=${hostId}`)) {
-                return Response.json({ status: "unresolved" });
+            if (isControlOperationRequest(url, "get-chatgpt-conversation-lookup", { conversationId: hostId })) {
+                return incurSuccessResponse({ status: "unresolved" });
             }
             if (url === "http://openlit.test/api/autodev/usage/session") {
                 const body = JSON.parse(String(init?.body)) as { limit: number };
@@ -632,13 +647,13 @@ test("an explicit ChatGPT URL resolves to the verified native session and preser
         const nativeId = "native:chatgpt:0123456789abcdef01234567";
         const requests: string[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
+            const url = requestUrl(input);
             requests.push(url);
-            if (url.endsWith(`/sessions/resolve-chatgpt?conversationId=${uuid}`)) {
-                return Response.json({ status: "resolved", sessionId: nativeId });
+            if (isControlOperationRequest(url, "get-chatgpt-conversation-lookup", { conversationId: uuid })) {
+                return incurSuccessResponse({ status: "resolved", sessionId: nativeId });
             }
-            if (url.includes(`/sessions/${encodeURIComponent(nativeId)}?`)) {
-                return Response.json(diagnosticsReport);
+            if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: nativeId })) {
+                return incurSuccessResponse(diagnosticsReport);
             }
             if (url === "http://openlit.test/api/autodev/usage/session") {
                 const body = JSON.parse(String(init?.body)) as { limit: number };
@@ -657,10 +672,10 @@ test("an explicit ChatGPT URL resolves to the verified native session and preser
                 })
             })
         );
-        assert.equal(requests.filter((url) => url.includes("resolve-chatgpt")).length, 1);
+        assert.equal(requests.filter((url) => isControlOperationRequest(url, "get-chatgpt-conversation-lookup")).length, 1);
         assert.ok(requests.some((url) => url.includes(encodeURIComponent(nativeId))));
         assert.equal(
-            requests.some((url) => url.includes(`/sessions/${uuid}?`)),
+            requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId: uuid })),
             false
         );
         assert.match(markup, /value="native:chatgpt:0123456789abcdef01234567"/u);
@@ -677,14 +692,14 @@ test("explicit ChatGPT lookup distinguishes unresolved, conflict and unavailable
     try {
         const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
         for (const [result, expected] of [
-            [Response.json({ status: "unresolved" }), /No retained verified ChatGPT conversation mapping/u],
-            [Response.json({ status: "conflict" }), /Conflicting verified enrollment/u],
-            [Response.json({ status: "resolved", sessionId: "untrusted" }), /lookup is unavailable/u],
+            [incurSuccessResponse({ status: "unresolved" }), /No retained verified ChatGPT conversation mapping/u],
+            [incurSuccessResponse({ status: "conflict" }), /Conflicting verified enrollment/u],
+            [incurSuccessResponse({ status: "resolved", sessionId: "untrusted" }), /lookup is unavailable/u],
             [Response.json({}, { status: 503 }), /lookup is unavailable/u]
         ] as const) {
             const requests: string[] = [];
             t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-                requests.push(String(input));
+                requests.push(requestUrl(input));
                 return result;
             });
             const markup = renderToStaticMarkup(
@@ -693,7 +708,7 @@ test("explicit ChatGPT lookup distinguishes unresolved, conflict and unavailable
                 })
             );
             assert.equal(requests.length, 1);
-            assert.match(requests[0] ?? "", /resolve-chatgpt/u);
+            assert.ok(isControlOperationRequest(requests[0] ?? "", "get-chatgpt-conversation-lookup"));
             assert.match(markup, expected);
         }
     } finally {
@@ -708,9 +723,9 @@ test("native ChatGPT session with delegated ACP child pins renders full diagnost
     try {
         const nativeId = "native:chatgpt:0123456789abcdef01234567";
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-            const url = String(input);
-            if (url.includes("/control/diagnostics/sessions/")) {
-                return Response.json({
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "get-session-diagnostics")) {
+                return incurSuccessResponse({
                     ...diagnosticsReport,
                     found: true,
                     requestedId: nativeId,
@@ -766,12 +781,12 @@ test("unresolved ChatGPT UUID renders truthful unresolved notice and diagnostics
     try {
         const uuid = "6b16ca76-a258-83ea-bf02-179343a1e025";
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-            const url = String(input);
-            if (url.includes("/control/diagnostics/sessions/resolve-chatgpt")) {
-                return Response.json({ status: "unresolved" });
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "get-chatgpt-conversation-lookup")) {
+                return incurSuccessResponse({ status: "unresolved" });
             }
-            if (url.includes("/control/diagnostics/sessions/")) {
-                return Response.json({ ...diagnosticsReport, found: false, threads: [], router: [] });
+            if (isControlOperationRequest(url, "get-session-diagnostics")) {
+                return incurSuccessResponse({ ...diagnosticsReport, found: false, threads: [], router: [] });
             }
             return Response.json({ ...sessionUsageResponse, total: 0, spans: [] });
         });
@@ -795,10 +810,11 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
     try {
         const nativeId = "native:chatgpt:0123456789abcdef01234567";
         const goalId = "11111111-2222-4333-8444-555555555555";
+        const goalUsageQueries: Array<Record<string, unknown>> = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-            const url = String(input);
-            if (url.includes("/control/diagnostics/sessions/")) {
-                return Response.json({
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "get-session-diagnostics")) {
+                return incurSuccessResponse({
                     ...diagnosticsReport,
                     found: true,
                     requestedId: nativeId,
@@ -872,13 +888,13 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                             goalId
                         }
                     ],
+                    linkedGoalsStatus: "observed",
                     linkedGoals: [
                         {
                             goalId,
                             status: "completed",
                             workspace: "ProjectA",
                             progressPercent: 100,
-                            continuationsDispatched: 1,
                             stopCode: null,
                             createdAt: "2026-12-07T15:01:00.000Z",
                             updatedAt: "2026-12-07T15:38:00.000Z",
@@ -912,6 +928,19 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                             }
                         }
                     ]
+                });
+            }
+            if (url === "http://openlit.test/api/autodev/usage/goal") {
+                goalUsageQueries.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+                return Response.json({
+                    schema: "autodev-openlit-goal-usage-v1",
+                    status: "observed",
+                    partial: false,
+                    calls: 4,
+                    diagnosticCalls: 1,
+                    operationCalls: 2,
+                    unclassifiedCalls: 1,
+                    errors: 0
                 });
             }
             const parsedBody = init?.body ? (JSON.parse(String(init.body)) as { sessionId?: string }) : {};
@@ -1008,6 +1037,15 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
         assert.match(overviewMarkup, /task-5bd04a9a-74e/u);
         assert.match(overviewMarkup, /Peer requests/u);
         assert.match(overviewMarkup, /Associated goals/u);
+        assert.match(overviewMarkup, /MCP calls in session/u);
+        assert.match(overviewMarkup, /4 calls/u);
+        assert.match(overviewMarkup, /2 operations/u);
+        assert.deepEqual(goalUsageQueries[0], {
+            goalId,
+            sessionId: nativeId,
+            range: "CUSTOM",
+            customRange: { startDate: "2026-12-01", endDate: "2026-12-07" }
+        });
         assert.match(overviewMarkup, /ProjectA → ProjectB/u);
         assert.match(overviewMarkup, /startDate=2026-12-01/u);
         assert.doesNotMatch(overviewMarkup, /Session tokens/u);
@@ -1023,6 +1061,7 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
         );
         assert.match(threadsMarkup, /Browser-observed native turns/u);
         assert.match(threadsMarkup, /inst-1:1:prompt-1/u);
+        assert.deepEqual(goalUsageQueries[1], { goalId, sessionId: nativeId, range: "24H" });
     } finally {
         restoreControl();
         restore();
@@ -1035,7 +1074,7 @@ test("an invalid session id is refused before anything is read", async (t) => {
     try {
         const requests: string[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-            requests.push(String(input));
+            requests.push(requestUrl(input));
             throw new Error("nothing should be read");
         });
 
@@ -1063,7 +1102,7 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
     try {
         const requests: string[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-            const url = String(input);
+            const url = requestUrl(input);
             requests.push(url);
             if (url === "http://openlit.test/api/autodev/usage") {
                 return Response.json(usageResponse);
@@ -1173,7 +1212,7 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
     const restoreControl = withControlApiConfig();
     try {
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-            const url = String(input);
+            const url = requestUrl(input);
             if (url === "http://openlit.test/api/autodev/usage") {
                 return Response.json(usageResponse);
             }
@@ -1238,7 +1277,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
 
     try {
         const fetchMock = t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-            const url = String(input);
+            const url = requestUrl(input);
             if (url === "http://control.test/control/runtime") {
                 return Response.json(runtimePayload);
             }
@@ -1291,7 +1330,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
         );
 
         fetchMock.mock.mockImplementation(async (input: RequestInfo | URL) => {
-            const url = String(input);
+            const url = requestUrl(input);
             if (url === "http://control.test/control/runtime") {
                 return Response.json(runtimePayload);
             }
@@ -1324,10 +1363,10 @@ test("typed and explicit delegated task lookups show the task in the shared sess
     try {
         const requests: string[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-            const url = String(input);
+            const url = requestUrl(input);
             requests.push(url);
-            if (url.includes("/control/diagnostics/tasks/lookup")) {
-                return Response.json({
+            if (isControlOperationRequest(url, "get-delegated-task-lookup")) {
+                return incurSuccessResponse({
                     status: "resolved",
                     task: {
                         taskId,
@@ -1349,8 +1388,8 @@ test("typed and explicit delegated task lookups show the task in the shared sess
                     }
                 });
             }
-            if (url.includes(`/control/diagnostics/sessions/${encodeURIComponent(workerSession)}`)) {
-                return Response.json(sessionDiagnosticsReport());
+            if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: workerSession })) {
+                return incurSuccessResponse(sessionDiagnosticsReport());
             }
             throw new Error(`Unexpected UsagePage request: ${url}`);
         });
@@ -1369,18 +1408,12 @@ test("typed and explicit delegated task lookups show the task in the shared sess
         }
         // No fleet read: the task page reads the task, the task's own session
         // and that session's spans, and nothing else.
-        const taskLookups = requests.filter((url) => url.includes("/control/diagnostics/tasks/lookup"));
-        const sessionReads = requests.filter((url) => url.includes("/control/diagnostics/sessions/"));
+        const taskLookups = requests.filter((url) => isControlOperationRequest(url, "get-delegated-task-lookup"));
+        const sessionReads = requests.filter((url) => isControlOperationRequest(url, "get-session-diagnostics"));
         assert.equal(taskLookups.length, 2);
         assert.deepEqual(
-            sessionReads,
-            Array.from(
-                {
-                    length: 2
-                },
-                () =>
-                    `http://control.test/control/diagnostics/sessions/${encodeURIComponent(workerSession)}?includeEfficiency=1&includeFailures=1&includeEvents=1&includeItems=1&eventsLimit=50&eventsOffset=0&itemsLimit=50&itemsOffset=0&changesOffset=0&taskScope=${taskId}`
-            )
+            sessionReads.map((url) => new URL(url).searchParams.get("sessionId")),
+            [workerSession, workerSession]
         );
         assert.equal(requests.filter((url) => url.includes("/control/runtime") || url.includes("/usage/metrics")).length, 0);
     } finally {

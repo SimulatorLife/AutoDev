@@ -386,7 +386,8 @@ function ModelsTab({
                           {
                               id: "activeAgents",
                               header: "Active Agents",
-                              cell: ({ row: { original: model } }) => liveAgentCountValue(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`),
+                              cell: ({ row: { original: model } }) =>
+                                  liveAgentCountValue(runtime?.liveAgents, "byModel", `${model.provider}/${model.id}`),
                               meta: {
                                   cellTitle: (model) => liveAgentRoleBreakdown(runtime?.liveAgents, "byModelRole", `${model.provider}/${model.id}`)
                               }

@@ -7,8 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CHANGE_ATTRIBUTION_PAGE_DEFAULT, SESSION_EVENTS_PAGE_DEFAULT, SESSION_ITEMS_PAGE_DEFAULT } from "@simulatorlife/autodev-core";
-import type { AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
-import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { createAutoDevelopmentCli, type AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
@@ -77,9 +76,46 @@ function objectResult(result: unknown): Record<string, unknown> {
     return JSON.parse((textBlock as { text: string }).text) as Record<string, unknown>;
 }
 
+const OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS = [
+    "begin-chatgpt-conversation-verification",
+    "update-workspace-catalog-entry",
+    "admit-external-workspace",
+    "revoke-external-workspace"
+] as const;
+
+function operationNamesFromHelp(output: string): string[] {
+    const marker = "Commands:\n";
+    const markerIndex = output.indexOf(marker);
+    assert.notEqual(markerIndex, -1, "Incur CLI help includes its operation inventory");
+    const commands = output
+        .slice(markerIndex + marker.length)
+        .split(/\r?\n\r?\n/u, 1)[0] ?? "";
+    const names = commands
+        .split(/\r?\n/u)
+        .map((line) => /^ {2}([a-z][a-z0-9-]*)\s{2,}/u.exec(line)?.[1])
+        .filter((name): name is string => name !== undefined)
+        .sort(TOOL_NAME_COLLATOR.compare);
+    assert.ok(names.length > 0, "Incur CLI help exposes operation names");
+    return names;
+}
+
 function comparableOperationResult(operation: string, result: unknown): unknown {
-    if (operation !== "get-change-attribution" || typeof result !== "object" || result === null || Array.isArray(result)) return result;
+    if (typeof result !== "object" || result === null || Array.isArray(result)) return result;
     const record = result as Record<string, unknown>;
+    if (operation === "list-workspace-catalog") {
+        const reconciliation = record.reconciliation;
+        if (typeof reconciliation !== "object" || reconciliation === null || Array.isArray(reconciliation)) return result;
+        const status = (reconciliation as Record<string, unknown>).status;
+        if (typeof status !== "object" || status === null || Array.isArray(status)) return result;
+        return {
+            ...record,
+            reconciliation: {
+                ...reconciliation,
+                status: { ...status, lastObservationAt: "<workspace observation timestamp>" }
+            }
+        };
+    }
+    if (operation !== "get-change-attribution") return result;
     const coverage = record.coverage;
     if (typeof coverage !== "object" || coverage === null || Array.isArray(coverage)) return result;
     return { ...record, coverage: { ...coverage, observedAt: "<operation timestamp>" } };
@@ -280,27 +316,23 @@ test("Router provider settings persist one combined change and leave an idempote
     assert.equal(mutationCount, 2);
 });
 
-test("operator-only external workspace mutations are omitted from ordinary MCP instances", async () => {
+test("operator-only workspace and conversation tools are omitted from ordinary MCP instances", async () => {
     const cli = createAutoDevelopmentCli();
-    const response = await cli.fetch(
-        new Request("http://autodev.test/mcp", {
-            method: "POST",
-            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
-        })
-    );
-    assert.equal(response.status, 200);
-    const envelope = (await response.json()) as {
-        readonly result?: { readonly tools?: readonly { readonly name?: string }[] };
-    };
-    const names = envelope.result?.tools?.map((tool) => tool.name) ?? [];
+    const client = await connectMcp(cli);
+    const { result } = await client.request("tools/list");
+    const names = result?.tools?.map((tool) => tool.name) ?? [];
+    assert.ok(result);
     assert.ok(names.includes("list-external-workspace-admissions"));
-    assert.ok(!names.includes("admit-external-workspace"));
-    assert.ok(!names.includes("revoke-external-workspace"));
+    assert.ok(names.includes("list-workspace-catalog"));
+    for (const name of OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS) {
+        assert.ok(!names.includes(name), `ordinary MCP omits operator-only mutation ${name}`);
+    }
+    assert.ok(!names.includes("list-chatgpt-conversation-aliases"));
 });
 
 test("Incur derives AutoDev MCP tools and validated results from the operation definitions", async (t) => {
     const temporaryDirectory = createShortTemporaryDirectory("autodev-mcp-", DAEMON_SOCKET_RESERVED_BYTES);
+    const codexHome = createShortTemporaryDirectory("autodev-mcp-chatgpt-", DAEMON_SOCKET_RESERVED_BYTES);
     const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
     const coordinatorSession = `autodev-mcp-test-${randomUUID()}`;
     const orchestration = await startXacpxOrchestrationIpcServer({
@@ -311,6 +343,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     t.after(async () => {
         await orchestration.close();
         rmSync(temporaryDirectory, { recursive: true, force: true });
+        rmSync(codexHome, { recursive: true, force: true });
     });
 
     const diagnosticQueries: AutoDevelopmentDiagnosticsQuery[] = [];
@@ -322,6 +355,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
             AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
             AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
             AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession,
+            CODEX_HOME: codexHome,
             XACPX_ORCHESTRATION_SOCKET: socketPath
         },
         diagnostics: async (query) => {
@@ -332,6 +366,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
 
     const client = await connectMcp(cli);
     const { result: listedTools } = await client.request("tools/list");
+    assert.ok(listedTools);
     const mcpOperationNames = listedTools?.tools?.map((tool) => tool.name).sort(TOOL_NAME_COLLATOR.compare) ?? [];
     const specificationResponse = await cli.fetch(new Request("http://autodev.test/openapi.json"));
     assert.equal(specificationResponse.status, 200);
@@ -343,17 +378,52 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         .sort(TOOL_NAME_COLLATOR.compare);
     assert.deepEqual(mcpOperationNames, httpOperationNames, "Incur publishes the same operation inventory over MCP and HTTP");
     assert.ok(mcpOperationNames.length > 0, "the first-party MCP surface has an operation inventory");
+    const cliHelp = await runIncurCli(cli, ["--help"]);
+    assert.deepEqual(
+        operationNamesFromHelp(cliHelp),
+        mcpOperationNames,
+        "operator CLI help, MCP, and OpenAPI expose the same canonical inventory"
+    );
+    for (const operation of OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS) {
+        assert.ok(mcpOperationNames.includes(operation), `operator MCP exposes ${operation}`);
+    }
     const diagnosticsOperations = [
         "get-recovery-diagnostics",
         "get-delegated-task-lookup",
         "get-chatgpt-conversation-lookup",
-        "get-change-attribution"
+        "get-change-attribution",
+        "list-workspace-catalog",
+        "update-workspace-catalog-entry",
+        "list-chatgpt-conversation-aliases",
+        "begin-chatgpt-conversation-verification"
     ];
     for (const operation of diagnosticsOperations) {
         assert.ok(mcpOperationNames.includes(operation), `MCP inventory includes ${operation}`);
     }
-    const cliHelp = await runIncurCli(cli, ["--help"]);
-    for (const operation of diagnosticsOperations) assert.ok(cliHelp.includes(operation), `CLI help includes ${operation}`);
+    assert.equal(mcpOperationNames.includes("list-chatgpt-conversation-aliases"), true);
+    assert.equal(mcpOperationNames.includes("begin-chatgpt-conversation-verification"), true);
+    assert.equal(listedTools.tools?.find((tool) => tool.name === "list-chatgpt-conversation-aliases")?.annotations?.readOnlyHint, true);
+    assert.equal(listedTools.tools?.find((tool) => tool.name === "begin-chatgpt-conversation-verification")?.annotations?.readOnlyHint, false);
+    assert.equal(listedTools.tools?.find((tool) => tool.name === "list-workspace-catalog")?.annotations?.readOnlyHint, true);
+    assert.equal(listedTools.tools?.find((tool) => tool.name === "update-workspace-catalog-entry")?.annotations?.readOnlyHint, false);
+
+    const aliases = await mcpToolCall(client, "list-chatgpt-conversation-aliases", {});
+    assert.notEqual(aliases?.isError, true, JSON.stringify(aliases));
+    assert.deepEqual(objectResult(aliases), []);
+
+    const invalidVerification = await mcpToolCall(client, "begin-chatgpt-conversation-verification", {
+        conversationId: "https://evil.example/c/not-a-conversation"
+    });
+    assert.equal(invalidVerification?.isError, true, "MCP validates the canonical conversation-reference schema");
+
+    const verification = await mcpToolCall(client, "begin-chatgpt-conversation-verification", {
+        conversationId: "6b16ca76-a258-43ea-8f02-000000000808"
+    });
+    assert.notEqual(verification?.isError, true, JSON.stringify(verification));
+    const verificationData = objectResult(verification);
+    assert.equal(verificationData.mode, "manual");
+    assert.equal(verificationData.browserConversationId, "6b16ca76-a258-43ea-8f02-000000000808");
+    assert.match(String(verificationData.prompt), /\[AutoDev session verification\]/u);
 
     const recent = await mcpToolCall(client, "list-recent-sessions", { limit: 3 });
     assert.notEqual(recent?.isError, true, JSON.stringify(recent));
@@ -448,6 +518,12 @@ test("canonical diagnostics operations have CLI, MCP, and HTTP execution and val
     const conversationId = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
     const taskId = "task-fc1d24ba-803";
     const operations = [
+        {
+            name: "list-workspace-catalog",
+            mcpOptions: {},
+            cliArgs: ["--json"],
+            query: {}
+        },
         {
             name: "get-recovery-diagnostics",
             mcpOptions: {},
@@ -565,6 +641,11 @@ test("Incur generates the HTTP API and OpenAPI contract from the operation defin
     )?.[1];
     assert.deepEqual(Object.keys(mutationRoute ?? {}), ["patch"], "mutations use their generated HTTP write method");
     assert.equal(mcpTools.find((tool) => tool.name === "update-provider-routing")?.annotations?.readOnlyHint, false);
+    const workspaceCatalogUpdateRoute = Object.entries(specification.paths ?? {}).find(
+        ([route]) => route.split("/").filter(Boolean).at(-1) === "update-workspace-catalog-entry"
+    )?.[1];
+    assert.deepEqual(Object.keys(workspaceCatalogUpdateRoute ?? {}), ["patch"]);
+    assert.equal(mcpTools.find((tool) => tool.name === "update-workspace-catalog-entry")?.annotations?.readOnlyHint, false);
 
     const recent = await cli.fetch(new Request("http://autodev.test/list-recent-sessions?limit=3"));
     assert.equal(recent.status, 200);

@@ -20,8 +20,6 @@ import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 import { CONFIG_SUBCOMMANDS, dispatchConfigCommand } from "./config.ts";
 import {
-    CONVERSATIONS_SUBCOMMAND_USAGE,
-    CONVERSATIONS_SUBCOMMANDS,
     dispatchGatewayCommand,
     GATEWAY_COMMANDS,
     type GatewayCommandBackend,
@@ -191,7 +189,6 @@ function usage(): void {
             "",
             'Gateway arguments (after "gateway"):',
             "    check-tasks, check-tools, check-xacpx",
-            ...CONVERSATIONS_SUBCOMMANDS.map((subcommand) => `    ${CONVERSATIONS_SUBCOMMAND_USAGE[subcommand]}`),
             ...GOALS_SUBCOMMANDS.map((subcommand) => `    ${GOALS_SUBCOMMAND_USAGE[subcommand]}`),
             ...GOAL_TABS_SUBCOMMANDS.map((subcommand) => `    ${GOAL_TABS_SUBCOMMAND_USAGE[subcommand]}`),
             "",
@@ -252,6 +249,28 @@ function dispatchFamilyCommand(
     return dispatch(subcommand ?? "");
 }
 
+async function dispatchOperationsCommand(subcommand: string | undefined, rest: readonly string[]): Promise<number> {
+    const hasGatewayScope = [
+        process.env.AUTODEV_AGENT_ROLE,
+        process.env.AUTODEV_MCP_WORKSPACE,
+        process.env.AUTODEV_INTERNAL_REPO_ROOT,
+        process.env.AUTODEV_XACPX_COORDINATOR_SESSION
+    ].some((value) => value !== undefined);
+    const operationsRoot = process.env.AUTODEV_INTERNAL_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
+    const environment: NodeJS.ProcessEnv = hasGatewayScope
+        ? process.env
+        : {
+              ...process.env,
+              AUTODEV_AGENT_ROLE: "orchestrator",
+              AUTODEV_MCP_WORKSPACE: process.cwd(),
+              AUTODEV_INTERNAL_REPO_ROOT: operationsRoot,
+              AUTODEV_XACPX_COORDINATOR_SESSION: `autodev-cli-${process.pid}`
+          };
+    const operationArguments = [subcommand, ...rest].filter((value): value is string => value !== undefined);
+    await createAutoDevelopmentCli({ environment, operatorActor: hasGatewayScope ? null : "cli" }).serve(operationArguments);
+    return Number(process.exitCode ?? 0);
+}
+
 export function runMain(argv: string[] | undefined, backends: CliBackends = {}): number | Promise<number> {
     const commandArguments = argv ?? process.argv.slice(2);
     // pnpm forwards its argument separator to the script; it is not a command.
@@ -261,30 +280,7 @@ export function runMain(argv: string[] | undefined, backends: CliBackends = {}):
         return 0;
     }
     if (command === "check") return checkRepository();
-    if (command === "operations") {
-        const hasGatewayScope = [
-            process.env.AUTODEV_AGENT_ROLE,
-            process.env.AUTODEV_MCP_WORKSPACE,
-            process.env.AUTODEV_INTERNAL_REPO_ROOT,
-            process.env.AUTODEV_XACPX_COORDINATOR_SESSION
-        ].some((value) => value !== undefined);
-        const operationsRoot = process.env.AUTODEV_INTERNAL_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
-        const environment: NodeJS.ProcessEnv = hasGatewayScope
-            ? process.env
-            : {
-                  ...process.env,
-                  AUTODEV_AGENT_ROLE: "orchestrator",
-                  AUTODEV_MCP_WORKSPACE: process.cwd(),
-                  AUTODEV_INTERNAL_REPO_ROOT: operationsRoot,
-                  AUTODEV_XACPX_COORDINATOR_SESSION: `autodev-cli-${process.pid}`
-              };
-        const operationArguments = [subcommand, ...rest].filter((value): value is string => value !== undefined);
-        const served = createAutoDevelopmentCli({ environment, operatorActor: hasGatewayScope ? null : "cli" }).serve(operationArguments);
-        return (async () => {
-            await served;
-            return Number(process.exitCode ?? 0);
-        })();
-    }
+    if (command === "operations") return dispatchOperationsCommand(subcommand, rest);
     if (command === "config") {
         return dispatchConfigCommand(subcommand ?? "", rest);
     }

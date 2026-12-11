@@ -211,6 +211,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     admission: {
                         secret: ADMISSION_SECRET,
                         catalogueWorkspace: temporary.path,
+                        workspaceKey: (workspace) => (workspace === temporary.path ? "task-fixture" : null),
                         provision: (server, _role, workspace) => ({
                             server,
                             command: process.execPath,

@@ -441,6 +441,49 @@ test("async task-backed filesystem mutations capture authenticated settlement on
     }
 });
 
+test("a host launcher's filesystem mutations are attributed to the session Codex names on each call", async () => {
+    // The Codex app shares one filesystem launcher across its threads, so its
+    // grant names no session; Codex names the session in each request's
+    // turn metadata instead.
+    const f = await createAsyncAttributionFixture();
+    try {
+        const route = "local.coder.filesystem";
+        const session = await f.open(route);
+        const grant = issueSessionGrant(ADMISSION_SECRET, { role: "coder", workspace: f.workspace, session: "codex-app-launcher" });
+        const codexSession = "01a26204-7c1d-7e52-9d5c-3f1a2b4c5d6e";
+        const write = async (file: string, meta: Record<string, unknown>, id: number): Promise<void> => {
+            const created = await f.rpc(
+                route,
+                session,
+                "tools/call",
+                { name: "write_file", arguments: { path: file, content: "x\n" }, task: {}, _meta: { [SESSION_GRANT_META_KEY]: grant, ...meta } },
+                id
+            );
+            const task = CreateTaskResultSchema.parse(created.body.result).task;
+            await f.rpc(route, session, "tasks/result", { taskId: task.taskId, _meta: { [SESSION_GRANT_META_KEY]: grant } }, id + 1);
+        };
+
+        await write(
+            "named.txt",
+            { "x-codex-turn-metadata": { session_id: codexSession, thread_id: "01a26204-0000-7000-8000-000000000001", turn_id: "t1" } },
+            601
+        );
+        await write("string-form.txt", { "x-codex-turn-metadata": JSON.stringify({ session_id: codexSession, turn_id: "t2" }) }, 603);
+        await write("unnamed.txt", {}, 605);
+
+        assert.deepEqual(
+            readLedgerRecords(f.codexHome).map((record) => [record.path, record.sessionId]),
+            [
+                ["named.txt", codexSession],
+                ["string-form.txt", codexSession],
+                ["unnamed.txt", null]
+            ]
+        );
+    } finally {
+        await f.close();
+    }
+});
+
 test("async task-backed git_commit captures authenticated object-proven commit on terminal tasks/get and stays idempotent on tasks/result", async () => {
     const f = await createAsyncAttributionFixture();
     try {

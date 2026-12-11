@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { discoverBridgeModels, discoverClaudeModels, opencliModelSource, parseAnthropicModelList, parseCodexModelList } from "@simulatorlife/autodev-runtime/providers/model-discovery";
+import {
+    discoverBridgeModels,
+    discoverClaudeModels,
+    opencliModelSource,
+    parseAnthropicModelList,
+    parseCodexModelList
+} from "@simulatorlife/autodev-runtime/providers/model-discovery";
 
 test("OpenCLI discovery sends credentials only to the explicit operator refresh", async () => {
     const calls: { url: string; method: string | undefined; authorization: string | null }[] = [];

@@ -157,10 +157,7 @@ test("delegation uses the authenticated browser owner with native role argv and 
     });
     await assert.rejects(
         runOpencliRoleTurn(task),
-        (cause: unknown) =>
-            cause instanceof OpencliRoleTurnRejected &&
-            cause.settled === true &&
-            cause.settlementReason === "rejected_before_start"
+        (cause: unknown) => cause instanceof OpencliRoleTurnRejected && cause.settled === true && cause.settlementReason === "rejected_before_start"
     );
     error = new OpencliCommandError("ChatGPT composer unavailable after submission.", "COMMAND_EXEC", 1, {
         settled: false,
@@ -183,8 +180,7 @@ test("pre-submit adapter errors retain rejection evidence, but unknown outcomes 
         parseOpencliOutput(JSON.stringify({ ok: false, error: { code, message, ...(outcome && { outcome }) } }), 1);
     assert.throws(
         () => parse("PRE_SUBMIT_REJECTED"),
-        (error: unknown) =>
-            error instanceof OpencliCommandError && error.settled === true && error.settlementReason === "rejected_before_start"
+        (error: unknown) => error instanceof OpencliCommandError && error.settled === true && error.settlementReason === "rejected_before_start"
     );
     assert.throws(
         () => parse("PRE_SUBMIT_AUTH_REQUIRED"),
@@ -193,8 +189,7 @@ test("pre-submit adapter errors retain rejection evidence, but unknown outcomes 
     );
     assert.throws(
         () => parse("PRE_SUBMIT_REJECTED", "unknown"),
-        (error: unknown) =>
-            error instanceof OpencliCommandError && error.settled === false && error.settlementReason === "cleanup_unverified"
+        (error: unknown) => error instanceof OpencliCommandError && error.settled === false && error.settlementReason === "cleanup_unverified"
     );
     assert.throws(
         () => parse("COMMAND_EXEC"),
@@ -242,8 +237,11 @@ test("authorized Gemini turns publish the observed model list without a separate
     const first = await fetch(listUrl);
     assert.equal(first.status, 200);
     assert.ok(first.headers.get("x-autodev-model-observed-at"));
-    const payload = await first.json() as { data: { id: string }[] };
-    assert.deepEqual(payload.data.map((entry) => entry.id), ["opencli-gemini-3.1-pro", "opencli-gemini-3.8-flash"]);
+    const payload = (await first.json()) as { data: { id: string }[] };
+    assert.deepEqual(
+        payload.data.map((entry) => entry.id),
+        ["opencli-gemini-3.1-pro", "opencli-gemini-3.8-flash"]
+    );
     const second = await fetch(listUrl);
     assert.equal(second.headers.get("x-autodev-model-observed-at"), first.headers.get("x-autodev-model-observed-at"));
     assert.equal(calls.length, 1);
@@ -513,11 +511,13 @@ test("processRunner cancellation does not claim settlement from child exit", asy
         return child as unknown as ChildProcess;
     }) as never);
     const result = runner({ args: ["chatgpt", "ask", "hi"], signal: controller.signal });
-    const rejected = assert.rejects(result, (error: unknown) =>
-        error instanceof OpencliCommandError &&
-        error.code === "CANCELLED" &&
-        error.settled === false &&
-        error.settlementReason === "cleanup_unverified"
+    const rejected = assert.rejects(
+        result,
+        (error: unknown) =>
+            error instanceof OpencliCommandError &&
+            error.code === "CANCELLED" &&
+            error.settled === false &&
+            error.settlementReason === "cleanup_unverified"
     );
     const child = await spawned;
     controller.abort();

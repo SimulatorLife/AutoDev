@@ -34,10 +34,7 @@ process alive.
 export async function didSettleWithin(work: PromiseLike<unknown>, milliseconds: number): Promise<boolean> {
     const timer = new AbortController();
     try {
-        return await Promise.race([
-            didSettle(work),
-            delay(milliseconds, false, { signal: timer.signal, ref: false })
-        ]);
+        return await Promise.race([didSettle(work), delay(milliseconds, false, { signal: timer.signal, ref: false })]);
     } finally {
         timer.abort();
     }
@@ -58,10 +55,7 @@ underlying work is not cancelled; pass its own signal for that.
 export async function rejectAfter<T>(work: PromiseLike<T>, milliseconds: number, expired: () => Error): Promise<T> {
     const timer = new AbortController();
     try {
-        return await Promise.race([
-            work,
-            expireAfter(milliseconds, expired, timer.signal)
-        ]);
+        return await Promise.race([work, expireAfter(milliseconds, expired, timer.signal)]);
     } finally {
         timer.abort();
     }

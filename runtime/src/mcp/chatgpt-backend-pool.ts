@@ -55,7 +55,7 @@ import {
     TaskSchema,
     TaskStatusNotificationSchema
 } from "@modelcontextprotocol/sdk/types.js";
-import { isRecord, type NativeTaskCounts } from "@simulatorlife/autodev-core";
+import { isRecord, type NativeTaskCounts, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
@@ -63,6 +63,7 @@ import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
 import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
 import { errorMessage } from "../shared/error-message.ts";
+import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
 import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContext, taskGoalAttribution } from "../shared/execution-context.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
@@ -144,7 +145,6 @@ import type * as McpTelemetry from "./mcp-telemetry.ts";
 import type { McpToolCallCorrelation, ToolCallOutcome } from "./mcp-telemetry.ts";
 import { createRemoteMcpTransport, publicRemoteMcpMessage, remoteTransportErrorMessage } from "./remote-transport.ts";
 import {
-    HOST_SKILL_READS_META_KEY,
     MCP_ATTRIBUTION_CONTEXT_META_KEY,
     SESSION_GRANT_META_KEY,
     type SessionGrantClaims,
@@ -2987,6 +2987,7 @@ class PooledBackendController {
                         const deniedCorrelation: McpToolCallCorrelation = {
                             ...correlation,
                             server: correlation?.server ?? ("server" in this.spec ? this.spec.server : this.name),
+                            toolName,
                             ...(deniedObserved && { sessionId: deniedObserved.sessionId })
                         };
                         await telemetry?.recordToolCallSpan(
@@ -3252,7 +3253,13 @@ class PooledBackendController {
                 try {
                     const telemetry = await loadSharedTelemetryOrNull();
                     await this.observedToolCall(invocation, () =>
-                        telemetry ? telemetry.recordToolCallSpan(`${this.name}__${toolName}`, runCall, parameters?._meta, correlation) : runCall()
+                        telemetry
+                            ? telemetry.recordToolCallSpan(`${this.name}__${toolName}`, runCall, parameters?._meta, {
+                                  ...correlation,
+                                  server: invocation.server,
+                                  toolName: invocation.tool
+                              })
+                            : runCall()
                     );
                 } catch (error) {
                     return errorResponse(id, error instanceof Error ? error.message : "External MCP call failed");
@@ -3260,7 +3267,7 @@ class PooledBackendController {
                 // The gateway serves every `filesystem` call on every provider, so it
                 // observes a SKILL.md read -- delivered or failed -- unless the
                 // client's host reports it with the session the gateway cannot see.
-                if (callResult && invocation.server === MCP_SERVER_FILESYSTEM && !correlation?.hostObservesSkillReads) {
+                if (callResult && invocation.server === MCP_SERVER_FILESYSTEM) {
                     const hasReadFailed = Boolean(callResult.error) || (isRecord(callResult.result) && callResult.result.isError === true);
                     void reportGatewaySkillReads(toolName, parameters?.arguments, invocation, hasReadFailed);
                 }
@@ -4272,7 +4279,8 @@ class ScopedController {
                                 server: this.name.includes(".") ? this.name.slice(this.name.indexOf(".") + 1) : this.name,
                                 role: this.name.includes(".") ? this.name.slice(0, this.name.indexOf(".")) : null,
                                 workspace: null,
-                                sessionId: deniedObserved?.sessionId ?? null
+                                sessionId: deniedObserved?.sessionId ?? null,
+                                toolName: deniedTool
                             }
                         );
                     } finally {
@@ -4545,7 +4553,6 @@ function admitted(
             const {
                 [SESSION_GRANT_META_KEY]: _grant,
                 [EXECUTION_CONTEXT_META_KEY]: _context,
-                [HOST_SKILL_READS_META_KEY]: hostSkillReads,
                 [MCP_ATTRIBUTION_CONTEXT_META_KEY]: _attributionContext,
                 ...forwardedMeta
             } = meta;
@@ -4572,10 +4579,12 @@ function admitted(
                     server: spec.server,
                     role,
                     workspace: admission.workspaceKey(workspace),
-                    sessionId: !isExternal && runtimeSession ? session : null,
+                    // A Runtime session's grant names its session; a host's own
+                    // launcher (the Codex app shares one across its threads)
+                    // does not, and Codex names the session on each call.
+                    sessionId: isExternal ? null : runtimeSession ? session : safeAutoDevelopmentSessionId(codexTurnSessionId(meta)),
                     ...(attributionContext?.provider && { provider: attributionContext.provider }),
-                    ...(attributionContext?.model && { model: attributionContext.model }),
-                    ...(!isExternal && hostSkillReads === true && { hostObservesSkillReads: true })
+                    ...(attributionContext?.model && { model: attributionContext.model })
                 },
                 ...(isExternal &&
                     isAdmittedToolCall &&

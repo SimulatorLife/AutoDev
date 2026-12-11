@@ -34,10 +34,7 @@ test("preflight failure diagnostics expose only allowlisted metadata", () => {
             "    at verifyListedMcpInventory (file:///private/.codex/.src-private/mcp/chatgpt-supergateway-probe.ts:202:15)"
         ].join("\n")
     });
-    assert.equal(
-        preflightFailureKind(contractFailure),
-        "ApprovedMcpInventoryError tool_inventory_mismatch at chatgpt-supergateway-probe.ts:202"
-    );
+    assert.equal(preflightFailureKind(contractFailure), "ApprovedMcpInventoryError tool_inventory_mismatch at chatgpt-supergateway-probe.ts:202");
     const validationFailure = Object.assign(new Error("token=must-not-be-printed"), {
         name: "ZodError",
         stack: [

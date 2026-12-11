@@ -39,11 +39,7 @@ function nearestRepositoryRoot(directory: string): string {
     }
 }
 
-function registeredWorkspaceId(
-    directory: string,
-    catalog: WorkspaceCatalogRead,
-    includeParent: boolean
-): string | null {
+function registeredWorkspaceId(directory: string, catalog: WorkspaceCatalogRead, includeParent: boolean): string | null {
     if (catalog.status !== "valid") return null;
     let containing: { readonly id: string; readonly pathLength: number } | null = null;
     for (const workspace of catalog.workspaces) {
@@ -66,9 +62,7 @@ export function resolveAutoDevWorkspaceId(workspacePath: string, options: Worksp
         ...(options.environment !== undefined && { environment: options.environment }),
         ...(options.home !== undefined && { home: options.home })
     };
-    const catalog =
-        options.workspaceCatalog ??
-        new ConfigRepository(options.repositoryRoot, catalogOptions).readWorkspaceCatalog();
+    const catalog = options.workspaceCatalog ?? new ConfigRepository(options.repositoryRoot, catalogOptions).readWorkspaceCatalog();
 
     const exactWorkspaceId = registeredWorkspaceId(directory, catalog, false);
     if (exactWorkspaceId) return exactWorkspaceId;

@@ -112,12 +112,7 @@ async function call(
 }> {
     const response = responseRecorder();
     await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(
-            request(method, PERMISSIONS_PATH, body, actor, token),
-            response,
-            PERMISSIONS_PATH,
-            options
-        );
+        await didHandleControlApiRequest(request(method, PERMISSIONS_PATH, body, actor, token), response, PERMISSIONS_PATH, options);
     });
     return {
         statusCode: response.statusCode,

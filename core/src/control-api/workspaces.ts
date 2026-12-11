@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import type { AgentRole } from "../agents/types.ts";
 import { assertWorkspacePlaytestApproval, type WorkspacePlaytestApproval } from "../workspaces/playtesting.ts";
 import { assertWorkspaceVisualPlaytestTargetApproval, type WorkspaceVisualPlaytestTargetApproval } from "../workspaces/visual-playtesting.ts";
 import { controlApiRevisionSchema, reconciliationDiffSchema, reconciliationViewSchema } from "./shared.ts";
@@ -10,7 +9,7 @@ export const CONTROL_API_WORKSPACE_PATCH_SCHEMA_ID = "autodev-control-workspace-
 export const CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID = "autodev-control-workspace-playtest-approval-v1" as const;
 export const CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID = "autodev-control-workspace-visual-playtest-targets-v1" as const;
 
-const agentRoleSchema = z.custom<AgentRole>((value) => typeof value === "string");
+const agentRoleSchema = z.string();
 
 export const workspaceCatalogStatusSchema = z.enum(["valid", "invalid", "unavailable"]);
 
@@ -75,23 +74,25 @@ export const controlApiWorkspacesResponseSchema = z
 /**
 The body a workspace write carries.
 
-The body names the revision the write was decided on and at least one field
-to change, and it may not carry anything else: `id` in particular is not a
-field a write may set, because a workspace's identity is what the catalog is
-indexed by.
+The operation names the workspace and the revision the write was
+decided on, with at least one catalog field to change. The workspace ID is
+the catalog key and is never a field the write can change.
 */
-export const controlApiWorkspacePatchRequestSchema = z
+export const workspaceCatalogUpdateInputSchema = z
     .object({
+        workspaceId: z
+            .string()
+            .trim()
+            .regex(/^[^/\s]+\/[^/\s]+$/u, "Enter a workspace ID in owner/repository form."),
         expectedRevision: controlApiRevisionSchema,
         enabled: z.boolean().optional(),
         baseBranch: z.string().optional(),
         agentRoles: z.array(z.string()).readonly().nullable().optional()
     })
     .strict()
-    .refine((request) => request.enabled !== undefined || request.baseBranch !== undefined || request.agentRoles !== undefined, {
-        message: "A workspace update must change at least one of enablement, base branch or role scope."
-    })
-    .readonly();
+    .refine((input) => input.enabled !== undefined || input.baseBranch !== undefined || input.agentRoles !== undefined, {
+        message: "A workspace update requires a revision and at least one of enablement, base branch or role scope."
+    });
 
 export const controlApiWorkspacePatchResponseSchema = z
     .object({
@@ -145,7 +146,7 @@ export const controlApiWorkspaceVisualPlaytestTargetsResponseSchema = z
 
 export type ControlApiWorkspaceRecord = z.infer<typeof controlApiWorkspaceRecordSchema>;
 export type ControlApiWorkspacesResponse = z.infer<typeof controlApiWorkspacesResponseSchema>;
-export type ControlApiWorkspacePatchRequest = z.infer<typeof controlApiWorkspacePatchRequestSchema>;
+export type WorkspaceCatalogUpdateInput = z.infer<typeof workspaceCatalogUpdateInputSchema>;
 export type ControlApiWorkspacePatchResponse = z.infer<typeof controlApiWorkspacePatchResponseSchema>;
 export type ControlApiWorkspacePlaytestApprovalResponse = z.infer<typeof controlApiWorkspacePlaytestApprovalResponseSchema>;
 export type ControlApiWorkspaceVisualPlaytestTargetsResponse = z.infer<typeof controlApiWorkspaceVisualPlaytestTargetsResponseSchema>;

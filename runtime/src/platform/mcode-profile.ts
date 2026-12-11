@@ -71,8 +71,17 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { arePathsOverlapping, atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
-import { MCODE_MANAGED_REGION, mcodeManagedProfileDirectory, mcodeModelApiProfileDirectory } from "@simulatorlife/autodev-runtime/shared/acp-executors";
-import { modelApiHostsFor, type ModelApiLimits, modelApiLimitsFor, parseModelApiSpec } from "@simulatorlife/autodev-runtime/shared/model-api-providers";
+import {
+    MCODE_MANAGED_REGION,
+    mcodeManagedProfileDirectory,
+    mcodeModelApiProfileDirectory
+} from "@simulatorlife/autodev-runtime/shared/acp-executors";
+import {
+    modelApiHostsFor,
+    type ModelApiLimits,
+    modelApiLimitsFor,
+    parseModelApiSpec
+} from "@simulatorlife/autodev-runtime/shared/model-api-providers";
 import { CANONICAL_TO_MCODE_TOOL_NAMES } from "@simulatorlife/autodev-runtime/shared/tool-names";
 import { parseDocument } from "yaml";
 
@@ -1326,11 +1335,17 @@ function reconcileModelApiConfig(
     const existing: unknown = document.toJS();
     const existingProviders = isRecord(existing) && isRecord(existing.custom_provider) ? existing.custom_provider : {};
     const registrations = providers.map(
-        (provider) => [provider, models.get(provider.providerId) ?? registeredModels(provider, existingProviders[provider.providerId]) ?? provider.models] as const
+        (provider) =>
+            [
+                provider,
+                models.get(provider.providerId) ?? registeredModels(provider, existingProviders[provider.providerId]) ?? provider.models
+            ] as const
     );
     const canonical: Record<string, unknown> = {
         ...modelApiProfileSettings(),
-        custom_provider: Object.fromEntries(registrations.map(([provider, registered]) => [provider.providerId, customProviderBlock(provider, registered)]))
+        custom_provider: Object.fromEntries(
+            registrations.map(([provider, registered]) => [provider.providerId, customProviderBlock(provider, registered)])
+        )
     };
     const defaultModel = modelApiDefaultModel(registrations);
     if (defaultModel !== null) {
@@ -1404,8 +1419,7 @@ export function reconcileMcodeModelApiModels(options: {
     const provider = providers.find((candidate) => candidate.providerId === options.providerId);
     if (!provider) throw new Error(`MiniMax Code does not host model-API provider '${options.providerId}'.`);
     const models = options.models.map(
-        ({ id, displayName }) =>
-            provider.catalog.get(id) ?? { id, displayName: displayName ?? id, reasoning: false, limits: provider.defaultLimits }
+        ({ id, displayName }) => provider.catalog.get(id) ?? { id, displayName: displayName ?? id, reasoning: false, limits: provider.defaultLimits }
     );
     const config = reconcileModelApiConfig(configPath, providers, new Map([[provider.providerId, models]]));
     if (config !== null) writeProfileFiles([[configPath, config]], {});

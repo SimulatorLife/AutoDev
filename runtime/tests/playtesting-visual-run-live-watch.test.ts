@@ -552,18 +552,19 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
         const recoveryRepository: PlaytestingRepositoryOps = {
             ...repository,
             listBatches: async (filter) => {
-                const rows = batchRows.values()
-                    .filter(
-                        (batch) => batch.workspaceId === filter.workspaceId && (filter.status === undefined || batch.status === filter.status)
-                    )
+                const rows = batchRows
+                    .values()
+                    .filter((batch) => batch.workspaceId === filter.workspaceId && (filter.status === undefined || batch.status === filter.status))
                     .toArray();
                 return { rows, total: rows.length, nextCursor: null };
             },
             listEpisodes: async (filter) => {
-                const rows = episodeRows.values()
+                const rows = episodeRows
+                    .values()
                     .filter(
                         (episode) =>
-                            episode.identity.workspaceId === filter.workspaceId && (filter.batchId === undefined || episode.batchId === filter.batchId)
+                            episode.identity.workspaceId === filter.workspaceId &&
+                            (filter.batchId === undefined || episode.batchId === filter.batchId)
                     )
                     .toArray();
                 return { rows, total: rows.length, nextCursor: null };

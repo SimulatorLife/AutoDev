@@ -210,12 +210,19 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
     }
 
     const isChallengeCurrent = (issued: BrowserTabEnrollment): boolean =>
-        dependencies.enrollments.list().some((entry) =>
-            entry.id === issued.id && entry.status === "challenging" &&
-            entry.challengeDigest === issued.challengeDigest && entry.pageId === issued.pageId &&
-            entry.openCliSession === issued.openCliSession && entry.contextId === issued.contextId &&
-            entry.challengeExpiresAt !== null && Date.parse(entry.challengeExpiresAt) > now()
-        );
+        dependencies.enrollments
+            .list()
+            .some(
+                (entry) =>
+                    entry.id === issued.id &&
+                    entry.status === "challenging" &&
+                    entry.challengeDigest === issued.challengeDigest &&
+                    entry.pageId === issued.pageId &&
+                    entry.openCliSession === issued.openCliSession &&
+                    entry.contextId === issued.contextId &&
+                    entry.challengeExpiresAt !== null &&
+                    Date.parse(entry.challengeExpiresAt) > now()
+            );
 
     function recordGoalLiveness(scope: ChatgptGoalScope | null, update: Parameters<ChatgptGoalStore["recordLiveness"]>[1]): void {
         if (!scope) return;
@@ -295,10 +302,11 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
                     issued.enrollment,
                     browserEnrollmentPrompt(issued.challenge),
                     issued.enrollment.browserConversationId,
-                    () => isChallengeCurrent(issued.enrollment) && (!scope || !goal || (
-                        dependencies.goals.get(scope).goal?.id === goal.id &&
-                        dependencies.goals.get(scope).goal?.status === "open"
-                    ))
+                    () =>
+                        isChallengeCurrent(issued.enrollment) &&
+                        (!scope ||
+                            !goal ||
+                            (dependencies.goals.get(scope).goal?.id === goal.id && dependencies.goals.get(scope).goal?.status === "open"))
                 );
             }
         } catch {
@@ -1029,12 +1037,17 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             const result = await dependencies.driver.send(sending, prompt, sending.browserConversationId, () => {
                 const latestGoal = dependencies.goals.get(scope);
                 const latestEnrollment = dependencies.enrollments.verifiedFor(scope.conversationKey, scope.role);
-                return latestGoal.revision === inFlight.revision && latestGoal.goal?.status === "open" &&
+                return (
+                    latestGoal.revision === inFlight.revision &&
+                    latestGoal.goal?.status === "open" &&
                     latestGoal.goal.inFlightDispatch?.dispatchId === inFlight.dispatchId &&
                     latestGoal.goal.inFlightDispatch.status === "claimed" &&
-                    latestEnrollment?.id === sending.id && latestEnrollment.inFlight?.dispatchId === inFlight.dispatchId &&
-                    latestEnrollment.pageId === sending.pageId && latestEnrollment.contextId === sending.contextId &&
-                    latestEnrollment.openCliSession === sending.openCliSession;
+                    latestEnrollment?.id === sending.id &&
+                    latestEnrollment.inFlight?.dispatchId === inFlight.dispatchId &&
+                    latestEnrollment.pageId === sending.pageId &&
+                    latestEnrollment.contextId === sending.contextId &&
+                    latestEnrollment.openCliSession === sending.openCliSession
+                );
             });
             if (isChatgptTabGone(result)) {
                 await recoverClosedTabEnrollment(sending);

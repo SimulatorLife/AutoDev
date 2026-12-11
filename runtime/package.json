@@ -17,6 +17,7 @@
         "./cli/provider-agent": "./src/cli/provider-agent.ts",
         "./config": "./src/config/index.ts",
         "./control-api": "./src/control-api/request-handler.ts",
+        "./control-api/live-agent-source": "./src/control-api/live-agent-source.ts",
         "./cli/control-api-preflight": "./src/cli/control-api-preflight.ts",
         "./hooks": "./src/hooks/index.ts",
         "./hooks/file-surface": "./src/hooks/file-surface.ts",

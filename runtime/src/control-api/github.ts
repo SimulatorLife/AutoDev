@@ -352,7 +352,10 @@ Observed GitHub Actions workflow *definitions* parsed from
 bounded recent run statistics, operator enablement capabilities, and read-only
 per-repository scheduling policy from `.github/workflows/weights.json`.
 */
-export async function githubWorkflowsView(repositoryRoot: string | undefined, options: GithubWorkflowsViewOptions = {}): Promise<ControlApiGithubResponse> {
+export async function githubWorkflowsView(
+    repositoryRoot: string | undefined,
+    options: GithubWorkflowsViewOptions = {}
+): Promise<ControlApiGithubResponse> {
     const root = repositoryRoot ?? DEFAULT_REPO_ROOT;
     const actorRole = options.actorRole ?? "operator";
     const catalog = new GithubWorkflowRepository(root).readWorkflowCatalog();

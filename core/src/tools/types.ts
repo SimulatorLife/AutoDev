@@ -44,13 +44,16 @@ export interface ToolCanonicalEditSurface {
 }
 
 /**
-Historical use/error evidence for one tool. Both counters are nullable so
-that missing telemetry is rendered explicitly rather than defaulted to
-zero; `observed` distinguishes a genuine zero from unobserved telemetry.
+Historical call, failure, and latency evidence for one tool. Null values
+mean the source cannot establish a measurement; partial count flags mark known
+lower bounds.
 */
 export interface ToolUsageEvidence {
     readonly calls: number | null;
     readonly errors: number | null;
+    readonly p95DurationMs: number | null;
+    readonly callsPartial: boolean;
+    readonly errorsPartial: boolean;
     readonly observed: boolean;
 }
 

@@ -67,10 +67,6 @@ export function ProviderModelApiHostControls({
                 ...modelApi.hosts.map((host) => ({ value: host.id, label: hostOptionLabel(host) }))
             ]
         }),
-        React.createElement(
-            "span",
-            { className: MUTED_META_CLASS, "data-provider-host-effective": provider },
-            hostStatus(effective, modelApi.api)
-        )
+        React.createElement("span", { className: MUTED_META_CLASS, "data-provider-host-effective": provider }, hostStatus(effective, modelApi.api))
     );
 }

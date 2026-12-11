@@ -8,7 +8,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
 import { InlineDisplayToggle, nextRepresentationIndex } from "../src/components/ui/InlineDisplayToggle.ts";
 import { measureRepresentations, measureText } from "../src/components/ui/measure.ts";
-import { SessionDiagnosticsView, type SessionDiagnosticsViewState } from "../src/features/usage/SessionDiagnosticsView.ts";
+import {
+    SessionDiagnosticsView,
+    type SessionDiagnosticsViewState,
+    type SessionLinkedGoalMcpUsageEntry,
+    type SessionLinkedGoalMcpUsageSummary
+} from "../src/features/usage/SessionDiagnosticsView.ts";
 import { UsageFleetDiagnosticsView } from "../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { usageSessionHref } from "../src/lib/routes.ts";
 
@@ -17,7 +22,8 @@ function render(
     threadId?: string,
     report = sessionDiagnosticsReport(),
     customRange?: SessionDiagnosticsViewState["customRange"],
-    spans: UsageSessionEvidence | null = null
+    spans: UsageSessionEvidence | null = null,
+    goalMcpUsage?: SessionLinkedGoalMcpUsageSummary | null
 ): string {
     assert.ok(isSessionDiagnosticsReport(report));
     const state: SessionDiagnosticsViewState = {
@@ -43,6 +49,7 @@ function render(
             diagnosticsFailure: null,
             spans,
             spansFailure: null,
+            ...(goalMcpUsage !== undefined ? { goalMcpUsage } : {}),
             spanHrefFor: () => "/usage"
         })
     );
@@ -113,7 +120,11 @@ test("the session token card separates new input from cache re-reads", () => {
 test("a session no Codex rollout measured reads its tokens from the router's spans, not a zero", () => {
     const base = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(base));
-    const workerReport = { ...base, threads: [], aggregates: { ...base.aggregates, threadCount: 0, totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 } };
+    const workerReport = {
+        ...base,
+        threads: [],
+        aggregates: { ...base.aggregates, threadCount: 0, totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }
+    };
     assert.ok(isSessionDiagnosticsReport(workerReport));
     const span = {
         spanId: "a".repeat(16),
@@ -502,7 +513,7 @@ test("native turn rows leave an unreported duration not observed", () => {
             ]
         }
     };
-    const markup = render("overview", undefined, report);
+    const markup = render("threads", undefined, report);
     const turnPosition = markup.indexOf(turnKey);
     const rowStart = markup.lastIndexOf("<tr", turnPosition);
     const rowEnd = markup.indexOf("</tr>", turnPosition);
@@ -622,6 +633,74 @@ test("SessionDiagnosticsView distinguishes unavailable, empty and partial linked
     assert.equal(cells.length, 8);
     for (const cell of cells.slice(1)) assert.match(cell, /Not observed/u);
     assert.doesNotMatch(goalRow, /null%|>null</u);
+});
+
+test("SessionDiagnosticsView shows session-scoped goal MCP calls with honest unavailable, zero and limit states", () => {
+    const base = sessionDiagnosticsReport();
+    const goalIds = Array.from({ length: 13 }, (_, index) => `01900000-0000-7000-8000-${String(index + 1).padStart(12, "0")}`);
+    const makeGoal = (goalId: string) => ({
+        goalId,
+        status: null,
+        workspace: null,
+        progressPercent: null,
+        stopCode: null,
+        createdAt: null,
+        updatedAt: null,
+        budget: {
+            continuationsDispatched: null,
+            maxContinuations: null,
+            activeElapsedMs: null,
+            maxWallTimeMinutes: null,
+            consecutiveNoProgress: null,
+            maxNoProgressContinuations: null
+        },
+        latestAttemptObserved: null,
+        latestAttempt: null,
+        verificationChecks: null
+    });
+    const entries = new Map<string, SessionLinkedGoalMcpUsageEntry>();
+    for (const goalId of goalIds.slice(0, 12)) {
+        entries.set(goalId, { evidence: { status: "unavailable" }, unavailableMessage: "OpenLIT Usage is not configured." });
+    }
+    entries.set(goalIds[0]!, {
+        evidence: {
+            status: "observed",
+            partial: true,
+            calls: 5,
+            diagnosticCalls: 1,
+            operationCalls: 2,
+            unclassifiedCalls: 2,
+            errors: 1
+        },
+        unavailableMessage: null
+    });
+    entries.set(goalIds[2]!, {
+        evidence: {
+            status: "observed",
+            partial: false,
+            calls: 0,
+            diagnosticCalls: 0,
+            operationCalls: 0,
+            unclassifiedCalls: 0,
+            errors: 0
+        },
+        unavailableMessage: null
+    });
+    const markup = render("overview", undefined, { ...base, linkedGoalsStatus: "observed", linkedGoals: goalIds.map(makeGoal) }, undefined, null, {
+        entries,
+        unqueriedGoals: 1
+    });
+    assert.match(markup, /MCP calls in session/u);
+    assert.match(markup, /Goal MCP calls are matched to this session and the selected time range\./u);
+    assert.match(markup, /At least 5 calls/u);
+    assert.match(markup, /At least 2 operations/u);
+    assert.match(markup, /At least 1 diagnostics/u);
+    assert.match(markup, /At least 2 unclassified/u);
+    assert.match(markup, /At least 1 errors/u);
+    assert.match(markup, /OpenLIT Usage is not configured\./u);
+    assert.match(markup, /0 calls/u);
+    assert.match(markup, /Not queried \(per-page limit\)/u);
+    assert.match(markup, /1 linked goal MCP summary read\(s\) were skipped at the per-page limit\./u);
 });
 
 test("SessionDiagnosticsView displays goal budget, continuation settlement and verification counts", () => {

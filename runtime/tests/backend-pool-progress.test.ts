@@ -403,6 +403,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     admission: {
                         secret: Buffer.alloc(32, 7).toString("hex"),
                         catalogueWorkspace: temporary.path,
+                        workspaceKey: (workspace) => {
+                            if (workspace === alpha) return "alpha";
+                            if (workspace === beta) return "beta";
+                            return null;
+                        },
                         resolveExternal: (conversationKey, role) => {
                             const found = bindings.get(conversationKey);
                             return found ? { ...found, role, expiresAt: Date.now() + 60_000 } : null;

@@ -191,6 +191,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/list-workspace-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the canonical workspace catalog with configuration health, runtime observations and reconciliation history.
+        */
+        get: operations["getListWorkspaceCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update-workspace-catalog-entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Update one workspace's canonical configuration using the revision returned by the workspace catalog. Requires an operator.
+        */
+        patch: operations["patchUpdateWorkspaceCatalogEntry"];
+        trace?: never;
+    };
+    "/list-chatgpt-conversation-aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List verified ChatGPT conversation identities retained for diagnostics lookup.
+        */
+        get: operations["getListChatgptConversationAliases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/begin-chatgpt-conversation-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Create a single-use, expiring challenge that verifies read-only diagnostics identity for one ChatGPT conversation. Set submit to true only to send the challenge in the explicitly selected idle browser tab; it does not enroll the tab for /goal continuation.
+        */
+        post: operations["postBeginChatgptConversationVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/get-chatgpt-conversation-lookup": {
         parameters: {
             query?: never;
@@ -2553,6 +2629,592 @@ export interface operations {
                                 hasMore: boolean;
                             };
                         };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListWorkspaceCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspaces-v3";
+                            source: string;
+                            readOnly: boolean;
+                            /**
+                            @enum {string}
+                            */
+                            catalogStatus: "valid" | "invalid" | "unavailable";
+                            revision: string | null;
+                            totalWorkspaces: number | null;
+                            readonly workspaces: {
+                                id: string;
+                                baseBranch: string;
+                                enabled: boolean;
+                                agentRoles: string[] | null;
+                                /**
+                                @enum {string}
+                                */
+                                kind?: "github" | "local";
+                                localPath?: string;
+                                commandProfile?: string;
+                                validationProfile?: string;
+                                /**
+                                @enum {string}
+                                */
+                                visibility?: "public" | "private" | "local";
+                                configuration:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "configured";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "invalid-role-scope";
+                                          readonly unknownRoles: string[];
+                                      };
+                                runtime:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "not-observed";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "observed";
+                                          liveAgents: number;
+                                      };
+                            }[];
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    patchUpdateWorkspaceCatalogEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    expectedRevision: string;
+                    enabled?: boolean;
+                    baseBranch?: string;
+                    agentRoles?: string[] | null;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-patch-v2";
+                            id: string;
+                            revision: string;
+                            changed: boolean;
+                            readonly workspace: {
+                                id: string;
+                                baseBranch: string;
+                                enabled: boolean;
+                                agentRoles: string[] | null;
+                                /**
+                                @enum {string}
+                                */
+                                kind?: "github" | "local";
+                                localPath?: string;
+                                commandProfile?: string;
+                                validationProfile?: string;
+                                /**
+                                @enum {string}
+                                */
+                                visibility?: "public" | "private" | "local";
+                                configuration:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "configured";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "invalid-role-scope";
+                                          readonly unknownRoles: string[];
+                                      };
+                                runtime:
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "not-observed";
+                                      }
+                                    | {
+                                          /**
+                                    @constant
+                                    */
+                                          status: "observed";
+                                          liveAgents: number;
+                                      };
+                            };
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                            readonly diff: {
+                                summary: string;
+                                identifier: string;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListChatgptConversationAliases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            Format: uuid
+                            */
+                            browserConversationId: string;
+                            conversationKey: string;
+                            /**
+                            @enum {string}
+                            */
+                            provenance: "browser_enrollment" | "diagnostics_verification";
+                            role: string | null;
+                            /**
+                            Format: date-time
+                            */
+                            verifiedAt: string;
+                            sessionId: string | null;
+                        }[];
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postBeginChatgptConversationVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    conversationId: string;
+                    /**
+                    @description A boolean option; HTTP query values use true or false.
+                    */
+                    submit?: boolean | string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  mode: "manual";
+                                  /**
+                            Format: uuid
+                            */
+                                  verificationId: string;
+                                  /**
+                            Format: uuid
+                            */
+                                  browserConversationId: string;
+                                  challenge: string;
+                                  /**
+                            Format: date-time
+                            */
+                                  expiresAt: string;
+                                  prompt: string;
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  mode: "explicit_tab";
+                                  /**
+                            Format: uuid
+                            */
+                                  verificationId: string;
+                                  /**
+                            Format: uuid
+                            */
+                                  browserConversationId: string;
+                                  /**
+                            Format: date-time
+                            */
+                                  expiresAt: string;
+                                  submitted: boolean;
+                              };
                         meta: {
                             command: string;
                             duration: string;

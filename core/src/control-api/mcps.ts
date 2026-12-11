@@ -873,24 +873,6 @@ export const chatgptGoalOperatorMutationSchema = z.discriminatedUnion("action", 
         .strict()
 ]);
 
-export const chatgptConversationVerificationRequestSchema = z
-    .object({
-        conversationId: z.string().uuid()
-    })
-    .strict();
-
-export const chatgptConversationVerificationResponseSchema = z
-    .object({
-        schema: z.literal("autodev-chatgpt-conversation-verification-v1"),
-        verificationId: z.string().uuid(),
-        browserConversationId: z.string().uuid(),
-        challenge: z.string().min(16).max(128),
-        expiresAt: z.iso.datetime(),
-        prompt: z.string().min(1).max(1000)
-    })
-    .strict()
-    .readonly();
-
 /**
 The ChatGPT goals contract, read out of the schemas that enforce it.
 

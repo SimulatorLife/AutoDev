@@ -32,10 +32,7 @@ export class QualificationRunUnavailableError extends Error {
 /**
 The last recorded qualification run.
 */
-export function qualificationView(
-    codexHome: string,
-    environment: NodeJS.ProcessEnv = process.env
-): ControlApiQualificationResponse {
+export function qualificationView(codexHome: string, environment: NodeJS.ProcessEnv = process.env): ControlApiQualificationResponse {
     const read = readQualificationRun(autodevStateHome(environment));
     if (read.status === "unreadable") {
         throw new QualificationRunUnavailableError(read.reason);

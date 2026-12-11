@@ -116,10 +116,7 @@ const AUTODEV_KEYS = ["kind", "readOnly", "shell", "hooks", "mcp", "skills", "sk
 Decodes the frontmatter of a role file and fails with the role-specific
 wording when it is absent, unparseable or not a mapping.
 */
-function requireValidFrontmatter(
-    name: string,
-    content: string
-): { readonly metadata: Record<string, unknown>; readonly body: string } {
+function requireValidFrontmatter(name: string, content: string): { readonly metadata: Record<string, unknown>; readonly body: string } {
     const frontmatter = parseRuleSyncFrontmatter(content);
     if (frontmatter.kind === "missing") fail(name, "must have valid YAML frontmatter.");
     else if (frontmatter.kind === "invalid_yaml") fail(name, "frontmatter is invalid YAML.");
@@ -175,10 +172,7 @@ function parseReasoning(name: string, value: unknown): { readonly summary?: stri
 function parseWebResearch(name: string, value: unknown, granted: Record<string, RoleMcpGrant>): { readonly optionalMcp: readonly string[] } {
     if (!isRecord(value)) fail(name, "autodev.webResearch must be a mapping.");
     assertKnownKeys(name, "autodev.webResearch", value, ["optionalMcp"]);
-    const optionalMcp =
-        value.optionalMcp === undefined
-            ? []
-            : uniqueStrings(name, "autodev.webResearch.optionalMcp", value.optionalMcp);
+    const optionalMcp = value.optionalMcp === undefined ? [] : uniqueStrings(name, "autodev.webResearch.optionalMcp", value.optionalMcp);
     const missing = optionalMcp.filter((server) => !Object.hasOwn(granted, server));
     if (missing.length > 0) fail(name, `autodev.webResearch.optionalMcp names servers the role is not granted: ${missing.join(", ")}.`);
     return { optionalMcp };

@@ -4,15 +4,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { SpanStatusCode } from "@opentelemetry/api";
 import {
     buildReconciliationView,
-    CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
-    CHATGPT_CONVERSATION_VERIFICATION_SCHEMA_ID,
     CHATGPT_GOALS_CONTROL_PATH,
     CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_CONTROL_PATH,
-    chatgptConversationVerificationRequestSchema,
     chatgptGoalOperatorMutationSchema,
     type ChatgptGoalsStatus,
     CONTROL_API_CONTRACT,
@@ -37,7 +33,6 @@ import {
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
     type ControlApiHooksResponse,
-    type ControlApiLiveAgentCounts,
     type ControlApiLiveSessions,
     type ControlApiMcpAppliedServer,
     type ControlApiMcpDeclaredServer,
@@ -78,9 +73,6 @@ import {
     type ControlApiSkillContentResponse,
     type ControlApiSkillsResponse,
     type ControlApiToolsResponse,
-    controlApiWorkspacePatchRequestSchema,
-    type ControlApiWorkspacePatchResponse,
-    type ControlApiWorkspacesResponse,
     type HookAction,
     type HookEvent,
     isAntigravityProvider,
@@ -101,9 +93,7 @@ import {
     type ReconciliationView,
     RUNTIME_OBSERVATION_SIGNAL_INVENTORY,
     type SkillScopeFacts,
-    type ToolCatalogItem,
-    workspaceConfigHealth,
-    type WorkspaceRuntimeAvailability
+    type ToolCatalogItem
 } from "@simulatorlife/autodev-core";
 import {
     auditEnvelopesToHistory,
@@ -131,12 +121,6 @@ import {
     RuleSyncSkillSourceUnavailableError,
     RuleSyncSkillValidationError,
     ToolCatalogAdapter,
-    updateWorkspaceCatalogEntry,
-    WorkspaceCatalogConflictError,
-    type WorkspaceCatalogField,
-    WorkspaceCatalogUnknownWorkspaceError,
-    WorkspaceCatalogValidationError,
-    type WorkspaceCatalogWrite,
     WorkspacePlaytestApprovalRepository,
     type WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data";
@@ -178,7 +162,6 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { MCP_SERVER_COMMANDS, WEB_FETCH_TOOL, WEB_SEARCH_TOOL } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { createChatgptConversationAliasStore, diagnosticsVerificationPrompt } from "../mcp/chatgpt-conversation-aliases.ts";
 import {
     applyGatewayOperatorGoalAction,
     GoalWorkSettlementError,
@@ -192,7 +175,6 @@ import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import type { PlaytestRunControl } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, ROUTER_INSTANCE_ID, sendJson } from "../router/proxy.ts";
-import { routerTelemetryTracer } from "../router/telemetry.ts";
 import {
     declaredDelegatedRoleNames,
     executionContractFile,
@@ -213,6 +195,9 @@ import { QualificationRunUnavailableError, qualificationView } from "./qualifica
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { didHandleWorkspacePlaytestingApprovalRequest } from "./workspace-playtesting.ts";
 import { didHandleWorkspaceVisualPlaytestTargetRequest } from "./workspace-visual-playtesting.ts";
+import { auditMutation, getOperationHistory, historyForResource, latestAuditEvidence, type ControlApiRole } from "./operation-audit.ts";
+import { workspaceCatalogEntryAuditResource } from "../operations/workspace-catalog.ts";
+import { readControlApiLiveAgentCounts } from "./live-agent-source.ts";
 
 export type { GithubWorkflowsViewOptions } from "./github.ts";
 
@@ -420,15 +405,6 @@ const MODEL_PATH = /^\/control\/models\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([A-
 const AGENT_DETAIL_PATH = /^\/control\/agents\/([a-zA-Z0-9._-]+)$/u;
 const PROMPT_DETAIL_PATH = /^\/control\/prompts\/([a-zA-Z0-9._-]+)$/u;
 const MCP_SERVER_PATH = /^\/control\/mcps\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u;
-/**
-One workspace's own configuration route.
-
-The owner and the repository are separate segments, because a workspace is
-an `owner/repository` pair and the route has to name it the way the Console
-names it. A percent-encoded slash inside one segment would be a different
-key from the pair the catalog is indexed by.
-*/
-const WORKSPACE_DETAIL_PATH = /^\/control\/workspaces\/([^/\s]+)\/([^/\s]+)$/u;
 const SKILL_CONTENT_PATH = /^\/control\/skills\/([a-z0-9-]{1,64})\/content$/u;
 
 /**
@@ -485,8 +461,6 @@ MCP catalog's source is `.rulesync/mcp.jsonc`, and this is the Runtime's own
 telemetry of the servers it has seen.
 */
 const MCP_RUNTIME_EVIDENCE_SOURCE = "mcp-gateway";
-
-export type ControlApiRole = "viewer" | "operator";
 
 /**
 Trusted host options for isolated Control API integration tests.
@@ -619,111 +593,6 @@ export function authorizeControlApiRequest(
     };
 }
 
-function recordMutationTelemetry(record: {
-    actorVerified: boolean;
-    role: ControlApiRole | null;
-    action: string;
-    resource: string;
-    outcome: "ok" | "denied" | "error";
-    reason?: string;
-}): void {
-    const attributes: Record<string, string | boolean> = {
-        "autodev.control.action": record.action,
-        "autodev.control.resource": record.resource.slice(0, 200),
-        "autodev.control.outcome": record.outcome,
-        "autodev.control.actor_verified": record.actorVerified
-    };
-    if (record.role) attributes["autodev.control.actor_role"] = record.role;
-    if (record.reason) attributes["error.type"] = record.reason;
-    try {
-        const span = routerTelemetryTracer().startSpan("autodev.control.mutation", {
-            attributes
-        });
-        span.setStatus(
-            record.outcome === "ok"
-                ? { code: SpanStatusCode.OK }
-                : {
-                      code: SpanStatusCode.ERROR,
-                      message: "control mutation did not succeed"
-                  }
-        );
-        span.end();
-    } catch {
-        // Telemetry failure must never change the outcome of a control operation.
-    }
-}
-
-function auditMutation(record: {
-    actor: string | null;
-    actorVerified: boolean;
-    role: ControlApiRole | null;
-    action: string;
-    resource: string;
-    outcome: "ok" | "denied" | "error";
-    changes: Record<string, unknown> | null;
-    reason?: string;
-    desiredGeneration?: string | null;
-    observedGeneration?: string | null;
-    restartRequired?: boolean;
-}): void {
-    const isRestartRequired = record.restartRequired === true;
-    const event: Record<string, unknown> = {
-        schema: "autodev-control-api-audit-v1",
-        timestamp: new Date().toISOString(),
-        routerInstanceId: ROUTER_INSTANCE_ID,
-        actor: record.actor,
-        actorVerified: record.actorVerified,
-        actorRole: record.role,
-        action: record.action,
-        resource: record.resource.slice(0, 200),
-        outcome: record.outcome,
-        changes: record.changes,
-        desiredGeneration: record.desiredGeneration ?? null,
-        observedGeneration: record.observedGeneration ?? null,
-        restartRequired: isRestartRequired
-    };
-    if (record.reason) event.reason = record.reason;
-    writeErrorLine(JSON.stringify(event));
-    recordAuditEnvelope(event);
-    recordMutationTelemetry(record);
-}
-
-/**
-Bounded, in-memory ring of recent audit envelopes. The Runtime keeps the
-most recent 32 entries so the Control API GET responses can surface a
-bounded operation history on the Console without touching the stderr
-audit sink or duplicating the audit storage. Newest entries come first.
-*/
-const OPERATION_HISTORY_BUFFER = 32;
-const auditHistory: Record<string, unknown>[] = [];
-
-function recordAuditEnvelope(event: Record<string, unknown>): void {
-    auditHistory.unshift(event);
-    if (auditHistory.length > OPERATION_HISTORY_BUFFER) {
-        auditHistory.length = OPERATION_HISTORY_BUFFER;
-    }
-}
-
-/**
-Returns the bounded operation history filtered by the supplied resource
-prefix. Callers pass the canonical resource path (`/control/...` or the
-resource id) and the runtime returns only envelopes whose `resource`
-field matches.
-*/
-export function getOperationHistory(resourceFilter?: string | null): readonly Record<string, unknown>[] {
-    if (!resourceFilter) return [...auditHistory];
-    const filter = resourceFilter.trim();
-    if (!filter) return [...auditHistory];
-    return auditHistory.filter((entry) => typeof entry.resource === "string" && entry.resource.startsWith(filter));
-}
-
-/**
-Test-only escape hatch: clears the in-memory audit ring.
-*/
-export function resetOperationHistoryForTests(): void {
-    auditHistory.length = 0;
-}
-
 function sendControlError(response: ServerResponse, status: number, code: string, message: string): void {
     sendJson(response, status, errorBody(message, "autodev_control_api_error", { code }), {
         "cache-control": "no-store",
@@ -742,21 +611,12 @@ found. The router registers it; without one there is nothing to check with.
 */
 export type ControlApiProviderCheckSource = (provider: string) => Promise<ControlApiProviderCheckResponse>;
 
-/**
-Canonical Runtime activity source for the read-only live-count projection.
-*/
-export type ControlApiLiveAgentCountsSource = (now: number) => ControlApiLiveAgentCounts;
-
-/**
-Canonical session identities derived from the same live activity source.
-*/
 export type ControlApiLiveSessionsSource = (now: number) => ControlApiLiveSessions;
 
 const controlApiSources = {
     providerHealthSource: null as ControlApiProviderHealthSource | null,
     providerCheckSource: null as ControlApiProviderCheckSource | null,
     providerQuotaAxiSource: null as (() => QuotaAxiReport | null) | null,
-    liveAgentCountsSource: null as ControlApiLiveAgentCountsSource | null,
     liveSessionsSource: null as ControlApiLiveSessionsSource | null,
     providerModelDiscoverySource: null as (() => ControlApiProviderModelsResponse) | null,
     providerCliVersionSource: null as (() => ControlApiProviderVersionsResponse) | null
@@ -783,14 +643,6 @@ Publish quota-axi's report without reshaping its provider-owned fields.
 */
 export function setControlApiProviderQuotaAxiSource(source: (() => QuotaAxiReport | null) | null): void {
     controlApiSources.providerQuotaAxiSource = source;
-}
-
-/**
-The router registers its live activity projection here. A standalone Control
-API has no live evidence and reports `null` rather than an observed zero.
-*/
-export function setControlApiLiveAgentCountsSource(source: ControlApiLiveAgentCountsSource | null): void {
-    controlApiSources.liveAgentCountsSource = source;
 }
 
 /**
@@ -2005,7 +1857,7 @@ function runtimeView(now: number): Record<string, unknown> {
         lifecycle: runtime.getLifecycleStatus(),
         concurrency: getDefaultConcurrencyManager().concurrencyStatus(now),
         inFlightRequestCount: runtime.activeRequestCount,
-        liveAgents: controlApiSources.liveAgentCountsSource?.(now) ?? null,
+        liveAgents: readControlApiLiveAgentCounts(now),
         liveSessions: controlApiSources.liveSessionsSource?.(now) ?? null,
         // What the Runtime's telemetry observes, and what it cannot. A panel
         // that counts a signal this Runtime does not publish cannot answer
@@ -2014,277 +1866,6 @@ function runtimeView(now: number): Record<string, unknown> {
         // looked".
         telemetry: RUNTIME_OBSERVATION_SIGNAL_INVENTORY
     } satisfies ControlApiRuntimeResponse;
-}
-
-/**
-One workspace's live-agent availability, as the runtime reports it.
-
-The live projection is the only authority on whether the runtime is
-currently serving a workspace, and it may be absent: a standalone Control
-API has no live evidence and says so rather than reporting a zero that
-would read as an idle workspace.
-*/
-function workspaceRuntimeAvailability(workspaceId: string, liveAgents: ControlApiLiveAgentCounts | null): WorkspaceRuntimeAvailability {
-    if (liveAgents === null) return { status: "not-observed" };
-    return {
-        status: "observed",
-        liveAgents: liveAgents.byWorkspace[workspaceId] ?? 0
-    };
-}
-
-/**
-The role names the execution contract defines.
-
-A workspace's role scope is a list of these, and a scope that names
-something else excludes every agent that could work in the workspace.
-*/
-function configuredAgentRoleNames(): readonly string[] {
-    return Object.keys(getDefaultExecutionContract().roles ?? {});
-}
-
-/**
-The canonical catalog's desired-vs-actual view.
-
-The catalog is the desired state, and the Runtime reads that same file on
-every request rather than a copy of it, so the observation is a live fact:
-the catalog the Runtime reads is the catalog that was written, or it is not.
-
-The observed generation is therefore a second read of the canonical source
-and never a copy of the generation a write produced. A catalog that moved
-again between the write and the observation is reported as pending, and a
-catalog that cannot be read at all is reported as not observed -- neither is
-dressed up as convergence, because the operator would be reading a verdict
-the Runtime never reached.
-*/
-function workspaceCatalogReconciliation(arguments_: {
-    readonly repositoryRoot: string;
-    readonly desiredGeneration: string | null;
-}): ReconciliationView {
-    const resource = CONTROL_API_PATHS.workspaces;
-    const latest = findLatestAuditFor(resource);
-    const observed = new ConfigRepository(arguments_.repositoryRoot).readWorkspaceCatalog();
-    const observedGeneration = observed.status === "valid" ? (observed.revision ?? null) : null;
-    const evidence: ReconciliationEvidence = {
-        desiredGeneration: arguments_.desiredGeneration,
-        observedGeneration,
-        lastApplyAt: latest?.timestamp ?? null,
-        // The observation is the read, so the time of the observation is the time
-        // of this read rather than the time of an apply that refreshed a copy.
-        lastObservationAt: observedGeneration === null ? null : new Date().toISOString(),
-        lastError: boundReconciliationError(latest?.reason ?? null)
-    };
-    return buildReconciliationView({
-        evidence,
-        history: historyForResource(resource),
-        hasObservation: observedGeneration !== null,
-        restartRequired: false
-    });
-}
-
-/**
-What a workspace configuration write changed, in the catalog's vocabulary.
-
-The fields are the catalog's own names, so the summary says "base branch"
-rather than a second word for it, and the identifier is the generation the
-write produced.
-*/
-function workspaceConfigDiff(arguments_: {
-    readonly changedFields: readonly WorkspaceCatalogField[];
-    readonly revision: string;
-}): ReconciliationDiff {
-    if (arguments_.changedFields.length === 0) {
-        return reconcileDiffSummary({
-            summary: "Canonical workspace configuration unchanged; the catalog already held these values."
-        });
-    }
-    const labels = arguments_.changedFields.map((field) =>
-        field === "enabled" ? "enablement" : field === "baseBranch" ? "base branch" : "role scope"
-    );
-    return reconcileDiffWithIdentifier({
-        summary: `Canonical workspace configuration changed: ${labels.join(", ")}.`,
-        identifier: arguments_.revision
-    });
-}
-
-function workspacesView(repositoryRoot?: string): Record<string, unknown> {
-    const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
-    const liveAgents = controlApiSources.liveAgentCountsSource?.(Date.now()) ?? null;
-    const knownRoles = configuredAgentRoleNames();
-    return {
-        schema: "autodev-control-workspaces-v3",
-        source: "config/workspaces.json",
-        readOnly: false,
-        catalogStatus: catalog.status,
-        // The revision a write is compared against. It is published here because
-        // this read is the only place the catalog's exact bytes are named.
-        revision: catalog.revision ?? null,
-        totalWorkspaces: catalog.status === "valid" ? catalog.workspaces.length : null,
-        reconciliation: workspaceCatalogReconciliation({
-            repositoryRoot: repositoryRoot ?? DEFAULT_REPO_ROOT,
-            desiredGeneration: catalog.revision ?? null
-        }),
-        workspaces:
-            catalog.status === "valid"
-                ? catalog.workspaces.map((workspace) => ({
-                      ...workspace,
-                      configuration: workspaceConfigHealth(workspace, knownRoles),
-                      runtime: workspaceRuntimeAvailability(workspace.id, liveAgents)
-                  }))
-                : []
-    } satisfies ControlApiWorkspacesResponse;
-}
-
-/**
-The refusal a write to the canonical catalog answers with.
-
-A conflict, an unknown workspace and a write that could not be expressed are
-three different facts, and the caller is told which one happened.
-*/
-function sendWorkspaceWriteFailure(response: ServerResponse, actor: ControlApiActor, resource: string, error: unknown): void {
-    const isConflict = error instanceof WorkspaceCatalogConflictError;
-    const isUnknownWorkspace = error instanceof WorkspaceCatalogUnknownWorkspaceError;
-    const isValidation = error instanceof WorkspaceCatalogValidationError;
-    if (!isConflict && !isUnknownWorkspace && !isValidation) throw error;
-    let status = 400;
-    let code = "autodev_control_workspace_invalid_update";
-    let reason = "invalid_update";
-    if (isConflict) {
-        status = 409;
-        code = "autodev_control_workspace_revision_conflict";
-        reason = "revision_conflict";
-    } else if (isUnknownWorkspace) {
-        status = 404;
-        code = "autodev_control_workspace_unknown";
-        reason = "unknown_workspace";
-    }
-    const message = error instanceof Error ? error.message : "The workspace catalog could not be written.";
-    auditMutation({
-        actor: actor.actor,
-        actorVerified: true,
-        role: actor.role,
-        action: "update_workspace_catalog_entry",
-        resource,
-        outcome: "error",
-        changes: null,
-        reason
-    });
-    sendControlError(response, status, code, message);
-}
-
-/**
-Write one workspace's configuration to the canonical catalog.
-
-The catalog's rules and its write live in the module that owns them, so this
-route decides only what a Control API request is: who may write, what the
-body has to say, and which refusal the caller is told about.
-*/
-async function patchWorkspace(
-    request: IncomingMessage,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    owner: string,
-    repository: string,
-    repositoryRoot: string
-): Promise<void> {
-    const workspaceId = `${owner}/${repository}`;
-    const resource = `${CONTROL_API_PATHS.workspaces}/${owner}/${repository}`;
-    if (actor.role !== "operator") {
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: "update_workspace_catalog_entry",
-            resource,
-            outcome: "denied",
-            changes: null,
-            reason: "operator_required"
-        });
-        sendControlError(response, 403, "autodev_control_api_forbidden", "Updating a workspace's canonical configuration requires an operator.");
-        return;
-    }
-    const parsed = await readControlApiJsonObject(request);
-    if (!parsed.ok) {
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: "update_workspace_catalog_entry",
-            resource,
-            outcome: "error",
-            changes: null,
-            reason: parsed.code
-        });
-        sendControlError(response, parsed.status, parsed.code, parsed.message);
-        return;
-    }
-    const update = controlApiWorkspacePatchRequestSchema.safeParse(parsed.body);
-    if (!update.success) {
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: "update_workspace_catalog_entry",
-            resource,
-            outcome: "error",
-            changes: null,
-            reason: "invalid_update"
-        });
-        sendControlError(
-            response,
-            400,
-            "autodev_control_workspace_invalid_update",
-            "A workspace update requires the expected revision and at least one of enablement, base branch or role scope."
-        );
-        return;
-    }
-
-    let written: WorkspaceCatalogWrite;
-    try {
-        const { expectedRevision, ...change } = update.data;
-        written = updateWorkspaceCatalogEntry(new ConfigRepository(repositoryRoot).workspaceCatalogPath(), workspaceId, expectedRevision, change);
-    } catch (error) {
-        sendWorkspaceWriteFailure(response, actor, resource, error);
-        return;
-    }
-
-    const knownRoles = configuredAgentRoleNames();
-    const liveAgents = controlApiSources.liveAgentCountsSource?.(Date.now()) ?? null;
-    auditMutation({
-        actor: actor.actor,
-        actorVerified: true,
-        role: actor.role,
-        action: "update_workspace_catalog_entry",
-        resource,
-        outcome: "ok",
-        changes: { id: workspaceId, revision: written.revision }
-    });
-    sendJson(
-        response,
-        200,
-        {
-            schema: "autodev-control-workspace-patch-v2",
-            id: workspaceId,
-            revision: written.revision,
-            changed: written.changed,
-            workspace: {
-                ...written.workspace,
-                configuration: workspaceConfigHealth(written.workspace, knownRoles),
-                runtime: workspaceRuntimeAvailability(written.workspace.id, liveAgents)
-            },
-            // The observation is a second read of the canonical catalog, so a
-            // catalog that moved again between the write and the observation is
-            // reported as pending rather than as the write having landed.
-            reconciliation: workspaceCatalogReconciliation({
-                repositoryRoot,
-                desiredGeneration: written.revision
-            }),
-            diff: workspaceConfigDiff({
-                changedFields: written.changedFields,
-                revision: written.revision
-            })
-        } satisfies ControlApiWorkspacePatchResponse,
-        { "cache-control": "no-store", vary: CONTROL_VARY_HEADER }
-    );
 }
 
 async function evaluationsView(): Promise<ControlApiEvaluationsResponse> {
@@ -3293,31 +2874,6 @@ request that was correctly rejected — reporting a failed apply for a resource
 that is still perfectly converged. Validation and persistence failures are
 `error`, not `denied`, and remain evidence.
 */
-function latestAuditEvidence(envelopes: readonly Record<string, unknown>[]): {
-    readonly timestamp: string;
-    readonly desiredGeneration: string | null;
-    readonly observedGeneration: string | null;
-    readonly restartRequired: boolean;
-    readonly reason: string | null;
-} | null {
-    for (const envelope of envelopes) {
-        if (typeof envelope.timestamp === "string" && typeof envelope.outcome === "string" && envelope.outcome !== "denied") {
-            return {
-                timestamp: envelope.timestamp,
-                desiredGeneration: typeof envelope.desiredGeneration === "string" ? envelope.desiredGeneration : null,
-                observedGeneration: typeof envelope.observedGeneration === "string" ? envelope.observedGeneration : null,
-                restartRequired: envelope.restartRequired === true,
-                reason: typeof envelope.reason === "string" ? envelope.reason : null
-            };
-        }
-    }
-    return null;
-}
-
-function historyForResource(resource: string): readonly OperationHistoryEntry[] {
-    return auditEnvelopesToHistory(getOperationHistory(resource));
-}
-
 /**
 Generation identity for one canonical prompt.
 
@@ -5056,7 +4612,6 @@ const READ_ONLY_COLLECTIONS: ReadonlyMap<string, ReadOnlyCollectionRenderer> = n
     [CONTROL_API_PATHS.hooksApplied, (_actor, root, codexHome) => hooksAppliedView(root, codexHome)],
     [CONTROL_API_PATHS.prompts, (_actor, root) => promptsView(root)],
     [CONTROL_API_PATHS.permissions, (_actor, root, codexHome) => permissionsView(root, codexHome)],
-    [CONTROL_API_PATHS.workspaces, (_actor, root) => workspacesView(root)],
     [CONTROL_API_PATHS.routing, () => routingView(Date.now())],
     [CONTROL_API_PATHS.runtime, () => runtimeView(Date.now())],
     [CONTROL_API_PATHS.evaluations, () => evaluationsView()],
@@ -6077,36 +5632,6 @@ async function isHandleMutationOnlyRoute(
     return false;
 }
 
-/**
-One workspace's own configuration route.
-
-The catalog is read through the collection route and written through this
-one, so a write names the workspace it changes rather than a collection the
-caller would have to search.
-*/
-async function isWorkspaceRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    method: string,
-    pathname: string,
-    owner: string,
-    repository: string,
-    options: ControlApiRequestOptions
-): Promise<boolean> {
-    if (method === "PATCH") {
-        await patchWorkspace(request, response, actor, owner, repository, options.repositoryRoot ?? DEFAULT_REPO_ROOT);
-        return true;
-    }
-    auditRejectedRequest(request, method, pathname, AUDIT_REASON_METHOD_NOT_ALLOWED, actor);
-    response.setHeader("allow", "PATCH");
-    sendControlError(response, 405, "autodev_control_api_method_not_allowed", "A workspace's canonical configuration is written via PATCH.");
-    return true;
-}
-
-/**
-Only authenticated operators can change the local external MCP service.
-*/
 async function isChatgptTunnelRoute(
     request: IncomingMessage,
     response: ServerResponse,
@@ -6358,72 +5883,6 @@ async function isChatgptGoalsRoute(
         const status = isConflict ? 409 : message.includes("not found") ? 404 : 400;
         audit("error", "goal_action_failed");
         sendControlError(response, status, "autodev_chatgpt_goal_action_failed", message);
-    }
-    return true;
-}
-
-async function isChatgptConversationVerificationRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    actor: ControlApiActor,
-    method: string,
-    options: ControlApiRequestOptions
-): Promise<boolean> {
-    if (method !== "POST") {
-        response.setHeader("allow", "POST");
-        sendControlError(response, 405, "autodev_control_api_method_not_allowed", "ChatGPT conversation identity verification requires POST.");
-        return true;
-    }
-    const audit = (outcome: "ok" | "denied" | "error", reason?: string): void =>
-        auditMutation({
-            actor: actor.actor,
-            actorVerified: true,
-            role: actor.role,
-            action: "begin_chatgpt_conversation_verification",
-            resource: CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
-            outcome,
-            changes: null,
-            ...(reason && { reason })
-        });
-    if (actor.role !== "operator") {
-        audit("denied", "operator_required");
-        sendControlError(response, 403, "autodev_control_api_forbidden", "ChatGPT conversation identity verification requires an operator.");
-        return true;
-    }
-    const parsed = await readControlApiJsonObject(request, 8192);
-    if (!parsed.ok) {
-        audit("error", parsed.code);
-        sendControlError(response, parsed.status, parsed.code, parsed.message);
-        return true;
-    }
-    const input = chatgptConversationVerificationRequestSchema.safeParse(parsed.body);
-    if (!input.success) {
-        audit("error", "invalid_body");
-        sendControlError(response, 400, "autodev_control_api_invalid_body", "A valid ChatGPT conversation UUID is required.");
-        return true;
-    }
-    const home = process.env.HOME?.trim() || homedir();
-    const codexHome = options.codexHome ?? process.env.CODEX_HOME ?? path.join(home, ".codex");
-    try {
-        const verification = createChatgptConversationAliasStore(mcpGatewayDirectory(codexHome)).beginVerification(input.data.conversationId);
-        audit("ok");
-        sendJson(
-            response,
-            200,
-            {
-                schema: CHATGPT_CONVERSATION_VERIFICATION_SCHEMA_ID,
-                verificationId: verification.verificationId,
-                browserConversationId: verification.browserConversationId,
-                challenge: verification.challenge,
-                expiresAt: verification.expiresAt,
-                prompt: diagnosticsVerificationPrompt(verification.challenge)
-            },
-            { "cache-control": "no-store", vary: CONTROL_VARY_HEADER }
-        );
-    } catch (error) {
-        const message = error instanceof Error ? error.message : "ChatGPT conversation identity verification store is unavailable.";
-        audit("error", "verification_store_unavailable");
-        sendControlError(response, 503, "autodev_chatgpt_verification_unavailable", message);
     }
     return true;
 }
@@ -6681,26 +6140,62 @@ export async function didHandleControlApiRequest(
             cli: operations,
             fetch: (forwardedRequest) => operations.fetch(forwardedRequest),
             audit: (record) => {
-                const admissionsMutation = record.operation === "admit-external-workspace" || record.operation === "revoke-external-workspace";
+                const isAdmissionsMutation = record.operation === "admit-external-workspace" || record.operation === "revoke-external-workspace";
+                const isConversationVerification = record.operation === "begin-chatgpt-conversation-verification";
+                const isWorkspaceCatalogMutation = record.operation === "update-workspace-catalog-entry";
+                if (isWorkspaceCatalogMutation && record.outcome === "ok") return;
+
+                const workspaceId = typeof record.workspaceId === "string" ? record.workspaceId : null;
                 const reason =
                     record.reason ??
-                    (admissionsMutation
+                    (isAdmissionsMutation
                         ? record.outcome === "denied"
                             ? "operator_required"
                             : record.outcome === "error"
                               ? "admission_apply_failed"
                               : undefined
-                        : record.outcome !== "ok"
-                          ? record.outcome
-                          : undefined);
+                        : isConversationVerification
+                          ? record.outcome === "denied"
+                              ? "operator_required"
+                              : record.outcome === "error"
+                                ? "verification_apply_failed"
+                                : undefined
+                          : isWorkspaceCatalogMutation
+                            ? record.outcome === "denied"
+                                ? "operator_required"
+                                : record.outcome === "error"
+                                  ? "workspace_update_failed"
+                                  : undefined
+                            : record.outcome !== "ok"
+                              ? record.outcome
+                              : undefined);
                 auditMutation({
                     actor: record.actor.actor,
                     actorVerified: true,
                     role: record.actor.role,
-                    action: admissionsMutation ? "update_external_workspace_admissions" : "autodev_operation",
-                    resource: admissionsMutation ? "/control/mcp-gateway/external-workspaces" : record.operation,
+                    action: isAdmissionsMutation
+                        ? "update_external_workspace_admissions"
+                        : isConversationVerification
+                          ? "begin_chatgpt_conversation_verification"
+                          : isWorkspaceCatalogMutation
+                            ? "update_workspace_catalog_entry"
+                            : "autodev_operation",
+                    resource: isAdmissionsMutation
+                        ? "/control/mcp-gateway/external-workspaces"
+                        : isConversationVerification
+                          ? "/control/operations/begin-chatgpt-conversation-verification"
+                          : isWorkspaceCatalogMutation
+                            ? workspaceId
+                                ? workspaceCatalogEntryAuditResource(workspaceId)
+                                : "/control/operations/update-workspace-catalog-entry"
+                            : record.operation,
                     outcome: record.outcome,
-                    changes: admissionsMutation ? null : record.outcome === "ok" ? { operation: record.operation } : null,
+                    changes:
+                        isAdmissionsMutation || isConversationVerification || isWorkspaceCatalogMutation
+                            ? null
+                            : record.outcome === "ok"
+                              ? { operation: record.operation }
+                              : null,
                     ...(reason !== undefined && { reason })
                 });
             }
@@ -6708,9 +6203,6 @@ export async function didHandleControlApiRequest(
     }
     if (pathname === CHATGPT_TUNNEL_CONTROL_PATH) return isChatgptTunnelRoute(request, response, actor, method, options);
     if (pathname === CHATGPT_GOALS_CONTROL_PATH) return isChatgptGoalsRoute(request, response, actor, method, options);
-    if (pathname === CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH) {
-        return isChatgptConversationVerificationRoute(request, response, actor, method, options);
-    }
     if (
         (await isWorkspaceVisualPlaytestTargetsRoute(request, response, pathname, actor, options)) ||
         (await isWorkspacePlaytestingApprovalRoute(request, response, pathname, actor, options)) ||
@@ -6744,8 +6236,6 @@ export async function didHandleControlApiRequest(
     if (promptMatch) return isPromptDetailRoute(request, response, actor, method, pathname, promptMatch[1]!, options);
     const mcpServerMatch = MCP_SERVER_PATH.exec(pathname);
     if (mcpServerMatch) return isMcpServerRoute(request, response, actor, method, pathname, mcpServerMatch[1]!, options);
-    const workspaceMatch = WORKSPACE_DETAIL_PATH.exec(pathname);
-    if (workspaceMatch) return isWorkspaceRoute(request, response, actor, method, pathname, workspaceMatch[1]!, workspaceMatch[2]!, options);
     if (await isReadOnlyCollection(pathname, method, response, actor, options)) return true;
     auditRejectedRequest(request, method, pathname, "unknown_control_resource", actor);
     sendControlError(response, 404, "autodev_control_api_unknown_path", "Unknown Control API path.");

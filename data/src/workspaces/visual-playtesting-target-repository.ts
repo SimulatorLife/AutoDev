@@ -6,11 +6,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { homedir } from "node:os";
 import path from "node:path";
 
-import {
-    assertWorkspaceVisualPlaytestTargetApproval,
-    compareStrings,
-    type WorkspaceVisualPlaytestTargetApproval
-} from "@simulatorlife/autodev-core";
+import { assertWorkspaceVisualPlaytestTargetApproval, compareStrings, type WorkspaceVisualPlaytestTargetApproval } from "@simulatorlife/autodev-core";
 
 import { atomicWriteSync } from "../files/atomic-write.ts";
 import { isPathWithin } from "../files/path-containment.ts";

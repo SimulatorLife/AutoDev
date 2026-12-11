@@ -49,9 +49,7 @@ export type ConsoleTraceResult = OpenLITTraceResult | { readonly kind: "not-conf
 
 export type ConsoleSessionUsageResult = OpenLITSessionResult | { readonly kind: "not-configured" };
 
-export type ConsoleGoalMcpUsageResult =
-    | OpenLITGoalUsageResult
-    | { readonly kind: "not-configured" };
+export type ConsoleGoalMcpUsageResult = OpenLITGoalUsageResult | { readonly kind: "not-configured" };
 
 export interface UsageEndpointFailureDescription {
     readonly title: string;
@@ -164,13 +162,13 @@ export function loadOpenLITSessionUsage(
 }
 
 export function loadOpenLITGoalUsage(
-    goalId: unknown,
+    query: { readonly goalId: unknown; readonly sessionId?: unknown },
     selection: UsageSessionQuerySelection,
     environment: OpenLITUsageEnvironment = process.env
 ): Promise<ConsoleGoalMcpUsageResult> {
     const config = readOpenLITUsageConfig(environment);
     if (!config) return Promise.resolve({ kind: NOT_CONFIGURED_KIND });
-    return new OpenLITUsageClient(config).queryGoal(goalId, selection);
+    return new OpenLITUsageClient(config).queryGoal(query, selection);
 }
 
 export function loadOpenLITTrace(spanId: string, environment: OpenLITUsageEnvironment = process.env): Promise<ConsoleTraceResult> {

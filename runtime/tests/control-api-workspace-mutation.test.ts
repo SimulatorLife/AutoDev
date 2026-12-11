@@ -7,12 +7,15 @@ import { Readable } from "node:stream";
 import test from "node:test";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
 import { errorCode, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
 
 const SERVICE_TOKEN = "w".repeat(64);
 const OPERATOR_ACTOR = "workspace-mutation-operator";
 const VIEWER_ACTOR = "workspace-mutation-viewer";
+const WORKSPACE_CATALOG_READ_PATH = `${CONTROL_API_OPERATIONS_PATH}/list-workspace-catalog`;
+const WORKSPACE_CATALOG_UPDATE_PATH = `${CONTROL_API_OPERATIONS_PATH}/update-workspace-catalog-entry`;
 
 /**
 The canonical catalog the write starts from.
@@ -120,15 +123,17 @@ async function call(
     await withControlApiCredential(async () => {
         await didHandleControlApiRequest(request(method, url, body, actor, token), response, url, options);
     });
+    const envelope = responseBody(response);
+    const data = envelope?.data;
     return {
         statusCode: response.statusCode,
-        body: responseBody(response) as Record<string, unknown> | null
+        body: data !== null && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : envelope
     };
 }
 
 test("the workspaces read publishes the revision a write is compared against", async () => {
     const options = fixture();
-    const result = await call("GET", "/control/workspaces", options);
+    const result = await call("GET", WORKSPACE_CATALOG_READ_PATH, options);
     assert.equal(result.statusCode, 200);
     assert.equal(result.body?.schema, "autodev-control-workspaces-v3");
     assert.equal(result.body?.source, "config/workspaces.json");
@@ -161,10 +166,11 @@ test("the workspaces read publishes the revision a write is compared against", a
 
 test("a workspace write changes the canonical catalog and answers with the new revision", async () => {
     const options = fixture();
-    const read = await call("GET", "/control/workspaces", options);
+    const read = await call("GET", WORKSPACE_CATALOG_READ_PATH, options);
     const revision = String(read.body?.revision);
 
-    const result = await call("PATCH", "/control/workspaces/SimulatorLife/AutoDev", options, {
+    const result = await call("PATCH", WORKSPACE_CATALOG_UPDATE_PATH, options, {
+        workspaceId: "SimulatorLife/AutoDev",
         expectedRevision: revision,
         baseBranch: "release",
         agentRoles: ["worker"]
@@ -229,7 +235,7 @@ test("a workspace write changes the canonical catalog and answers with the new r
 
 test("a workspace write is refused when the catalog moved since it was read", async () => {
     const options = fixture();
-    const read = await call("GET", "/control/workspaces", options);
+    const read = await call("GET", WORKSPACE_CATALOG_READ_PATH, options);
     const revision = String(read.body?.revision);
     const before = readFileSync(options.catalogPath, "utf8");
 
@@ -237,7 +243,11 @@ test("a workspace write is refused when the catalog moved since it was read", as
     writeFileSync(options.catalogPath, before.replace('"baseBranch": "master"', '"baseBranch": "trunk"'), "utf8");
     const moved = readFileSync(options.catalogPath, "utf8");
 
-    const result = await call("PATCH", "/control/workspaces/SimulatorLife/AutoDev", options, { expectedRevision: revision, enabled: false });
+    const result = await call("PATCH", WORKSPACE_CATALOG_UPDATE_PATH, options, {
+        workspaceId: "SimulatorLife/AutoDev",
+        expectedRevision: revision,
+        enabled: false
+    });
     assert.equal(result.statusCode, 409);
     assert.equal(errorCode(result.body), "autodev_control_workspace_revision_conflict");
     // The refused write did not touch the file.
@@ -246,39 +256,43 @@ test("a workspace write is refused when the catalog moved since it was read", as
 
 test("a malformed workspace write is refused and the catalog is untouched", async () => {
     const options = fixture();
-    const read = await call("GET", "/control/workspaces", options);
+    const read = await call("GET", WORKSPACE_CATALOG_READ_PATH, options);
     const revision = String(read.body?.revision);
     const before = readFileSync(options.catalogPath, "utf8");
 
     const bodies: readonly unknown[] = [
         // No revision to compare against.
-        { enabled: false },
+        { workspaceId: "SimulatorLife/AutoDev", enabled: false },
         // A revision that is not one.
-        { expectedRevision: "not-a-revision", enabled: false },
+        { workspaceId: "SimulatorLife/AutoDev", expectedRevision: "not-a-revision", enabled: false },
         // A field of the wrong type.
-        { expectedRevision: revision, enabled: "yes" },
+        { workspaceId: "SimulatorLife/AutoDev", expectedRevision: revision, enabled: "yes" },
         // A role scope that is not a list of names.
-        { expectedRevision: revision, agentRoles: "worker" },
+        { workspaceId: "SimulatorLife/AutoDev", expectedRevision: revision, agentRoles: "worker" },
         // An identity is not a field a write may set.
-        { expectedRevision: revision, id: "SimulatorLife/Other" },
+        { workspaceId: "SimulatorLife/AutoDev", expectedRevision: revision, id: "SimulatorLife/Other" },
         // A write that changes nothing.
-        { expectedRevision: revision }
+        { workspaceId: "SimulatorLife/AutoDev", expectedRevision: revision }
     ];
     for (const body of bodies) {
-        const result = await call("PATCH", "/control/workspaces/SimulatorLife/AutoDev", options, body);
+        const result = await call("PATCH", WORKSPACE_CATALOG_UPDATE_PATH, options, body);
         assert.equal(result.statusCode, 400, JSON.stringify(body));
-        assert.equal(errorCode(result.body), "autodev_control_workspace_invalid_update", JSON.stringify(body));
+        assert.equal(errorCode(result.body), "VALIDATION_ERROR", JSON.stringify(body));
     }
     assert.equal(readFileSync(options.catalogPath, "utf8"), before);
 });
 
 test("a write to a workspace the catalog does not declare is refused", async () => {
     const options = fixture();
-    const read = await call("GET", "/control/workspaces", options);
+    const read = await call("GET", WORKSPACE_CATALOG_READ_PATH, options);
     const revision = String(read.body?.revision);
     const before = readFileSync(options.catalogPath, "utf8");
 
-    const result = await call("PATCH", "/control/workspaces/SimulatorLife/Nothing", options, { expectedRevision: revision, enabled: false });
+    const result = await call("PATCH", WORKSPACE_CATALOG_UPDATE_PATH, options, {
+        workspaceId: "SimulatorLife/Nothing",
+        expectedRevision: revision,
+        enabled: false
+    });
     assert.equal(result.statusCode, 404);
     assert.equal(errorCode(result.body), "autodev_control_workspace_unknown");
     assert.equal(readFileSync(options.catalogPath, "utf8"), before);
@@ -286,16 +300,16 @@ test("a write to a workspace the catalog does not declare is refused", async () 
 
 test("a workspace write without an operator is refused", async () => {
     const options = fixture();
-    const read = await call("GET", "/control/workspaces", options);
+    const read = await call("GET", WORKSPACE_CATALOG_READ_PATH, options);
     const revision = String(read.body?.revision);
     const before = readFileSync(options.catalogPath, "utf8");
 
     // No credential at all.
     const anonymous = await call(
         "PATCH",
-        "/control/workspaces/SimulatorLife/AutoDev",
+        WORKSPACE_CATALOG_UPDATE_PATH,
         options,
-        { expectedRevision: revision, enabled: false },
+        { workspaceId: "SimulatorLife/AutoDev", expectedRevision: revision, enabled: false },
         null,
         null
     );
@@ -305,9 +319,9 @@ test("a workspace write without an operator is refused", async () => {
     // A viewer is authorized to read, not to write the canonical catalog.
     const viewer = await call(
         "PATCH",
-        "/control/workspaces/SimulatorLife/AutoDev",
+        WORKSPACE_CATALOG_UPDATE_PATH,
         options,
-        { expectedRevision: revision, enabled: false },
+        { workspaceId: "SimulatorLife/AutoDev", expectedRevision: revision, enabled: false },
         VIEWER_ACTOR
     );
     assert.equal(viewer.statusCode, 403);
@@ -316,9 +330,11 @@ test("a workspace write without an operator is refused", async () => {
     assert.equal(readFileSync(options.catalogPath, "utf8"), before);
 });
 
-test("a workspace configuration is written through PATCH only", async () => {
+test("the superseded direct workspace routes are retired", async () => {
     const options = fixture();
-    const result = await call("GET", "/control/workspaces/SimulatorLife/AutoDev", options);
-    assert.equal(result.statusCode, 405);
-    assert.equal(result.body?.error !== undefined, true);
+    const collection = await call("GET", "/control/workspaces", options);
+    const detail = await call("PATCH", "/control/workspaces/SimulatorLife/AutoDev", options, { enabled: false });
+    assert.equal(collection.statusCode, 404);
+    assert.equal(detail.statusCode, 404);
+    assert.equal(errorCode(detail.body), "autodev_control_api_unknown_path");
 });

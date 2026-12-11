@@ -98,7 +98,10 @@ async function withIsolatedAdmissionHome(run: () => Promise<void>): Promise<void
     }
 }
 
-async function attemptSpanOf(usage: unknown, cwd: string = REPO_ROOT): Promise<{
+async function attemptSpanOf(
+    usage: unknown,
+    cwd: string = REPO_ROOT
+): Promise<{
     readonly input: unknown;
     readonly output: unknown;
     readonly cacheRead: unknown;

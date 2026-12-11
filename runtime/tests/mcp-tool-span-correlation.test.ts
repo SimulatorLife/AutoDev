@@ -56,6 +56,7 @@ test("a gateway tools/call span carries verified role, workspace, session, provi
         { traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" },
         {
             server: "filesystem",
+            toolName: "read_text_file",
             role: "explorer",
             workspace: "owner/repository",
             sessionId: "019a-session_1",
@@ -68,6 +69,7 @@ test("a gateway tools/call span carries verified role, workspace, session, provi
     assert.ok(span);
     assert.equal(span.name, "tools/call read_text_file");
     assert.equal(span.attributes["autodev.mcp.server"], "filesystem");
+    assert.equal(span.attributes["autodev.mcp.tool.name"], "read_text_file");
     assert.equal(span.attributes["autodev.agent.role"], "explorer");
     assert.equal(span.attributes["autodev.workspace"], "owner/repository");
     assert.equal(span.attributes["autodev.session.id"], "019a-session_1");
@@ -207,6 +209,7 @@ test("MCP and Commands metrics record bounded counts, duration, active work, den
     try {
         await recordToolCallSpan("read_text_file", async () => ({ status: "ok" }), undefined, {
             server: "filesystem",
+            toolName: "read_text_file",
             role: "explorer",
             workspace: "owner/repository",
             sessionId: "019a-session_1",
@@ -229,6 +232,7 @@ test("MCP and Commands metrics record bounded counts, duration, active work, den
         assert.equal(toolCalls.dataPoints.length, 2);
         for (const point of [...toolCalls.dataPoints, ...toolDuration.dataPoints]) {
             assert.equal(Object.hasOwn(point.attributes, "gen_ai.tool.name"), false);
+            assert.equal(Object.hasOwn(point.attributes, "autodev.mcp.tool.name"), false);
             assert.equal(Object.hasOwn(point.attributes, "autodev.agent.role"), false);
             assert.equal(Object.hasOwn(point.attributes, "autodev.workspace"), false);
             assert.equal(Object.hasOwn(point.attributes, "autodev.session.id"), false);

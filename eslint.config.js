@@ -226,15 +226,7 @@ const architecturePolicies = [
     // its parts: the platform's services and installers, the router's policy
     // and recovery evidence, and the MCP layer's Commands and goal records.
     // It reads them; it never owns them.
-    allowOnly("runtime-qualification", [
-        "core",
-        "data",
-        "runtime-config",
-        "runtime-mcp",
-        "runtime-platform",
-        "runtime-router",
-        "runtime-shared"
-    ]),
+    allowOnly("runtime-qualification", ["core", "data", "runtime-config", "runtime-mcp", "runtime-platform", "runtime-router", "runtime-shared"]),
     allowOnly("runtime-mcp", ["runtime-shared"]),
     allowOnly("runtime-agents", ["core", "runtime-shared"]),
     allowOnly("runtime-providers", ["data", "runtime-agents", "runtime-shared", "runtime-telemetry", "runtime-telemetry-context"]),

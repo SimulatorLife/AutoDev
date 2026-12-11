@@ -415,8 +415,7 @@ export class RouterIngressSupervisor {
             const onExit = () => void finish(new Error("Worker exited before announcing its listener"));
             const announceListener = (port: number, xacpxSocket: unknown, xacpxJournalVersion: unknown): void => {
                 lastStage = "listening";
-                const announcedXacpx =
-                    typeof xacpxSocket === "string" && xacpxSocket.trim().length > 0 ? xacpxSocket.trim() : null;
+                const announcedXacpx = typeof xacpxSocket === "string" && xacpxSocket.trim().length > 0 ? xacpxSocket.trim() : null;
                 void finish(
                     undefined,
                     port,

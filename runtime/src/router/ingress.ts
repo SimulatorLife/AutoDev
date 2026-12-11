@@ -521,9 +521,7 @@ export class RouterIngress {
     }): Generation | SessionAffinityFailure | null {
         if (input.generation !== SESSION_GENERATION_LOST) return input.generation;
         if (!input.key || !input.workspace) return input.generation;
-        const hasEvidence = input.isJournalExists
-            ? input.canRestoreJournal
-            : this.sessionHistory?.isIdleXacpx(input.key, input.workspace);
+        const hasEvidence = input.isJournalExists ? input.canRestoreJournal : this.sessionHistory?.isIdleXacpx(input.key, input.workspace);
         if (!hasEvidence) return input.generation;
         const active = this.active;
         if (!active || active.state !== "active") return input.generation;

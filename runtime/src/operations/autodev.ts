@@ -4,6 +4,8 @@ import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CHANGE_ATTRIBUTION_PAGE_LIMIT,
     type ChatgptConversationLookup,
+    controlApiWorkspacePatchResponseSchema,
+    controlApiWorkspacesResponseSchema,
     delegatedTaskLookupSchema,
     EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
     exactGoalId,
@@ -26,21 +28,39 @@ import {
     sessionDiagnosticsReportSchema,
     sessionFleetScanResponseSchema,
     sessionHookDenialsResponseSchema,
-    sessionRecentListResponseSchema
+    sessionRecentListResponseSchema,
+    workspaceCatalogUpdateInputSchema
 } from "@simulatorlife/autodev-core";
+import { WorkspaceCatalogConflictError, WorkspaceCatalogUnknownWorkspaceError, WorkspaceCatalogValidationError } from "@simulatorlife/autodev-data";
 import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 import { Cli, z } from "incur";
 
 import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
+import { createOpenCliChatgptTabDriver, type ChatgptBrowserTabDriver } from "../mcp/chatgpt-browser-turns.ts";
+import {
+    createChatgptConversationAliasStore,
+    diagnosticsVerificationPrompt,
+    resolveChatgptConversationAlias,
+    verifyChatgptConversation,
+    verifiedAliasSchema
+} from "../mcp/chatgpt-conversation-aliases.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
+import { auditMutation } from "../control-api/operation-audit.ts";
 import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
-import { resolveChatgptConversationAlias } from "../mcp/chatgpt-conversation-aliases.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
 import { errorMessage } from "../shared/error-message.ts";
+import { mcpGatewayDirectory } from "../shared/local-admission.ts";
+import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import {
+    applyWorkspaceCatalogUpdate,
+    readWorkspaceCatalog,
+    workspaceCatalogEntryAuditResource,
+    workspaceCatalogUpdateResponse
+} from "./workspace-catalog.ts";
 import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
 import {
     AutoDevelopmentDiagnosticsError,
@@ -230,6 +250,36 @@ const changeAttributionOptionsSchema = z
 
 const nativeChatgptSessionIdSchema = z.string().regex(/^native:chatgpt:[0-9a-f]{24}$/u);
 const conversationSessionIdSchema = z.union([z.string().uuid(), nativeChatgptSessionIdSchema]);
+const chatgptConversationAliasesOutputSchema = z.array(verifiedAliasSchema.extend({ sessionId: conversationSessionIdSchema.nullable() }).strict());
+const beginChatgptConversationVerificationOptionsSchema = z
+    .object({
+        conversationId: chatgptConversationIdOptionSchema,
+        submit: operationBooleanOptionSchema.default(false)
+    })
+    .strict();
+const manualChatgptConversationVerificationSchema = z
+    .object({
+        mode: z.literal("manual"),
+        verificationId: z.string().uuid(),
+        browserConversationId: z.string().uuid(),
+        challenge: z.string().min(16).max(128),
+        expiresAt: z.iso.datetime(),
+        prompt: z.string().min(1).max(1000)
+    })
+    .strict();
+const explicitTabChatgptConversationVerificationSchema = z
+    .object({
+        mode: z.literal("explicit_tab"),
+        verificationId: z.string().uuid(),
+        browserConversationId: z.string().uuid(),
+        expiresAt: z.iso.datetime(),
+        submitted: z.boolean()
+    })
+    .strict();
+const chatgptConversationVerificationOutputSchema = z.discriminatedUnion("mode", [
+    manualChatgptConversationVerificationSchema,
+    explicitTabChatgptConversationVerificationSchema
+]);
 const resolvedConversationLookupSchema = z
     .object({
         status: z.literal("resolved"),
@@ -276,6 +326,7 @@ export interface AutoDevelopmentOperationsOptions {
     readonly request?: typeof requestXacpxOrchestration;
     readonly diagnostics?: (query: AutoDevelopmentDiagnosticsQuery, options?: { readonly environment?: NodeJS.ProcessEnv }) => Promise<unknown>;
     readonly operatorActor?: string | null;
+    readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;
 }
 
 const nullableString = z.string().nullable();
@@ -414,11 +465,18 @@ function requireExternalWorkspaceOperator(operatorActor: string | null | undefin
     return actor;
 }
 
+function requireChatgptConversationOperator(operatorActor: string | null | undefined): void {
+    if (!operatorActor?.trim()) {
+        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_forbidden", "ChatGPT conversation identity operations require an operator.");
+    }
+}
+
 export function createAutoDevelopmentCli({
     environment = process.env,
     request = requestXacpxOrchestration,
     diagnostics = readAutoDevelopmentDiagnostics,
-    operatorActor = null
+    operatorActor = null,
+    chatgptBrowserTabDriver
 }: AutoDevelopmentOperationsOptions = {}) {
     const socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
     let registration: Promise<void> | undefined;
@@ -649,6 +707,129 @@ export function createAutoDevelopmentCli({
         });
 
     return operationsTaskEvidence
+        .command("list-workspace-catalog", {
+            description: "Read the canonical workspace catalog with configuration health, runtime observations and reconciliation history.",
+            options: z.object({}).strict(),
+            output: controlApiWorkspacesResponseSchema,
+            mcp: { title: "List configured workspaces", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return readWorkspaceCatalog(scope.workspace);
+                })
+        })
+        .command("update-workspace-catalog-entry", {
+            description: "Update one workspace's canonical configuration using the revision returned by the workspace catalog. Requires an operator.",
+            options: workspaceCatalogUpdateInputSchema,
+            output: controlApiWorkspacePatchResponseSchema,
+            mcp: operatorActor ? { title: "Update a workspace configuration", annotations: EXTERNAL_WORKSPACE_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = operatorActor?.trim();
+                    if (!actor) {
+                        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_forbidden", "Workspace catalog updates require an operator.");
+                    }
+                    let written: ReturnType<typeof applyWorkspaceCatalogUpdate>;
+                    try {
+                        written = applyWorkspaceCatalogUpdate(scope.workspace, options);
+                    } catch (writeError) {
+                        if (writeError instanceof WorkspaceCatalogConflictError) {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_revision_conflict", writeError.message);
+                        }
+                        if (writeError instanceof WorkspaceCatalogUnknownWorkspaceError) {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_unknown", writeError.message);
+                        }
+                        if (writeError instanceof WorkspaceCatalogValidationError) {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_invalid_update", writeError.message);
+                        }
+                        throw writeError;
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: "update_workspace_catalog_entry",
+                        resource: workspaceCatalogEntryAuditResource(options.workspaceId),
+                        outcome: "ok",
+                        changes: { id: options.workspaceId, revision: written.revision }
+                    });
+                    return workspaceCatalogUpdateResponse(scope.workspace, written);
+                })
+        })
+        .command("list-chatgpt-conversation-aliases", {
+            description: "List verified ChatGPT conversation identities retained for diagnostics lookup.",
+            options: z.object({}).strict(),
+            output: chatgptConversationAliasesOutputSchema,
+            mcp: operatorActor ? { title: "List verified ChatGPT conversation identities", annotations: READ_ONLY_MCP_ANNOTATIONS } : false,
+            run: ({ error }) =>
+                execute({ error }, () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    requireChatgptConversationOperator(operatorActor);
+                    try {
+                        const gatewayDirectory = mcpGatewayDirectory(resolveAutoDevelopmentCodexHome(environment));
+                        return chatgptConversationAliasesOutputSchema.parse(
+                            createChatgptConversationAliasStore(gatewayDirectory)
+                                .list()
+                                .map((alias) => ({
+                                    ...alias,
+                                    sessionId: nativeSessionIdentity({ client: "chatgpt", sessionId: alias.conversationKey })
+                                }))
+                        );
+                    } catch {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_chatgpt_aliases_unavailable",
+                            "Verified ChatGPT conversation identities are unreadable or invalid."
+                        );
+                    }
+                })
+        })
+        .command("begin-chatgpt-conversation-verification", {
+            description: [
+                "Create a single-use, expiring challenge that verifies read-only diagnostics identity for one ChatGPT conversation.",
+                "Set submit to true only to send the challenge in the explicitly selected idle browser tab; it does not enroll the tab for /goal continuation."
+            ].join(" "),
+            options: beginChatgptConversationVerificationOptionsSchema,
+            output: chatgptConversationVerificationOutputSchema,
+            mcp: operatorActor
+                ? { title: "Begin ChatGPT conversation verification", annotations: EXTERNAL_WORKSPACE_MUTATION_MCP_ANNOTATIONS }
+                : false,
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    requireChatgptConversationOperator(operatorActor);
+                    const gatewayDirectory = mcpGatewayDirectory(resolveAutoDevelopmentCodexHome(environment));
+                    const aliases = createChatgptConversationAliasStore(gatewayDirectory);
+                    if (!options.submit) {
+                        try {
+                            const verification = aliases.beginVerification(options.conversationId);
+                            return manualChatgptConversationVerificationSchema.parse({
+                                mode: "manual",
+                                ...verification,
+                                prompt: diagnosticsVerificationPrompt(verification.challenge)
+                            });
+                        } catch {
+                            throw new AutoDevelopmentDiagnosticsError(
+                                "autodev_chatgpt_verification_unavailable",
+                                "ChatGPT conversation identity verification is unavailable."
+                            );
+                        }
+                    }
+                    try {
+                        const verification = await verifyChatgptConversation({
+                            aliases,
+                            driver: chatgptBrowserTabDriver?.() ?? createOpenCliChatgptTabDriver(),
+                            expectedUuid: options.conversationId
+                        });
+                        return explicitTabChatgptConversationVerificationSchema.parse({
+                            mode: "explicit_tab",
+                            ...verification
+                        });
+                    } catch (verificationError) {
+                        throw new AutoDevelopmentDiagnosticsError("autodev_chatgpt_verification_failed", errorMessage(verificationError));
+                    }
+                })
+        })
         .command("get-chatgpt-conversation-lookup", {
             description: "Resolve a ChatGPT conversation UUID or supported URL using retained, challenge-verified identity evidence.",
             options: chatgptConversationLookupOptionsSchema,
@@ -740,7 +921,7 @@ export function createAutoDevelopmentCli({
             mcp: operatorActor ? { title: "Revoke an external workspace", annotations: EXTERNAL_WORKSPACE_MUTATION_MCP_ANNOTATIONS } : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
-                    const admittedBy = requireExternalWorkspaceOperator(operatorActor);
+                    requireExternalWorkspaceOperator(operatorActor);
                     const codexHome = resolveAutoDevelopmentCodexHome(environment);
                     revokeExternalWorkspace({
                         codexHome,

@@ -28,7 +28,7 @@ import { OpencliCommandError } from "../src/providers/opencli-turn.ts";
 import { COOLDOWNS } from "../src/router/cooldown/index.ts";
 import { getRouterStatus, providerState } from "../src/router/http.ts";
 import { QuotaPoll } from "../src/router/quota-poll.ts";
-import { RoutingPolicy } from "../src/router/routing.ts";
+import { AllocationUnavailableError, RoutingPolicy } from "../src/router/routing.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { ACP_PROVIDER_IDS } from "../src/shared/acp-executors.ts";
 import { autodevHome, autodevStateHome } from "../src/shared/autodev-home.ts";
@@ -42,6 +42,7 @@ import { didHandleAcpRoute, XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts"
 import {
     acpExecutorProgram,
     AcpTurnFailure,
+    createAcpRoleClient,
     resolveAcpPermissionResponse,
     resolveXacpxBinaries,
     validateDelegatedRole,
@@ -307,6 +308,57 @@ test("ACP MCP tools are checked against canonical role permissions", () => {
         { outcome: { outcome: "selected", optionId: "reject" } }
     );
     assert.deepEqual(resolveAcpPermissionResponse("worker", { ...request, options: [] }), { outcome: { outcome: "cancelled" } });
+});
+
+test("ACP correlates sparse MCP approvals without sharing tool identity across sessions or bypassing role policy", async () => {
+    const cases = [
+        { label: "role allows this read", announcementSession: "session", tool: "read_text_file", expected: "allow" },
+        { label: "role disallows this write", announcementSession: "session", tool: "write_file", expected: "reject" },
+        { label: "call ID from another session", announcementSession: "other-session", tool: "read_text_file", expected: "reject" },
+        { label: "missing announcement", expected: "reject" },
+        { label: "completed call", announcementSession: "session", tool: "read_text_file", completed: true, expected: "reject" }
+    ];
+    const agent = new AgentApp({ name: "sparse-acp-approvals" }).onRequest(AGENT_METHODS.session_prompt, async ({ client }) => {
+        for (const { label, announcementSession, tool, completed, expected } of cases) {
+            if (announcementSession) {
+                await client.notify("session/update", {
+                    sessionId: announcementSession,
+                    update: {
+                        sessionUpdate: "tool_call",
+                        toolCallId: label,
+                        title: "filesystem: " + tool,
+                        status: "in_progress",
+                        _meta: { is_mcp_tool_call: true },
+                        rawInput: { server: "filesystem", tool, arguments: { path: "/workspace/file" } }
+                    }
+                });
+            }
+            if (completed) {
+                await client.notify("session/update", {
+                    sessionId: "session",
+                    update: { sessionUpdate: "tool_call_update", toolCallId: label, status: "completed" }
+                });
+            }
+            const decision = await client.request(CLIENT_METHODS.session_request_permission, {
+                sessionId: "session",
+                _meta: { is_mcp_tool_approval: true },
+                toolCall: { toolCallId: label, kind: "execute", status: "pending" },
+                options: [
+                    { optionId: "allow", name: "Allow once", kind: "allow_once" },
+                    { optionId: "reject", name: "Reject once", kind: "reject_once" }
+                ]
+            });
+            assert.deepEqual(decision, { outcome: { outcome: "selected", optionId: expected } }, label);
+        }
+        return { stopReason: "end_turn" };
+    });
+    const client = createAcpRoleClient("explorer", "sparse-acp-approvals-test").connect(agent);
+    try {
+        const response = await client.agent.request(AGENT_METHODS.session_prompt, { sessionId: "session", prompt: [] });
+        assert.equal(response.stopReason, "end_turn");
+    } finally {
+        client.close();
+    }
 });
 
 test("ACP provider profiles project canonical role capabilities, native mcpServers, bounded commit identity, and truthful isolation", () => {
@@ -866,6 +918,23 @@ test("a site without a gateway ingress is refused for roles the gateway owns, wi
     assert.equal(manager.getPinnedSession("gemini-parity-worker"), null);
 });
 
+test("a gateway-ingress site serves only the roles the gateway publishes", () => {
+    let published: ReadonlySet<string> | null = new Set(["orchestrator", "explorer"]);
+    const policy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, {
+        environment: {},
+        runtime: { publishedGatewayRoles: () => published }
+    });
+    // ChatGPT reaches a role's tools only through the app connected to that
+    // role's published surface, so an unpublished role has no tools there.
+    assert.equal(policy.providerReachesRoleMcp("opencli-chatgpt", "explorer"), true);
+    assert.equal(policy.providerReachesRoleMcp("opencli-chatgpt", "worker"), false);
+    // A local transport reaches every role's surface whatever the gateway publishes.
+    assert.equal(policy.providerReachesRoleMcp("codex", "worker"), true);
+    // Unknown gateway state leaves the site's own pre-submit refusal as the check.
+    published = null;
+    assert.equal(policy.providerReachesRoleMcp("opencli-chatgpt", "worker"), true);
+});
+
 test("OpenCLI admission rejection settles its ticket without quarantining the coordinator", async () => {
     const temporaryRoot = tmpdir();
     const root = realpathSync(mkdtempSync(path.join(temporaryRoot, "autodev-opencli-admission-")));
@@ -911,7 +980,12 @@ test("OpenCLI admission rejection settles its ticket without quarantining the co
         repository: "SimulatorLife/AutoDev"
     };
     try {
-        await assert.rejects(manager.executeTurn(request), OpencliRoleTurnRejected);
+        await assert.rejects(manager.executeTurn(request), (error: unknown) => {
+            assert.ok(error instanceof AllocationUnavailableError);
+            assert.ok(error.cause instanceof OpencliRoleTurnRejected);
+            assert.equal(error.cause.code, "AUTH_REQUIRED");
+            return true;
+        });
         assert.equal(readFileSync(receipts[0]!, "utf8"), "settled=1\n");
         await manager.closeSession(request.sessionId);
         assert.equal(manager.hasUncertainCoordinatorCleanup(coordinator), false);
@@ -1441,12 +1515,17 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
             });
 
     const events: XacpxTurnEvent[] = [];
-    let transportCalls = 0;
+    const transportProviders: string[] = [];
     let launchedPromptMode: string | undefined;
     const opencliCalls: string[] = [];
-    const acpFirstPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
-    acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 2, model: null });
-    acpFirstPolicy.setProviderAssignment("opencli-gemini", "subagent", { priority: 2, model: null });
+    const acpFirstPolicy = seedTestDiscoveredModels(
+        new RoutingPolicy(structuredClone(ROUTING_POLICY.config), ROUTING_POLICY.configFile, { environment: {} })
+    );
+    for (const provider of acpFirstPolicy.providerIds()) {
+        acpFirstPolicy.setProviderEnabled(provider, provider === "claude");
+    }
+    acpFirstPolicy.setProviderAssignment("claude", "subagent", { priority: 1, model: "claude-opus-5-5" });
+    COOLDOWNS.clear("claude");
     const admitted: string[] = [];
     const bindings: Array<{ id: string; existingId?: string }> = [];
     const released: string[] = [];
@@ -1480,7 +1559,7 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
             }
         },
         acpTransportFactory: async (launch, _receipt, _diagnostics, binding) => {
-            transportCalls += 1;
+            transportProviders.push(launch.routingProvider);
             assert.ok(binding);
             await binding.registerSupervisor(process.pid);
             launchedPromptMode = launch.isolation.systemPromptInjection;
@@ -1514,12 +1593,12 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
             : "echo:attempt-write"
     );
     assert.equal(firstTurn.stopReason, "end_turn");
-    assert.equal(transportCalls, 1);
+    assert.deepEqual(transportProviders, ["claude"]);
 
     const followUpTurn = await manager.promptSession("sess-ro-1", "read-file-next");
     assert.equal(followUpTurn.acpSessionId, firstTurn.acpSessionId);
     assert.equal(followUpTurn.outputText, "echo:read-file-next");
-    assert.equal(transportCalls, 1);
+    assert.deepEqual(transportProviders, ["claude"]);
     assert.deepEqual(permissionOutcomes, ["reject", "allow"]);
     assert.equal(admitted.length, 2);
     assert.notEqual(admitted[0], admitted[1]);
@@ -1528,12 +1607,10 @@ test("XacpxSessionManager executes live ACP turns, enforces read-only permission
     assert.deepEqual(released, admitted);
 
     // Direct github-worker web execution bypasses ACP and /v1/responses.
-    acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 1, model: null });
-    for (const provider of acpFirstPolicy.providerIds()) {
-        if (!provider.startsWith("opencli-")) {
-            acpFirstPolicy.setProviderAssignment(provider, "subagent", { priority: 2, model: null });
-        }
-    }
+    acpFirstPolicy.setProviderAssignment("claude", "subagent", { priority: 2, model: "claude-opus-5-5" });
+    acpFirstPolicy.setProviderEnabled("opencli-chatgpt", true);
+    acpFirstPolicy.setProviderAssignment("opencli-chatgpt", "subagent", { priority: 1, model: "opencli-chatgpt-balanced" });
+    COOLDOWNS.clear("opencli-chatgpt");
     const ghResult = await manager.executeTurn({
         sessionId: "sess-gh-1",
         role: GITHUB_WORKER_ROLE,

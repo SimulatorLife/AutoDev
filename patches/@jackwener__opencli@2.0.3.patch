@@ -1,5 +1,5 @@
 diff --git a/cli-manifest.json b/cli-manifest.json
-index 4b294f1db04d234f44a88729727093c2ac44f413..288c992da8b97617f84d4cafcafee35ab7c903b9 100644
+index 4b294f1db04d234f44a88729727093c2ac44f413..93e10dcc50f3220e47d4e552e0317536440f000c 100644
 --- a/cli-manifest.json
 +++ b/cli-manifest.json
 @@ -5430,12 +5430,27 @@
@@ -189,6 +189,7 @@ index 976208dca661fbb87a02335cc87606f5c1a534bb..2b47941bfc22cb153a210f96eb997167
          const currentUrl = await currentChatGPTUrl(page);
          const conversationId = parseChatGPTConversationId(currentUrl) || '';
 diff --git a/clis/chatgpt/ask.js b/clis/chatgpt/ask.js
+index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..e4a05944fc369d6190114aae8f29f90758995036 100644
 --- a/clis/chatgpt/ask.js
 +++ b/clis/chatgpt/ask.js
 @@ -1,19 +1,20 @@
@@ -215,7 +216,7 @@ diff --git a/clis/chatgpt/ask.js b/clis/chatgpt/ask.js
      selectChatGPTTool,
      isGenerating,
      startNewChat,
-@@ -54,8 +55,10 @@
+@@ -54,8 +55,10 @@ export const askCommand = cli({
          { name: 'wait', type: 'boolean', default: true, help: 'Wait for the assistant response after sending' },
          { name: 'deep-research', type: 'boolean', default: false, help: 'Enable ChatGPT 深度研究 (Deep Research)' },
          { name: 'web-search', type: 'boolean', default: false, help: 'Enable ChatGPT 网页搜索 (Web Search)' },
@@ -227,7 +228,7 @@ diff --git a/clis/chatgpt/ask.js b/clis/chatgpt/ask.js
      func: async (page, kwargs) => {
          const prompt = requireNonEmptyPrompt(kwargs.prompt, 'chatgpt ask');
          const timeout = requirePositiveInt(
-@@ -86,44 +89,64 @@
+@@ -86,44 +89,64 @@ export const askCommand = cli({
          }
          const tool = useDeepResearch ? 'deep-research' : (useWebSearch ? 'web-search' : null);
  
@@ -366,7 +367,7 @@ index 0000000000000000000000000000000000000000..6fd32ca4118d2a240e59aabdd6c06ea0
 +export declare function sendChatGPTMessage(page: IPage, text: string): Promise<boolean>;
 +export declare function parseChatGPTConversationId(value: string): string;
 diff --git a/clis/chatgpt/utils.js b/clis/chatgpt/utils.js
-index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80ac0dd89e 100644
+index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f7c63612f 100644
 --- a/clis/chatgpt/utils.js
 +++ b/clis/chatgpt/utils.js
 @@ -92,6 +92,7 @@ const COMPOSER_SELECTORS = [
@@ -410,28 +411,143 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
  const REASONING_CONTROLS_JS = `
      const reasoningVisible = (element) => {
          if (!(element instanceof HTMLElement) || element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
-@@ -691,7 +711,19 @@ export async function selectChatGPTModel(page, model) {
-     if (before.model === target.key) {
-         return { Status: 'Already selected', Model: target.label };
-     }
--    if (await selectModernChatGPTIntelligence(page, target)) {
-+    // The picker needs a visible page: a tab in the background cannot be
-+    // clicked, and a machine nobody is watching runs exactly that way. The
-+    // site can also be told its level through its own settings API, which
-+    // needs no visible page, so the native path being out of reach is not
-+    // fatal -- the API path below does the same thing. A picker that is
-+    // there but broken is still an error.
-+    let selected = false;
-+    try {
-+        selected = await selectModernChatGPTIntelligence(page, target);
-+    } catch (error) {
-+        if (!/Native input requires a visible browser page/i.test(String(error?.message || error))) throw error;
+@@ -614,6 +634,52 @@ async function setChatGPTModelConfig(page, target) {
+     return { ok: true, status: response.status, modelSlug, effort };
+ }
+ 
++/**
++ * Press the control at a viewport point from inside the page, with the
++ * pointer and mouse events a person's click dispatches.
++ *
++ * ChatGPT's model picker, reasoning control and composer menu open on
++ * `pointerdown` and choose an entry on `click`, and the page handles the
++ * events it is given this way whether or not its tab is the one the browser
++ * shows. Native input is refused on a hidden page -- a background tab, a
++ * covered or minimized window, which is how a machine runs when nobody is
++ * watching it -- so a selection made with it failed every turn nobody was
++ * looking at. The point is hit-tested in the page, so the press lands on the
++ * element a native click at that point would have reached.
++ */
++async function pressChatGPTPoint(page, x, y) {
++    const pressed = unwrapEvaluateResult(await page.evaluate(`(() => {
++        const x = ${Number(x)};
++        const y = ${Number(y)};
++        const target = document.elementFromPoint(x, y);
++        if (!(target instanceof Element)) return false;
++        const init = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true };
++        target.dispatchEvent(new PointerEvent('pointerdown', { ...init, buttons: 1 }));
++        target.dispatchEvent(new MouseEvent('mousedown', { ...init, buttons: 1 }));
++        target.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
++        target.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }));
++        target.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0, detail: 1 }));
++        return true;
++    })()`));
++    if (pressed !== true) {
++        throw new CommandExecutionError(`ChatGPT shows no control at (${x}, ${y}) to press.`);
 +    }
-+    if (selected) {
-         return { Status: 'Success', Model: target.label };
++}
++
++/**
++ * Press a key on the element that has focus, from inside the page, for the
++ * same reason `pressChatGPTPoint` presses from there.
++ */
++async function pressChatGPTKey(page, key) {
++    await page.evaluate(`(() => {
++        const target = document.activeElement || document.body;
++        const init = { key: ${JSON.stringify(key)}, code: ${JSON.stringify(key)}, bubbles: true, cancelable: true, composed: true };
++        target.dispatchEvent(new KeyboardEvent('keydown', init));
++        target.dispatchEvent(new KeyboardEvent('keyup', init));
++        return true;
++    })()`);
++}
++
+ async function selectModernChatGPTIntelligence(page, target) {
+     const desiredEffort = { fast: 'low', balanced: 'medium', advanced: 'high', 'very-high': 'xhigh' }[target.key];
+     if (!desiredEffort) return false;
+@@ -632,10 +698,7 @@ async function selectModernChatGPTIntelligence(page, target) {
+         throw new CommandExecutionError('ChatGPT reasoning control is ambiguous or disabled.');
      }
-     const apiResult = await setChatGPTModelConfig(page, target);
-@@ -946,6 +978,29 @@ export async function selectChatGPTTool(page, tool) {
+     if (!trigger.found) return false;
+-    if (typeof page.nativeKeyPress !== 'function' || (!trigger.open && typeof page.nativeClick !== 'function')) {
+-        throw new CommandExecutionError('ChatGPT reasoning selection requires native browser keyboard support.');
+-    }
+-    if (!trigger.open) await page.nativeClick(trigger.x, trigger.y);
++    if (!trigger.open) await pressChatGPTPoint(page, trigger.x, trigger.y);
+     await page.wait(0.5);
+     try {
+         let focused = false;
+@@ -657,21 +720,18 @@ async function selectModernChatGPTIntelligence(page, target) {
+             if (!requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus')) {
+                 throw new CommandExecutionError('ChatGPT reasoning slider lost its unique focus target.');
+             }
+-            await page.nativeKeyPress(currentIndex < order.indexOf(desiredEffort) ? 'ArrowRight' : 'ArrowLeft');
++            await pressChatGPTKey(page, currentIndex < order.indexOf(desiredEffort) ? 'ArrowRight' : 'ArrowLeft');
+             await page.wait(0.2);
+         }
+         throw new CommandExecutionError(`ChatGPT reasoning effort did not switch to ${target.label}.`);
+     } finally {
+-        await page.nativeKeyPress('Escape');
++        await pressChatGPTKey(page, 'Escape');
+     }
+ }
+ 
+ export async function selectChatGPTModel(page, model) {
+     const target = requireKnownChatGPTModel(model);
+     debugChatGPTModel(`target=${target.key}`);
+-    if (typeof page.nativeClick !== 'function') {
+-        throw new CommandExecutionError('ChatGPT model selection requires native browser click support.');
+-    }
+     await ensureOnChatGPT(page);
+     debugChatGPTModel('ensured chatgpt');
+     const currentUrl = await currentChatGPTUrl(page).catch(() => '');
+@@ -763,7 +823,7 @@ export async function selectChatGPTModel(page, model) {
+     if (!menuButton.found) {
+         throw new CommandExecutionError('Could not find the ChatGPT model selector in the composer.');
+     }
+-    await page.nativeClick(Number(menuButton.x), Number(menuButton.y));
++    await pressChatGPTPoint(page, menuButton.x, menuButton.y);
+     await page.wait(0.5);
+ 
+     let optionCenter = null;
+@@ -841,12 +901,12 @@ export async function selectChatGPTModel(page, model) {
+     if (!optionCenter?.found) {
+         throw new CommandExecutionError(`Could not click the ChatGPT ${target.label} model option.`);
+     }
+-    await page.nativeClick(Number(optionCenter.x), Number(optionCenter.y));
++    await pressChatGPTPoint(page, optionCenter.x, optionCenter.y);
+ 
+     await page.wait(0.5);
+     const after = await getCurrentChatGPTModel(page);
+     if (after.model !== target.key) {
+-        await page.nativeClick(Number(menuButton.x), Number(menuButton.y));
++        await pressChatGPTPoint(page, menuButton.x, menuButton.y);
+         await page.wait(0.5);
+         const checked = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
+             const isVisible = (el) => {
+@@ -868,10 +928,10 @@ export async function selectChatGPTModel(page, model) {
+             };
+         })()`)), 'chatgpt model checked intelligence option');
+         if (checked.recognized && checked.checkedIndex === target.intelligenceOrder) {
+-            await page.nativeClick(Number(menuButton.x), Number(menuButton.y));
++            await pressChatGPTPoint(page, menuButton.x, menuButton.y);
+             return { Status: 'Success', Model: target.label };
+         }
+-        await page.nativeClick(Number(menuButton.x), Number(menuButton.y));
++        await pressChatGPTPoint(page, menuButton.x, menuButton.y);
+         throw new CommandExecutionError(`ChatGPT model did not switch to ${target.label}.`);
+     }
+     return { Status: 'Success', Model: target.label };
+@@ -935,9 +995,6 @@ export async function getCurrentChatGPTTool(page) {
+ 
+ export async function selectChatGPTTool(page, tool) {
+     const target = requireKnownChatGPTTool(tool);
+-    if (typeof page.nativeClick !== 'function') {
+-        throw new CommandExecutionError('ChatGPT tool selection requires native browser click support.');
+-    }
+     await ensureOnChatGPT(page);
+     await ensureChatGPTComposer(page, 'ChatGPT tool selection requires a logged-in ChatGPT session with a visible composer.');
+ 
+@@ -946,6 +1003,29 @@ export async function selectChatGPTTool(page, tool) {
          return { Status: 'Already selected', Tool: target.label };
      }
  
@@ -442,7 +558,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
 +        throw new CommandExecutionError(`Could not find the ChatGPT ${target.label} tool option.`);
 +    }
 +    if (!optionCenter.checked) {
-+        await page.nativeClick(Number(optionCenter.x), Number(optionCenter.y));
++        await pressChatGPTPoint(page, optionCenter.x, optionCenter.y);
 +    }
 +
 +    await page.wait(0.5);
@@ -461,9 +577,12 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
      const menuButton = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
          const isVisible = (el) => {
              if (!(el instanceof HTMLElement)) return false;
-@@ -969,7 +1024,15 @@ export async function selectChatGPTTool(page, tool) {
+@@ -967,9 +1047,17 @@ export async function selectChatGPTTool(page, tool) {
+     if (!menuButton.found) {
+         throw new CommandExecutionError('Could not find the ChatGPT tools menu button in the composer.');
      }
-     await page.nativeClick(Number(menuButton.x), Number(menuButton.y));
+-    await page.nativeClick(Number(menuButton.x), Number(menuButton.y));
++    await pressChatGPTPoint(page, menuButton.x, menuButton.y);
      await page.wait(0.5);
 +}
  
@@ -477,7 +596,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
      let optionCenter = null;
      for (let attempt = 0; attempt < 10; attempt += 1) {
          optionCenter = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
-@@ -982,7 +1045,7 @@ export async function selectChatGPTTool(page, tool) {
+@@ -982,7 +1070,7 @@ export async function selectChatGPTTool(page, tool) {
              };
              const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
              const compact = (value) => normalize(value).toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '');
@@ -486,7 +605,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
              const optionSelector = '[role="menuitemradio"], [role="menuitem"], [role="option"], button, div[tabindex="0"]';
              const matchesLabel = (value) => {
                  const normalized = normalize(value).toLowerCase();
-@@ -1026,23 +1089,106 @@ export async function selectChatGPTTool(page, tool) {
+@@ -1026,23 +1114,103 @@ export async function selectChatGPTTool(page, tool) {
                  x: Math.round(rect.left + rect.width / 2),
                  y: Math.round(rect.top + rect.height / 2),
              };
@@ -564,9 +683,6 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
 + */
 +export async function selectChatGPTApp(page, app) {
 +    const target = requireChatGPTApp(app);
-+    if (typeof page.nativeClick !== 'function') {
-+        throw new CommandExecutionError('ChatGPT app selection requires native browser click support.');
-+    }
 +    await ensureOnChatGPT(page);
 +    await ensureChatGPTComposer(page, 'ChatGPT app selection requires a logged-in ChatGPT session with a visible composer.');
 +
@@ -583,7 +699,8 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
 +        throw new CommandExecutionError(`Could not find the ChatGPT "${target.label}" app in the composer menu.`);
      }
      if (!optionCenter.checked) {
-         await page.nativeClick(Number(optionCenter.x), Number(optionCenter.y));
+-        await page.nativeClick(Number(optionCenter.x), Number(optionCenter.y));
++        await pressChatGPTPoint(page, optionCenter.x, optionCenter.y);
      }
  
      await page.wait(0.5);
@@ -599,7 +716,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
  }
  
  export async function clearChatGPTDraft(page) {
-@@ -1399,7 +1545,7 @@ export async function getChatGPTDetailRows(page, { wantMarkdown = false, stableS
+@@ -1399,7 +1567,7 @@ export async function getChatGPTDetailRows(page, { wantMarkdown = false, stableS
      };
  }
  
@@ -608,7 +725,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
      const startTime = Date.now();
      let lastKey = '';
      let stableStartedAt = 0;
-@@ -2232,7 +2378,7 @@ export async function getChatGPTDeepResearchResult(page, { conversationId = '',
+@@ -2232,7 +2400,7 @@ export async function getChatGPTDeepResearchResult(page, { conversationId = '',
      };
  }
  
@@ -617,7 +734,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
      const startTime = Date.now();
      let lastReport = '';
      let stableStartedAt = 0;
-@@ -2314,66 +2460,198 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
+@@ -2314,66 +2482,198 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
      return counts;
  }
  
@@ -726,8 +843,9 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
      }
 -    return '';
 +    return stored.promptId;
-+}
-+
+ }
+ 
+-export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
 +/**
 + * ChatGPT stores an attached app as a leading "[$slug](app://<id>)" reference
 + * in front of the submitted text. The reference is the site's own record of
@@ -737,9 +855,8 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
 +export function stripChatGPTAppReference(text) {
 +    const match = /^\[[^\]]*\]\(app:\/\/[^)]*\)\s*/u.exec(String(text ?? ''));
 +    return match ? String(text).slice(match[0].length) : String(text ?? '');
- }
- 
--export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
++}
++
 +/**
 + * Poll the stored current-branch answer and bind it to the new submitted
 + * user node. No DOM matching or prior-rendered-response baseline is needed.
@@ -785,11 +902,9 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
 +        if (!conversationId) {
 +            if (now - startTime >= 12000) {
 +                throw new CommandExecutionError('ChatGPT did not create a conversation URL after sending the message');
-             }
++            }
 +            continue;
-         }
--        if (await isGenerating(page)) {
--            stableCount = 0;
++        }
 +        if (!observedConversationId) observedConversationId = conversationId;
 +
 +        // Read and emit progress even while ChatGPT is still generating.
@@ -802,19 +917,10 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
 +            if (!generatingNow && !storedErrorSince) storedErrorSince = now;
 +            if (!generatingNow && now - storedErrorSince >= 12000) {
 +                throw new CommandExecutionError("ChatGPT's stored reply could not be read: " + storedError);
-+            }
-             continue;
+             }
++            continue;
          }
--
--        const messages = await getVisibleMessages(page, { textOnly: true });
--        const candidate = findLatestNewAssistantResponse(messages, prompt, baselinePairCounts);
--        if (!candidate || candidate === String(prompt || '').trim()) continue;
--
--        if (candidate === lastText) {
--            stableCount += 1;
--            if (stableCount >= 2) return candidate;
--        } else {
--            lastText = candidate;
+-        if (await isGenerating(page)) {
 -            stableCount = 0;
 +        storedError = '';
 +        storedErrorSince = 0;
@@ -829,8 +935,19 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
 +            if (now - wrongPromptSince >= 12000) {
 +                throw new CommandExecutionError('ChatGPT stored reply belongs to a different prompt or turn');
 +            }
-+            continue;
-+        }
+             continue;
+         }
+-
+-        const messages = await getVisibleMessages(page, { textOnly: true });
+-        const candidate = findLatestNewAssistantResponse(messages, prompt, baselinePairCounts);
+-        if (!candidate || candidate === String(prompt || '').trim()) continue;
+-
+-        if (candidate === lastText) {
+-            stableCount += 1;
+-            if (stableCount >= 2) return candidate;
+-        } else {
+-            lastText = candidate;
+-            stableCount = 0;
 +        wrongPromptSince = 0;
 +        if (stored.text !== lastStoredText || generatingNow) {
 +            lastStoredText = stored.text;
@@ -862,7 +979,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
      throw new TimeoutError(
          'chatgpt ask',
          timeoutSeconds,
-@@ -2670,6 +2948,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
+@@ -2670,6 +2970,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
      };
  `;
  
@@ -960,7 +1077,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
  /** Attach documents to the active composer and verify new, ready attachment chips. */
  export async function uploadChatGPTFiles(page, filePaths) {
      const path = await import('node:path');
-@@ -2677,30 +3046,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2677,30 +3068,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
      if (!prepared.ok) return prepared;
      const names = prepared.paths.map(file => path.default.basename(file));
      if (new Set(names).size !== names.length) return { ok: false, reason: 'Attachments must have distinct filenames' };
@@ -992,7 +1109,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
      if (!target.ok) return target;
      let uploaded = false;
      if (typeof page.setFileInput === 'function') {
-@@ -2771,60 +3117,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2771,60 +3139,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
  /**
   * Check if ChatGPT is still generating a response.
   */
@@ -1259,7 +1376,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
  }
  
  /**
-@@ -3697,3 +4206,43 @@ export async function getChatGPTImageAssets(page, urls) {
+@@ -3697,3 +4228,43 @@ export async function getChatGPTImageAssets(page, urls) {
          })(${urlsJson})
      `)), 'chatgpt image asset export');
  }
@@ -1304,7 +1421,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..2745633193646c88dad47f692242dc80
 +}
 +
 diff --git a/clis/gemini/ask.js b/clis/gemini/ask.js
-index 4ffdfc9788c16a912681b50ef3d564b4c3450d3e..1880ad65d9099ac84ae51794c23b6127130505c9 100644
+index 4ffdfc9788c16a912681b50ef3d564b4c3450d3e..c5bdbda2bbc7e14d3b25490e8c55ac0f06e413ab 100644
 --- a/clis/gemini/ask.js
 +++ b/clis/gemini/ask.js
 @@ -4,6 +4,13 @@ import {
@@ -2639,8 +2756,30 @@ index 46bb5561dda401bf0a4446cbe3e4d555ea074260..35eea770ac87a41c4141327b70041c84
 +        throw new CommandExecutionError(`the Gemini tab shows chat ${shown ?? 'none'}, not ${expected ?? 'a new chat'}; prompt was not sent`);
 +    }
 +}
+diff --git a/dist/src/browser/daemon-client.d.ts b/dist/src/browser/daemon-client.d.ts
+index 87ad2f23d8c6676d6769c95e9e95832d0d0c1031..2c46f521f862f771315372d4a9736ad851423420 100644
+--- a/dist/src/browser/daemon-client.d.ts
++++ b/dist/src/browser/daemon-client.d.ts
+@@ -73,7 +73,7 @@ export declare function supportsCommandJournal(version: string | null | undefine
+ export declare function isUnknownOutcomeError(err: unknown): boolean;
+ export interface DaemonCommand extends Partial<SlotPolicy> {
+     id: string;
+-    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'set-file-input' | 'insert-text' | 'bind' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire';
++    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'set-file-input' | 'insert-text' | 'bind' | 'bind-conversation' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire';
+     retainIncomplete?: boolean;
+     /** slot-acquire: pooled site and queue wait budget (policy fields via SlotPolicy). */
+     site?: string;
+@@ -87,6 +87,8 @@ export interface DaemonCommand extends Partial<SlotPolicy> {
+     surface?: 'browser' | 'adapter';
+     /** Adapter site session lifecycle. Persistent site sessions do not idle-expire. */
+     siteSession?: 'ephemeral' | 'persistent';
++    /** Digest of an expiring private enrollment capability. */
++    proofDigest?: string;
+     url?: string;
+     op?: string;
+     index?: number;
 diff --git a/package.json b/package.json
-index 72854af4cfbce9c944f6ce6e999ac121b3811a47..28664afc2c27fed2fb934fc27d62762798bded28 100644
+index 72854af4cfbce9c944f6ce6e999ac121b3811a47..207d33895235821e0bca8cdf02a7d3f671815343 100644
 --- a/package.json
 +++ b/package.json
 @@ -28,7 +28,14 @@
@@ -2659,24 +2798,3 @@ index 72854af4cfbce9c944f6ce6e999ac121b3811a47..28664afc2c27fed2fb934fc27d627627
    },
    "files": [
      "dist/src/",
-diff --git a/dist/src/browser/daemon-client.d.ts b/dist/src/browser/daemon-client.d.ts
---- a/dist/src/browser/daemon-client.d.ts
-+++ b/dist/src/browser/daemon-client.d.ts
-@@ -73,7 +73,7 @@
- export declare function isUnknownOutcomeError(err: unknown): boolean;
- export interface DaemonCommand extends Partial<SlotPolicy> {
-     id: string;
--    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'set-file-input' | 'insert-text' | 'bind' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire';
-+    action: 'chrome-call' | 'chrome-describe' | 'exec' | 'navigate' | 'tabs' | 'cookies' | 'screenshot' | 'close-window' | 'close-owned-tab' | 'set-file-input' | 'insert-text' | 'bind' | 'bind-conversation' | 'network-capture-start' | 'network-capture-read' | 'wait-download' | 'cdp' | 'frames' | 'lease-release' | 'slot-acquire';
-     retainIncomplete?: boolean;
-     /** slot-acquire: pooled site and queue wait budget (policy fields via SlotPolicy). */
-     site?: string;
-@@ -86,6 +86,8 @@
-     surface?: 'browser' | 'adapter';
-     /** Adapter site session lifecycle. Persistent site sessions do not idle-expire. */
-     siteSession?: 'ephemeral' | 'persistent';
-+    /** Digest of an expiring private enrollment capability. */
-+    proofDigest?: string;
-     url?: string;
-     op?: string;
-     index?: number;

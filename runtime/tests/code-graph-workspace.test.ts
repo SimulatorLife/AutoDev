@@ -142,6 +142,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         args: [script],
         cwd: workspace
     });
+    const workspaceKey = (workspace: string): string | null => {
+        if (workspace === fixed) return "fixed";
+        if (workspace === admitted) return "admitted";
+        return null;
+    };
     const pool = await startChatgptBackendPool(
         {
             version: 1,
@@ -173,7 +178,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
                     }
                 };
             },
-            admission: { secret, catalogueWorkspace: fixed, provision }
+            admission: { secret, catalogueWorkspace: fixed, workspaceKey, provision }
         }
     );
     t.after(() => pool.close());

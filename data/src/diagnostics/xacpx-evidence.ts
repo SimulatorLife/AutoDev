@@ -363,8 +363,7 @@ function parseLinkedGoalAttempt(value: unknown): SessionLinkedGoalAttemptEvidenc
     const requestedAt = safeIso(value.requestedAt);
     if (!requestedAt) return null;
     const deliveryEvidence =
-        typeof value.deliveryEvidence === "string" &&
-        (CHATGPT_GOAL_DELIVERY_EVIDENCE as readonly string[]).includes(value.deliveryEvidence)
+        typeof value.deliveryEvidence === "string" && (CHATGPT_GOAL_DELIVERY_EVIDENCE as readonly string[]).includes(value.deliveryEvidence)
             ? value.deliveryEvidence
             : null;
     return {
@@ -377,9 +376,10 @@ function parseLinkedGoalAttempt(value: unknown): SessionLinkedGoalAttemptEvidenc
     };
 }
 
-function linkedGoalLatestAttempt(
-    goal: Record<string, unknown>
-): { readonly observed: boolean | null; readonly attempt: SessionLinkedGoalAttemptEvidence | null } {
+function linkedGoalLatestAttempt(goal: Record<string, unknown>): {
+    readonly observed: boolean | null;
+    readonly attempt: SessionLinkedGoalAttemptEvidence | null;
+} {
     const dispatchesObserved = Array.isArray(goal.recentDispatches);
     const inFlightObserved = Object.hasOwn(goal, "inFlightDispatch");
     if (!dispatchesObserved && !inFlightObserved) return { observed: null, attempt: null };
@@ -403,7 +403,11 @@ function linkedGoalVerificationChecks(value: unknown): SessionLinkedGoalVerifica
     let staleCount = 0;
     let staleObserved = true;
     for (const check of value) {
-        if (!isRecord(check) || typeof check.outcome !== "string" || !GOAL_CHECK_OUTCOMES.includes(check.outcome as (typeof GOAL_CHECK_OUTCOMES)[number])) {
+        if (
+            !isRecord(check) ||
+            typeof check.outcome !== "string" ||
+            !GOAL_CHECK_OUTCOMES.includes(check.outcome as (typeof GOAL_CHECK_OUTCOMES)[number])
+        ) {
             return null;
         }
         counts[check.outcome as (typeof GOAL_CHECK_OUTCOMES)[number]] += 1;
@@ -506,10 +510,7 @@ function parseObservedTurnEntry(entry: unknown, digest: string): NativeObservedT
         turnKey: entry.turnKey,
         startedAt,
         endedAt,
-        durationMs:
-            typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) && entry.durationMs >= 0
-                ? entry.durationMs
-                : null,
+        durationMs: typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) && entry.durationMs >= 0 ? entry.durationMs : null,
         interTurnMs: typeof entry.interTurnMs === "number" && Number.isFinite(entry.interTurnMs) && entry.interTurnMs >= 0 ? entry.interTurnMs : null,
         outcome,
         goalId: typeof entry.goalId === "string" && UUID_PATTERN.test(entry.goalId) ? entry.goalId.toLowerCase() : null,

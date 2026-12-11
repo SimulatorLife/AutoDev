@@ -931,6 +931,59 @@ export function resolveAcpPermissionResponse(role: string, request: RequestPermi
     return { outcome: { outcome: "selected", optionId: allowOption.optionId } };
 }
 
+const MAX_PENDING_ACP_MCP_CALLS = 128;
+
+function acpToolCallKey(sessionId: string, toolCallId: string): string {
+    return JSON.stringify([sessionId, toolCallId]);
+}
+
+/**
+An ACP permission prompt can be a partial tool update. Codex announces the
+MCP server, tool and arguments on session/update, then requests permission
+using only the tool call ID. Recover that identity within the same session
+and evaluate it through the canonical role policy.
+*/
+export function createAcpRoleClient(role: string, name: string): ClientApp {
+    const pendingMcpCalls = new Map<string, { name: string; rawInput: unknown }>();
+
+    return new ClientApp({ name })
+        .onNotification("session/update", ({ params: { sessionId, update } }) => {
+            if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return;
+            const key = acpToolCallKey(sessionId, update.toolCallId);
+            if (update.status === "completed" || update.status === "failed") {
+                pendingMcpCalls.delete(key);
+                return;
+            }
+            if (update.sessionUpdate === "tool_call_update" && !Object.hasOwn(update, "rawInput")) return;
+            const wasTracked = pendingMcpCalls.delete(key);
+            if (update._meta?.is_mcp_tool_call !== true && (!wasTracked || update.sessionUpdate !== "tool_call_update")) return;
+
+            const input = update.rawInput;
+            if (!isRecord(input) || typeof input.server !== "string" || typeof input.tool !== "string") return;
+            const qualifiedName = mcpToolName(input.server, input.tool);
+            const parsed = parseQualifiedMcpTool(qualifiedName);
+            if (parsed?.server !== input.server || parsed.tool !== input.tool) return;
+            pendingMcpCalls.set(key, { name: qualifiedName, rawInput: input.arguments });
+
+            if (pendingMcpCalls.size <= MAX_PENDING_ACP_MCP_CALLS) return;
+            const oldest = pendingMcpCalls.keys().next();
+            if (!oldest.done) pendingMcpCalls.delete(oldest.value);
+        })
+        .onRequest("session/request_permission", ({ params }) => {
+            if (params._meta?.is_mcp_tool_approval !== true) return Promise.resolve(resolveAcpPermissionResponse(role, params));
+            const key = acpToolCallKey(params.sessionId, params.toolCall.toolCallId);
+            const announced = pendingMcpCalls.get(key);
+            pendingMcpCalls.delete(key);
+            const reportedName = (params.toolCall.name ?? params.toolCall.title ?? "").trim();
+            if (announced && reportedName !== announced.name && parseQualifiedMcpTool(reportedName)) {
+                return Promise.resolve(rejectPermissionResponse(params));
+            }
+            const toolCall = announced ? { ...params.toolCall, ...announced } : params.toolCall;
+            if (!parseQualifiedMcpTool(toolCall.name ?? toolCall.title ?? "")) return Promise.resolve(rejectPermissionResponse(params));
+            return Promise.resolve(resolveAcpPermissionResponse(role, { ...params, toolCall }));
+        });
+}
+
 /**
 The installed file an ACP launch spawns, or null when the executor is not
 installed. `program` is what is spawned -- the vendor CLI, or the Runtime's
@@ -1275,7 +1328,10 @@ async function confirmAcpSessionAllocation(
     if (launch.provider === "mcode" && (initialModelOption?.type === "select" || isRequireModelOption)) {
         const encodedModel = mcodeModelValue(initialModelOption, desiredModel, launch.routingProvider);
         if (encodedModel === undefined) {
-            throw new AcpConfigRejected(`${launch.routingProvider} ACP cannot select allocated provider-qualified model '${desiredModel}'.`, "model_not_offered");
+            throw new AcpConfigRejected(
+                `${launch.routingProvider} ACP cannot select allocated provider-qualified model '${desiredModel}'.`,
+                "model_not_offered"
+            );
         }
         desiredModel = encodedModel;
     } else if (initialModelOption?.type === "select" && !hasAcpOptionValue(initialModelOption, desiredModel)) {
@@ -1472,9 +1528,7 @@ async function connectLiveAcpSession(
         stopWaitingOnCancel: true
     };
     try {
-        const client = new ClientApp({
-            name: `autodev-xacpx-${launch.provider}`
-        }).onRequest("session/request_permission", ({ params }) => Promise.resolve(resolveAcpPermissionResponse(request.role, params)));
+        const client = createAcpRoleClient(request.role, `autodev-xacpx-${launch.provider}`);
         connection = "builder" in transport.target ? connectAgentAppTarget(client, transport.target) : connectStreamTarget(client, transport.target);
         observe("ACP initialize; awaiting adapter handshake");
         const initialized = await connection.agent.request(
@@ -2005,8 +2059,7 @@ export class XacpxSessionManager {
                         // executor cleanup and does not quarantine the coordinator.
                         const failureLimit = classifyCliLimit(error.message);
                         const opencliFailureClass = turnFailureClass("upstream_error", failureLimit);
-                        const canReleasePin =
-                            isProvisional && opencli.conversationId === null && isSafeRejectionFailureClass(opencliFailureClass);
+                        const canReleasePin = isProvisional && opencli.conversationId === null && isSafeRejectionFailureClass(opencliFailureClass);
                         if (!canReleasePin) opencli.uncertain = true;
                         try {
                             this.settleRecoveryTicket(
@@ -2177,9 +2230,7 @@ export class XacpxSessionManager {
                         resetsAt: limit.resetsAt ?? null,
                         structured:
                             limit.source === LIMIT_SOURCE_REPORTED ||
-                            (acpPlanExecutor(plan) === "antigravity" &&
-                                isAntigravityQuotaBanner(detail.trim()) &&
-                                limit.resetsAt !== null)
+                            (acpPlanExecutor(plan) === "antigravity" && isAntigravityQuotaBanner(detail.trim()) && limit.resetsAt !== null)
                     }),
                     detail,
                     model: plan.session.model
@@ -2419,7 +2470,8 @@ export class XacpxSessionManager {
         },
         inventoryRole: string
     ) {
-        if (!this.policy.updateProviderSettings(provider, update)) throw new Error("The requested provider routing update is invalid or the provider is unknown.");
+        if (!this.policy.updateProviderSettings(provider, update))
+            throw new Error("The requested provider routing update is invalid or the provider is unknown.");
         return this.providerInventory(inventoryRole);
     }
 

@@ -300,10 +300,7 @@ test("an unreadable workspace approval does not make the approved count a zero",
 });
 
 test("a readable workspace approval still counts as a number", () => {
-    const markup = renderWorkspaces(
-        [workspace()],
-        new Map([["SimulatorLife/FixtureGame", activeApproval("SimulatorLife/FixtureGame")]])
-    );
+    const markup = renderWorkspaces([workspace()], new Map([["SimulatorLife/FixtureGame", activeApproval("SimulatorLife/FixtureGame")]]));
 
     assert.match(markup, /Active checkout approvals/u);
     assert.doesNotMatch(markup, /Approval state was not observed/u, "a fully observed scope must keep its count");

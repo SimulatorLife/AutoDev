@@ -27,7 +27,7 @@ import {
     type OpencliProvider,
     type OpencliSite
 } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
-import { providerPhasesField,type ProviderPhaseTiming } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
+import { providerPhasesField, type ProviderPhaseTiming } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
 import { z } from "zod";
 
 import { readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
@@ -535,7 +535,13 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
     }
 
     function observeSiteModels(site: OpencliSite, value: unknown, at: number): SiteObservation | null {
-        if (!Array.isArray(value) || value.length === 0 || value.length > 512 || !value.every((model): model is string => typeof model === "string" && SITE_MODEL_ID.test(model))) return null;
+        if (
+            !Array.isArray(value) ||
+            value.length === 0 ||
+            value.length > 512 ||
+            !value.every((model): model is string => typeof model === "string" && SITE_MODEL_ID.test(model))
+        )
+            return null;
         const models = [...new Set(value)];
         if (models.length !== value.length) return null;
         const previous = modelLists.get(site);

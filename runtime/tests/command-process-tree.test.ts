@@ -364,10 +364,7 @@ test(
 test(
     "pnpm runs nested lifecycle scripts non-interactively under the command sandbox",
     {
-        skip:
-            process.platform !== "darwin" ||
-            !existsSync(SANDBOX) ||
-            !resolveTrustedExecutables(["pnpm"]).executables.pnpm
+        skip: process.platform !== "darwin" || !existsSync(SANDBOX) || !resolveTrustedExecutables(["pnpm"]).executables.pnpm
     },
     async (t) => {
         const trusted = resolveTrustedExecutables(["pnpm"]);

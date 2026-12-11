@@ -146,7 +146,13 @@ async function toolCallSource(startDate: string, endDate: string): Promise<Usage
     });
     if (result.kind === NOT_CONFIGURED.kind) return NOT_CONFIGURED;
     if (result.kind !== "ok") return UNAVAILABLE;
-    return { kind: "available", callsByTool: result.data.metrics.callsByTool };
+    return {
+        kind: "available",
+        callsByServerAndTool: result.data.metrics.mcpToolCallsByServerAndTool,
+        callsPartial: result.data.metrics.mcpToolCallsByServerAndToolPartial,
+        errorsByServerAndTool: result.data.metrics.mcpToolErrorsByServerAndTool,
+        errorsPartial: result.data.metrics.mcpToolErrorsByServerAndToolPartial
+    };
 }
 
 function usageSearchParameters(searchParameters: URLSearchParams): UsageSearchParameters {

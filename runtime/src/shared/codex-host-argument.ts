@@ -13,19 +13,6 @@ recognition can never disagree about its spelling.
 export const CODEX_HOST_ARGUMENT = "--client=codex";
 
 /**
-The environment variable, and its value, that AutoDev's Codex projection of
-the `filesystem` launcher sets (`.rulesync/mcp.jsonc`).
-
-The Codex app starts one launcher for all of its threads, so the gateway
-cannot attribute that launcher's calls to a session. An enrolled Codex root's
-own hooks can: they report the root's `filesystem` skill reads themselves,
-and a launcher carrying this variable tells the gateway not to report them a
-second time.
-*/
-export const CODEX_MCP_CLIENT_ENV = "AUTODEV_MCP_CLIENT";
-export const CODEX_MCP_CLIENT = "codex";
-
-/**
 The command a declared hook runs once projected into the user's Codex
 configuration. The installer writes this form, and the Control API compares
 the declaration against the applied projection in this form, so the desired

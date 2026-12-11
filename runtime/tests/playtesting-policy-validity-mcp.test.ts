@@ -91,13 +91,7 @@ function setupCheckout(): {
     };
 }
 
-function approval(
-    checkout: {
-        root: string;
-        configBytes: Buffer;
-        configuration: PlaytestGameConfig;
-    }
-): WorkspacePlaytestApproval {
+function approval(checkout: { root: string; configBytes: Buffer; configuration: PlaytestGameConfig }): WorkspacePlaytestApproval {
     const budget = checkout.configuration.budget;
     return {
         schema: "autodev-workspace-playtest-approval-v2",
@@ -128,7 +122,7 @@ function approval(
         humanStudyAllowed: false,
         revokedAt: null,
         revokedBy: null,
-        revocationReason: null,
+        revocationReason: null
     };
 }
 

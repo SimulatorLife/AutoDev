@@ -51,6 +51,7 @@ Discover available evidence through the active authorized interface. A root tool
 
 - Pin the session, workspace, role, provider/model, deployment version, and relevant time range.
 - Compare actual behavior with the canonical execution and permission contract. Verify both expected access and prohibited access, including provider parity.
+- For changes to delegation tool exposure, check both the model-visible tool inventory and a role-authorized XACPX request. Tie lifecycle claims to the XACPX task record. When the host owns an unobservable tool inventory, report that limit separately from the observed gateway route.
 - Trace failures across the owning boundaries: allocation, session lifecycle, delegation, tool discovery, permissions, execution, telemetry, and presentation.
 - Check deployment drift before attributing behavior to checkout changes; prefer focused, bounded evidence and avoid repeated reads.
 - Compare investigation costs by information capability (semantic discovery, structural analysis, language-aware analysis, source inspection) when observed. Retain originating tool identity. Existing diagnostic fields are implementation-specific; do not invent generic fields or claim unobserved counts. Missing observations are not zero.

@@ -26,7 +26,7 @@ import { isRecord, type UsageWorkspaceRequestBreakdown } from "@simulatorlife/au
 /**
 The version of the contract this Console speaks.
 */
-export const USAGE_API_SCHEMA = "autodev-console-usage-v1";
+export const USAGE_API_SCHEMA = "autodev-console-usage-v2";
 
 /**
 The scopes the endpoint answers.
@@ -123,25 +123,34 @@ export type UsageProviderAttemptSource =
       };
 
 /**
-What the Usage source said about tool calls.
+What the Usage source said about one tool's calls, errors, and latency.
 
-The calls are grouped by the tool identity the telemetry recorded, and
-the caller matches them against the identities its own catalogue entry
-exposes. The rows are the whole breakdown because the matching is the
-caller's: the catalogue owns the identity of a tool, and the telemetry
-store only knows the names it recorded.
+Rows retain the gateway-verified backend server/tool pair, so same-named
+tools on different MCP servers never merge. Partial counts are lower bounds
+when older spans lack that pair or a grouped query truncates.
 */
+export interface UsageToolCallRow {
+    readonly server: string;
+    readonly tool: string;
+    readonly calls: number;
+    readonly p95DurationMs: number | null;
+}
+
+export interface UsageToolErrorRow {
+    readonly server: string;
+    readonly tool: string;
+    readonly errors: number;
+}
+
 export type UsageToolCallSource =
     | { readonly kind: "not-configured" }
     | { readonly kind: "unavailable" }
     | {
           readonly kind: "available";
-          readonly callsByTool:
-              | readonly {
-                    readonly tool: string;
-                    readonly count: number;
-                }[]
-              | null;
+          readonly callsByServerAndTool: readonly UsageToolCallRow[] | null;
+          readonly callsPartial: boolean;
+          readonly errorsByServerAndTool: readonly UsageToolErrorRow[] | null;
+          readonly errorsPartial: boolean;
       };
 
 export interface UsageApiWorkspaceRequestsPayload {
@@ -188,8 +197,28 @@ function isCountRow(value: unknown): boolean {
     return isRecord(value) && typeof value.provider === "string" && isNonNegativeSafeInteger(value.count);
 }
 
-function isToolCountRow(value: unknown): boolean {
-    return isRecord(value) && typeof value.tool === "string" && isNonNegativeSafeInteger(value.count);
+function isToolCallRow(value: unknown): value is UsageToolCallRow {
+    return (
+        isRecord(value) &&
+        typeof value.server === "string" &&
+        value.server.length > 0 &&
+        typeof value.tool === "string" &&
+        value.tool.length > 0 &&
+        isNonNegativeSafeInteger(value.calls) &&
+        (value.p95DurationMs === null ||
+            (typeof value.p95DurationMs === "number" && Number.isFinite(value.p95DurationMs) && value.p95DurationMs >= 0))
+    );
+}
+
+function isToolErrorRow(value: unknown): value is UsageToolErrorRow {
+    return (
+        isRecord(value) &&
+        typeof value.server === "string" &&
+        value.server.length > 0 &&
+        typeof value.tool === "string" &&
+        value.tool.length > 0 &&
+        isNonNegativeSafeInteger(value.errors)
+    );
 }
 
 function isBreakdown(value: unknown): value is UsageWorkspaceRequestBreakdown {
@@ -376,12 +405,23 @@ function parseToolUsagePayload(source: Record<string, unknown>): UsageApiPayload
         };
     }
     if (source.kind !== "available") return null;
-    const calls = source.callsByTool;
-    if (calls !== null && !Array.isArray(calls)) return null;
-    if (calls !== null && !calls.every(isToolCountRow)) return null;
+
+    const calls = source.callsByServerAndTool;
+    const errors = source.errorsByServerAndTool;
+    const callsPartial = source.callsPartial;
+    const errorsPartial = source.errorsPartial;
+    if (typeof callsPartial !== "boolean" || typeof errorsPartial !== "boolean") return null;
+    if (calls !== null && (!Array.isArray(calls) || !calls.every(isToolCallRow))) return null;
+    if (errors !== null && (!Array.isArray(errors) || !errors.every(isToolErrorRow))) return null;
     return {
         schema: USAGE_API_SCHEMA,
         scope: TOOL_USAGE_SCOPE,
-        source: { kind: "available", callsByTool: calls }
+        source: {
+            kind: "available",
+            callsByServerAndTool: calls as readonly UsageToolCallRow[] | null,
+            callsPartial,
+            errorsByServerAndTool: errors as readonly UsageToolErrorRow[] | null,
+            errorsPartial
+        }
     };
 }

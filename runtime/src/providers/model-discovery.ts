@@ -22,7 +22,8 @@ import {
     COPILOT_MODEL_DECLARATION_SOURCE,
     OPENCLI_PROVIDERS,
     type OpencliProvider,
-    providerModelRouteability} from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
+    providerModelRouteability
+} from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { execa } from "execa";
@@ -115,7 +116,10 @@ export interface ProviderModelDiscoveryAdapter {
   not a missing listing. Allocation refuses an omitted model before launch.
   */
     readonly exhaustive?: boolean;
-    discover(signal: AbortSignal, options?: { readonly isOperatorRequested?: boolean }): Promise<readonly ProviderModelDiscoveryItem[] | ProviderModelObservation>;
+    discover(
+        signal: AbortSignal,
+        options?: { readonly isOperatorRequested?: boolean }
+    ): Promise<readonly ProviderModelDiscoveryItem[] | ProviderModelObservation>;
 }
 
 export interface ProviderModelDiscoveryOptions {
@@ -502,7 +506,14 @@ How each model-API host registers a provider's confirmed models with its
 agent CLI, keyed by `MODEL_API_HOSTS` id.
 */
 const MODEL_API_HOST_REGISTRATIONS: Readonly<
-    Record<string, (options: { readonly environment: NodeJS.ProcessEnv; readonly providerId: string; readonly models: readonly ProviderModelDiscoveryItem[] }) => void>
+    Record<
+        string,
+        (options: {
+            readonly environment: NodeJS.ProcessEnv;
+            readonly providerId: string;
+            readonly models: readonly ProviderModelDiscoveryItem[];
+        }) => void
+    >
 > = {
     mcode: ({ environment, providerId, models }) => {
         const home = environment.HOME?.trim() || homedir();

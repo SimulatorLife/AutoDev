@@ -1190,11 +1190,7 @@ export async function launchPlaytestSandbox(
         killProcess();
     }, wallTimeMs);
 
-    const {
-        promise: resultPromise,
-        resolve: resolveResult,
-        reject: rejectResult
-    } = Promise.withResolvers<PlaytestSandboxResult>();
+    const { promise: resultPromise, resolve: resolveResult, reject: rejectResult } = Promise.withResolvers<PlaytestSandboxResult>();
     // Prevent unhandled rejection warning if caller only listens to onExit
     void resultPromise.catch(() => {});
 

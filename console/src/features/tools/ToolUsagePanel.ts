@@ -4,17 +4,17 @@ import type { ToolCatalogItem } from "@simulatorlife/autodev-core";
 import type React from "react";
 
 import { useUsageTelemetry } from "../usage/use-usage-telemetry.ts";
-import { canonicalToolIdentity, toolUsageEvidence, type ToolUsageState } from "./tool-usage.ts";
+import { toolUsageEvidence, type ToolUsageState } from "./tool-usage.ts";
 import { toolUsageView } from "./tool-usage-view.ts";
 
-function stateFor(telemetry: ReturnType<typeof useUsageTelemetry>, identities: readonly string[]): ToolUsageState {
+function stateFor(telemetry: ReturnType<typeof useUsageTelemetry>, tool: ToolCatalogItem): ToolUsageState {
     if (telemetry.status === "pending") return { kind: "pending" };
     if (telemetry.status === "unavailable" || telemetry.payload.scope !== "tool-usage") return { kind: "unavailable" };
     const source = telemetry.payload.source;
     if (source.kind === "not-configured") return { kind: "not-configured" };
     if (source.kind === "unavailable") return { kind: "unavailable" };
-    const evidence = toolUsageEvidence(source.callsByTool, identities);
-    return evidence.observed ? { kind: "observed", calls: evidence.calls ?? 0 } : { kind: "not-observed" };
+    const evidence = toolUsageEvidence(source, tool);
+    return evidence.observed ? { kind: "observed", evidence } : { kind: "not-observed" };
 }
 
 /**
@@ -47,7 +47,7 @@ export function ToolUsagePanel({
 }): React.JSX.Element {
     const telemetry = useUsageTelemetry("tool-usage", { startDate, endDate });
     return toolUsageView({
-        state: stateFor(telemetry, canonicalToolIdentity(tool)),
+        state: stateFor(telemetry, tool),
         usageLink
     });
 }

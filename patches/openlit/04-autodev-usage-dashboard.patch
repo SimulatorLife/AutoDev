@@ -3,7 +3,7 @@ new file mode 100644
 index 00000000..f6326cec
 --- /dev/null
 +++ b/src/client/src/__tests__/clickhouse/seed/autodev-usage-dashboard.test.ts
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,434 @@
 +import dashboard from "@/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json";
 +
 +type SeedWidget = {
@@ -168,6 +168,8 @@ index 00000000..f6326cec
 +			"MCP tool-call errors",
 +			"MCP tool calls by tool name",
 +			"MCP tool calls by server",
++			"MCP tool calls by server and tool",
++			"MCP tool errors by server and tool",
 +		];
 +		for (const title of g10Titles) {
 +			const widget = widgets.find((candidate) => candidate.title === title);
@@ -210,6 +212,8 @@ index 00000000..f6326cec
 +			"MCP tool-call errors",
 +			"MCP tool calls by tool name",
 +			"MCP tool calls by server",
++			"MCP tool calls by server and tool",
++			"MCP tool errors by server and tool",
 +		];
 +		for (const title of g10Titles) {
 +			const widget = widgets.find((candidate) => candidate.title === title);
@@ -320,6 +324,38 @@ index 00000000..f6326cec
 +				fn: "count",
 +				as: "calls",
 +			},
++		]);
++	});
++
++	it("groups MCP calls, latency, and errors by verified server and backend tool", () => {
++		const calls = widgets.find(
++			(candidate) => candidate.title === "MCP tool calls by server and tool",
++		);
++		expect(calls?.properties.groupAxes).toEqual(["g0", "g1"]);
++		expect(calls?.properties.resultLimit).toBe(1000);
++		expect(calls?.config.structuredQuery?.query?.groupBy).toEqual([
++			"autodev.mcp.server",
++			"autodev.mcp.tool.name",
++		]);
++		expect(calls?.config.structuredQuery?.query?.aggregations).toEqual([
++			{ fn: "count", as: "calls" },
++			{ fn: "p95", field: "duration", as: "p95_seconds" },
++		]);
++
++		const errors = widgets.find(
++			(candidate) => candidate.title === "MCP tool errors by server and tool",
++		);
++		expect(errors?.config.structuredQuery?.query?.filters).toEqual(
++			expect.arrayContaining([
++				{ target: "status", op: "eq", value: "ERROR" },
++			]),
++		);
++		expect(errors?.config.structuredQuery?.query?.groupBy).toEqual([
++			"autodev.mcp.server",
++			"autodev.mcp.tool.name",
++		]);
++		expect(errors?.config.structuredQuery?.query?.aggregations).toEqual([
++			{ fn: "count", as: "errors" },
 +		]);
 +	});
 +
@@ -450,7 +486,7 @@ new file mode 100644
 index 00000000..d8ec8252
 --- /dev/null
 +++ b/src/client/src/clickhouse/seed-data/openlit-dashboard-AutoDev-Usage-layout.json
-@@ -0,0 +1,1045 @@
+@@ -0,0 +1,1191 @@
 +{
 +  "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b001",
 +  "title": "Usage",
@@ -1155,6 +1191,138 @@ index 00000000..d8ec8252
 +        }
 +      }
 +    },
++    "47c52af8-0c4a-4e85-8a9e-a8f85745b210": {
++      "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b210",
++      "title": "MCP tool calls by server and tool",
++      "description": "Source-owned MCP `tools/call` spans grouped by the exact admitted backend server (`autodev.mcp.server`) and tool (`autodev.mcp.tool.name`) pair. The calls count includes successes and failures; P95 is the gateway span round-trip duration, not backend execution time. Arguments and results are never exported. The widget opts into workspace and agent variables with Span scope override.",
++      "type": "BAR_CHART",
++      "properties": {
++        "xAxis": "g0",
++        "yAxis": "calls",
++        "groupAxes": [
++          "g0",
++          "g1"
++        ],
++        "resultLimit": 1000,
++        "color": "#0ea5e9",
++        "optInVariables": [
++          "workspace",
++          "agent"
++        ],
++        "variableScopeOverrides": {
++          "workspace": "span",
++          "agent": "span"
++        }
++      },
++      "config": {
++        "signal": "traces",
++        "structuredQuery": {
++          "mode": "aggregate",
++          "query": {
++            "signal": "traces",
++            "aiSelector": false,
++            "filters": [
++              {
++                "target": "attribute",
++                "scope": "resource",
++                "key": "service.name",
++                "op": "eq",
++                "value": "autodev-chatgpt-mcp"
++              },
++              {
++                "target": "attribute",
++                "scope": "span",
++                "key": "mcp.method.name",
++                "op": "eq",
++                "value": "tools/call"
++              }
++            ],
++            "groupBy": [
++              "autodev.mcp.server",
++              "autodev.mcp.tool.name"
++            ],
++            "aggregations": [
++              {
++                "fn": "count",
++                "as": "calls"
++              },
++              {
++                "fn": "p95",
++                "field": "duration",
++                "as": "p95_seconds"
++              }
++            ],
++            "limit": 1000
++          }
++        }
++      }
++    },
++    "47c52af8-0c4a-4e85-8a9e-a8f85745b211": {
++      "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b211",
++      "title": "MCP tool errors by server and tool",
++      "description": "Source-owned MCP `tools/call` spans with ERROR status grouped by the exact admitted backend server (`autodev.mcp.server`) and tool (`autodev.mcp.tool.name`) pair. Error messages, arguments, and results are never exported. The widget opts into workspace and agent variables with Span scope override.",
++      "type": "BAR_CHART",
++      "properties": {
++        "xAxis": "g0",
++        "yAxis": "errors",
++        "groupAxes": [
++          "g0",
++          "g1"
++        ],
++        "resultLimit": 1000,
++        "color": "#dc2626",
++        "optInVariables": [
++          "workspace",
++          "agent"
++        ],
++        "variableScopeOverrides": {
++          "workspace": "span",
++          "agent": "span"
++        }
++      },
++      "config": {
++        "signal": "traces",
++        "structuredQuery": {
++          "mode": "aggregate",
++          "query": {
++            "signal": "traces",
++            "aiSelector": false,
++            "filters": [
++              {
++                "target": "attribute",
++                "scope": "resource",
++                "key": "service.name",
++                "op": "eq",
++                "value": "autodev-chatgpt-mcp"
++              },
++              {
++                "target": "attribute",
++                "scope": "span",
++                "key": "mcp.method.name",
++                "op": "eq",
++                "value": "tools/call"
++              },
++              {
++                "target": "status",
++                "op": "eq",
++                "value": "ERROR"
++              }
++            ],
++            "groupBy": [
++              "autodev.mcp.server",
++              "autodev.mcp.tool.name"
++            ],
++            "aggregations": [
++              {
++                "fn": "count",
++                "as": "errors"
++              }
++            ],
++            "limit": 1000
++          }
++        }
++      }
++    },
 +    "47c52af8-0c4a-4e85-8a9e-a8f85745b108": {
 +      "id": "47c52af8-0c4a-4e85-8a9e-a8f85745b108",
 +      "title": "Failed attempts by provider",
@@ -1490,6 +1658,20 @@ index 00000000..d8ec8252
 +        "i": "47c52af8-0c4a-4e85-8a9e-a8f85745b209",
 +        "x": 0,
 +        "y": 13,
++        "w": 4,
++        "h": 2
++      },
++      {
++        "i": "47c52af8-0c4a-4e85-8a9e-a8f85745b210",
++        "x": 0,
++        "y": 15,
++        "w": 4,
++        "h": 2
++      },
++      {
++        "i": "47c52af8-0c4a-4e85-8a9e-a8f85745b211",
++        "x": 0,
++        "y": 17,
 +        "w": 4,
 +        "h": 2
 +      }

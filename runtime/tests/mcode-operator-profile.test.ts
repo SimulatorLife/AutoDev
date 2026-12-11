@@ -496,7 +496,10 @@ test("the model-API profile hosts every model-API provider with its served budge
         assert.equal(block.options.baseURL, "https://chat.lewd.win/v1");
         // The credential is a reference the host resolves from its environment.
         assert.equal(block.options.apiKey, "${LATTICE_API_KEY}");
-        assert.deepEqual(Object.keys(block.models), lattice.models.map((model) => model.id));
+        assert.deepEqual(
+            Object.keys(block.models),
+            lattice.models.map((model) => model.id)
+        );
         for (const model of lattice.models) {
             assert.deepEqual(block.models[model.id].limit, model.limits, `${model.id} carries its served budget`);
         }
@@ -508,7 +511,11 @@ test("the model-API profile hosts every model-API provider with its served budge
         assert.equal(config.agents.default.features.delegation, false);
         assert.equal(config.askUser.enabled, false);
         for (const file of ["AGENTS.md", "hooks.json", "permission.json"]) {
-            assert.equal(readFileSync(path.join(profile, file), "utf8"), readFileSync(path.join(fixture.managedProfile, file), "utf8"), `${file} matches the managed profile`);
+            assert.equal(
+                readFileSync(path.join(profile, file), "utf8"),
+                readFileSync(path.join(fixture.managedProfile, file), "utf8"),
+                `${file} matches the managed profile`
+            );
         }
         assert.equal(existsSync(path.join(fixture.operatorProfile, "config.yaml")), false, "the operator profile is not created");
     });

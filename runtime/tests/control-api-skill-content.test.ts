@@ -6,7 +6,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { didHandleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -234,7 +235,9 @@ test("a repository-scoped skill is observed when its generated copy carries the 
         }
     };
     // RuleSync rewrites the frontmatter; the body is what the agent reads.
-    const generated = await convergence("---\nname: release-checklist\ndescription: >-\n  Steps for cutting a release.\n---\n# Release checklist\n\nCheck the release.\n");
+    const generated = await convergence(
+        "---\nname: release-checklist\ndescription: >-\n  Steps for cutting a release.\n---\n# Release checklist\n\nCheck the release.\n"
+    );
     assert.equal(generated?.convergence, "converged");
     assert.notEqual(generated?.observedGeneration, null);
     const stale = await convergence("---\nname: release-checklist\ndescription: Steps.\n---\n# Release checklist\n\nAn older body.\n");

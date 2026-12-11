@@ -157,6 +157,18 @@ jobs:
           tests/autodev-operations-cli.test.ts
           tests/control-api-operations.test.ts
 
+      - name: Test pinned Supergateway MCP transport on Linux
+        env:
+          AUTODEV_TEST_SUPERGATEWAY: "1"
+        working-directory: runtime
+        run: >-
+          node
+          --import ./tests/support/isolate-autodev-state.ts
+          --test
+          --test-name-pattern
+          "real combined MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery"
+          tests/chatgpt-supergateway.integration.test.ts
+
       - name: Test the container sandbox
         working-directory: runtime
         run: >-
@@ -202,8 +214,8 @@ jobs:
           tests/control-api-operations.test.ts
 
   windows:
-    # Incur's generated CLI, MCP, and HTTP adapters must work in AutoDev's
-    # native Windows runtime as well as the Unix CI lanes.
+    # Extra portable operation-surface check. AutoDev's supported platforms
+    # remain macOS and Linux; this lane does not qualify a full Windows runtime.
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

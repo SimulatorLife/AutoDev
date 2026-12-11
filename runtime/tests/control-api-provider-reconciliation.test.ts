@@ -3,7 +3,8 @@ import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { didHandleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
@@ -108,7 +109,7 @@ async function readProvider(
         pathname: string
     ) => Promise<{
         body: Record<string, unknown> | null;
-    }>,
+    }>
 ): Promise<ProviderRecord> {
     const read = await call("GET", "/control/providers");
     const providers = read.body?.providers as ProviderRecord[] | undefined;

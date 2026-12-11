@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
-import { didHandleControlApiRequest, getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
@@ -311,6 +312,7 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
     for (const directory of [codexHome, catalogueDirectory, projectA, projectB]) {
         mkdirSync(directory);
     }
+    for (const workspace of [projectA, projectB]) mkdirSync(path.join(workspace, ".git"));
     ensureLocalAdmission(codexHome);
     const environment = { HOME: home, CODEX_HOME: codexHome };
 
@@ -565,7 +567,8 @@ test("external-admitted backend pool enforces concurrent workspace isolation, re
         // Verify OTel span workspace attribution and session observation workspace labels.
         const spans = getFinishedSpans();
         const workspacesObserved = new Set(spans.map((span) => span.attributes["autodev.workspace"]));
-        assert.ok(workspacesObserved.has("AutoDev-repo"));
+        const workspaceKeys = [...workspacesObserved].filter((workspace): workspace is string => typeof workspace === "string");
+        assert.ok(workspacesObserved.has("AutoDev-repo"), `workspace span keys: ${workspaceKeys.join(", ")}`);
         assert.ok(workspacesObserved.has("adhoc-other-project"));
         assert.ok(!workspacesObserved.has("autodev-catalogue"));
         assert.ok(observations.some((obs) => obs.workspace === "AutoDev-repo"));
@@ -766,12 +769,12 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
     const cliEnvelope = JSON.parse(cliOutput.join("")) as { readonly data?: Record<string, unknown> };
     assert.deepEqual(cliEnvelope.data ?? cliEnvelope, directHttpEnvelope.data);
 
-    const mcpRequest = async (id: number, method: string, params?: Record<string, unknown>) =>
+    const mcpRequest = async (id: number, method: string, parameters?: Record<string, unknown>) =>
         operations.fetch(
             new Request("http://autodev.test/mcp", {
                 method: "POST",
                 headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-                body: JSON.stringify({ jsonrpc: "2.0", id, method, ...(params && { params }) })
+                body: JSON.stringify({ jsonrpc: "2.0", id, method, ...(parameters && { params: parameters }) })
             })
         );
     const toolsResponse = await mcpRequest(1, "tools/list");

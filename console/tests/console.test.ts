@@ -97,6 +97,7 @@ import { ProviderStatusBadge } from "../src/features/providers/provider-status.t
 import { providerUsageView } from "../src/features/providers/provider-usage/view.ts";
 import { ProviderLimitsControls } from "../src/features/providers/ProviderLimitsControls.ts";
 import { ProviderRoleControls } from "../src/features/providers/ProviderRoleControls.ts";
+import { toolUsageEvidence } from "../src/features/tools/tool-usage.ts";
 import { toolUsageView } from "../src/features/tools/tool-usage-view.ts";
 import {
     AgentDetailView,
@@ -1810,7 +1811,11 @@ test("Agent detail renders the reconciliation its own response requires of it", 
     assert.match(unobserved, /aria-label="Reconciliation state"/);
     // Absent evidence is an absence, not an empty value that reads as "none".
     assert.match(unobserved, /The Runtime has not observed this agent&#x27;s applied state/);
-    assert.match(unobserved, /data-field="desired-generation"><span[^>]*data-not-observed="true"/, "an unobserved generation must read as not observed");
+    assert.match(
+        unobserved,
+        /data-field="desired-generation"><span[^>]*data-not-observed="true"/,
+        "an unobserved generation must read as not observed"
+    );
     assert.equal(/data-field="last-error"><\/dd>/.test(unobserved), false, "an absent last error must not render as an empty value");
 
     // Observed evidence reaches the page too: a status that is only ever
@@ -3903,9 +3908,12 @@ test("Usage role and provider breakdowns use distinct semantic chart series", ()
         agentLaunches: UNOBSERVED_AGENT_LAUNCHES,
         attemptsByProvider: [{ provider: "codex", count: 5 }],
         attemptsByModel: null,
-        callsByTool: [],
         mcpCallsByServer: null,
-        mcpCallsByServerPartial: false
+        mcpCallsByServerPartial: false,
+        mcpToolCallsByServerAndTool: null,
+        mcpToolCallsByServerAndToolPartial: true,
+        mcpToolErrorsByServerAndTool: null,
+        mcpToolErrorsByServerAndToolPartial: true
     };
     const markup = renderToStaticMarkup(React.createElement(UsageView, { metrics }));
 
@@ -3958,9 +3966,9 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
                 p95ProviderSiteMs: null,
                 estimatedCostUsd: 0.01,
                 physicalAttempts: 8320,
-                mcpCalls: 6,
+                mcpCalls: 7,
                 p95McpDurationMs: 84.31341649999999,
-                mcpErrors: 0,
+                mcpErrors: 1,
                 failedAttempts: 0,
                 attemptErrorsByProvider: [],
                 contextCompactions: 0,
@@ -3993,9 +4001,32 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
                 agentLaunches: UNOBSERVED_AGENT_LAUNCHES,
                 attemptsByProvider: [{ provider: "codex", count: 3419 }],
                 attemptsByModel: null,
-                callsByTool: [{ tool: "", count: 1234 }],
-                mcpCallsByServer: null,
-                mcpCallsByServerPartial: false
+                mcpCallsByServer: [{ server: "filesystem", role: "orchestrator", count: 5 }],
+                mcpCallsByServerPartial: true,
+                mcpToolCallsByServerAndTool: [
+                    { server: "filesystem", tool: "read_text_file", calls: 5, p95DurationMs: 84.3 },
+                    { server: "lsp", tool: "read_text_file", calls: 2, p95DurationMs: 31.5 }
+                ],
+                mcpToolCallsByServerAndToolPartial: false,
+                mcpToolErrorsByServerAndTool: [{ server: "filesystem", tool: "read_text_file", errors: 1 }],
+                mcpToolErrorsByServerAndToolPartial: false
+            },
+            mcpInventory: {
+                kind: "observed",
+                servers: [
+                    {
+                        name: "filesystem",
+                        enabled: true,
+                        transport: "stdio",
+                        targetOverrides: [],
+                        declared: true,
+                        roles: ["orchestrator"]
+                    }
+                ],
+                sourceValidity: true,
+                validationIssues: [],
+                runtime: null,
+                runtimeFailure: null
             }
         })
     );
@@ -4005,7 +4036,15 @@ test("Usage values stay readable at large scales and keep unattributed groups ex
     assert.match(markup, /Not attributed/);
     assert.match(markup, /8,320/);
     assert.match(markup, /3,419/);
-    assert.match(markup, /1,234/);
+    assert.match(markup, /Calls by server and backend tool/);
+    assert.match(markup, /≥ 5/);
+    assert.match(markup, /Historical server coverage is incomplete/);
+    assert.equal(markup.match(/read_text_file/gu)?.length, 2);
+    assert.match(markup, /filesystem/);
+    assert.match(markup, /lsp/);
+    assert.match(markup, /84\.3 ms/);
+    assert.match(markup, /1/);
+    assert.doesNotMatch(markup, /MCP Calls by Tool Name/);
 });
 
 test("the Usage scope control offers Active sessions and is no longer labelled a time range", () => {
@@ -4422,9 +4461,12 @@ test("UsageView with empty arrays still reports no synthetic counts", () => {
                 agentLaunches: UNOBSERVED_AGENT_LAUNCHES,
                 attemptsByProvider: [],
                 attemptsByModel: [],
-                callsByTool: [],
                 mcpCallsByServer: null,
-                mcpCallsByServerPartial: false
+                mcpCallsByServerPartial: false,
+                mcpToolCallsByServerAndTool: null,
+                mcpToolCallsByServerAndToolPartial: true,
+                mcpToolErrorsByServerAndTool: null,
+                mcpToolErrorsByServerAndToolPartial: true
             }
         })
     );
@@ -12103,14 +12145,14 @@ test("Catalog collections fail closed on unreadable responses", async () => {
     assert.equal((await fetchMcps(config, serve({ ...mcps, servers: [] }))).kind, "ok");
 });
 
-test("the workspace catalog fails closed on unreadable responses", async () => {
+test("the workspace catalog fetcher returns the canonical Incur operation result", async () => {
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
     const serve = (body: unknown) => ({
-        fetchImpl: async () => Response.json(body)
+        fetchImpl: async () => Response.json({ ok: true, data: body, meta: { operation: "list-workspace-catalog" } })
     });
     const workspaceId = "SimulatorLife/AutoDev";
-    // The catalog scopes every Memory read, so an unreadable catalog must not
-    // reach the selector as "no workspaces are configured".
+    // The catalog result is passed to Console consumers in the shape defined
+    // by the canonical operation.
     const catalog = {
         schema: "autodev-control-workspaces-v3",
         source: "config/workspaces.json",
@@ -12141,30 +12183,11 @@ test("the workspace catalog fails closed on unreadable responses", async () => {
             }
         ]
     };
-    assert.equal((await fetchWorkspaces(config, serve(catalog))).kind, "ok");
-    for (const broken of [
-        { ...catalog, schema: "autodev-control-workspaces-v0" },
-        { ...catalog, catalogStatus: "unknown" },
-        { ...catalog, workspaces: {} },
-        { ...catalog, workspaces: [{ id: workspaceId }] },
-        { ...catalog, workspaces: [{ ...catalog.workspaces[0], enabled: "yes" }] },
-        {
-            ...catalog,
-            workspaces: [
-                {
-                    ...catalog.workspaces[0],
-                    agentRoles: [1],
-                    configuration: { status: "configured" },
-                    runtime: { status: "not-observed" }
-                }
-            ]
-        }
-    ]) {
-        assert.equal((await fetchWorkspaces(config, serve(broken))).kind, "invalid-response", JSON.stringify(broken));
-    }
+    const listed = await fetchWorkspaces(config, serve(catalog));
+    assert.deepEqual(listed, { kind: "ok", data: catalog });
 
-    // An unavailable catalog is a legitimate observed state and must keep its
-    // own status rather than being flattened into an invalid response.
+    // An unavailable catalog is a legitimate operation result and keeps its
+    // own status in the Console.
     const unavailable = await fetchWorkspaces(config, serve({ ...catalog, catalogStatus: "unavailable", totalWorkspaces: null }));
     assert.equal(unavailable.kind, "ok");
 });
@@ -13978,7 +14001,7 @@ test("ToolDetailView renders source authority, edit surface, and unobserved hist
     assert.match(markup, /Source authority/);
     assert.match(markup, /Role exposure/);
     assert.match(markup, /Historical use/);
-    assert.match(markup, /No recorded tool calls/);
+    assert.match(markup, /No per-tool evidence could be matched/);
     assert.match(markup, /href="\/mcps\/lsp"/);
     // No raw usage values are rendered when unobserved.
     assert.doesNotMatch(markup, /0</);
@@ -14153,6 +14176,52 @@ test("every detail view titles its resource with the one canonical entity title"
     }
 });
 
+test("tool usage joins historical evidence by exact server and backend tool identity", () => {
+    const source = {
+        kind: "available" as const,
+        callsByServerAndTool: [
+            { server: "filesystem", tool: "read_file", calls: 18, p95DurationMs: 24.5 },
+            { server: "lsp", tool: "read_file", calls: 4, p95DurationMs: 11.2 }
+        ],
+        callsPartial: false,
+        errorsByServerAndTool: [{ server: "lsp", tool: "read_file", errors: 1 }],
+        errorsPartial: false
+    };
+
+    assert.deepEqual(toolUsageEvidence(source, { server: "lsp", name: "read_file" }), {
+        calls: 4,
+        errors: 1,
+        p95DurationMs: 11.2,
+        callsPartial: false,
+        errorsPartial: false,
+        observed: true
+    });
+    assert.deepEqual(toolUsageEvidence(source, { server: "commands", name: "read_file" }), {
+        calls: 0,
+        errors: 0,
+        p95DurationMs: null,
+        callsPartial: false,
+        errorsPartial: false,
+        observed: true
+    });
+
+    const partial = toolUsageEvidence(
+        { ...source, callsPartial: true, errorsPartial: true },
+        {
+            server: "commands",
+            name: "read_file"
+        }
+    );
+    assert.deepEqual(partial, {
+        calls: null,
+        errors: null,
+        p95DurationMs: null,
+        callsPartial: false,
+        errorsPartial: false,
+        observed: false
+    });
+});
+
 test("ToolDetailView surfaces observed historical use and falls back to Unavailable when telemetry errors", () => {
     const observedMarkup = renderToStaticMarkup(
         React.createElement(ToolDetailView, {
@@ -14173,7 +14242,17 @@ test("ToolDetailView surfaces observed historical use and falls back to Unavaila
             validity: "valid",
             executionContractObserved: true,
             usagePanel: toolUsageView({
-                state: { kind: "observed", calls: 12 },
+                state: {
+                    kind: "observed",
+                    evidence: {
+                        calls: 12,
+                        errors: 2,
+                        p95DurationMs: 4.2,
+                        callsPartial: false,
+                        errorsPartial: false,
+                        observed: true
+                    }
+                },
                 usageLink: "/usage"
             })
         })
@@ -14181,6 +14260,9 @@ test("ToolDetailView surfaces observed historical use and falls back to Unavaila
     assert.match(observedMarkup, /data-tool-name="mcp__codex_app__request_user_input"/);
     assert.match(observedMarkup, /Calls \(24h\)/);
     assert.match(observedMarkup, /12/);
+    assert.match(observedMarkup, /Errors \(24h\)/);
+    assert.match(observedMarkup, /P95 gateway duration \(24h\)/);
+    assert.match(observedMarkup, /4\.2 ms/);
 
     const unavailableMarkup = renderToStaticMarkup(
         React.createElement(ToolDetailView, {
@@ -14207,6 +14289,30 @@ test("ToolDetailView surfaces observed historical use and falls back to Unavaila
         })
     );
     assert.match(unavailableMarkup, /Usage telemetry unavailable/);
+});
+
+test("ToolUsageView labels partial calls as a lower bound and withholds P95", () => {
+    const markup = renderToStaticMarkup(
+        toolUsageView({
+            state: {
+                kind: "observed",
+                evidence: {
+                    calls: 12,
+                    errors: null,
+                    p95DurationMs: null,
+                    callsPartial: true,
+                    errorsPartial: false,
+                    observed: true
+                }
+            },
+            usageLink: "/usage"
+        })
+    );
+
+    assert.match(markup, /≥ 12/);
+    assert.match(markup, /P95 gateway duration \(24h\)/);
+    assert.match(markup, /lower bounds/);
+    assert.doesNotMatch(markup, /4\.2 ms/);
 });
 
 test("the generic Runtime refusal makes no claim about why", async () => {

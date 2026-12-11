@@ -15,9 +15,7 @@ cannot support. A report that lists only the failures cannot be read as a
 summary of the installation.
 */
 export function formatQualificationRun(run: QualificationRun): string[] {
-    const lines = [
-        `AutoDev qualification: ${run.status} (generation ${run.generation}, ${String(run.checks.length)} checks)`
-    ];
+    const lines = [`AutoDev qualification: ${run.status} (generation ${run.generation}, ${String(run.checks.length)} checks)`];
     for (const evidence of run.checks) {
         lines.push(`  [${evidence.status}] ${evidence.area}/${evidence.id} — ${evidence.title}`);
         if (evidence.detail) lines.push(`      ${evidence.detail}`);

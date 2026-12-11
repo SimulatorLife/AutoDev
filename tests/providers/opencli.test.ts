@@ -92,7 +92,10 @@ test("Gemini discovery requires an authenticated explicit check; passive reads n
         assert.equal(requests.length, 0);
         const refreshed = await check();
         assert.equal(refreshed.status, 200);
-        assert.deepEqual((await refreshed.json() as { data: { id: string }[] }).data.map((entry) => entry.id), ["opencli-gemini-3.1-pro"]);
+        assert.deepEqual(
+            ((await refreshed.json()) as { data: { id: string }[] }).data.map((entry) => entry.id),
+            ["opencli-gemini-3.1-pro"]
+        );
         assert.equal((await fetch(url)).status, 200);
         assert.equal(requests.length, 1);
         isAvailable = false;

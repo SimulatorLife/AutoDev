@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import {
@@ -42,6 +43,7 @@ import { canProviderRouteModel, providerModelRouteability } from "@simulatorlife
 import { isKeychainSecretName, resolveManagedSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { readPublishedGatewayRoles } from "../shared/local-admission.ts";
 import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { COOLDOWNS } from "./cooldown/index.ts";
@@ -202,6 +204,10 @@ export interface RoutingRuntime {
     liveProviderCount?: (provider: string) => number;
     quotaExclusion?: typeof QUOTA_POLL.exclusion;
     cooldown?: typeof COOLDOWNS.get;
+    /**
+    The roles the gateway publishes to remote clients, or `null` when unknown.
+    */
+    publishedGatewayRoles?: () => ReadonlySet<string> | null;
 }
 
 /**
@@ -478,6 +484,7 @@ export interface ProviderOverrideResetCounts {
 
 export class RoutingPolicy {
     private runtime: RoutingRuntime;
+    private readonly readGatewayRoles: () => ReadonlySet<string> | null;
     private isApplyingRemoteSync = false;
     private mutationListener: ((state: RoutingPolicyState) => void) | null = null;
     /**
@@ -520,7 +527,9 @@ export class RoutingPolicy {
         this.config = config;
         this.routes = buildRoutes(config, environment);
         this.configFile = configFile;
+        const codexHome = environment.CODEX_HOME?.trim() || path.join(environment.HOME?.trim() || homedir(), ".codex");
         this.runtime = runtime;
+        this.readGatewayRoles = () => readPublishedGatewayRoles(codexHome);
     }
 
     private applyProviderEnablement(key: string, isEnabled: boolean): boolean {
@@ -545,11 +554,7 @@ export class RoutingPolicy {
         if (reasoningEffort === null) nextEffort = undefined;
         else if (reasoningEffort !== undefined) nextEffort = reasoningEffort.trim();
 
-        if (
-            current?.priority === nextPriority &&
-            (current?.model ?? null) === nextModel &&
-            current?.reasoningEffort === nextEffort
-        ) {
+        if (current?.priority === nextPriority && (current?.model ?? null) === nextModel && current?.reasoningEffort === nextEffort) {
             return false;
         }
 
@@ -827,7 +832,9 @@ export class RoutingPolicy {
         const listingBlocker = this.modelListingBlocker(provider, model);
         if (listingBlocker) {
             recordExcluded("candidate_unavailable");
-            throw new AllocationUnavailableError(`Pinned model '${model}' on '${provider}' is unavailable for session ${sessionId}: ${listingBlocker}.`);
+            throw new AllocationUnavailableError(
+                `Pinned model '${model}' on '${provider}' is unavailable for session ${sessionId}: ${listingBlocker}.`
+            );
         }
         const blocked = this.allocationBlocker({ provider, model });
         if (blocked) {
@@ -1262,14 +1269,20 @@ export class RoutingPolicy {
   
   A provider that cannot reach the surface cannot serve the role, whatever
   the tier says, because the role's tools would simply be missing. This is
-  a property of the transport, not of the operator's switches.
+  a property of the transport, not of the operator's switches. A transport
+  that reaches tools through the gateway's remote ingress (OpenCLI's ChatGPT)
+  reaches only the roles the gateway publishes; when that set cannot be read,
+  the site's own refusal before the prompt is sent remains the check.
   */
     providerReachesRoleMcp(provider: unknown, agentRole: string | null | undefined): boolean {
         if (typeof provider !== "string" || provider.trim().length === 0) return false;
         const role = agentRole?.trim().toLowerCase();
         if (!role || !hasRoleContract(role)) return true;
         const contract = roleContract(role);
-        return doesProviderDeliverRoleMcp(provider, contract.mcp ?? []);
+        if (!doesProviderDeliverRoleMcp(provider, contract.mcp ?? [])) return false;
+        if (providerCapabilities(provider).mcpIngress !== "gateway") return true;
+        const published = (this.runtime.publishedGatewayRoles ?? this.readGatewayRoles)();
+        return published === null || published.has(role);
     }
 
     /**

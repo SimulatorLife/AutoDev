@@ -4,8 +4,8 @@ import type { AgentRole } from "../agents/types.ts";
 import type {
     externalWorkspaceAdmissionInputSchema,
     externalWorkspaceAdmissionsStatusSchema,
-    externalWorkspaceRevocationInputSchema,
     externalWorkspaceBindingViewSchema,
+    externalWorkspaceRevocationInputSchema,
     pendingExternalWorkspaceRequestSchema
 } from "../control-api/mcps.ts";
 import type { RuleSyncValidationIssue } from "../validation/types.ts";
@@ -219,24 +219,3 @@ export type ExternalWorkspaceAdmissionsStatus = z.infer<typeof externalWorkspace
 export type ExternalWorkspaceAdmissionMutation =
     | ({ readonly action: "admit" } & z.infer<typeof externalWorkspaceAdmissionInputSchema>)
     | ({ readonly action: "revoke" } & z.infer<typeof externalWorkspaceRevocationInputSchema>);
-
-/**
-Operator-initiated diagnostics-only ChatGPT conversation identity verification.
-Issues a single-use challenge bound strictly to one browser conversation UUID;
-never creates a goal-tab enrollment or authorizes browser mutations.
-*/
-export const CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH = "/control/mcp-gateway/conversation-verification";
-export const CHATGPT_CONVERSATION_VERIFICATION_SCHEMA_ID = "autodev-chatgpt-conversation-verification-v1" as const;
-
-export interface ChatgptConversationVerificationRequest {
-    readonly conversationId: string;
-}
-
-export interface ChatgptConversationVerificationResponse {
-    readonly schema: typeof CHATGPT_CONVERSATION_VERIFICATION_SCHEMA_ID;
-    readonly verificationId: string;
-    readonly browserConversationId: string;
-    readonly challenge: string;
-    readonly expiresAt: string;
-    readonly prompt: string;
-}

@@ -180,9 +180,10 @@ export function providerModelRows(
         }
     }
 
-    return rows.values().toArray().sort(
-        (left, right) => PROVIDER_MODEL_COLLATOR.compare(left.provider, right.provider) || PROVIDER_MODEL_COLLATOR.compare(left.id, right.id)
-    );
+    return rows
+        .values()
+        .toArray()
+        .sort((left, right) => PROVIDER_MODEL_COLLATOR.compare(left.provider, right.provider) || PROVIDER_MODEL_COLLATOR.compare(left.id, right.id));
 }
 
 export function unsupportedProviderModels(state: ProviderModelDiscoveryState): readonly UnsupportedProviderModel[] {

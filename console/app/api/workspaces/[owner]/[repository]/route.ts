@@ -2,8 +2,8 @@
 Same-origin boundary for writing one workspace's canonical configuration.
 
 The route receives the operator's edit, validates its same-origin browser
-context, and forwards a typed PATCH to Runtime using the server-side Control
-API credential. The browser never receives that credential and never
+context, and forwards a typed operation request to Runtime using the
+server-side Control API credential. The browser never receives that credential and never
 bypasses Runtime: the canonical catalog is written by the Runtime, which
 compares the revision the edit was decided on and refuses a write the
 catalog has moved past.
@@ -25,7 +25,7 @@ import type { NextRequest, NextResponse } from "next/server.js";
 
 import { type WorkspaceConfigSaveOutcome } from "../../../../../src/features/workspaces/config.ts";
 import { editorBaseRevision } from "../../../../../src/lib/server/canonical-source.ts";
-import { patchWorkspace, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
+import { readControlApiConfig, updateWorkspaceCatalogEntry } from "../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../src/lib/server/mutation-rejection.ts";
 import { isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../src/lib/workspace-paths.ts";
@@ -67,7 +67,7 @@ A conflict and a refused update are different facts: the first says the
 catalog moved under the write, the second says the write could not be
 expressed. They get different outcomes, and the reason is the Runtime's.
 */
-function saveOutcomeForFailure(result: Awaited<ReturnType<typeof patchWorkspace>>): WorkspaceConfigSaveOutcome {
+function saveOutcomeForFailure(result: Awaited<ReturnType<typeof updateWorkspaceCatalogEntry>>): WorkspaceConfigSaveOutcome {
     if (result.kind !== "http-error") return "failed";
     switch (result.code) {
         case "autodev_control_workspace_revision_conflict": {
@@ -90,7 +90,7 @@ A scope that is not configured and a scope that names no role are different
 facts, so the form says which one it means and the list is read from the
 names it carries.
 */
-type RoleScope = { readonly ok: true; readonly agentRoles: readonly string[] | null } | { readonly ok: false };
+type RoleScope = { readonly ok: true; readonly agentRoles: string[] | null } | { readonly ok: false };
 
 function readRoleScope(form: URLSearchParams): RoleScope {
     const mode = form.get("agentRolesMode");
@@ -146,10 +146,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ow
         return redirectToWorkspaces(returnTo, workspaceId, "failed");
     }
 
-    const result = await patchWorkspace(
-        owner,
-        repository,
+    const result = await updateWorkspaceCatalogEntry(
         {
+            workspaceId,
             expectedRevision,
             enabled: enabled === "true",
             baseBranch,

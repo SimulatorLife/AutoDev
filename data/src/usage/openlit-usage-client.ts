@@ -22,6 +22,8 @@ import {
     type UsageGitChangeUnsupportedFilter,
     type UsageGoalMcpCallEvidence,
     type UsageMcpServerCallCount,
+    type UsageMcpToolCallCount,
+    type UsageMcpToolErrorCount,
     type UsageMetricsData,
     type UsageProviderHopUnsupportedFilter,
     type UsageSessionBreakdown,
@@ -114,6 +116,8 @@ The per-server MCP breakdown: the durable evidence of which MCP server
 served which role's calls.
 */
 const MCP_BY_SERVER_WIDGET: UsageWidgetId = "mcp-by-server";
+const MCP_TOOL_CALLS_BY_SERVER_AND_TOOL_WIDGET: UsageWidgetId = "mcp-tool-calls-by-server-and-tool";
+const MCP_TOOL_ERRORS_BY_SERVER_AND_TOOL_WIDGET: UsageWidgetId = "mcp-tool-errors-by-server-and-tool";
 
 export const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     "logical-requests",
@@ -131,8 +135,9 @@ export const USAGE_WIDGET_IDS: readonly UsageWidgetId[] = [
     "mcp-calls",
     "mcp-duration",
     "mcp-errors",
-    "mcp-by-tool",
     MCP_BY_SERVER_WIDGET,
+    MCP_TOOL_CALLS_BY_SERVER_AND_TOOL_WIDGET,
+    MCP_TOOL_ERRORS_BY_SERVER_AND_TOOL_WIDGET,
     "attempt-errors-by-provider",
     CONTEXT_COMPACTION_WIDGET,
     CONTEXT_COMPACTION_TIME_SERIES_WIDGET,
@@ -253,6 +258,7 @@ export type OpenLITSessionResult =
 export type OpenLITGoalUsageResult =
     | { readonly kind: "ok"; readonly data: UsageGoalMcpCallEvidence }
     | { readonly kind: "invalid-goal-id" }
+    | { readonly kind: "invalid-session-id" }
     | { readonly kind: typeof OPENLIT_INVALID_RESPONSE_KIND }
     | { readonly kind: "unavailable" }
     | { readonly kind: "unauthorized"; readonly status: number }
@@ -393,11 +399,14 @@ export class OpenLITUsageClient {
     }
 
     async queryGoal(
-        goalId: unknown,
+        query: { readonly goalId: unknown; readonly sessionId?: unknown },
         selection: UsageSessionQuerySelection,
         options?: OpenLITUsageRequestOptions
     ): Promise<OpenLITGoalUsageResult> {
+        const { goalId } = query;
+        const sessionId = query.sessionId === undefined ? undefined : safeAutoDevelopmentSessionId(query.sessionId);
         if (typeof goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(goalId)) return { kind: "invalid-goal-id" };
+        if (query.sessionId !== undefined && sessionId === null) return { kind: "invalid-session-id" };
 
         try {
             const response = await this.fetchWithTimeout(
@@ -411,6 +420,7 @@ export class OpenLITUsageClient {
                     },
                     body: JSON.stringify({
                         goalId,
+                        ...(sessionId !== undefined && { sessionId }),
                         range: selection.range,
                         ...(selection.range === "CUSTOM" && {
                             customRange: selection.customRange
@@ -708,37 +718,6 @@ function parseSessionToolCallRow(value: unknown): UsageSessionToolCallRow | null
     return { server, tool: value.tool, calls, errors };
 }
 
-/**
-The shared gateway names each exposed tool `<scope>.<server>__<tool>`, where
-the scope is the bridge that admitted the call: the agent scope
-(`orchestrator`, `worker`, ...) for the hosted bridge, and `local.<scope>` for
-a local client's bridge. The fleet breakdown is about which tools were
-called, so one tool called through several bridges is one row: every scope
-segment before the server is folded away and the counts are summed. The tool
-part after `__` may itself contain dots (`playtest__playtest.readEpisode`).
-*/
-const TOOL_SCOPE_SEGMENT = /^[\w-]+$/u;
-const TOOL_NAME_COLLATOR = new Intl.Collator();
-
-function unscopedToolName(name: string): string {
-    const separator = name.indexOf("__");
-    if (separator <= 0) return name;
-    const dot = name.lastIndexOf(".", separator);
-    if (dot <= 0) return name;
-    const scope = name.slice(0, dot).split(".");
-    return scope.every((segment) => TOOL_SCOPE_SEGMENT.test(segment)) ? name.slice(dot + 1) : name;
-}
-
-function foldScopedToolCalls(rows: readonly { readonly name: string; readonly count: number }[]): { tool: string; count: number }[] {
-    const counts = new Map<string, number>();
-    for (const { name, count } of rows) {
-        const tool = unscopedToolName(name);
-        counts.set(tool, (counts.get(tool) ?? 0) + count);
-    }
-    return Array.from(counts, ([tool, count]) => ({ tool, count })).toSorted(
-        (left, right) => right.count - left.count || TOOL_NAME_COLLATOR.compare(left.tool, right.tool)
-    );
-}
 
 function parseSessionSkillReadRow(value: unknown): UsageSessionSkillReadRow | null {
     if (!isRecord(value) || Object.keys(value).length !== 3) return null;
@@ -1171,7 +1150,12 @@ absence, never as a placeholder: the gateway serves many roles from one
 process, so the role is a fact about the call, and a call without one
 belongs to no role that can be named.
 */
-function mcpCallsByServerRows(widget: OpenLITWidgetResult | undefined): readonly UsageMcpServerCallCount[] | null {
+interface ParsedMcpServerCallRows {
+    readonly rows: readonly UsageMcpServerCallCount[];
+    readonly partial: boolean;
+}
+
+function mcpCallsByServerRows(widget: OpenLITWidgetResult | undefined): ParsedMcpServerCallRows | null {
     if (!widget?.observed || !widget.yAxis) return null;
     const axes = widget.groupAxes;
     if (!axes || axes.length < 2) return null;
@@ -1179,20 +1163,116 @@ function mcpCallsByServerRows(widget: OpenLITWidgetResult | undefined): readonly
     const roleAxis = axes[1];
     if (!serverAxis || !roleAxis) return null;
     const rows: UsageMcpServerCallCount[] = [];
+    let partial = widget.partial;
     for (const candidate of widget.rows) {
-        if (!isRecord(candidate)) return null;
+        if (!isRecord(candidate)) {
+            partial = true;
+            continue;
+        }
         const server = candidate[serverAxis];
         const count = numberValue(candidate[widget.yAxis]);
-        if (count === null || typeof server !== "string" || count < 0 || server.length === 0) return null;
         const role = candidate[roleAxis];
-        if (role !== undefined && role !== null && typeof role !== "string") return null;
+        if (
+            count === null ||
+            !Number.isSafeInteger(count) ||
+            count < 0 ||
+            typeof server !== "string" ||
+            server.length === 0 ||
+            (role !== undefined && role !== null && typeof role !== "string")
+        ) {
+            partial = true;
+            continue;
+        }
+        if (role === undefined) partial = true;
         rows.push({
             server,
             role: typeof role === "string" && role.length > 0 ? role : null,
             count
         });
     }
-    return rows;
+    return { rows, partial };
+}
+
+interface ParsedMcpToolCallRows {
+    readonly rows: readonly UsageMcpToolCallCount[];
+    readonly partial: boolean;
+}
+
+function mcpToolCallRows(widget: OpenLITWidgetResult | undefined): ParsedMcpToolCallRows | null {
+    if (!widget?.observed || !widget.yAxis) return null;
+    const axes = widget.groupAxes;
+    const serverAxis = axes?.[0];
+    const toolAxis = axes?.[1];
+    if (!serverAxis || !toolAxis) return null;
+
+    const rows: UsageMcpToolCallCount[] = [];
+    let partial = widget.partial;
+    for (const candidate of widget.rows) {
+        if (!isRecord(candidate)) {
+            partial = true;
+            continue;
+        }
+        const server = candidate[serverAxis];
+        const tool = candidate[toolAxis];
+        const calls = numberValue(candidate[widget.yAxis]);
+        if (
+            typeof server !== "string" ||
+            server.length === 0 ||
+            typeof tool !== "string" ||
+            tool.length === 0 ||
+            calls === null ||
+            !Number.isSafeInteger(calls) ||
+            calls < 0
+        ) {
+            // Old spans have no gateway-verified backend tool name. Keep
+            // the valid groups and let total reconciliation expose the gap.
+            partial = true;
+            continue;
+        }
+        const p95Seconds = numberValue(candidate.p95_seconds);
+        const p95DurationMs = p95Seconds === null || p95Seconds < 0 ? null : milliseconds(p95Seconds);
+        rows.push({ server, tool, calls, p95DurationMs });
+    }
+    return { rows, partial };
+}
+
+interface ParsedMcpToolErrorRows {
+    readonly rows: readonly UsageMcpToolErrorCount[];
+    readonly partial: boolean;
+}
+
+function mcpToolErrorRows(widget: OpenLITWidgetResult | undefined): ParsedMcpToolErrorRows | null {
+    if (!widget?.observed || !widget.yAxis) return null;
+    const axes = widget.groupAxes;
+    const serverAxis = axes?.[0];
+    const toolAxis = axes?.[1];
+    if (!serverAxis || !toolAxis) return null;
+
+    const rows: UsageMcpToolErrorCount[] = [];
+    let partial = widget.partial;
+    for (const candidate of widget.rows) {
+        if (!isRecord(candidate)) {
+            partial = true;
+            continue;
+        }
+        const server = candidate[serverAxis];
+        const tool = candidate[toolAxis];
+        const errors = numberValue(candidate[widget.yAxis]);
+        if (
+            typeof server !== "string" ||
+            server.length === 0 ||
+            typeof tool !== "string" ||
+            tool.length === 0 ||
+            errors === null ||
+            !Number.isSafeInteger(errors) ||
+            errors < 0
+        ) {
+            partial = true;
+            continue;
+        }
+        rows.push({ server, tool, errors });
+    }
+    return { rows, partial };
 }
 
 function contextCompactionRows(
@@ -1788,7 +1868,35 @@ function toUsageSnapshot(
     const attemptErrors = groupedRows(widgets.get("attempt-errors-by-provider"));
     const requests = groupedRows(widgets.get("requests-by-agent"));
     const requestsByModel = groupedRows(widgets.get("requests-by-model"));
-    const calls = groupedRows(widgets.get("mcp-by-tool"));
+    const mcpCalls = observedCount(widgets.get("mcp-calls"));
+    const mcpErrors = observedCount(widgets.get("mcp-errors"));
+    const mcpServerWidget = widgets.get(MCP_BY_SERVER_WIDGET);
+    const parsedMcpServerRows = mcpCallsByServerRows(mcpServerWidget);
+    const mcpServerCallTotal = parsedMcpServerRows?.rows.reduce((total, row) => total + row.count, 0) ?? null;
+    const mcpCallsByServerPartial =
+        !mcpServerWidget?.observed ||
+        parsedMcpServerRows === null ||
+        parsedMcpServerRows.partial ||
+        mcpCalls === null ||
+        mcpServerCallTotal === null ||
+        !Number.isSafeInteger(mcpServerCallTotal) ||
+        mcpServerCallTotal !== mcpCalls;
+    const mcpToolCallsWidget = widgets.get(MCP_TOOL_CALLS_BY_SERVER_AND_TOOL_WIDGET);
+    const parsedMcpToolCallRows = mcpToolCallRows(mcpToolCallsWidget);
+    const mcpToolErrorsWidget = widgets.get(MCP_TOOL_ERRORS_BY_SERVER_AND_TOOL_WIDGET);
+    const parsedMcpToolErrorRows = mcpToolErrorRows(mcpToolErrorsWidget);
+    const mcpToolCallsByServerAndToolPartial =
+        !mcpToolCallsWidget?.observed ||
+        parsedMcpToolCallRows === null ||
+        parsedMcpToolCallRows.partial ||
+        mcpCalls === null ||
+        parsedMcpToolCallRows.rows.reduce((total, row) => total + row.calls, 0) !== mcpCalls;
+    const mcpToolErrorsByServerAndToolPartial =
+        !mcpToolErrorsWidget?.observed ||
+        parsedMcpToolErrorRows === null ||
+        parsedMcpToolErrorRows.partial ||
+        mcpErrors === null ||
+        parsedMcpToolErrorRows.rows.reduce((total, row) => total + row.errors, 0) !== mcpErrors;
     const skillEvents = groupedRows(widgets.get("skill-events-by-event"));
     const logicalRequests = observedCount(widgets.get("logical-requests"));
     const { isCompactionObserved, isHopObserved, isServedModelObserved, unobservedSignals } = countedSignalAvailability(widgets, inventory);
@@ -1805,11 +1913,15 @@ function toUsageSnapshot(
         p95ProviderSiteMs: milliseconds(observedMetric(widgets.get("p95-provider-site"))),
         estimatedCostUsd: observedMetric(widgets.get("estimated-cost")),
         physicalAttempts: attempts === null ? null : attempts.reduce((total, row) => total + row.count, 0),
-        mcpCalls: observedMetric(widgets.get("mcp-calls")),
+        mcpCalls,
         p95McpDurationMs: milliseconds(observedMetric(widgets.get("mcp-duration"))),
-        mcpErrors: observedMetric(widgets.get("mcp-errors")),
-        mcpCallsByServer: mcpCallsByServerRows(widgets.get(MCP_BY_SERVER_WIDGET)),
-        mcpCallsByServerPartial: widgets.get(MCP_BY_SERVER_WIDGET)?.partial === true,
+        mcpErrors,
+        mcpCallsByServer: parsedMcpServerRows?.rows ?? null,
+        mcpCallsByServerPartial,
+        mcpToolCallsByServerAndTool: parsedMcpToolCallRows?.rows ?? null,
+        mcpToolCallsByServerAndToolPartial,
+        mcpToolErrorsByServerAndTool: parsedMcpToolErrorRows?.rows ?? null,
+        mcpToolErrorsByServerAndToolPartial,
         failedAttempts: attemptErrors === null ? null : attemptErrors.reduce((total, row) => total + row.count, 0),
         attemptErrorsByProvider: attemptErrors === null ? null : attemptErrors.map(({ name, count }) => ({ provider: name, count })),
         ...compactions,
@@ -1832,7 +1944,6 @@ function toUsageSnapshot(
         attemptsByProvider: attempts === null ? null : attempts.map(({ name, count }) => ({ provider: name, count })),
         attemptsByModel:
             isServedModelObserved && attemptsByModel !== null ? attemptsByModel.map(({ name, count }) => ({ model: name, count })) : null,
-        callsByTool: calls === null ? null : foldScopedToolCalls(calls)
     };
     const filterOptions: UsageFilterOptions = {
         workspace: observedFilterOptions(response, "workspace"),

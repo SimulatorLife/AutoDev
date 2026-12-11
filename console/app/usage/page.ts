@@ -29,6 +29,8 @@ import {
     type SessionChildUsageEntry,
     type SessionChildUsageSummary,
     type SessionDiagnosticsFailure,
+    type SessionLinkedGoalMcpUsageEntry,
+    type SessionLinkedGoalMcpUsageSummary,
     SessionDiagnosticsView,
     type SessionDiagnosticsViewState
 } from "../../src/features/usage/SessionDiagnosticsView.ts";
@@ -478,6 +480,8 @@ function goalMcpUsageFailure(result: Exclude<ConsoleGoalMcpUsageResult, { readon
             return `OpenLIT returned HTTP ${result.status} for the goal MCP call read.`;
         case "invalid-goal-id":
             return "The goal ID did not pass exact UUID validation.";
+        case "invalid-session-id":
+            return "The session ID did not pass AutoDev session identity validation.";
         case "invalid-response":
             return "OpenLIT returned data outside the fixed goal usage contract.";
     }
@@ -491,7 +495,7 @@ async function renderGoalDetail(
 ): Promise<React.JSX.Element> {
     const [changeResult, goalMcpResult] = await Promise.all([
         config ? fetchChangeAttribution({ goalId, offset: state.changesOffset }, config) : Promise.resolve(null),
-        loadOpenLITGoalUsage(goalId, sessionQuerySelection(state.selection))
+        loadOpenLITGoalUsage({ goalId }, sessionQuerySelection(state.selection))
     ]);
     const range = sessionRange(state.selection);
     return React.createElement(
@@ -936,6 +940,7 @@ store does not have still shows its rollouts, its router requests and its
 failures.
 */
 const MAX_LINKED_CHILD_USAGE_QUERIES = 12;
+const MAX_LINKED_GOAL_MCP_USAGE_QUERIES = 12;
 
 function collectLinkedChildMetadata(
     report: SessionDiagnosticsReport,
@@ -1092,6 +1097,30 @@ async function loadLinkedChildUsage(
     };
 }
 
+async function loadLinkedGoalMcpUsage(
+    report: SessionDiagnosticsReport,
+    sessionId: string,
+    querySelection: UsageSessionQuerySelection
+): Promise<SessionLinkedGoalMcpUsageSummary | null> {
+    if ((report.linkedGoalsStatus !== "observed" && report.linkedGoalsStatus !== "partial") || !report.linkedGoals?.length) return null;
+    const allGoalIds = Array.from(new Set(report.linkedGoals.map((goal) => goal.goalId)));
+    const queriedGoalIds = allGoalIds.slice(0, MAX_LINKED_GOAL_MCP_USAGE_QUERIES);
+    const results = await Promise.all(
+        queriedGoalIds.map(async (goalId) => {
+            const result = await loadOpenLITGoalUsage({ goalId, sessionId }, querySelection);
+            const entry: SessionLinkedGoalMcpUsageEntry =
+                result.kind === "ok"
+                    ? { evidence: result.data, unavailableMessage: null }
+                    : { evidence: { status: "unavailable" }, unavailableMessage: goalMcpUsageFailure(result) };
+            return [goalId, entry] as const;
+        })
+    );
+    return {
+        entries: new Map(results),
+        unqueriedGoals: allGoalIds.length - queriedGoalIds.length
+    };
+}
+
 /**
 The evidence a session's page is read from.
 
@@ -1224,8 +1253,12 @@ async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearc
     // The page is about the session under the identity it is recorded under.
     const resolvedState = recordedSessionId === sessionId ? state : resolvedSessionState(state, recordedSessionId);
     const viewState = sessionViewState(resolvedState, recordedSessionId);
-    const childUsage =
-        report === null || report.nativeSession === undefined ? null : await loadLinkedChildUsage(report, recordedSessionId, querySelection);
+    const [childUsage, goalMcpUsage] = await Promise.all([
+        report === null || report.nativeSession === undefined
+            ? Promise.resolve(null)
+            : loadLinkedChildUsage(report, recordedSessionId, querySelection),
+        report === null ? Promise.resolve(null) : loadLinkedGoalMcpUsage(report, recordedSessionId, querySelection)
+    ]);
 
     return {
         state: resolvedState,
@@ -1235,7 +1268,8 @@ async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearc
         diagnosticsFailureValue,
         spansEvidence,
         spansFailureValue,
-        childUsage
+        childUsage,
+        goalMcpUsage
     };
 }
 
@@ -1299,7 +1333,17 @@ async function renderSessionScopedPage(
     scope: SessionScopeResolution
 ): Promise<React.JSX.Element> {
     if ("message" in scope) return renderSessionLookupFailure(state, scope.message, scope.unresolvedUuid);
-    const { state: resolvedState, sessionId, viewState, report, diagnosticsFailureValue, spansEvidence, spansFailureValue, childUsage } = scope;
+    const {
+        state: resolvedState,
+        sessionId,
+        viewState,
+        report,
+        diagnosticsFailureValue,
+        spansEvidence,
+        spansFailureValue,
+        childUsage,
+        goalMcpUsage
+    } = scope;
     const selectedSpanId = selectedUsageSpanId(parameters);
     const traceResult = selectedSpanId === undefined ? undefined : await loadOpenLITTrace(selectedSpanId);
     const sessionScope = { sessionId, invalid: false, rawSessionId: resolvedState.rawSessionId };
@@ -1331,6 +1375,7 @@ async function renderSessionScopedPage(
             spans: spansEvidence,
             spansFailure: spansFailureValue,
             childUsage,
+            goalMcpUsage,
             spanHrefFor
         }),
         ...(traceResult !== undefined && {

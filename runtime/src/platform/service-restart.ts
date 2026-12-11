@@ -769,11 +769,7 @@ it is crash-looping under KeepAlive: report that as soon as it is seen
 instead of waiting out the readiness budget on a process that will never
 answer.
 */
-function checkService(
-    dependencies: ServiceRestartDependencies,
-    options: ServiceRestartOptions,
-    spec: ServiceSpec
-): Promise<ServiceCheck> {
+function checkService(dependencies: ServiceRestartDependencies, options: ServiceRestartOptions, spec: ServiceSpec): Promise<ServiceCheck> {
     // Each attempt observes the same job, so the attempts are sequential.
     const checkAttempt = async (currentAttempt: number): Promise<ServiceCheck> => {
         if (await dependencies.probe(spec.probe, spec.jsonBody)) return confirmOwner(dependencies, spec);

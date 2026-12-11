@@ -156,5 +156,8 @@ test("diagnostic Incur inputs preserve the canonical report operations", () => {
         { kind: "hooks", sinceDays: 7 },
         sessionQuery("session-1")
     ];
-    assert.deepEqual(queries.map((query) => query.kind), ["recent", "scan", "hooks", "session"]);
+    assert.deepEqual(
+        queries.map((query) => query.kind),
+        ["recent", "scan", "hooks", "session"]
+    );
 });

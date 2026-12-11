@@ -7,13 +7,9 @@ import { CALLOUT_ERROR_CLASS } from "../../components/layout/Callout.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
+import type { ManualChatgptConversationVerificationResult } from "../../lib/server/control-api.ts";
 
-interface VerificationChallengeResult {
-    readonly verificationId: string;
-    readonly browserConversationId: string;
-    readonly expiresAt: string;
-    readonly prompt: string;
-}
+type VerificationChallengeResult = ManualChatgptConversationVerificationResult;
 
 export interface ChatgptVerificationActionProperties {
     readonly conversationUuid: string;
@@ -122,7 +118,7 @@ export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificat
             React.createElement(
                 "span",
                 { className: MUTED_META_CLASS },
-                `CLI: pnpm autodev -- gateway conversations verify --conversation ${conversationUuid}`
+                `CLI: pnpm autodev -- operations begin-chatgpt-conversation-verification --conversation-id ${conversationUuid}`
             )
         ),
         error ? React.createElement("p", { className: CALLOUT_ERROR_CLASS, role: "status" }, error) : null,

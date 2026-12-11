@@ -70,12 +70,7 @@ import { WORKSPACE_CONTROL_SERVER } from "../mcp/workspace-control.ts";
 import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
-import {
-    localAdmissionPaths,
-    mcpGatewayDirectory,
-    mcpGatewayLogsDirectory,
-    readLocalAdmission
-} from "../shared/local-admission.ts";
+import { localAdmissionPaths, mcpGatewayDirectory, mcpGatewayLogsDirectory, readLocalAdmission } from "../shared/local-admission.ts";
 import { resolveRemoteMcpHeaders } from "../shared/mcp-headers.ts";
 import { NATIVE_SESSION_EVENTS_PATH } from "../shared/native-session-observation.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
@@ -1045,12 +1040,7 @@ export function serviceLaunchAgentPath(paths: ServicePaths, label: string): stri
     return path.join(paths.home, "Library", "LaunchAgents", label + ".plist");
 }
 
-function gatewayLaunchValues(
-    paths: ServicePaths,
-    state: McpGatewayState,
-    values: LaunchAgentValues,
-    runtimeSource?: string
-): LaunchAgentValues {
+function gatewayLaunchValues(paths: ServicePaths, state: McpGatewayState, values: LaunchAgentValues, runtimeSource?: string): LaunchAgentValues {
     return {
         ...values,
         service: {

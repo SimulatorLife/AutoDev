@@ -7,7 +7,8 @@ import {
     CONTROL_API_WORKSPACES_SCHEMA_ID,
     controlApiWorkspacePlaytestApprovalResponseSchema,
     controlApiWorkspacesResponseSchema,
-    controlApiWorkspaceVisualPlaytestTargetsResponseSchema
+    controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
+    workspaceCatalogUpdateInputSchema
 } from "../src/control-api/workspaces.ts";
 
 const RECONCILIATION = {
@@ -56,6 +57,19 @@ test("workspaces contract validates configuration health and strict not-observed
         }).success,
         false
     );
+});
+
+test("workspace catalog updates require one workspace, a valid revision and a changed field", () => {
+    const valid = {
+        workspaceId: "owner/repo",
+        expectedRevision: "a".repeat(64),
+        enabled: false
+    };
+    assert.equal(workspaceCatalogUpdateInputSchema.safeParse(valid).success, true);
+    assert.equal(workspaceCatalogUpdateInputSchema.safeParse({ ...valid, workspaceId: "owner/repo/extra" }).success, false);
+    assert.equal(workspaceCatalogUpdateInputSchema.safeParse({ ...valid, workspaceId: "owner repo" }).success, false);
+    assert.equal(workspaceCatalogUpdateInputSchema.safeParse({ workspaceId: "owner/repo", expectedRevision: valid.expectedRevision }).success, false);
+    assert.equal(workspaceCatalogUpdateInputSchema.safeParse({ ...valid, extra: true }).success, false);
 });
 
 test("workspace playtesting approval and visual target schemas allow empty/null states and enforce workspace scoping", () => {

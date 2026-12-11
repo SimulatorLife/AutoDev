@@ -18,13 +18,10 @@ state instead of fabricating values.
 import nodePath from "node:path";
 
 import {
-    CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH,
     CHATGPT_GOALS_CONTROL_PATH,
     CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_CONTROL_PATH,
     type ChatgptConversationLookup,
-    type ChatgptConversationVerificationResponse,
-    chatgptConversationVerificationResponseSchema,
     type ChatgptGoalsStatus,
     chatgptGoalsStatusSchema,
     type ChatgptTunnelStatus,
@@ -116,13 +113,8 @@ import {
     type ControlApiSkillsResponse,
     controlApiSkillsResponseSchema,
     type ControlApiToolsResponse,
-    type ControlApiWorkspacePatchRequest,
-    type ControlApiWorkspacePatchResponse,
-    controlApiWorkspacePatchResponseSchema,
     type ControlApiWorkspacePlaytestApprovalResponse,
     controlApiWorkspacePlaytestApprovalResponseSchema,
-    type ControlApiWorkspacesResponse,
-    controlApiWorkspacesResponseSchema,
     type ControlApiWorkspaceVisualPlaytestTargetsResponse,
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     type DelegatedTaskLookup,
@@ -709,20 +701,25 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
 }
 
 type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
-type IncurOperationResponse = {
+type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
+export type BeginChatgptConversationVerificationResult =
+    BeginChatgptConversationVerificationOperation["responses"][200]["content"]["application/json"]["data"];
+export type ManualChatgptConversationVerificationResult = Extract<BeginChatgptConversationVerificationResult, { mode: "manual" }>;
+
+type IncurOperationResponse<T = unknown> = {
     readonly response: Response;
-    readonly data?: { readonly ok: true; readonly data: unknown } | undefined;
+    readonly data?: { readonly ok: true; readonly data: T } | undefined;
     readonly error?: unknown;
 };
-type IncurOperationRequest = (client: AutoDevelopmentOperationsClient, signal: AbortSignal) => Promise<IncurOperationResponse>;
+type IncurOperationRequest<T = unknown> = (client: AutoDevelopmentOperationsClient, signal: AbortSignal) => Promise<IncurOperationResponse<T>>;
 
-function fetchIncurOperation(
-    request: IncurOperationRequest,
+function fetchIncurOperation<T = unknown>(
+    request: IncurOperationRequest<T>,
     config: ControlApiConfig,
     options: FetchControlApiOptions
-): Promise<ControlApiResult<unknown>> {
+): Promise<ControlApiResult<T>> {
     const client = createAutoDevelopmentOperationsClient(config, options);
-    return executeControlApiRequest(
+    return executeControlApiRequest<T>(
         async (signal) => {
             try {
                 const result = await request(client, signal);
@@ -1456,62 +1453,32 @@ export function patchMcpServer(
     );
 }
 
-/**
-Narrows the workspace catalog. The catalog scopes every Memory read, so an
-unreadable one must not reach the selector as an empty list: an operator
-would see "no workspaces" rather than "the catalog could not be read".
-*/
-/**
-Narrow one workspace's configuration health.
+type ListWorkspaceCatalogOperation = AutoDevelopmentOperations["getListWorkspaceCatalog"];
+export type WorkspaceCatalogResponse = ListWorkspaceCatalogOperation["responses"][200]["content"]["application/json"]["data"];
 
-The two states are different claims -- "this entry is usable" and "this
-scope names roles nothing answers to" -- and the second names the roles it
-could not place, so a fault can be shown rather than only counted.
+type UpdateWorkspaceCatalogEntryOperation = AutoDevelopmentOperations["patchUpdateWorkspaceCatalogEntry"];
+export type UpdateWorkspaceCatalogEntryInput = UpdateWorkspaceCatalogEntryOperation["requestBody"]["content"]["application/json"];
+export type UpdateWorkspaceCatalogEntryResponse = UpdateWorkspaceCatalogEntryOperation["responses"][200]["content"]["application/json"]["data"];
+
+/**
+Read the Runtime's canonical workspace catalog.
 */
-export async function fetchWorkspaces(
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspacesResponse>> {
-    const result = await fetchControlApi<unknown>(CONTROL_API_PATHS.workspaces, config, options);
-    if (result.kind !== "ok") return result;
-    const parsed = controlApiWorkspacesResponseSchema.safeParse(result.data);
-    if (parsed.success) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return {
-        kind: INVALID_RESPONSE_KIND,
-        code: "autodev_control_api_invalid_workspaces_response",
-        message: "AutoDev Control API returned an incompatible Workspaces response; the Console requires the v2 workspace catalog contract."
-    };
+export function fetchWorkspaces(config: ControlApiConfig, options: FetchControlApiOptions = {}): Promise<ControlApiResult<WorkspaceCatalogResponse>> {
+    return fetchIncurOperation<WorkspaceCatalogResponse>((client, signal) => client.GET("/list-workspace-catalog", { signal }), config, options);
 }
 
 /**
-Write one workspace's configuration to the canonical catalog.
-
-The write is the Runtime's: the Console forwards the operator's edit and
-never touches the catalog itself. The owner and the repository are separate
-path segments because a workspace is an `owner/repository` pair, and the
-Runtime names it the way the catalog is indexed.
+Update one workspace entry through the canonical Incur operation.
 */
-export function patchWorkspace(
-    owner: string,
-    repository: string,
-    payload: ControlApiWorkspacePatchRequest,
+export function updateWorkspaceCatalogEntry(
+    request: UpdateWorkspaceCatalogEntryInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspacePatchResponse>> {
-    return mutateValidatedControlApi(
-        "PATCH",
-        `${CONTROL_API_PATHS.workspaces}/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}`,
-        payload,
-        controlApiWorkspacePatchResponseSchema,
-        {
-            what: "workspace mutation",
-            contract: "autodev-control-workspace-patch-v2",
-            code: "autodev_control_api_invalid_workspace_patch_response"
-        },
+): Promise<ControlApiResult<UpdateWorkspaceCatalogEntryResponse>> {
+    return fetchIncurOperation<UpdateWorkspaceCatalogEntryResponse>(
+        (client, signal) => client.PATCH("/update-workspace-catalog-entry", { body: request, signal }),
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
 }
 
@@ -1896,23 +1863,20 @@ export async function fetchChatgptConversationLookup(
     };
 }
 
-export async function postChatgptConversationVerification(
-    uuid: string,
+export function beginChatgptConversationVerification(
+    conversationId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ChatgptConversationVerificationResponse>> {
-    const result = await postControlApi<unknown>(CHATGPT_CONVERSATION_VERIFICATION_CONTROL_PATH, { conversationId: uuid }, config, {
-        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
-        ...options
-    });
-    if (result.kind !== "ok") return result;
-    const parsed = chatgptConversationVerificationResponseSchema.safeParse(result.data);
-    if (parsed.success) return { kind: "ok", data: parsed.data };
-    return {
-        kind: INVALID_RESPONSE_KIND,
-        code: "autodev_control_api_invalid_chatgpt_verification_response",
-        message: "The Control API returned an invalid ChatGPT conversation verification response."
-    };
+): Promise<ControlApiResult<BeginChatgptConversationVerificationResult>> {
+    return fetchIncurOperation<BeginChatgptConversationVerificationResult>(
+        (client, signal) =>
+            client.POST("/begin-chatgpt-conversation-verification", {
+                body: { conversationId },
+                signal
+            }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
 }
 
 /**

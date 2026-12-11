@@ -635,12 +635,7 @@ function buildRepositorySchedule(input: {
         cycleTicks: input.cycleTicks,
         ticksPerDay: input.ticksPerDay
     });
-    const applicableSchedules = buildApplicableSchedules(
-        input.workflows,
-        input.workspace.enabled,
-        weightStatus,
-        eligibility
-    );
+    const applicableSchedules = buildApplicableSchedules(input.workflows, input.workspace.enabled, weightStatus, eligibility);
 
     return {
         workspaceId: input.workspace.id,

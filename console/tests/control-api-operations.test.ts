@@ -8,6 +8,7 @@ import {
 } from "@simulatorlife/autodev-core";
 import { DIAGNOSTICS_SESSION_ID, fleetScanResponse, hookDenialsResponse, sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
 import {
+    beginChatgptConversationVerification,
     changeExternalWorkspaceAdmission,
     fetchChangeAttribution,
     fetchExternalWorkspaceAdmissions,
@@ -16,7 +17,9 @@ import {
     fetchFleetSessionScan,
     fetchHookDenials,
     fetchRecoveryDiagnostics,
-    fetchSessionDiagnostics
+    fetchSessionDiagnostics,
+    fetchWorkspaces,
+    updateWorkspaceCatalogEntry
 } from "../src/lib/server/control-api.ts";
 
 const CONFIG = {
@@ -107,6 +110,111 @@ test("external workspace admissions use the generated list, admit and revoke ope
     });
 });
 
+test("workspace catalog reads and writes use their generated Incur operations", async () => {
+    const workspaceId = "SimulatorLife/AutoDev";
+    const catalog = {
+        schema: "autodev-control-workspaces-v3",
+        source: "config/workspaces.json",
+        readOnly: true,
+        catalogStatus: "valid",
+        revision: "a".repeat(64),
+        totalWorkspaces: 1,
+        reconciliation: {
+            status: {
+                convergence: "converged",
+                desiredGeneration: "a".repeat(64),
+                observedGeneration: "a".repeat(64),
+                lastApplyAt: "2026-10-07T00:00:00Z",
+                lastObservationAt: "2026-10-07T00:00:05Z",
+                lastError: null,
+                explanation: "The canonical catalog matches the desired state."
+            },
+            history: []
+        },
+        workspaces: [
+            {
+                id: workspaceId,
+                baseBranch: "main",
+                enabled: true,
+                agentRoles: null,
+                configuration: { status: "configured" },
+                runtime: { status: "not-observed" }
+            }
+        ]
+    };
+    const listFetch = stubbedFetch(incurSuccess(catalog));
+    const listed = await fetchWorkspaces(CONFIG, { fetchImpl: listFetch.fetchImpl });
+    assert.deepEqual(listed, { kind: "ok", data: catalog });
+    const listRequest = listFetch.requests[0]!.request;
+    assert.equal(new URL(listRequest.url).pathname, "/control/operations/list-workspace-catalog");
+    assert.equal(listRequest.method, "GET");
+
+    const updateRequest = {
+        workspaceId,
+        expectedRevision: catalog.revision,
+        enabled: false,
+        baseBranch: "release",
+        agentRoles: ["worker", "reviewer"]
+    };
+    const updateResponse = {
+        schema: "autodev-control-workspace-patch-v2",
+        id: workspaceId,
+        revision: "b".repeat(64),
+        changed: true,
+        workspace: {
+            id: workspaceId,
+            baseBranch: "release",
+            enabled: false,
+            agentRoles: ["worker", "reviewer"],
+            configuration: { status: "configured" },
+            runtime: { status: "not-observed" }
+        },
+        reconciliation: {
+            status: {
+                convergence: "converged",
+                desiredGeneration: "b".repeat(64),
+                observedGeneration: "b".repeat(64),
+                lastApplyAt: "2026-10-07T00:00:00Z",
+                lastObservationAt: "2026-10-07T00:00:05Z",
+                lastError: null,
+                explanation: "The canonical catalog matches the desired state."
+            },
+            history: []
+        },
+        diff: {
+            summary: "Canonical workspace configuration changed: base branch.",
+            identifier: "b".repeat(64)
+        }
+    };
+    const updateFetch = stubbedFetch(incurSuccess(updateResponse));
+    const updated = await updateWorkspaceCatalogEntry(updateRequest, CONFIG, { fetchImpl: updateFetch.fetchImpl });
+    assert.deepEqual(updated, { kind: "ok", data: updateResponse });
+    const update = updateFetch.requests[0]!.request;
+    assert.equal(new URL(update.url).pathname, "/control/operations/update-workspace-catalog-entry");
+    assert.equal(update.method, "PATCH");
+    assert.deepEqual(await update.clone().json(), updateRequest);
+
+    const failedUpdate = stubbedFetch(
+        { ok: false, error: { code: "autodev_control_workspace_revision_conflict", message: "The catalog changed." } },
+        409
+    );
+    const conflict = await updateWorkspaceCatalogEntry(updateRequest, CONFIG, {
+        fetchImpl: failedUpdate.fetchImpl,
+        maxRetries: 3
+    });
+    assert.equal(conflict.kind, "http-error");
+    assert.equal(failedUpdate.requests.length, 1, "a workspace mutation is never retried");
+    const failedRequest = failedUpdate.requests[0]!.request;
+    assert.equal(failedRequest.method, "PATCH");
+
+    for (const request of [listRequest, update, failedRequest]) {
+        assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+        assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+        assert.equal(request.headers.get("accept"), "application/json");
+        assert.equal(request.cache, "no-store");
+    }
+});
+
 test("diagnostics reads use generated Incur paths and defer defaults to the Runtime schema", async () => {
     const scanFetch = stubbedFetch(incurSuccess(fleetScanResponse()));
     const scan = await fetchFleetSessionScan(3, CONFIG, { fetchImpl: scanFetch.fetchImpl });
@@ -179,6 +287,22 @@ test("diagnostics reads use generated Incur paths and defer defaults to the Runt
     assert.equal(chatgptUrl.pathname, "/control/operations/get-chatgpt-conversation-lookup");
     assert.equal(chatgptUrl.searchParams.get("conversationId"), conversationId);
 
+    const verificationData = {
+        mode: "manual",
+        verificationId: "b7c3a71e-19c5-4fc7-97d2-df1fd193149c",
+        browserConversationId: conversationId,
+        challenge: "challenge-0123456789abcdef",
+        expiresAt: "2026-12-10T12:30:00.000Z",
+        prompt: "[AutoDev session verification] challenge-0123456789abcdef"
+    };
+    const verificationFetch = stubbedFetch(incurSuccess(verificationData));
+    const verification = await beginChatgptConversationVerification(conversationId, CONFIG, { fetchImpl: verificationFetch.fetchImpl });
+    assert.deepEqual(verification, { kind: "ok", data: verificationData });
+    const verificationRequest = verificationFetch.requests[0]!.request;
+    assert.equal(new URL(verificationRequest.url).pathname, "/control/operations/begin-chatgpt-conversation-verification");
+    assert.equal(verificationRequest.method, "POST");
+    assert.deepEqual(await verificationRequest.clone().json(), { conversationId });
+
     const attributionReport = {
         schema: CHANGE_ATTRIBUTION_REPORT_SCHEMA,
         coverage: {
@@ -222,6 +346,10 @@ test("diagnostics reads use generated Incur paths and defer defaults to the Runt
         assert.equal(request.headers.get("accept"), "application/json");
         assert.equal(request.cache, "no-store");
     }
+    assert.equal(verificationRequest.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(verificationRequest.headers.get("x-autodev-actor"), "autodev-local");
+    assert.equal(verificationRequest.headers.get("accept"), "application/json");
+    assert.equal(verificationRequest.cache, "no-store");
 });
 
 test("session diagnostics omit unset options so Incur applies its canonical defaults", async () => {
@@ -237,10 +365,7 @@ test("session diagnostics omit unset options so Incur applies its canonical defa
 });
 
 test("Incur operation errors retain Control API error classification and are not retried", async () => {
-    const failed = stubbedFetch(
-        { ok: false, error: { code: "autodev_control_api_forbidden", message: "An operator role is required." } },
-        403
-    );
+    const failed = stubbedFetch({ ok: false, error: { code: "autodev_control_api_forbidden", message: "An operator role is required." } }, 403);
     const result = await fetchHookDenials(7, CONFIG, { fetchImpl: failed.fetchImpl, maxRetries: 3 });
     assert.deepEqual(result, {
         kind: "unauthorized",

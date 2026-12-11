@@ -50,14 +50,6 @@
         "command": "~/.autodev/hooks/run-autodev-hook.sh ~/.autodev/src/hooks/role-sandbox.ts",
         "statusMessage": "Enforcing the role sandbox"
       }
-    ],
-    "postToolUse": [
-      {
-        "type": "command",
-        "matcher": "(?i)read[_ -]?text[_ -]?file|read[_ -]?multiple[_ -]?files",
-        "command": "~/.autodev/hooks/run-autodev-hook.sh ~/.autodev/src/hooks/skill-read-telemetry.ts",
-        "statusMessage": "Recording skill-read telemetry"
-      }
     ]
   }
 }

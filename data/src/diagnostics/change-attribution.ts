@@ -286,10 +286,7 @@ function resolveTaskWindowRelation(
 Resolve the relation of a record to a goal: a goal's own records are direct,
 and a record from another session inside the goal is delegated.
 */
-function resolveGoalRelation(
-    record: ChangeAttributionLedgerRecord,
-    query: ChangeAttributionQuery
-): ChangeAttributionScopeRelation | null {
+function resolveGoalRelation(record: ChangeAttributionLedgerRecord, query: ChangeAttributionQuery): ChangeAttributionScopeRelation | null {
     if (record.goalId !== query.goalId) return null;
     // If a sessionId is also provided, distinguish direct vs delegated; otherwise direct.
     if (query.sessionId && record.sessionId && record.sessionId !== query.sessionId) return "delegated";
@@ -301,10 +298,7 @@ Resolve the relation of a record to a session scope: the named session and
 its direct session ids are direct, the delegated session and task ids are
 delegated, and anything else is out of scope.
 */
-function resolveSessionRelation(
-    record: ChangeAttributionLedgerRecord,
-    query: ChangeAttributionQuery
-): ChangeAttributionScopeRelation | null {
+function resolveSessionRelation(record: ChangeAttributionLedgerRecord, query: ChangeAttributionQuery): ChangeAttributionScopeRelation | null {
     const directSessions = new Set<string>(query.directSessionIds);
     if (query.sessionId) directSessions.add(query.sessionId);
     const delegatedSessions = new Set<string>(query.delegatedSessionIds);
@@ -495,12 +489,7 @@ function getWorkspaceBucket(buckets: Map<string, WorkspaceBucket>, workspaceKey:
     return bucket;
 }
 
-function getActorBucket(
-    buckets: Map<string, ActorBucket>,
-    role: string | null,
-    provider: string | null,
-    model: string | null
-): ActorBucket {
+function getActorBucket(buckets: Map<string, ActorBucket>, role: string | null, provider: string | null, model: string | null): ActorBucket {
     const key = JSON.stringify([role, provider, model]);
     let bucket = buckets.get(key);
     if (!bucket) {
@@ -575,10 +564,7 @@ function partitionRecords(records: readonly ChangeAttributionLedgerRecord[]): {
     return { commitsByKey, mutations };
 }
 
-function aggregateMutations(
-    aggregation: ScopeAggregation,
-    mutations: readonly FileMutationAttributionRecord[]
-): void {
+function aggregateMutations(aggregation: ScopeAggregation, mutations: readonly FileMutationAttributionRecord[]): void {
     for (const mutation of mutations) {
         const workspaceBucket = getWorkspaceBucket(aggregation.workspaceBuckets, mutation.workspaceKey);
         const actorBucket = getActorBucket(aggregation.actorBuckets, mutation.role, mutation.provider, mutation.model);
@@ -623,11 +609,7 @@ function foldCommitLines(
     recordLineMeasurement(actorBucket.lines, commit.linesAdded, commit.linesRemoved, isComplete);
 }
 
-function aggregateCommits(
-    aggregation: ScopeAggregation,
-    commitsByKey: ReadonlyMap<string, CommitAttributionRecord>,
-    mutationCount: number
-): number {
+function aggregateCommits(aggregation: ScopeAggregation, commitsByKey: ReadonlyMap<string, CommitAttributionRecord>, mutationCount: number): number {
     let partialCommits = 0;
     for (const commit of commitsByKey.values()) {
         if (commit.partial) partialCommits += 1;
@@ -682,36 +664,36 @@ function countUncommittedFilesTouched(aggregation: ScopeAggregation): number {
 
 function buildWorkspaceBreakdown(aggregation: ScopeAggregation): ChangeAttributionWorkspaceBreakdown[] {
     return Array.from(aggregation.workspaceBuckets, ([workspaceKey, bucket]) => {
-            const bucketLines = finalizeLines(bucket.lines);
-            return {
-                workspaceKey,
-                commits: bucket.commits.size,
-                distinctFilesTouched: bucket.files.size,
-                mutationEvents: bucket.mutationEvents,
-                linesAdded: bucketLines.linesAdded,
-                linesRemoved: bucketLines.linesRemoved,
-                lineMeasurementStatus: bucketLines.lineMeasurementStatus
-            };
-        })
+        const bucketLines = finalizeLines(bucket.lines);
+        return {
+            workspaceKey,
+            commits: bucket.commits.size,
+            distinctFilesTouched: bucket.files.size,
+            mutationEvents: bucket.mutationEvents,
+            linesAdded: bucketLines.linesAdded,
+            linesRemoved: bucketLines.linesRemoved,
+            lineMeasurementStatus: bucketLines.lineMeasurementStatus
+        };
+    })
         .sort((a, b) => b.distinctFilesTouched - a.distinctFilesTouched || b.commits - a.commits || compareStrings(a.workspaceKey, b.workspaceKey))
         .slice(0, MAX_BREAKDOWN_ROWS);
 }
 
 function buildActorBreakdown(aggregation: ScopeAggregation): ChangeAttributionActorBreakdown[] {
     return Array.from(aggregation.actorBuckets.values(), (bucket) => {
-            const bucketLines = finalizeLines(bucket.lines);
-            return {
-                role: bucket.role,
-                provider: bucket.provider,
-                model: bucket.model,
-                commits: bucket.commits.size,
-                distinctFilesTouched: bucket.files.size,
-                mutationEvents: bucket.mutationEvents,
-                linesAdded: bucketLines.linesAdded,
-                linesRemoved: bucketLines.linesRemoved,
-                lineMeasurementStatus: bucketLines.lineMeasurementStatus
-            };
-        })
+        const bucketLines = finalizeLines(bucket.lines);
+        return {
+            role: bucket.role,
+            provider: bucket.provider,
+            model: bucket.model,
+            commits: bucket.commits.size,
+            distinctFilesTouched: bucket.files.size,
+            mutationEvents: bucket.mutationEvents,
+            linesAdded: bucketLines.linesAdded,
+            linesRemoved: bucketLines.linesRemoved,
+            lineMeasurementStatus: bucketLines.lineMeasurementStatus
+        };
+    })
         .sort((a, b) => b.distinctFilesTouched - a.distinctFilesTouched || b.commits - a.commits || compareStrings(a.role ?? "", b.role ?? ""))
         .slice(0, MAX_BREAKDOWN_ROWS);
 }

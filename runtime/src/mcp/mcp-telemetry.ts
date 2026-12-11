@@ -612,6 +612,10 @@ export interface McpToolCallCorrelation {
   */
     readonly server?: string | null;
     /**
+  Backend tool name from the admitted MCP tool catalogue, for span-only joins.
+  */
+    readonly toolName?: string | null;
+    /**
   The AutoDev role the call was admitted under.
   */
     readonly role?: string | null;
@@ -637,17 +641,21 @@ export interface McpToolCallCorrelation {
     Trace context only; attached only alongside a verified goal incarnation.
     */
     readonly goalCallKind?: "diagnostic" | "operation" | null;
-    /**
-    The client's host reports this call's skill reads itself, so the gateway
-    does not (see `CODEX_MCP_CLIENT_ENV`).
-    */
-    readonly hostObservesSkillReads?: boolean;
+}
+
+const MCP_TOOL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u;
+
+function safeMcpToolName(value: unknown): string | null {
+    const toolName = safeTrim(value);
+    return toolName && MCP_TOOL_NAME_PATTERN.test(toolName) ? toolName : null;
 }
 
 function correlationAttributes(correlation: McpToolCallCorrelation | undefined): Record<string, string> {
     const attributes: Record<string, string> = {};
     const server = safeTrim(correlation?.server);
     if (server) attributes[ATTR_AUTODEV_MCP_SERVER] = server;
+    const toolName = safeMcpToolName(correlation?.toolName);
+    if (toolName) attributes["autodev.mcp.tool.name"] = toolName;
     const role = safeAutoDevelopmentAgentRole(correlation?.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
     const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);

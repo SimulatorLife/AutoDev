@@ -129,18 +129,12 @@
   },
   "codexcli": {
     "mcpServers": {
-      // The Codex app starts one launcher for all its threads, so the gateway
-      // cannot attribute this server's calls to a session. AUTODEV_MCP_CLIENT
-      // tells it the Codex root's own hooks report the skill reads instead.
       "filesystem": {
         "command": "bash",
         "args": [
           "-lc",
           "exec \"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\" filesystem"
         ],
-        "env": {
-          "AUTODEV_MCP_CLIENT": "codex"
-        },
         "default_tools_approval_mode": "approve"
       },
       "commands": {

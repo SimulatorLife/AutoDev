@@ -77,7 +77,6 @@ test("a check that never answers is blocked by the timeout", async () => {
     assert.match(evidence.detail ?? "", /did not answer within 5ms/u);
 });
 
-
 test("a generation change during a check aborts qualification without publishing mixed evidence", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-qualification-"));
     const codexHome = path.join(root, "codex");
@@ -116,7 +115,10 @@ test("a generation change during a check aborts qualification without publishing
         assert.equal(recorded.status, "recorded");
         if (recorded.status !== "recorded") throw new Error("Missing journal");
         assert.equal(recorded.run.completedAt, null);
-        assert.deepEqual(recorded.run.checks.map((check) => check.id), ["test.first"]);
+        assert.deepEqual(
+            recorded.run.checks.map((check) => check.id),
+            ["test.first"]
+        );
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

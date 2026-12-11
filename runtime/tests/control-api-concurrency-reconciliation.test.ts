@@ -4,7 +4,8 @@ import { Readable } from "node:stream";
 import test from "node:test";
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { didHandleControlApiRequest, resetOperationHistoryForTests } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { ConcurrencyManager, setDefaultConcurrencyManager } from "../src/router/concurrency/index.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";

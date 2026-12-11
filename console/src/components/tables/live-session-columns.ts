@@ -9,7 +9,6 @@ import { InstantDisplay } from "../ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS } from "../ui/text-classes.ts";
 import type { DataTableFeatures } from "./DataTable.ts";
 
-
 /**
 A host session the operator runs directly (Claude Code, MiniMax Code) is not
 launched under an AutoDev role, so its role is not applicable rather than
@@ -104,7 +103,8 @@ export function liveSessionColumns(
         {
             id: "role",
             header: "Role",
-            cell: ({ row: { original: session } }) => session.role ?? (isUnmanagedHostSession(session) ? UNMANAGED_HOST_ROLE_LABEL : NOT_OBSERVED_VALUE),
+            cell: ({ row: { original: session } }) =>
+                session.role ?? (isUnmanagedHostSession(session) ? UNMANAGED_HOST_ROLE_LABEL : NOT_OBSERVED_VALUE),
             meta: { weight: 100, align: "tokens" }
         },
         {

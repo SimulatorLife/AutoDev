@@ -99,10 +99,17 @@ export async function readAutoDevelopmentDiagnostics(
     switch (query.kind) {
         case "session": {
             const sessionId = safeAutoDevelopmentSessionId(query.sessionId);
-            if (!sessionId) throw new AutoDevelopmentDiagnosticsError("autodev_control_api_invalid_session_id", "The session id is not a valid AutoDev session identity.");
+            if (!sessionId)
+                throw new AutoDevelopmentDiagnosticsError(
+                    "autodev_control_api_invalid_session_id",
+                    "The session id is not a valid AutoDev session identity."
+                );
             const threadId = query.threadId === undefined ? undefined : safeAutoDevelopmentSessionId(query.threadId);
             if (query.threadId !== undefined && !threadId)
-                throw new AutoDevelopmentDiagnosticsError("autodev_control_api_invalid_thread_id", "The thread id is not a valid AutoDev session identity.");
+                throw new AutoDevelopmentDiagnosticsError(
+                    "autodev_control_api_invalid_thread_id",
+                    "The thread id is not a valid AutoDev session identity."
+                );
             const taskScope = taskReportScope(query.taskScope, sessionId, root);
             const routerStatus = autoDevelopmentDiagnosticsRouterStatusSource();
             return buildSessionDiagnosticsReport({

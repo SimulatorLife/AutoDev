@@ -282,8 +282,7 @@ function resolveStdioExternalServer(
     const arguments_ = descriptor.args ?? [];
     if (!Array.isArray(arguments_) || !arguments_.every((argument): argument is string => typeof argument === "string"))
         throw new Error(`Invalid MCP arguments: ${name}`);
-    if (descriptor.cwd !== undefined && descriptor.cwd !== workspace)
-        throw new Error(`MCP cwd does not match the selected workspace: ${name}`);
+    if (descriptor.cwd !== undefined && descriptor.cwd !== workspace) throw new Error(`MCP cwd does not match the selected workspace: ${name}`);
 
     const backend = confinedBackend?.(name, role) ?? {
         command: descriptor.command,
@@ -381,7 +380,7 @@ function resolveValidatedExternalServers(
                 : resolveRemoteExternalServer(name, descriptor, role, uniqueTools, toolPrefix)
         );
     }
-    if (resolved.length === 0) throw new Error("No MCP tools granted to ChatGPT");
+    if (resolved.length === 0) throw new Error(`No MCP tools granted to ChatGPT for role '${role}'`);
     return resolved;
 }
 

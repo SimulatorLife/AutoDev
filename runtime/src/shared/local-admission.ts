@@ -48,6 +48,26 @@ export function localAdmissionPaths(codexHome: string): {
     };
 }
 
+/**
+The roles the installed gateway publishes to remote clients, each on its own
+surface and tunnel channel, or `null` when the gateway's state cannot be read.
+
+A remote client -- ChatGPT, through the app the operator connected for one
+role -- reaches only these roles' tools, so a transport that depends on that
+ingress cannot serve any other role.
+*/
+export function readPublishedGatewayRoles(codexHome: string): ReadonlySet<string> | null {
+    try {
+        const directory = mcpGatewayDirectory(codexHome);
+        assertPrivateDirectory(directory);
+        const { roles } = JSON.parse(privateRead(path.join(directory, "gateway.json"))) as { roles?: unknown };
+        if (!Array.isArray(roles)) return null;
+        return new Set(roles.filter((role): role is string => typeof role === "string"));
+    } catch {
+        return null;
+    }
+}
+
 const ADMISSION_KEY = /^[0-9a-f]{64}$/u;
 
 /**

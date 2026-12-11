@@ -19,6 +19,7 @@ export interface AutoDevelopmentOperationAudit {
     readonly actor: AutoDevelopmentOperationActor;
     readonly operation: string;
     readonly outcome: "ok" | "denied" | "error";
+    readonly workspaceId?: string;
     readonly reason?: string;
 }
 
@@ -204,9 +205,9 @@ function mcpOperationPolicy(catalog: CanonicalOperationCatalog, method: string, 
     const parameters = isRecord(body.params) ? body.params : undefined;
     const requestedName = typeof parameters?.name === "string" ? parameters.name : undefined;
     const tool = requestedName ? catalog.toolsByName.get(requestedName) : undefined;
-    const hiddenExternalMutation = requestedName !== undefined && EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(requestedName);
+    const isHiddenOperatorMutation = requestedName !== undefined && OPERATOR_ONLY_MUTATION_OPERATIONS.has(requestedName);
     return {
-        operation: tool?.name ?? (hiddenExternalMutation ? requestedName : "mcp"),
+        operation: tool?.name ?? (isHiddenOperatorMutation ? requestedName : "mcp"),
         mutation: tool?.annotations?.readOnlyHint !== true,
         knownPath: true,
         isMethodSupported: true
@@ -216,6 +217,9 @@ function mcpOperationPolicy(catalog: CanonicalOperationCatalog, method: string, 
 const HTTP_STATUS_BY_OPERATION_ERROR = new Map<string, number>([
     ["autodev_task_lookup_unavailable", 503],
     ["autodev_chatgpt_lookup_store_unavailable", 503],
+    ["autodev_chatgpt_aliases_unavailable", 503],
+    ["autodev_chatgpt_verification_unavailable", 503],
+    ["autodev_chatgpt_verification_failed", 409],
     ["autodev_external_workspace_invalid_input", 400],
     ["autodev_external_workspace_workspace_refused", 400],
     ["autodev_external_workspace_already_bound", 409],
@@ -223,14 +227,24 @@ const HTTP_STATUS_BY_OPERATION_ERROR = new Map<string, number>([
     ["autodev_external_workspace_capacity_exceeded", 409],
     ["autodev_external_workspace_gateway_uninstalled", 503],
     ["autodev_external_workspace_store_unreadable", 503],
-    ["autodev_external_workspace_admissions_unavailable", 503]
+    ["autodev_external_workspace_admissions_unavailable", 503],
+    ["autodev_control_workspace_revision_conflict", 409],
+    ["autodev_control_workspace_unknown", 404],
+    ["autodev_control_workspace_invalid_update", 400]
 ]);
 
 const EXTERNAL_WORKSPACE_MUTATION_OPERATIONS = new Set(["admit-external-workspace", "revoke-external-workspace"]);
-const EXTERNAL_WORKSPACE_ADMISSION_BODY_LIMIT = 32_768;
+const WORKSPACE_CATALOG_MUTATION_OPERATION = "update-workspace-catalog-entry";
+const OPERATOR_ONLY_MUTATION_OPERATIONS = new Set([
+    ...EXTERNAL_WORKSPACE_MUTATION_OPERATIONS,
+    "begin-chatgpt-conversation-verification",
+    WORKSPACE_CATALOG_MUTATION_OPERATION
+]);
 
-function externalWorkspaceAdmissionBodyLimit(operation: string): number | undefined {
-    return EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(operation) ? EXTERNAL_WORKSPACE_ADMISSION_BODY_LIMIT : undefined;
+function operationRequestBodyLimit(operation: string): number | undefined {
+    if (EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(operation)) return 32_768;
+    if (operation === "begin-chatgpt-conversation-verification") return 8192;
+    return undefined;
 }
 
 interface OperationHttpOutcome {
@@ -350,7 +364,7 @@ function shouldRejectViewerMutation(
         actor,
         operation: policy.operation,
         outcome: "denied",
-        ...(EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(policy.operation) && { reason: "operator_required" })
+        ...(OPERATOR_ONLY_MUTATION_OPERATIONS.has(policy.operation) && { reason: "operator_required" })
     });
     sendOperationError(response, 403, "autodev_control_api_forbidden", "An operator role is required to run this operation.");
     return true;
@@ -363,7 +377,7 @@ async function parseOperationRequestBody(
     actor: AutoDevelopmentOperationActor,
     options: AutoDevelopmentOperationsRouteOptions
 ): Promise<BodyHandlingResult> {
-    const bodyLimit = externalWorkspaceAdmissionBodyLimit(admission.policy.operation);
+    const bodyLimit = operationRequestBodyLimit(admission.policy.operation);
     const shouldParseBody =
         admission.body === undefined &&
         admission.method !== "GET" &&
@@ -374,7 +388,7 @@ async function parseOperationRequestBody(
 
     const parsed = await readControlApiJsonObject(request, bodyLimit);
     if (parsed.ok) return { kind: "continue", body: parsed.body };
-    if (admission.policy.mutation && EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(admission.policy.operation)) {
+    if (admission.policy.mutation && OPERATOR_ONLY_MUTATION_OPERATIONS.has(admission.policy.operation)) {
         options.audit?.({ actor, operation: admission.policy.operation, outcome: "error", reason: parsed.code });
     }
     sendOperationError(response, parsed.status, parsed.code, parsed.message);
@@ -425,11 +439,19 @@ function auditMutation(
     actor: AutoDevelopmentOperationActor,
     policy: OperationPolicy,
     outcome: AutoDevelopmentOperationAudit["outcome"],
-    reason?: string
+    reason?: string,
+    workspaceId?: string
 ): void {
-    if (policy.mutation) options.audit?.({ actor, operation: policy.operation, outcome, ...(reason !== undefined && { reason }) });
+    if (policy.mutation) {
+        options.audit?.({
+            actor,
+            operation: policy.operation,
+            outcome,
+            ...(policy.operation === WORKSPACE_CATALOG_MUTATION_OPERATION && workspaceId !== undefined && { workspaceId }),
+            ...(reason !== undefined && { reason })
+        });
+    }
 }
-
 function destroyResponseIfOpen(response: ServerResponse): void {
     if (!response.destroyed && !response.writableEnded) response.destroy();
 }
@@ -463,7 +485,7 @@ async function forwardOperationRequest(
         const forwardedRequest = createForwardedOperationRequest(request, admission.method, admission.routePath, body, abortController.signal);
         const result = await options.fetch(forwardedRequest);
         if (abortController.signal.aborted) {
-            auditMutation(options, actor, admission.policy, "error");
+            auditMutation(options, actor, admission.policy, "error", undefined, typeof body?.workspaceId === "string" ? body.workspaceId : undefined);
             destroyResponseIfOpen(response);
             return;
         }
@@ -471,21 +493,34 @@ async function forwardOperationRequest(
         const { status, errorCode } = await operationHttpOutcome(result);
         await writeOperationResponse(response, result, status, abortController.signal);
         const reason =
-            EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(admission.policy.operation) && status >= 400
-                ? errorCode?.startsWith("autodev_external_workspace_")
-                    ? errorCode.slice("autodev_external_workspace_".length)
-                    : status === 400
-                      ? "invalid_body"
-                      : "admission_apply_failed"
-                : undefined;
-        auditMutation(options, actor, admission.policy, status < 400 ? "ok" : "error", reason);
+            WORKSPACE_CATALOG_MUTATION_OPERATION === admission.policy.operation && status >= 400
+                ? errorCode === "autodev_control_workspace_revision_conflict"
+                    ? "revision_conflict"
+                    : errorCode === "autodev_control_workspace_unknown"
+                        ? "unknown_workspace"
+                        : errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR"
+                            ? "invalid_update"
+                            : "workspace_update_failed"
+                : EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(admission.policy.operation) && status >= 400
+                    ? errorCode?.startsWith("autodev_external_workspace_")
+                        ? errorCode.slice("autodev_external_workspace_".length)
+                        : status === 400
+                            ? "invalid_body"
+                            : "admission_apply_failed"
+                    : undefined;
+        auditMutation(options, actor, admission.policy, status < 400 ? "ok" : "error", reason, typeof body?.workspaceId === "string" ? body.workspaceId : undefined);
     } catch {
         auditMutation(
             options,
             actor,
             admission.policy,
             "error",
-            EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(admission.policy.operation) ? "admission_apply_failed" : undefined
+            WORKSPACE_CATALOG_MUTATION_OPERATION === admission.policy.operation
+                ? "workspace_update_failed"
+                : EXTERNAL_WORKSPACE_MUTATION_OPERATIONS.has(admission.policy.operation)
+                    ? "admission_apply_failed"
+                    : undefined,
+            typeof body?.workspaceId === "string" ? body.workspaceId : undefined
         );
         sendOperationFailure(response, abortController.signal);
     } finally {

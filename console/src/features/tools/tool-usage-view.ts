@@ -10,8 +10,15 @@ import { type ToolUsageState } from "./tool-usage.ts";
 const STACK_CLASS = "flex flex-col gap-2";
 const UNAVAILABLE_STATUS = "unavailable";
 
-function formatCount(value: number | null): string {
-    return value === null ? NOT_OBSERVED_LABEL : new Intl.NumberFormat("en-US").format(value);
+function formatCount(value: number | null, partial: boolean): string {
+    if (value === null) return NOT_OBSERVED_LABEL;
+    const count = new Intl.NumberFormat("en-US").format(value);
+    return partial ? `≥ ${count}` : count;
+}
+
+function formatDuration(value: number | null): React.ReactNode {
+    if (value === null) return NOT_OBSERVED_VALUE;
+    return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(value)} ms`;
 }
 
 /**
@@ -88,25 +95,32 @@ export function toolUsageView({ state, usageLink }: { readonly state: ToolUsageS
             React.createElement(
                 "p",
                 { className: MUTED_META_CLASS },
-                "No calls were observed for this tool through the dedicated read-only Usage path; the count is not rendered as zero."
+                "No per-tool evidence could be matched to the gateway-verified server/tool identity; missing evidence is not rendered as zero."
             ),
             openUsage
         );
     }
-    const callsText = formatCount(state.calls);
+    const { evidence } = state;
+    const callsText = formatCount(evidence.calls, evidence.callsPartial);
+    const errorsText = formatCount(evidence.errors, evidence.errorsPartial);
+    const durationText = formatDuration(evidence.p95DurationMs);
+    const hasPartialCounts = evidence.callsPartial || evidence.errorsPartial;
     return React.createElement(
         "div",
         { className: "flex flex-col gap-3" },
         React.createElement(
             "dl",
-            { className: "flex items-center gap-3" },
+            { className: "flex flex-wrap items-center gap-3" },
             React.createElement(FieldBox, { label: "Calls (24h)" }, callsText),
-            React.createElement(FieldBox, { label: "Errors (24h)" }, NOT_OBSERVED_VALUE)
+            React.createElement(FieldBox, { label: "Errors (24h)" }, errorsText),
+            React.createElement(FieldBox, { label: "P95 gateway duration (24h)" }, durationText)
         ),
         React.createElement(
             "p",
             { className: MUTED_META_CLASS },
-            "Errors are reported only when the canonical Usage telemetry path exposes per-tool error counts. The Tools catalog never invents a value."
+            hasPartialCounts
+                ? "Counts marked ≥ are lower bounds because some gateway spans lack verified server/tool identity or the grouped result is incomplete. P95 remains unobserved until call coverage is complete."
+                : "Counts and P95 are matched by the admitted server/tool pair. P95 is the gateway span round-trip, including bridge overhead."
         ),
         openUsage
     );

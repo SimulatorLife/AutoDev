@@ -64,7 +64,10 @@ export function readQualificationRun(stateHome: string): QualificationRunRead {
     try {
         parsed = JSON.parse(raw);
     } catch (error) {
-        return { status: "unreadable", reason: `The qualification journal is not valid JSON: ${error instanceof Error ? error.message : String(error)}` };
+        return {
+            status: "unreadable",
+            reason: `The qualification journal is not valid JSON: ${error instanceof Error ? error.message : String(error)}`
+        };
     }
     const result = qualificationRunSchema.safeParse(parsed);
     if (!result.success) {

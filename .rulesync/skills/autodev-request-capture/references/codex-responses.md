@@ -62,6 +62,18 @@ Three details are required, not optional:
 Inspect `body.tools` and any `additional_tools` input item as `type`/`name` pairs. Never
 paste recorded instructions or prompts into docs, commits, or tests.
 
+## Verify managed Codex ACP delegation
+
+Run the pinned adapter and Codex binary against the loopback recorder from the repository root:
+
+```bash
+node --import ./runtime/tests/support/isolate-autodev-state.ts --test runtime/tests/codex-acp-delegation.integration.test.ts
+```
+
+The native V1 and V2 controls must each expose `spawn_agent` in the captured Responses tool catalogue. The managed launch must hide both native namespaces and keep `mcp__xacpx.delegate_request`. The replay also invokes that tool and checks that AutoDev's gateway client sends the correct signed orchestrator grant to the loopback MCP fixture and returns the tool result to Codex.
+
+This host test needs a login host that permits the Codex binary to read managed preferences. On macOS, a runner that denies that startup check cannot establish tool exposure. The recorder and gateway fixture use loopback, isolated state, and test credentials. Use a separately authorized qualification to observe installed gateway admission, terminal XACPX tasks and provider account behavior. OpenCLI browser tool inventories are host owned. Check OpenCLI parent and child delegation through the shared gateway independently of that inventory.
+
 ## 2. Check Codex turn metadata
 
 Codex attaches turn metadata to every provider request in two places: the

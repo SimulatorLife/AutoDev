@@ -12,11 +12,12 @@ const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 async function captureCli(
     argv: string[],
-    environment: NodeJS.ProcessEnv = process.env
+    environment: NodeJS.ProcessEnv = process.env,
+    operatorActor: string | null = null
 ): Promise<{ readonly output: string; readonly status: number }> {
     const chunks: string[] = [];
     let status = 0;
-    await createAutoDevelopmentCli({ environment }).serve(argv, {
+    await createAutoDevelopmentCli({ environment, operatorActor }).serve(argv, {
         exit: (code) => {
             status = code;
         },
@@ -31,12 +32,31 @@ test("the top-level CLI no longer dispatches the duplicate diagnostics command",
     assert.throws(() => runMain(["diagnostics", "session-123"]), /unsupported command: diagnostics/u);
 });
 
-test("Incur CLI help lists the same operations exposed through its generated API", async () => {
-    const definitions = createAutoDevelopmentCli();
+function operationNamesFromHelp(output: string): string[] {
+    const marker = "Commands:\n";
+    const markerIndex = output.indexOf(marker);
+    assert.notEqual(markerIndex, -1, "Incur CLI help includes its operation inventory");
+    const commands = output
+        .slice(markerIndex + marker.length)
+        .split(/\r?\n\r?\n/u, 1)[0] ?? "";
+    const names = commands
+        .split(/\r?\n/u)
+        .map((line) => /^ {2}([a-z][a-z0-9-]*)\s{2,}/u.exec(line)?.[1])
+        .filter((name): name is string => name !== undefined)
+        .sort();
+    assert.ok(names.length > 0, "Incur CLI help exposes operation names");
+    return names;
+}
+
+test("Incur CLI help exactly matches the operator API operation inventory", async () => {
+    const operatorActor = "test-operator";
+    const definitions = createAutoDevelopmentCli({ operatorActor });
     const response = await definitions.fetch(new Request("http://autodev.test/openapi.json"));
     assert.equal(response.status, 200);
     const specification = (await response.json()) as { readonly paths?: Record<string, unknown> };
-    const operationNames = Object.keys(specification.paths ?? {}).map((route) => route.slice(route.lastIndexOf("/") + 1));
+    const operationNames = Object.keys(specification.paths ?? {})
+        .map((route) => route.slice(route.lastIndexOf("/") + 1))
+        .sort();
     assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-router-status"));
 
     const commands = Cli.toCommands.get(definitions);
@@ -44,10 +64,12 @@ test("Incur CLI help lists the same operations exposed through its generated API
     const routerStatusTool = Mcp.collectTools(commands, []).find((tool) => tool.name === "get-router-status");
     assert.equal(routerStatusTool?.annotations?.readOnlyHint, true);
 
-    const help = await captureCli([]);
-    for (const operation of operationNames) {
-        assert.ok(help.output.includes(operation), `Incur CLI help omits ${operation}`);
-    }
+    const help = await captureCli([], process.env, operatorActor);
+    assert.deepEqual(
+        operationNamesFromHelp(help.output),
+        operationNames,
+        "CLI help and generated OpenAPI expose the same operation inventory in both directions"
+    );
 
     const recentHelp = await captureCli(["list-recent-sessions", "--help"]);
     assert.match(recentHelp.output, /--limit/u);

@@ -34,6 +34,7 @@ import {
     TOOL_FAILURE_CATEGORIES,
     type ToolFailureCategory,
     type UsageCustomRange,
+    type UsageGoalMcpCallEvidence,
     type UsageSessionBreakdown,
     type UsageSessionEvidence,
     type UsageSessionSkillReadRow,
@@ -150,6 +151,16 @@ export interface SessionChildUsageSummary {
     readonly children: readonly SessionChildUsageEntry[];
 }
 
+export interface SessionLinkedGoalMcpUsageEntry {
+    readonly evidence: UsageGoalMcpCallEvidence;
+    readonly unavailableMessage: string | null;
+}
+
+export interface SessionLinkedGoalMcpUsageSummary {
+    readonly entries: ReadonlyMap<string, SessionLinkedGoalMcpUsageEntry>;
+    readonly unqueriedGoals: number;
+}
+
 export interface SessionDiagnosticsViewProperties {
     readonly state: SessionDiagnosticsViewState;
     readonly report: SessionDiagnosticsReport | null;
@@ -157,6 +168,7 @@ export interface SessionDiagnosticsViewProperties {
     readonly spans: UsageSessionEvidence | null;
     readonly spansFailure: SessionDiagnosticsFailure | null;
     readonly childUsage?: SessionChildUsageSummary | null;
+    readonly goalMcpUsage?: SessionLinkedGoalMcpUsageSummary | null;
     readonly spanHrefFor: (offset: number) => string;
     /**
   The delegated task's own record, when the page answers for a task.
@@ -739,7 +751,8 @@ function spanTokenStats(spans: UsageSessionEvidence): React.JSX.Element {
     const totalTokens = inputTokens === null && outputTokens === null ? null : (inputTokens ?? 0) + (outputTokens ?? 0);
     const newInputTokens = inputTokens === null ? null : inputTokens - (cachedInputTokens ?? 0);
     const scope = isWhole ? "From the router's model-call spans" : "Loaded spans only (a lower bound)";
-    const cacheReadPct = cachedInputTokens !== null && inputTokens !== null && inputTokens > 0 ? Math.round((cachedInputTokens / inputTokens) * 1000) / 10 : null;
+    const cacheReadPct =
+        cachedInputTokens !== null && inputTokens !== null && inputTokens > 0 ? Math.round((cachedInputTokens / inputTokens) * 1000) / 10 : null;
     return React.createElement(
         StatGrid,
         { columns: 3 },
@@ -1122,12 +1135,42 @@ function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | und
     );
 }
 
+function renderSessionGoalMcpUsageCell(summary: SessionLinkedGoalMcpUsageSummary, goalId: string): React.ReactNode {
+    const entry = summary.entries.get(goalId);
+    if (!entry) return "Not queried (per-page limit)";
+    if (entry.evidence.status === "unavailable") {
+        return React.createElement(
+            "div",
+            { className: "flex flex-col gap-1" },
+            React.createElement("span", null, "Unavailable"),
+            entry.unavailableMessage && React.createElement("span", { className: MUTED_META_CLASS }, entry.unavailableMessage)
+        );
+    }
+    const prefix = entry.evidence.partial ? "At least " : "";
+    return React.createElement(
+        "div",
+        { className: "flex flex-col gap-1" },
+        React.createElement("span", null, `${prefix}${COUNT_FORMATTER.format(entry.evidence.calls)} calls`),
+        React.createElement(
+            "span",
+            { className: MUTED_META_CLASS },
+            [
+                `${prefix}${COUNT_FORMATTER.format(entry.evidence.operationCalls)} operations`,
+                `${prefix}${COUNT_FORMATTER.format(entry.evidence.diagnosticCalls)} diagnostics`,
+                `${prefix}${COUNT_FORMATTER.format(entry.evidence.unclassifiedCalls)} unclassified`,
+                `${prefix}${COUNT_FORMATTER.format(entry.evidence.errors)} errors`
+            ].join(" · ")
+        )
+    );
+}
+
 function renderOverview(
     report: SessionDiagnosticsReport,
     spans: UsageSessionEvidence | null,
     spansFailure: SessionDiagnosticsFailure | null,
     childUsage: SessionChildUsageSummary | null | undefined,
-    state: SessionDiagnosticsViewState
+    state: SessionDiagnosticsViewState,
+    goalMcpUsage: SessionLinkedGoalMcpUsageSummary | null | undefined
 ): React.JSX.Element[] {
     const aggregates = report.aggregates;
     const byProvider = chartData(Object.fromEntries(Object.entries(aggregates.byProvider).map(([provider, stats]) => [provider, stats.requests])));
@@ -1314,6 +1357,16 @@ function renderOverview(
               )
             : null;
 
+    const sessionGoalMcpUsageColumn: ColumnDef<DataTableFeatures, SessionLinkedGoalEvidence, unknown> | null =
+        goalMcpUsage === null || goalMcpUsage === undefined
+            ? null
+            : {
+                  id: "sessionMcpCalls",
+                  header: "MCP calls in session",
+                  cell: ({ row: { original: goal } }) => renderSessionGoalMcpUsageCell(goalMcpUsage, goal.goalId),
+                  meta: { weight: 250, align: "tokens" }
+              };
+
     const linkedGoalsPanel =
         linkedGoalsStatus === "unavailable"
             ? panel(
@@ -1334,7 +1387,24 @@ function renderOverview(
                             React.Fragment,
                             null,
                             linkedGoalsStatus === "partial" &&
-                                React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, "Some goal records could not be read."),
+                                React.createElement(
+                                    "p",
+                                    { className: CALLOUT_WARNING_CLASS, role: "status" },
+                                    "Some goal records could not be read."
+                                ),
+                            goalMcpUsage &&
+                                React.createElement(
+                                    "p",
+                                    { className: MUTED_BODY_CLASS },
+                                    "Goal MCP calls are matched to this session and the selected time range."
+                                ),
+                            goalMcpUsage &&
+                                goalMcpUsage.unqueriedGoals > 0 &&
+                                React.createElement(
+                                    "p",
+                                    { className: CALLOUT_WARNING_CLASS, role: "status" },
+                                    `${String(goalMcpUsage.unqueriedGoals)} linked goal MCP summary read(s) were skipped at the per-page limit.`
+                                ),
                             React.createElement<DataTableProperties<SessionLinkedGoalEvidence>>(DataTable, {
                                 data: linkedGoals,
                                 columns: [
@@ -1352,6 +1422,7 @@ function renderOverview(
                                             ),
                                         meta: { weight: 220, align: "tokens" }
                                     },
+                                    ...(sessionGoalMcpUsageColumn === null ? [] : [sessionGoalMcpUsageColumn]),
                                     {
                                         id: "workspace",
                                         header: "Workspace",
@@ -1403,22 +1474,34 @@ function renderOverview(
                                                 "div",
                                                 { className: "space-y-1" },
                                                 React.createElement(Tag, {
-                                                    children: [attempt.status, attempt.mode].filter(Boolean).map((value) => value?.replaceAll("_", " ")).join(" · ")
+                                                    children: [attempt.status, attempt.mode]
+                                                        .filter(Boolean)
+                                                        .map((value) => value?.replaceAll("_", " "))
+                                                        .join(" · ")
                                                 }),
                                                 React.createElement(
                                                     "div",
                                                     { className: MUTED_META_CLASS },
                                                     "Requested: ",
                                                     attempt.requestedAt
-                                                        ? React.createElement(InstantDisplay, { value: attempt.requestedAt, label: "Continuation requested" })
+                                                        ? React.createElement(InstantDisplay, {
+                                                              value: attempt.requestedAt,
+                                                              label: "Continuation requested"
+                                                          })
                                                         : NOT_OBSERVED_VALUE,
                                                     " · Claimed: ",
                                                     attempt.claimedAt
-                                                        ? React.createElement(InstantDisplay, { value: attempt.claimedAt, label: "Continuation claimed" })
+                                                        ? React.createElement(InstantDisplay, {
+                                                              value: attempt.claimedAt,
+                                                              label: "Continuation claimed"
+                                                          })
                                                         : NOT_OBSERVED_VALUE,
                                                     " · Settled: ",
                                                     attempt.settledAt
-                                                        ? React.createElement(InstantDisplay, { value: attempt.settledAt, label: "Continuation settled" })
+                                                        ? React.createElement(InstantDisplay, {
+                                                              value: attempt.settledAt,
+                                                              label: "Continuation settled"
+                                                          })
                                                         : NOT_OBSERVED_VALUE,
                                                     " · Delivery: ",
                                                     attempt.deliveryEvidence?.replaceAll("_", " ") ?? NOT_OBSERVED_LABEL
@@ -1543,7 +1626,10 @@ function renderOverview(
                                   header: "Measured tokens",
                                   cell: ({ row: { original: pin } }) => {
                                       const usage = childUsageById.get(pin.sessionId);
-                                      if (pin.transport === "opencli" && (!usage || !usage.available || (usage.inputTokens === null && usage.outputTokens === null)))
+                                      if (
+                                          pin.transport === "opencli" &&
+                                          (!usage || !usage.available || (usage.inputTokens === null && usage.outputTokens === null))
+                                      )
                                           return BROWSER_TRANSPORT_UNREPORTED_LABEL;
                                       if (!usage || !usage.available) return NOT_OBSERVED_VALUE;
                                       if (usage.inputTokens === null && usage.outputTokens === null) return NOT_OBSERVED_VALUE;
@@ -1580,9 +1666,7 @@ function renderOverview(
                       })
                   )
                 : null,
-            isNativeWithoutRollouts
-                ? null
-                : panel("Session tokens", sessionTokensFor(aggregates, spans)),
+            isNativeWithoutRollouts ? null : panel("Session tokens", sessionTokensFor(aggregates, spans)),
             report.changeAttribution
                 ? React.createElement(ChangeAttributionPanel, {
                       report: report.changeAttribution,
@@ -1922,7 +2006,14 @@ function renderNativeObservedTurnsPanel(
                 : status === "partial"
                   ? "The browser-observed native turn history is partial; some records could not be read."
                   : "Native turn history is unavailable. Turn timing is recorded only when an authorized browser lifecycle observer is active; MCP tool calls are not equated to assistant turns.";
-        return panel("Native turns", React.createElement("p", { className: status === "partial" ? CALLOUT_WARNING_CLASS : MUTED_BODY_CLASS, role: status === "partial" ? "status" : undefined }, message));
+        return panel(
+            "Native turns",
+            React.createElement(
+                "p",
+                { className: status === "partial" ? CALLOUT_WARNING_CLASS : MUTED_BODY_CLASS, role: status === "partial" ? "status" : undefined },
+                message
+            )
+        );
     }
     return panel(
         "Browser-observed native turns",
@@ -1930,7 +2021,11 @@ function renderNativeObservedTurnsPanel(
             "div",
             { className: PANEL_CONTENT_STACK_CLASS },
             status === "partial" &&
-                React.createElement("p", { className: CALLOUT_WARNING_CLASS, role: "status" }, "Some browser-observed turn records could not be read."),
+                React.createElement(
+                    "p",
+                    { className: CALLOUT_WARNING_CLASS, role: "status" },
+                    "Some browser-observed turn records could not be read."
+                ),
             React.createElement<DataTableProperties<NativeObservedTurn>>(DataTable, {
                 data: turns,
                 columns: [
@@ -2666,6 +2761,7 @@ export function SessionDiagnosticsView({
     spans,
     spansFailure,
     childUsage,
+    goalMcpUsage,
     spanHrefFor,
     task
 }: SessionDiagnosticsViewProperties): React.JSX.Element {
@@ -2734,7 +2830,7 @@ export function SessionDiagnosticsView({
                 return React.createElement(
                     "div",
                     { className: PAGE_SECTION_STACK_CLASS },
-                    ...renderOverview(report, spans, spansFailure, childUsage, state)
+                    ...renderOverview(report, spans, spansFailure, childUsage, state, goalMcpUsage)
                 );
             }
         }

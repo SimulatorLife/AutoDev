@@ -5,7 +5,8 @@ import test from "node:test";
 
 import type { ControlApiLiveAgentCounts } from "@simulatorlife/autodev-core";
 
-import { didHandleControlApiRequest, setControlApiLiveAgentCountsSource } from "../src/control-api/request-handler.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { setControlApiLiveAgentCountsSource } from "../src/control-api/live-agent-source.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "t".repeat(64);

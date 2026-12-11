@@ -73,7 +73,7 @@ test("the hook reports an AutoDev session's read with its own attribution, once 
     }
 });
 
-test("an enrolled Codex root reports its own filesystem reads after the call; every other session leaves them to the gateway", async (t) => {
+test("the hook leaves every filesystem MCP read to the gateway, which knows each call's session", async (t) => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "skill-read-hook-mcp-"));
     try {
         ensureLocalAdmission(codexHome);
@@ -82,44 +82,27 @@ test("an enrolled Codex root reports its own filesystem reads after the call; ev
             bodies.push(JSON.parse(String(options.body)));
             return new Response("{}", { status: 200 });
         });
-        const ccc = path.join(REPO_ROOT, ".rulesync", "skills", "ccc", "SKILL.md");
-        const call = (event: string, toolResponse: unknown, callId: string) =>
-            JSON.stringify({
-                session_id: "codex-session-1",
-                turn_id: "turn-1",
-                cwd: REPO_ROOT,
-                model: "gpt-6-luna",
-                hook_event_name: event,
-                tool_name: "mcp__filesystem__read_multiple_files",
-                tool_input: { paths: [path.join(REPO_ROOT, SKILL_PATH), ccc] },
-                tool_use_id: callId,
-                ...(toolResponse !== undefined && { tool_response: toolResponse })
-            });
         const environment = { CODEX_HOME: codexHome, HOME: codexHome };
-        const codex = [CODEX_HOST_ARGUMENT];
-        // Before the call there is no outcome to report.
-        await reportSkillRead(call("PreToolUse", undefined, "call-1"), environment, codex);
+        for (const [event, hookEnvironment] of [
+            ["PreToolUse", environment],
+            ["PostToolUse", environment],
+            ["PreToolUse", { ...environment, AUTODEV_SESSION_ID: "task-aaaaaaaa-aaa", AUTODEV_AGENT_ROLE: "worker" }]
+        ] as const) {
+            await reportSkillRead(
+                JSON.stringify({
+                    session_id: "codex-session-1",
+                    turn_id: "turn-1",
+                    cwd: REPO_ROOT,
+                    hook_event_name: event,
+                    tool_name: "mcp__filesystem__read_text_file",
+                    tool_input: { path: path.join(REPO_ROOT, SKILL_PATH) },
+                    tool_use_id: "call-1"
+                }),
+                hookEnvironment,
+                [CODEX_HOST_ARGUMENT]
+            );
+        }
         assert.equal(bodies.length, 0);
-        // A Runtime-launched session's gateway calls carry its grant: the gateway reports them.
-        const runtime = { ...environment, AUTODEV_SESSION_ID: "task-aaaaaaaa-aaa", AUTODEV_AGENT_ROLE: "worker" };
-        await reportSkillRead(call("PostToolUse", { content: [] }, "call-2"), runtime, codex);
-        assert.equal(bodies.length, 0);
-
-        await reportSkillRead(call("PostToolUse", { content: [{ type: "text", text: "..." }] }, "call-3"), environment, codex);
-        await reportSkillRead(call("PostToolUse", { content: [], isError: true }, "call-4"), environment, codex);
-        assert.deepEqual(
-            bodies.map((body) => {
-                const { eventId, skill, outcome, sessionId, role } = body as Record<string, string>;
-                assert.match(eventId!, /^read:[0-9a-f]{64}$/u);
-                return [skill, outcome, sessionId, role];
-            }),
-            [
-                ["orchestration", "read", "codex-session-1", "orchestrator"],
-                ["ccc", "read", "codex-session-1", "orchestrator"],
-                ["orchestration", "error", "codex-session-1", "orchestrator"],
-                ["ccc", "error", "codex-session-1", "orchestrator"]
-            ]
-        );
     } finally {
         rmSync(codexHome, { recursive: true, force: true });
     }
