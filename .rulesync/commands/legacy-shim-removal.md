@@ -19,6 +19,7 @@ Eligible targets include:
 - Remove unnecessary indirection rather than relocating or renaming it. Where applicable, update callers to import from or interact with the canonical implementation directly.
 - Consolidate redundant implementations and entry points into a single source of truth.
 - Remove superseded code, exports, types, configuration, tests, and documentation where applicable. Do not leave dangling references, dead code, or partially migrated consumers.
+- Make it a full cut-over: nothing may name, detect, reject or point away from the old name, path, file or API afterwards. Refusing an old config file with a message naming the new one, or a test asserting the old form fails, is itself a legacy reference and must not be added.
 - Preserve intentional architectural boundaries, legitimate public interfaces, and abstractions that provide meaningful functional or architectural value.
 - Keep scope focused on one coherent improvement while completing all changes necessary to resolve it fully.
 

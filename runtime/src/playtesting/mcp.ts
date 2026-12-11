@@ -1143,7 +1143,6 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
         sessionProvider,
         artifactStoreForWorkspace,
         playtestRepository,
-        approvalRepository,
         playtestRunControl,
         prepareSandboxHandler = preparePlaytestSandbox
     } = options;
@@ -2450,7 +2449,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 let policyVersions: Readonly<Record<string, string>> = {};
                 let policyVersionsBasis: string | null = null;
                 try {
-                    const approval = approvalRepository?.read(targetWorkspaceId);
+                    const approval = options.approvalRepository?.read(targetWorkspaceId);
                     if (approval && approval.revokedAt === null) {
                         const prepared = prepareSandboxHandler(approval);
                         if (prepared.benchmark) {
@@ -2588,7 +2587,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 let benchmark: PlaytestBenchmark | null = null;
                 let benchmarkHash: string | null = null;
                 try {
-                    const approval = approvalRepository?.read(targetWorkspaceId);
+                    const approval = options.approvalRepository?.read(targetWorkspaceId);
                     if (approval && approval.revokedAt === null) {
                         const prepared = prepareSandboxHandler(approval);
                         if (prepared.benchmark) {

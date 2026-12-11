@@ -52,7 +52,7 @@ import {
     supergatewayConfigSchema,
     validateChatgptWorkspace
 } from "../config/render-chatgpt-supergateway.ts";
-import { classifyMcpBackendStartupFailure } from "../mcp/backend-startup-diagnostics.ts";
+import { describeMcpBackendStartupFailure } from "../mcp/backend-startup-diagnostics.ts";
 import {
     CHATGPT_MCP_POOL_PORT_ENV,
     CHATGPT_MCP_POOL_TOKEN_ENV,
@@ -638,7 +638,7 @@ function discoverServerTools(
             // expose raw stderr from it (or an upstream MCP response) in install logs.
             if (server === MCP_SERVER_AUTODEV) {
                 throw new Error(
-                    `MCP gateway (${role}): tool discovery for ${server} failed; backend-startup=${classifyMcpBackendStartupFailure(stderrTail + "\n" + errorMessage(error))}`,
+                    `MCP gateway (${role}): tool discovery for ${server} failed; ${describeMcpBackendStartupFailure(stderrTail + "\n" + errorMessage(error))}`,
                     { cause: error }
                 );
             }

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
     CONTROL_API_AGENTS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
     CONTROL_API_HOOKS_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
@@ -35,6 +36,7 @@ test("runtime exports canonical Control API paths", () => {
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENTS_OPERATION_NAME}`, "/control/operations/get-agents");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`, "/control/operations/get-evaluations");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_HOOKS_OPERATION_NAME}`, "/control/operations/get-hooks");
+    assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_HOOKS_APPLIED_OPERATION_NAME}`, "/control/operations/get-hooks-applied");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`, "/control/operations/get-permissions");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_ROUTING_OPERATION_NAME}`, "/control/operations/get-routing");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_PROMPTS_OPERATION_NAME}`, "/control/operations/get-prompts");

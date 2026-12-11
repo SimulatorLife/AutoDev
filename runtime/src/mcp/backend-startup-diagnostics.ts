@@ -25,6 +25,19 @@ export function classifyMcpBackendStartupFailure(stderr: string): McpBackendStar
     return STARTUP_PATTERNS.find(([, pattern]) => pattern.test(stderr))?.[0] ?? "unclassified";
 }
 
+const PERMISSION_OPERATION =
+    /\b(?:EACCES|EPERM):[^\r\n]*?,\s*(chmod|mkdir|open|read|write|rename|unlink|rmdir|stat|lstat|realpath|access|spawn|connect|bind|listen)\b/u;
+
+/**
+Include only the denied operation, never its filesystem path, arguments,
+or raw error message. Node formats filesystem errors as "CODE: message, syscall 'path'".
+*/
+export function describeMcpBackendStartupFailure(stderr: string): string {
+    const kind = classifyMcpBackendStartupFailure(stderr);
+    const operation = kind === "permission-denied" ? PERMISSION_OPERATION.exec(stderr)?.[1] : undefined;
+    return `backend-startup=${kind}${operation ? `; permission-operation=${operation}` : ""}`;
+}
+
 const STARTUP_MARKER = /(?:^|; )backend-startup=([a-z-]+)(?:$|; )/u;
 
 /**

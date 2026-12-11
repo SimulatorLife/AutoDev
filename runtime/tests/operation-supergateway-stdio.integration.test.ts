@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -289,6 +289,8 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     const apiKey = "operation-supergateway-local-token";
 
     ensureLocalAdmission(codexHome);
+    const approvalRoot = path.join(codexHome, "workspaces", "playtesting-approvals");
+    assert.equal(existsSync(approvalRoot), false);
     writeFileSync(apiKeyPath, apiKey + "\n", { mode: 0o600 });
     writeFileSync(configPath, renderChatgptSupergatewayConfig(catalogue, [surface], REPOSITORY_ROOT, { port, apiKeyFile: apiKeyPath }), {
         mode: 0o600
@@ -315,6 +317,10 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         { ...environment, ...catalogueLaunch.env },
         operationGrants[MCP_SERVER_AUTODEV]
     );
+    assert.equal(existsSync(approvalRoot), false, "MCP discovery must not initialize unrelated playtest approval storage");
+    // A non-writable approval directory is valid for a provider-only MCP session.
+    mkdirSync(path.dirname(approvalRoot), { recursive: true, mode: 0o700 });
+    mkdirSync(approvalRoot, { mode: 0o500 });
     admitExternalWorkspace({
         codexHome,
         env: { HOME: home, CODEX_HOME: codexHome },
@@ -408,6 +414,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     });
     await client.connect(transport);
     const tools = await client.listTools();
+    assert.equal(statSync(approvalRoot).mode & 0o777, 0o500, "gateway discovery must not chmod the approval root");
     assert.deepEqual(
         tools.tools.map((tool) => tool.name),
         ["autodev__list-model-providers", "autodev__update-provider-routing"]

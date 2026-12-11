@@ -148,7 +148,9 @@ test("the hook declaration publishes the target's effective events and observed 
     assert.equal(events[0]?.origin, "shared");
     assert.equal(events[1]?.origin, "target");
     assert.equal(events[0]?.actions[0]?.command, "node session-start.ts");
-});test("the hook declaration publishes the canonical source beside the events", async (t) => {
+});
+
+test("the hook declaration publishes the canonical source beside the events", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     const result = readHooksCatalog(options.repositoryRoot);
@@ -160,7 +162,9 @@ test("the hook declaration publishes the target's effective events and observed 
     // so the two views of the declaration cannot describe different
     // declarations.
     assert.equal(result.revision, sha256(DECLARATION));
-});test("hook collections are GET-only and former event mutation paths are absent", async (t) => {
+});
+
+test("direct hook routes and former event mutation paths are absent", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     const declarationPath = path.join(options.repositoryRoot, ".rulesync", "hooks.jsonc");
@@ -240,7 +244,7 @@ test("an applied projection written by the installer reads as converged with its
     assert.equal(typeof status.lastObservationAt, "string");
 });
 
-test("hook reads and retired writes require authentication", async (t) => {
+test("canonical hook operation reads still require authentication", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
     await withControlApiCredential(async () => {

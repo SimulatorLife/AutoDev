@@ -344,6 +344,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/get-hooks-applied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the Codex hook projection the Runtime applied alongside its canonical declaration.
+        */
+        get: operations["getGetHooksApplied"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/get-prompts": {
         parameters: {
             query?: never;
@@ -5883,7 +5902,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 63;
+                            version: 64;
                         };
                         meta: {
                             command: string;
@@ -8274,6 +8293,190 @@ export interface operations {
                                     statusMessage?: string;
                                 }[];
                             }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetHooksApplied: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-hooks-applied-v1";
+                            source: string;
+                            /**
+                            @constant
+                            */
+                            declarationSource: ".rulesync/hooks.jsonc";
+                            target: string;
+                            available: boolean;
+                            readonly declaredEvents: {
+                                /**
+                                @enum {string}
+                                */
+                                event:
+                                    | "sessionStart"
+                                    | "sessionEnd"
+                                    | "preToolUse"
+                                    | "postToolUse"
+                                    | "beforeSubmitPrompt"
+                                    | "stop"
+                                    | "stopCancelled"
+                                    | "permissionRequest"
+                                    | "subagentStart"
+                                    | "subagentStop"
+                                    | "preCompact"
+                                    | "postCompact";
+                                /**
+                                @enum {string}
+                                */
+                                origin: "shared" | "target";
+                                readonly actions: {
+                                    /**
+                                    @constant
+                                    */
+                                    type: "command";
+                                    command: string;
+                                    matcher?: string;
+                                    statusMessage?: string;
+                                }[];
+                            }[];
+                            readonly events: {
+                                /**
+                                @enum {string}
+                                */
+                                event:
+                                    | "sessionStart"
+                                    | "sessionEnd"
+                                    | "preToolUse"
+                                    | "postToolUse"
+                                    | "beforeSubmitPrompt"
+                                    | "stop"
+                                    | "stopCancelled"
+                                    | "permissionRequest"
+                                    | "subagentStart"
+                                    | "subagentStop"
+                                    | "preCompact"
+                                    | "postCompact";
+                                readonly actions: {
+                                    /**
+                                    @constant
+                                    */
+                                    type: "command";
+                                    command: string;
+                                    matcher?: string;
+                                    statusMessage?: string;
+                                }[];
+                            }[];
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
                         };
                         meta: {
                             command: string;

@@ -221,7 +221,10 @@ generation is the projection's. A Codex home with no applied projection has
 not observed anything, and says so rather than reporting a converged empty
 configuration.
 */
-function hooksAppliedState(repositoryRoot: string, codexHome: string): {
+function hooksAppliedState(
+    repositoryRoot: string,
+    codexHome: string
+): {
     readonly available: boolean;
     readonly declaredEvents: readonly ControlApiHookDeclaration[];
     readonly events: readonly ControlApiHookEvent[];

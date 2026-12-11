@@ -531,7 +531,15 @@ test("read operations match across CLI, MCP, and the authenticated gateway after
                 assert.deepEqual(responseBody(response)?.data, expected, operation + " authenticated HTTP result matches CLI");
             }
 
-            for (const route of ["/control/permissions", "/control/routing", "/control/mcps", "/control/mcp-applied", "/control/mcp-runtime", "/control/hooks", "/control/hooks-applied"]) {
+            for (const route of [
+                "/control/permissions",
+                "/control/routing",
+                "/control/mcps",
+                "/control/mcp-applied",
+                "/control/mcp-runtime",
+                "/control/hooks",
+                "/control/hooks-applied"
+            ]) {
                 const incoming = makeRequest("GET", route);
                 Object.assign(incoming.headers, {
                     authorization: "Bearer " + SERVICE_TOKEN,

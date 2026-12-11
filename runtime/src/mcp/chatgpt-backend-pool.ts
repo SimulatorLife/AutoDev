@@ -104,7 +104,7 @@ import {
     xacpxTaskRecordSchema,
     xacpxTaskStatusSchema
 } from "../xacpx/orchestration-contracts.ts";
-import { classifyMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "./backend-startup-diagnostics.ts";
+import { describeMcpBackendStartupFailure, MCP_STARTUP_STDERR_LIMIT } from "./backend-startup-diagnostics.ts";
 import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "./chatgpt-browser-continuation.ts";
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
@@ -2031,10 +2031,7 @@ class PooledBackendController {
 
             isClosed = true;
             lines.close();
-            this.handleBackendExit(
-                live,
-                `External MCP backend "${this.name}" failed to start; backend-startup=${classifyMcpBackendStartupFailure(error.message)}`
-            );
+            this.handleBackendExit(live, `External MCP backend "${this.name}" failed to start; ${describeMcpBackendStartupFailure(error.message)}`);
         });
         child.once("close", (code, signal) => {
             if (isClosed) {
@@ -2047,7 +2044,7 @@ class PooledBackendController {
             if (isXacpx && code === 2) {
                 startupFailure = `; ${classifyXacpxStartupFailure(startupStderr)}`;
             } else if (code !== 0 && this.live !== live) {
-                startupFailure = `; backend-startup=${classifyMcpBackendStartupFailure(startupStderr)}`;
+                startupFailure = `; ${describeMcpBackendStartupFailure(startupStderr)}`;
             }
             this.handleBackendExit(live, `External MCP backend "${this.name}" exited (code=${code}, signal=${signal})${startupFailure}`);
         });

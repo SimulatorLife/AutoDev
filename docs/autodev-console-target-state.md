@@ -1594,7 +1594,6 @@ Console callers for migrated first-party operations use generated `/control/oper
 Remaining direct Control API boundaries include:
 
 ```text
-/control/hooks-applied
 /control/agents/{role}                 # agent detail
 /control/models/{provider}/{model}     # model enablement
 /control/providers/*                   # provider mutations and checks

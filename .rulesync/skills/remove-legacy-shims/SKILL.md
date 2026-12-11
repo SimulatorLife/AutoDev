@@ -26,6 +26,7 @@ The target state is direct usage of the owning API with no shim layer.
 - Do not keep fallback/legacy branches once callers can be migrated.
 - Do not create compatibility aliases for old names.
 - Do not preserve import proxy files that only forward exports.
+- Do not detect, reject or redirect the old name, path, file or API after a rename or replacement. A cut-over leaves no reference to the old form: no "renamed to" error, no refusal of the old config file, no test asserting the old form fails.
 
 ## Ownership Rules
 

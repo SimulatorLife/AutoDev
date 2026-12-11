@@ -236,12 +236,18 @@ export function createPlaytestingOperationOptions({
     const playtestRunControl =
         overrides.playtestRunControl === undefined ? playtestControlApiRunClientFromEnvironment(environment) : overrides.playtestRunControl;
 
+    // The unified CLI builds every operation for discovery. Approval storage
+    // performs filesystem mutations on construction, so initialize it only
+    // when a playtesting operation actually needs it.
+    let approvalRepository = overrides.approvalRepository;
     return {
         sessionProvider: overrides.sessionProvider ?? defaultSessionProvider,
         artifactStoreForWorkspace,
         playtestRunControl,
         playtestRepository: overrides.playtestRepository ?? new PlaytestRepository(),
-        approvalRepository: overrides.approvalRepository ?? new WorkspacePlaytestApprovalRepository(),
+        get approvalRepository() {
+            return (approvalRepository ??= new WorkspacePlaytestApprovalRepository());
+        },
         readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog())
     };
 }

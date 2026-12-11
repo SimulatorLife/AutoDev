@@ -7,6 +7,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
+import { describeMcpBackendStartupFailure } from "../src/mcp/backend-startup-diagnostics.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { preflightFailureKind } from "../src/mcp/chatgpt-supergateway-probe.ts";
 
@@ -73,6 +74,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         await Promise.allSettled([client.close(), transport?.close(), pool?.close()]);
         rmSync(temporary, { recursive: true, force: true });
     }
+});
+
+test("permission diagnostics identify the denied operation without leaking paths", () => {
+    for (const operation of ["chmod", "mkdir", "open"]) {
+        assert.equal(
+            describeMcpBackendStartupFailure(`EPERM: operation not permitted, ${operation} '/private/secret-value'`),
+            `backend-startup=permission-denied; permission-operation=${operation}`
+        );
+    }
+    assert.equal(
+        describeMcpBackendStartupFailure("EACCES: permission denied, secret-operation '/private/secret-value'"),
+        "backend-startup=permission-denied"
+    );
+    assert.equal(describeMcpBackendStartupFailure("sandbox_apply: Operation not permitted"), "backend-startup=sandbox-denied");
 });
 
 test("backend startup failure reports a fixed classification without exposing child stderr", async () => {

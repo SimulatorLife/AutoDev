@@ -8,7 +8,7 @@ Ensure to update any documentation and tests accordingly to your changes.
 
 Work from the codebase as it is now. Use git history only for scoped regression investigations, and bound its output (e.g. a path filter).
 
-Don't add any legacy support or wrappers; just remove obsolete paths, collapse transitional layers, migrate remaining call sites to the new APIs, delete deprecated utilities, update tests to reflect the new ownership boundaries, and ensure the workspace responsibilities/boundaries strictly match the target/documented split without compatibility shims.
+Don't add any legacy support or wrappers; just remove obsolete paths, collapse transitional layers, migrate remaining call sites to the new APIs, delete deprecated utilities, update tests to reflect the new ownership boundaries, and ensure the workspace responsibilities/boundaries strictly match the target/documented split without compatibility shims. A rename or replacement is a full cut-over: no code, test, fixture, error message or current doc may name, detect, reject or point away from the old name, path or API (for example, no check that refuses an old config file with a message naming the new one); tests assert only the new behavior.
 
 Never make 'band-aid' fixes; always address the issues/bugs at the source instead of trying to catch/fix downstream, even if this results in a larger diff/churn.
 
