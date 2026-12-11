@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { AgentsView } from "../src/features/agents/AgentsView.ts";
+import { HooksView } from "../src/features/hooks/HooksView.ts";
+import { McpsView } from "../src/features/mcps/McpsView.ts";
 import { PermissionsView } from "../src/features/permissions/PermissionsView.ts";
 import {
     agentDetailHref,
@@ -189,3 +192,77 @@ test("a wildcard grant names no tool and stays text", () => {
     assert.ok(markup.includes(">*<"), "the wildcard grant is shown");
     assert.ok(!markup.includes('href="/tools/mcp__filesystem%20server__*"'), "the wildcard grant opens no page");
 });
+
+test("an MCP server and the roles it is configured for open their own pages", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(McpsView, {
+            servers: [
+                {
+                    name: "filesystem server",
+                    enabled: true,
+                    transport: "stdio",
+                    targetOverrides: [],
+                    declared: true,
+                    roles: ["orchestrator"]
+                }
+            ],
+            runtime: null,
+            sourceValidity: true,
+            validationIssues: []
+        })
+    );
+
+    assert.ok(markup.includes('href="/mcps/filesystem%20server"'), "the server opens its own page");
+    assert.ok(markup.includes('href="/agents/orchestrator"'), "a configured role opens the agent's page");
+});
+
+test("an agent's skills and servers open their own pages", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(AgentsView, {
+            executionContractObserved: true,
+            agents: [
+                {
+                    id: "orchestrator",
+                    role: "orchestrator",
+                    kind: "orchestrator",
+                    readOnly: false,
+                    configured: true,
+                    valid: true,
+                    status: "ready",
+                    convergence: "converged",
+                    enablement: { kind: "unavailable", enabled: null, mutable: false, reason: "Not observed" },
+                    primaryModel: "autodev/orchestrator",
+                    models: ["autodev/orchestrator"],
+                    providers: ["claude"],
+                    tools: [
+                        { name: "code review", type: "skill" },
+                        { name: "filesystem server", type: "mcp", server: "filesystem server" }
+                    ],
+                    toolNames: ["code review", "filesystem server"]
+                }
+            ]
+        })
+    );
+
+    assert.ok(markup.includes('href="/skills/code%20review"'), "the skill opens its own page");
+    assert.ok(markup.includes('href="/mcps/filesystem%20server"'), "the MCP server opens its own page");
+});
+
+test("a hook event opens the page that holds it", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(HooksView, {
+            hooks: [{ event: "preToolUse", origin: "shared", actions: [] }],
+            sourceValidity: true,
+            validationIssues: [],
+            revision: "b".repeat(64),
+            sourceText: "{}",
+            // The applied projection is a separate read; null says it could
+            // not be read, which is different from a projection that holds
+            // no hooks.
+            applied: null
+        })
+    );
+
+    assert.ok(markup.includes('href="/hooks/preToolUse"'), "the event opens its own page");
+});
+
