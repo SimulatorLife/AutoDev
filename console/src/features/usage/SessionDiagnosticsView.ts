@@ -565,6 +565,18 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
     const statusValue = task.status.replaceAll("_", " ");
     const eventsValue = String(task.events.length);
     const startedValue = React.createElement(InstantDisplay, { value: task.createdAt, label: "Started" });
+    // The role is a named agent with its own page, and the workspace is a
+    // workspace with its own page, so both open what they name. The agent is
+    // the delegated task's *target* -- the name the delegation addressed,
+    // which is not necessarily a role the Console has a page for -- so it
+    // stays text rather than pointing at a guessed target.
+    //
+    // The two values are built beside the grid rather than inside it so that
+    // neither the link nor the grid is nested deeper than the call-nesting
+    // limit allows.
+    const roleValue = React.createElement(DetailValue, { label: "Role" }, roleCell(task.role));
+    const agentValue = React.createElement(DetailValue, { label: "Agent" }, task.agent);
+    const workspaceValue = React.createElement(DetailValue, { label: "Workspace" }, workspaceCell(task.workspace));
     const sharedNotice = task.sharedWorker
         ? React.createElement(
               "p",
@@ -581,14 +593,9 @@ function renderTaskScopePanel(task: DelegatedTaskEvidence, state: SessionDiagnos
             { columns: 4 },
             React.createElement(DetailValue, { label: "Task ID" }, task.taskId),
             React.createElement(DetailValue, { label: "Status" }, statusValue),
-            // The role is a named agent with its own page, and the workspace is
-            // a workspace with its own page, so both open what they name. The
-            // agent is the delegated task's *target* -- the name the delegation
-            // addressed, which is not necessarily a role the Console has a page
-            // for -- so it stays text rather than pointing at a guessed target.
-            React.createElement(DetailValue, { label: "Role" }, roleCell(task.role)),
-            React.createElement(DetailValue, { label: "Agent" }, task.agent),
-            React.createElement(DetailValue, { label: "Workspace" }, workspaceCell(task.workspace)),
+            roleValue,
+            agentValue,
+            workspaceValue,
             // The coordinator's task record names a group only for a batch
             // delegation; a single delegated task records no group.
             React.createElement(DetailValue, { label: "Group" }, task.groupId ?? "None (single task)"),
