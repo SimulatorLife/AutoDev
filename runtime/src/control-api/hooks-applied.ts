@@ -6,6 +6,7 @@ import {
     buildReconciliationView,
     CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,
     controlApiHooksAppliedResponseSchema,
+    isRecord,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
     type ControlApiHooksAppliedResponse,
@@ -18,7 +19,7 @@ import { RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 
 import { HOOK_APPLIED_TARGET } from "./hooks-catalog.ts";
-import { isPlainRecord, UNKNOWN_READ_ERROR } from "./mcp-applied.ts";
+import { UNKNOWN_READ_ERROR } from "./mcp-applied.ts";
 
 const CONTROL_API_COLLATOR = new Intl.Collator();
 
@@ -57,7 +58,7 @@ group's matcher rather than its own. A group without a matcher gives its
 actions none.
 */
 function appliedHookAction(value: unknown, matcher: unknown): HookAction | null {
-    if (!isPlainRecord(value) || value.type !== "command" || typeof value.command !== "string" || value.command.trim().length === 0) return null;
+    if (!isRecord(value) || value.type !== "command" || typeof value.command !== "string" || value.command.trim().length === 0) return null;
     const actionMatcher = typeof matcher === "string" ? matcher : typeof value.matcher === "string" ? value.matcher : undefined;
     const statusMessage = typeof value.statusMessage === "string" ? value.statusMessage : undefined;
     return {
@@ -75,9 +76,9 @@ The events one applied hook projection holds.
 is a different fact from a projection that holds no events.
 */
 function appliedHookEvents(parsed: unknown): readonly ControlApiHookEvent[] | null {
-    if (!isPlainRecord(parsed)) return null;
+    if (!isRecord(parsed)) return null;
     const hooks = parsed.hooks;
-    if (!isPlainRecord(hooks)) return null;
+    if (!isRecord(hooks)) return null;
     const events: ControlApiHookEvent[] = [];
     for (const [name, value] of Object.entries(hooks)) {
         const event = CODEX_HOOK_EVENT_BY_NAME.get(name);
@@ -103,7 +104,7 @@ groups, which is a different fact from a group that holds no actions.
 function appliedHookActions(groups: readonly unknown[]): HookAction[] | null {
     const actions: HookAction[] = [];
     for (const group of groups) {
-        if (!isPlainRecord(group)) return null;
+        if (!isRecord(group)) return null;
         const groupHooks = group.hooks;
         if (!Array.isArray(groupHooks)) return null;
         for (const entry of groupHooks) {

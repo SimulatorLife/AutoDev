@@ -279,6 +279,16 @@ test("the applied MCP read publishes header names, never values, and still recon
     assert.equal(JSON.stringify(drifted).includes("SECRET"), false);
 });
 
+test("the applied MCP read rejects non-object catalogue and entry shapes", async () => {
+    for (const catalogue of [[], "null", { lsp: [] }, { lsp: { http_headers: [] } }]) {
+        const body = await readApplied(fixture(catalogue));
+        assert.equal(body.available, false);
+        const status = (body.reconciliation as { status: { convergence: string; lastError: string | null } }).status;
+        assert.equal(status.convergence, "error");
+        assert.ok(status.lastError);
+    }
+});
+
 test("a malformed applied catalogue reports a fixed error that quotes no credential", async () => {
     const options = fixture('{"docs": {"http_headers": {"Authorization": "Bearer SECRETVALUE"');
     const body = await readApplied(options);

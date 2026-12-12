@@ -5,6 +5,7 @@ import path from "node:path";
 import {
     buildReconciliationView,
     CONTROL_API_MCP_APPLIED_SCHEMA_ID,
+    isRecord,
     type ControlApiMcpAppliedResponse,
     type ControlApiMcpAppliedServer,
     type ControlApiMcpDeclaredServer,
@@ -72,17 +73,6 @@ wherever it happened.
 export const UNKNOWN_READ_ERROR = "unknown error";
 
 /**
-Whether a value is a plain object rather than an array or null.
-
-The applied catalogue is untrusted input: it is a file on disk that
-anything can write, and every field the reconciliation reads comes out of
-it.
-*/
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
 A launch key's value, or `null` when the key is absent or is not a string.
 
 The applied catalogue is untrusted input, so a key that is present but is
@@ -101,11 +91,11 @@ types the configuration uses, is refused rather than guessed at: a half-read
 entry would compare as a difference the operator cannot act on.
 */
 function mcpAppliedEntry(name: string, value: unknown): McpLaunchEntry | null {
-    if (!isPlainRecord(value)) return null;
+    if (!isRecord(value)) return null;
     const arguments_ = value.args;
     if (arguments_ !== undefined && (!Array.isArray(arguments_) || arguments_.some((argument) => typeof argument !== "string"))) return null;
     const headers = value.http_headers;
-    if (headers !== undefined && (!isPlainRecord(headers) || Object.values(headers).some((entry) => typeof entry !== "string"))) return null;
+    if (headers !== undefined && (!isRecord(headers) || Object.values(headers).some((entry) => typeof entry !== "string"))) return null;
     return {
         name,
         command: launchString(value.command),
@@ -163,7 +153,7 @@ function readAppliedMcpCatalogue(codexHome: string): {
             error: "The applied MCP catalogue is not valid JSON."
         };
     }
-    if (!isPlainRecord(parsed)) {
+    if (!isRecord(parsed)) {
         return {
             available: false,
             servers: [],

@@ -32,7 +32,6 @@ import {
 } from "@simulatorlife/autodev-data";
 import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 import { readInstalledMcpGatewayConfig } from "@simulatorlife/autodev-runtime/platform";
-import { isPlainRecord } from "./mcp-applied.ts";
 import { controlApiProviderHealth } from "./provider-health.ts";
 import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
