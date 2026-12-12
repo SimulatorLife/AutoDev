@@ -7,7 +7,12 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { ControlApiMcpGateway, ControlApiMcpsResponse } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_OPERATIONS_PATH,
+    type ControlApiMcpGateway,
+    type ControlApiMcpsResponse
+} from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { MCP_GATEWAY_LABEL } from "../src/platform/mcp-gateway-service.ts";
@@ -28,6 +33,7 @@ test.after(() => {
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "g".repeat(64);
 const OPERATOR_ACTOR = "mcp-gateway-operator";
+const MCP_CATALOG_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`;
 
 function request(method: string, url: string): IncomingMessage {
     return Object.assign(Readable.from([]), {
@@ -48,8 +54,13 @@ async function call(method: string, codexHome: string): Promise<{ status: number
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
     try {
         const response = responseRecorder();
-        await didHandleControlApiRequest(request(method, "/control/mcps"), response, "/control/mcps", { repositoryRoot: REPOSITORY_ROOT, codexHome });
-        return { status: response.statusCode, body: responseBody(response) };
+        await didHandleControlApiRequest(request(method, MCP_CATALOG_OPERATION_PATH), response, MCP_CATALOG_OPERATION_PATH, {
+            repositoryRoot: REPOSITORY_ROOT,
+            codexHome
+        });
+        const envelope = responseBody(response);
+        const body = (envelope?.data as Record<string, unknown> | undefined) ?? envelope;
+        return { status: response.statusCode, body };
     } finally {
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;

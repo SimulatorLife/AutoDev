@@ -1,54 +1,97 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
+
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_SKILLS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
-const OPERATOR_ACTOR = "test-operator";
+const VIEWER_ACTOR = "get-skills-operation-viewer";
+const GET_SKILLS_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_SKILLS_OPERATION_NAME}`;
 
-function request(method: string, url: string): IncomingMessage {
+function request(): IncomingMessage {
     return Object.assign(Readable.from([]), {
-        method,
-        url,
+        method: "GET",
+        url: GET_SKILLS_PATH,
         headers: {
             host: "127.0.0.1",
             authorization: `Bearer ${SERVICE_TOKEN}`,
-            "x-autodev-actor": OPERATOR_ACTOR
+            "x-autodev-actor": VIEWER_ACTOR
         }
     }) as unknown as IncomingMessage;
 }
 
-test("the retired skills collection and content paths have no compatibility routes", async () => {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
+test("get-skills returns the declared skill through its canonical operation", async () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "autodev-get-skills-operation-"));
+    const previous = {
+        home: process.env.HOME,
+        token: process.env.AUTODEV_CONTROL_API_TOKEN,
+        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
+        operators: process.env.AUTODEV_CONTROL_OPERATORS,
+        codexHome: process.env.CODEX_HOME
+    };
+    const repositoryRoot = join(root, "repo");
+    const home = join(root, "home");
+    const codexHome = join(root, "codex");
+    const name = "canonical-operation-fixture";
+    const description = "A skill declared for the canonical operation test.";
 
     try {
-        const retiredRoutes = [
-            ["GET", "/control/skills"],
-            ["GET", "/control/skills/release-checklist"],
-            ["GET", "/control/skills/release-checklist/content"],
-            ["PATCH", "/control/skills/release-checklist/content"],
-            ["POST", "/control/skills/release-checklist/content"],
-            ["PUT", "/control/skills/release-checklist/content"],
-            ["DELETE", "/control/skills/release-checklist/content"]
-        ] as const;
+        const skillDirectory = join(repositoryRoot, ".rulesync", "skills", name);
+        mkdirSync(skillDirectory, { recursive: true });
+        mkdirSync(home, { recursive: true });
+        mkdirSync(codexHome, { recursive: true });
+        writeFileSync(
+            join(skillDirectory, "SKILL.md"),
+            `---\nname: ${name}\ndescription: ${description}\n---\n\nFixture skill body.\n`,
+            "utf8"
+        );
 
-        for (const [method, route] of retiredRoutes) {
-            const response = responseRecorder();
-            await didHandleControlApiRequest(request(method, route), response, route);
-            assert.equal(response.statusCode, 404, `${method} ${route}`);
-            const error = JSON.parse(response.body ?? "{}") as { readonly error?: { readonly code?: string } };
-            assert.equal(error.error?.code, "autodev_control_api_unknown_path", `${method} ${route}`);
-        }
+        process.env.HOME = home;
+        process.env.CODEX_HOME = codexHome;
+        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
+        process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
+        process.env.AUTODEV_CONTROL_OPERATORS = "";
+
+        const response = responseRecorder();
+        const handled = await didHandleControlApiRequest(request(), response, GET_SKILLS_PATH, {
+            repositoryRoot,
+            home,
+            codexHome
+        });
+
+        assert.equal(handled, true);
+        assert.equal(response.statusCode, 200);
+        const envelope = JSON.parse(response.body) as {
+            readonly ok?: boolean;
+            readonly data?: {
+                readonly schema?: string;
+                readonly readOnly?: boolean;
+                readonly valid?: boolean;
+                readonly skills?: readonly { readonly name: string; readonly description: string }[];
+            };
+        };
+        assert.equal(envelope.ok, true);
+        assert.equal(envelope.data?.schema, "autodev-control-skills-v2");
+        assert.equal(envelope.data?.readOnly, true);
+        assert.equal(envelope.data?.valid, true);
+        assert.ok(envelope.data?.skills?.some((skill) => skill.name === name && skill.description === description));
     } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+        const restore = (key: string, value: string | undefined): void => {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        };
+        restore("HOME", previous.home);
+        restore("AUTODEV_CONTROL_API_TOKEN", previous.token);
+        restore("AUTODEV_CONTROL_VIEWERS", previous.viewers);
+        restore("AUTODEV_CONTROL_OPERATORS", previous.operators);
+        restore("CODEX_HOME", previous.codexHome);
+        rmSync(root, { recursive: true, force: true });
     }
 });

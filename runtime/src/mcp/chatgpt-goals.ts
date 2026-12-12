@@ -790,12 +790,12 @@ export const chatgptGoalMutationOutputSchema = z.strictObject({
 });
 
 /**
-`set_goal` either registers the goal or, for an unenrolled conversation,
-holds the validated request while its browser tab is verified.
+`set_goal` registers the goal immediately and may attach a separate pending
+browser enrollment for automatic continuation.
 */
 export const chatgptGoalStartOutputSchema = chatgptGoalMutationOutputSchema.extend({
-    status: z.enum(["set", "updated", "cleared", "already_clear", "enrollment_pending"]),
-    enrollment: pendingEnrollmentOutputSchema.optional()
+    enrollment: pendingEnrollmentOutputSchema.optional(),
+    enrollmentError: z.string().min(1).max(500).optional()
 });
 
 const receiptV1Schema = z.strictObject({

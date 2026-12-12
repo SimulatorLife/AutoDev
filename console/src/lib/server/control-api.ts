@@ -18,26 +18,24 @@ state instead of fabricating values.
 import nodePath from "node:path";
 
 import {
-    CHATGPT_TUNNEL_CONTROL_PATH,
+    CHATGPT_TUNNEL_SCHEMA_ID,
     type ChatgptConversationLookup,
+    type ChatgptTunnelMutation,
     type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
+    CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
+    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_AGENTS_OPERATION_NAME,
+    CONTROL_API_CONCURRENCY_SCHEMA_ID,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
-    CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
     CONTROL_API_GITHUB_SCHEMA_ID,
     CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
     CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
     CONTROL_API_HOOKS_OPERATION_NAME,
-    CONTROL_API_PROMPTS_OPERATION_NAME,
-    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
-    CONTROL_API_SKILLS_OPERATION_NAME,
-    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_MCP_APPLIED_OPERATION_NAME,
     CONTROL_API_MCP_APPLIED_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
@@ -45,11 +43,20 @@ import {
     CONTROL_API_MCP_RUNTIME_SCHEMA_ID,
     CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
     CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
+    CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME,
     CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
     CONTROL_API_MCPS_SCHEMA_ID,
+    CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_QUALIFICATION_SCHEMA_ID,
+    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_TOOLS_SCHEMA_ID,
     type ControlApiAgentDetailResponse,
@@ -58,9 +65,9 @@ import {
     controlApiAgentEnablementPatchResponseSchema,
     type ControlApiAgentsResponse,
     controlApiAgentsResponseSchema,
-    type ControlApiConcurrencyPatchRequest,
-    type ControlApiConcurrencyPatchResponse,
-    controlApiConcurrencyPatchResponseSchema,
+    type ControlApiConcurrencyUpdateOptions,
+    type ControlApiConcurrencyUpdateResponse,
+    controlApiConcurrencyUpdateResponseSchema,
     type ControlApiError,
     type ControlApiEvaluationsResponse,
     controlApiEvaluationsResponseSchema,
@@ -104,21 +111,15 @@ import {
     controlApiPromptVersionResponseSchema,
     type ControlApiPromptVersionsResponse,
     controlApiPromptVersionsResponseSchema,
-    type ControlApiProviderAgentLimits,
     controlApiProviderAgentModelPatchResponseSchema,
-    type ControlApiProviderCheckResponse,
     controlApiProviderCheckResponseSchema,
     controlApiProviderEnabledPatchResponseSchema,
-    type ControlApiProviderHostPatchResponse,
     controlApiProviderHostPatchResponseSchema,
-    type ControlApiProviderLimitsPatchResponse,
     controlApiProviderLimitsPatchResponseSchema,
     type ControlApiProviderModelsResponse,
     controlApiProviderModelsResponseSchema,
     controlApiProviderRolePatchResponseSchema,
     type ControlApiProviderRoutingUpdateResponse,
-    type ControlApiProvidersResetRequest,
-    type ControlApiProvidersResetResponse,
     controlApiProvidersResetResponseSchema,
     type ControlApiProvidersResponse,
     controlApiProvidersResponseSchema,
@@ -134,10 +135,6 @@ import {
     controlApiSkillsResponseSchema,
     type ControlApiToolsResponse,
     controlApiToolsResponseSchema,
-    type ControlApiWorkspacePlaytestApprovalResponse,
-    controlApiWorkspacePlaytestApprovalResponseSchema,
-    type ControlApiWorkspaceVisualPlaytestTargetsResponse,
-    controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
     type ExternalWorkspaceAdmissionMutation,
@@ -638,34 +635,6 @@ function mutateControlApi<T>(
     );
 }
 
-interface ControlApiSchemaParser<T> {
-    safeParse(value: unknown): { readonly success: true; readonly data: T } | { readonly success: false };
-}
-
-/**
-Executes a Control API mutation and validates the response against the owning
-Core Zod schema before returning `kind: "ok"`, failing closed if the payload
-does not match.
-*/
-async function mutateValidatedControlApi<T>(
-    method: "POST" | "PATCH",
-    path: string,
-    payload: unknown,
-    schema: ControlApiSchemaParser<T>,
-    invalid: {
-        readonly what: string;
-        readonly contract: string;
-        readonly code: string;
-    },
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<T>> {
-    const result = await mutateControlApi<unknown>(method, path, payload, config, options);
-    if (result.kind !== "ok") return result;
-    const parsed = schema.safeParse(result.data);
-    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse(invalid.what, invalid.contract, invalid.code);
-}
-
 /**
 Issues an authenticated POST against the AutoDev Control API.
 */
@@ -679,15 +648,10 @@ export function postControlApi<T>(
 }
 
 export const CONTROL_API_PATHS = {
-    agents: "/control/agents",
-    providers: "/control/providers",
-    models: "/control/models",
     mcps: "/control/mcps",
-    mcpToolInventory: "/control/mcp-tool-inventory",
     skills: "/control/skills",
     prompts: "/control/prompts",
     workspaces: "/control/workspaces",
-    concurrency: "/control/runtime/concurrency",
     playtesting: "/control/playtesting",
     playtestingReadiness: "/control/playtesting/readiness",
     playtestingInitialization: "/control/playtesting/initialize",
@@ -713,12 +677,43 @@ export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperat
     readonly workspaceId: string;
 };
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
+type McpToolInventoryOperation = AutoDevelopmentOperations["getGetMcpToolInventory"];
+type McpToolInventoryOperationResponse = McpToolInventoryOperation["responses"][200]["content"]["application/json"]["data"];
 type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgentEnablement"];
 export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
+type ModelEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateModelEnablement"];
+export type ModelEnablementUpdateInput = ModelEnablementUpdateOperation["requestBody"]["content"]["application/json"];
 export type AgentEnablementUpdateResponse = AgentEnablementUpdateOperation["responses"][200]["content"]["application/json"]["data"];
 type ProviderRoutingUpdateOperation = AutoDevelopmentOperations["patchUpdateProviderRouting"];
 export type ProviderRoutingUpdateInput = ProviderRoutingUpdateOperation["requestBody"]["content"]["application/json"];
 export type ProviderRoutingUpdateResponse = ProviderRoutingUpdateOperation["responses"][200]["content"]["application/json"]["data"];
+type ProviderRefreshOperation = AutoDevelopmentOperations["postRefreshProvider"];
+export type ProviderRefreshInput = ProviderRefreshOperation["requestBody"]["content"]["application/json"];
+type ProviderRefreshResponse = ProviderRefreshOperation["responses"][200]["content"]["application/json"]["data"];
+type ProviderLimitsUpdateOperation = AutoDevelopmentOperations["patchUpdateProviderLimits"];
+export type ProviderLimitsUpdateInput = ProviderLimitsUpdateOperation["requestBody"]["content"]["application/json"];
+type ProviderLimitsUpdateResponse = ProviderLimitsUpdateOperation["responses"][200]["content"]["application/json"]["data"];
+type ProviderHostUpdateOperation = AutoDevelopmentOperations["patchUpdateProviderHost"];
+export type ProviderHostUpdateInput = ProviderHostUpdateOperation["requestBody"]["content"]["application/json"];
+type ProviderHostUpdateResponse = ProviderHostUpdateOperation["responses"][200]["content"]["application/json"]["data"];
+type ProviderSettingsResetOperation = AutoDevelopmentOperations["postResetProviderSettings"];
+type ProviderSettingsResetResponse = ProviderSettingsResetOperation["responses"][200]["content"]["application/json"]["data"];
+type WorkspacePlaytestApprovalGetOperation = AutoDevelopmentOperations["getGetWorkspacePlaytestApproval"];
+type WorkspacePlaytestApprovalApproveOperation = AutoDevelopmentOperations["postApproveWorkspacePlaytest"];
+type WorkspacePlaytestApprovalRevokeOperation = AutoDevelopmentOperations["postRevokeWorkspacePlaytest"];
+type WorkspaceVisualPlaytestTargetsListOperation = AutoDevelopmentOperations["getListWorkspaceVisualPlaytestTargets"];
+type WorkspaceVisualPlaytestTargetApproveOperation = AutoDevelopmentOperations["postApproveWorkspaceVisualPlaytestTarget"];
+type WorkspaceVisualPlaytestTargetRevokeOperation = AutoDevelopmentOperations["postRevokeWorkspaceVisualPlaytestTarget"];
+export type WorkspacePlaytestApprovalResponse = WorkspacePlaytestApprovalGetOperation["responses"][200]["content"]["application/json"]["data"];
+export type WorkspacePlaytestApprovalApproveInput = WorkspacePlaytestApprovalApproveOperation["requestBody"]["content"]["application/json"];
+export type WorkspacePlaytestApprovalApproveSubmission = Omit<WorkspacePlaytestApprovalApproveInput, "workspaceId">;
+export type WorkspacePlaytestApprovalRevokeInput = WorkspacePlaytestApprovalRevokeOperation["requestBody"]["content"]["application/json"];
+export type WorkspacePlaytestApprovalRevokeSubmission = Omit<WorkspacePlaytestApprovalRevokeInput, "workspaceId">;
+export type WorkspaceVisualPlaytestTargetsResponse = WorkspaceVisualPlaytestTargetsListOperation["responses"][200]["content"]["application/json"]["data"];
+export type WorkspaceVisualPlaytestTargetApproveInput = WorkspaceVisualPlaytestTargetApproveOperation["requestBody"]["content"]["application/json"];
+export type WorkspaceVisualPlaytestTargetApproveSubmission = Omit<WorkspaceVisualPlaytestTargetApproveInput, "workspaceId">;
+export type WorkspaceVisualPlaytestTargetRevokeInput = WorkspaceVisualPlaytestTargetRevokeOperation["requestBody"]["content"]["application/json"];
+export type WorkspaceVisualPlaytestTargetRevokeSubmission = Omit<WorkspaceVisualPlaytestTargetRevokeInput, "workspaceId">;
 
 type AutoDevelopmentOperationRequestBody<Operation extends keyof AutoDevelopmentOperations> = AutoDevelopmentOperations[Operation] extends {
     readonly requestBody: { readonly content: { readonly "application/json": infer Body } };
@@ -840,11 +835,18 @@ export async function fetchAgentDetail(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiAgentDetailResponse>> {
-    const path = `${CONTROL_API_PATHS.agents}/${encodeURIComponent(role)}`;
-    const result = await fetchControlApi<unknown>(path, config, options);
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) =>
+            client.GET(`/${CONTROL_API_AGENT_DETAIL_OPERATION_NAME}`, {
+                params: { query: { role } },
+                signal
+            }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiAgentDetailResponseSchema.safeParse(result.data);
-    if (parsed.success) {
+    if (parsed.success && parsed.data.role === role.toLowerCase()) {
         return { kind: "ok", data: parsed.data };
     }
     return {
@@ -899,144 +901,96 @@ export async function fetchProviders(
 }
 
 /**
-Builds the canonical provider-role PATCH path with an encoded provider
-segment. This remains private to the typed server mutation below.
-*/
-
-/**
 Server-only typed reset of Runtime-owned provider overrides. The Console
 sends no routing configuration or credential data; Runtime clears only its
 operator overlay and reads the static routing source as the default.
 */
-export function resetProviderSettings(
+export async function resetProviderSettings(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiProvidersResetResponse>> {
-    const body: ControlApiProvidersResetRequest = { confirm: true };
-    return mutateValidatedControlApi(
-        "POST",
-        `${CONTROL_API_PATHS.providers}/reset`,
-        body,
-        controlApiProvidersResetResponseSchema,
-        {
-            what: "provider settings reset",
-            contract: "autodev-control-providers-reset-v1",
-            code: "autodev_control_api_invalid_providers_reset_response"
-        },
+): Promise<ControlApiResult<ProviderSettingsResetResponse>> {
+    const body: ProviderSettingsResetOperation["requestBody"]["content"]["application/json"] = { confirm: true };
+    const result = await fetchIncurOperation<ProviderSettingsResetResponse>(
+        (client, signal) => client.POST("/reset-provider-settings", { body, signal }),
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiProvidersResetResponseSchema.safeParse(result.data);
+    return parsed.success
+        ? { kind: "ok", data: parsed.data as ProviderSettingsResetResponse }
+        : invalidResponse("provider settings reset", "autodev-control-providers-reset-v1", "autodev_control_api_invalid_providers_reset_response");
 }
 
 /**
-Server-only typed PATCH for a provider's agent limits. `null` on either axis
-means Unlimited, which is a decision the operator made, so the Console sends
-both keys on every change rather than omitting an axis it is not touching.
+Send both limit axes with every update; `null` explicitly means Unlimited.
 */
-export function patchProviderLimits(
-    provider: string,
-    agentLimits: ControlApiProviderAgentLimits,
+export async function updateProviderLimits(
+    request: ProviderLimitsUpdateInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiProviderLimitsPatchResponse>> {
-    return mutateValidatedControlApi(
-        "PATCH",
-        providerControlPath(provider, "limits"),
-        {
-            perSession: agentLimits.perSession,
-            acrossSessions: agentLimits.acrossSessions
-        },
-        controlApiProviderLimitsPatchResponseSchema,
-        {
-            what: "provider limits mutation",
-            contract: "autodev-control-provider-limits-v1",
-            code: "autodev_control_api_invalid_provider_limits_response"
-        },
+): Promise<ControlApiResult<ProviderLimitsUpdateResponse>> {
+    const result = await fetchIncurOperation<ProviderLimitsUpdateResponse>(
+        (client, signal) => client.PATCH("/update-provider-limits", { body: request, signal }),
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiProviderLimitsPatchResponseSchema.safeParse(result.data);
+    return parsed.success
+        ? { kind: "ok", data: parsed.data as ProviderLimitsUpdateResponse }
+        : invalidResponse("provider limits update", "autodev-control-provider-limits-v1", "autodev_control_api_invalid_provider_limits_response");
 }
 
 /**
-Server-only typed PATCH for the agent CLI a model-API provider's turns run
-in. `null` returns the provider to its protocol's default host.
+Choose an agent CLI host, or return the provider to its protocol default.
 */
-export function patchProviderHost(
-    provider: string,
-    host: string | null,
+export async function updateProviderHost(
+    request: ProviderHostUpdateInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiProviderHostPatchResponse>> {
-    return mutateValidatedControlApi(
-        "PATCH",
-        providerControlPath(provider, "host"),
-        { host },
-        controlApiProviderHostPatchResponseSchema,
-        {
-            what: "provider host mutation",
-            contract: "autodev-control-provider-host-v1",
-            code: "autodev_control_api_invalid_provider_host_response"
-        },
+): Promise<ControlApiResult<ProviderHostUpdateResponse>> {
+    const result = await fetchIncurOperation<ProviderHostUpdateResponse>(
+        (client, signal) => client.PATCH("/update-provider-host", { body: request, signal }),
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiProviderHostPatchResponseSchema.safeParse(result.data);
+    return parsed.success
+        ? { kind: "ok", data: parsed.data as ProviderHostUpdateResponse }
+        : invalidResponse("provider host update", "autodev-control-provider-host-v1", "autodev_control_api_invalid_provider_host_response");
 }
 
 /**
-Server-only typed PATCH enabling or disabling a provider globally. Runtime
-preserves the provider's roles and limits across the change, so the Console
-sends only the flag.
-*/
-
-/**
-Deadline for an operator-requested provider re-check, which runs both the
+Deadline for an operator-requested provider refresh, which runs both the
 provider's live probe and its model listing (`agy models` can take up to 30s).
 */
-const PROVIDER_CHECK_CONTROL_API_TIMEOUT_MS = 35_000;
+const PROVIDER_REFRESH_CONTROL_API_TIMEOUT_MS = 35_000;
 
 /**
-Server-only typed POST re-checking one provider: Runtime runs its live probe
-and model listing and answers with the check and the provider's health after
-it. The request carries no settings.
+Refresh one provider's live check and model listing through the canonical
+operation. The request carries no provider settings.
 */
-export function checkProvider(
-    provider: string,
+export async function refreshProvider(
+    request: ProviderRefreshInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiProviderCheckResponse>> {
-    return mutateValidatedControlApi(
-        "POST",
-        providerControlPath(provider, "check"),
-        {},
-        controlApiProviderCheckResponseSchema,
-        {
-            what: "provider check",
-            contract: "autodev-control-provider-check-v1",
-            code: "autodev_control_api_invalid_provider_check_response"
-        },
+): Promise<ControlApiResult<ProviderRefreshResponse>> {
+    const result = await fetchIncurOperation<ProviderRefreshResponse>(
+        (client, signal) => client.POST("/refresh-provider", { body: request, signal }),
         config,
         {
             ...options,
-            timeoutMs: options.timeoutMs ?? PROVIDER_CHECK_CONTROL_API_TIMEOUT_MS
+            maxRetries: 0,
+            timeoutMs: options.timeoutMs ?? PROVIDER_REFRESH_CONTROL_API_TIMEOUT_MS
         }
     );
-}
-
-/**
-Builds the canonical provider-scoped PATCH path with an encoded provider
-segment. This remains private to the typed server mutations below.
-
-Sub-segments are joined here rather than by the caller. Passing `"limits"`
-produced `/control/providers/claudelimits`, which still matched the
-single-provider route — `claudelimits` is a legal provider id — so the
-request came back as an unknown-provider 404 instead of a routing error, and
-every agent-limits mutation failed while the controls looked correct. The
-separator belongs to whoever assembles the path.
-*/
-function providerControlPath(provider: string, ...segments: readonly string[]): string {
-    const base = `${CONTROL_API_PATHS.providers}/${encodeURIComponent(provider)}`;
-    const suffixes = segments.filter((segment) => segment.length > 0).map((segment) => encodeURIComponent(segment));
-    return suffixes.length === 0 ? base : `${base}/${suffixes.join("/")}`;
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiProviderCheckResponseSchema.safeParse(result.data);
+    return parsed.success
+        ? { kind: "ok", data: parsed.data }
+        : invalidResponse("provider refresh", "autodev-control-provider-check-v1", "autodev_control_api_invalid_provider_check_response");
 }
 
 export async function fetchModels(
@@ -1103,32 +1057,28 @@ export async function fetchProviderModelDiscovery(
 }
 
 /**
-Server-only typed PATCH against the canonical model enablement route,
-invoked by the Console model route handler with the server credential.
+Server-only typed PATCH through the canonical model enablement operation,
+invoked by the Console route handler with the server credential.
 */
-export function patchModel(
-    provider: string,
-    model: string,
-    isEnabled: boolean,
+export async function updateModelEnablement(
+    request: ModelEnablementUpdateInput,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiModelPatchResponse>> {
-    const providerId = provider.toLowerCase();
-    return mutateValidatedControlApi(
-        "PATCH",
-        `${CONTROL_API_PATHS.models}/${encodeURIComponent(providerId)}/${encodeURIComponent(model)}`,
-        { enabled: isEnabled },
-        controlApiModelPatchResponseSchema.refine(
-            (result) => result.provider === providerId && result.model === model && result.enabled === isEnabled
-        ),
-        {
-            what: "model enablement mutation",
-            contract: CONTROL_API_MODEL_PATCH_SCHEMA_ID,
-            code: "autodev_control_api_invalid_model_response"
-        },
+    const provider = request.provider.toLowerCase();
+    const body: ModelEnablementUpdateInput = { ...request, provider };
+    type ModelEnablementUpdateResponse = ModelEnablementUpdateOperation["responses"][200]["content"]["application/json"]["data"];
+    const result = await fetchIncurOperation<ModelEnablementUpdateResponse>(
+        (client, signal) => client.PATCH(`/${CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME}`, { body, signal }),
         config,
-        options
+        { ...options, maxRetries: 0 }
     );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiModelPatchResponseSchema.safeParse(result.data);
+    if (parsed.success && parsed.data.provider === provider && parsed.data.model === request.model && parsed.data.enabled === request.enabled) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse("model enablement", CONTROL_API_MODEL_PATCH_SCHEMA_ID, "autodev_control_api_invalid_model_enablement_response");
 }
 
 function invalidResponse(what: string, schema: string, code = "autodev_control_api_invalid_catalog_response"): ControlApiResult<never> {
@@ -1175,7 +1125,15 @@ export async function fetchMcpToolInventory(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiMcpToolInventoryResponse>> {
-    const result = await fetchControlApi<unknown>(`${CONTROL_API_PATHS.mcpToolInventory}/${encodeURIComponent(server)}`, config, options);
+    const result = await fetchIncurOperation<McpToolInventoryOperationResponse>(
+        (client, signal) =>
+            client.GET(`/${CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME}`, {
+                params: { query: { server } },
+                signal
+            }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
     const parsed = controlApiMcpToolInventoryResponseSchema.safeParse(result.data);
     return parsed.success && parsed.data.server === server
@@ -1239,24 +1197,26 @@ export async function fetchTools(config: ControlApiConfig, options: FetchControl
 }
 
 /**
-Server-only typed mutation for orchestrator concurrency limit.
+Server-only typed mutation through the canonical Runtime concurrency operation.
 */
-export async function patchConcurrencyLimit(
-    request: ControlApiConcurrencyPatchRequest,
+export async function updateRuntimeConcurrency(
+    request: ControlApiConcurrencyUpdateOptions,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiConcurrencyPatchResponse>> {
-    const result = await mutateControlApi<unknown>("PATCH", CONTROL_API_PATHS.concurrency, request, config, options);
+): Promise<ControlApiResult<ControlApiConcurrencyUpdateResponse>> {
+    type RuntimeConcurrencyUpdateOperation = AutoDevelopmentOperations["patchUpdateRuntimeConcurrency"];
+    const body: NonNullable<RuntimeConcurrencyUpdateOperation["requestBody"]>["content"]["application/json"] = request;
+    const result = await fetchIncurOperation<
+        RuntimeConcurrencyUpdateOperation["responses"][200]["content"]["application/json"]["data"]
+    >((client, signal) => client.PATCH("/update-runtime-concurrency", { body, signal }),
+        config,
+        { ...options, maxRetries: 0 }
+    );
     if (result.kind !== "ok") return result;
-    const parsed = controlApiConcurrencyPatchResponseSchema.safeParse(result.data);
-    if (parsed.success) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return {
-        kind: INVALID_RESPONSE_KIND,
-        code: "autodev_control_api_invalid_concurrency_response",
-        message: "AutoDev Control API returned an incompatible concurrency response; the Console requires the v1 concurrency contract."
-    };
+    const parsed = controlApiConcurrencyUpdateResponseSchema.safeParse(result.data);
+    return parsed.success
+        ? { kind: "ok", data: parsed.data }
+        : invalidResponse("Runtime concurrency update", CONTROL_API_CONCURRENCY_SCHEMA_ID, "autodev_control_api_invalid_concurrency_response");
 }
 
 export async function fetchSkills(
@@ -1585,56 +1545,23 @@ export function updateWorkspaceCatalogEntry(
     );
 }
 
-function isWorkspacePlaytestApprovalResponse(value: unknown, workspaceId: string): value is ControlApiWorkspacePlaytestApprovalResponse {
-    const parsed = controlApiWorkspacePlaytestApprovalResponseSchema.safeParse(value);
-    return parsed.success && parsed.data.workspaceId === workspaceId;
-}
-
-function workspacePlaytestApprovalPath(workspaceId: string): string {
-    return `${CONTROL_API_PATHS.workspaces}/${encodeURIComponent(workspaceId)}/playtesting-approval`;
-}
-
 /**
-One workspace's playtesting approval.
-
-This is a playtesting read: the Control API answers it from the
-ClickHouse-backed playtesting store, and the Workspaces page reads one per
-workspace as a single fan-out. It therefore carries the playtesting budget
-rather than the generic one, for the reason the playtesting page's own
-workspace read does: the Control API answers this read set as one fan-out,
-and a shorter deadline here fails the whole page while the Control API is
-still answering it.
+One workspace's playtesting approval. The page fans this read out across
+workspaces, so it keeps the extended Playtesting read budget.
 */
 export async function fetchWorkspacePlaytestApproval(
     workspaceId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspacePlaytestApprovalResponse>> {
-    const result = await fetchControlApi<unknown>(workspacePlaytestApprovalPath(workspaceId), config, {
-        ...options,
-        timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS
-    });
+): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
+    const result = await fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
+        (client, signal) => client.GET("/get-workspace-playtest-approval", { params: { query: { workspaceId } }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
     if (result.kind !== "ok") return result;
-    return isWorkspacePlaytestApprovalResponse(result.data, workspaceId)
-        ? { kind: "ok", data: result.data }
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: "autodev_control_api_invalid_workspace_playtest_approval",
-              message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
-          };
-}
-
-async function postWorkspacePlaytestApprovalMutation(
-    workspaceId: string,
-    path: string,
-    payload: unknown,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspacePlaytestApprovalResponse>> {
-    const result = await postControlApi<unknown>(path, payload, config, options);
-    if (result.kind !== "ok") return result;
-    return isWorkspacePlaytestApprovalResponse(result.data, workspaceId)
-        ? { kind: "ok", data: result.data }
+    return result.data.workspaceId === workspaceId
+        ? result
         : {
               kind: INVALID_RESPONSE_KIND,
               code: "autodev_control_api_invalid_workspace_playtest_approval",
@@ -1644,58 +1571,61 @@ async function postWorkspacePlaytestApprovalMutation(
 
 export function postWorkspacePlaytestApproval(
     workspaceId: string,
-    payload: unknown,
+    payload: WorkspacePlaytestApprovalApproveSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspacePlaytestApprovalResponse>> {
-    return postWorkspacePlaytestApprovalMutation(workspaceId, workspacePlaytestApprovalPath(workspaceId), payload, config, options);
+): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
+    const body: WorkspacePlaytestApprovalApproveInput = { ...payload, workspaceId };
+    return fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
+        (client, signal) => client.POST("/approve-workspace-playtest", { body, signal }),
+        config,
+        { ...options, maxRetries: 0 }
+    ).then((result) =>
+        result.kind !== "ok" || result.data.workspaceId === workspaceId
+            ? result
+            : {
+                  kind: INVALID_RESPONSE_KIND,
+                  code: "autodev_control_api_invalid_workspace_playtest_approval",
+                  message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
+              }
+    );
 }
 
 export function postWorkspacePlaytestRevocation(
     workspaceId: string,
-    payload: unknown,
+    payload: WorkspacePlaytestApprovalRevokeSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspacePlaytestApprovalResponse>> {
-    return postWorkspacePlaytestApprovalMutation(workspaceId, workspacePlaytestApprovalPath(workspaceId) + "/revoke", payload, config, options);
-}
-
-function workspaceVisualPlaytestTargetsPath(workspaceId: string): string {
-    return `${CONTROL_API_PATHS.workspaces}/${encodeURIComponent(workspaceId)}/playtesting-visual-targets`;
-}
-
-function isWorkspaceVisualPlaytestTargetsResponse(value: unknown, workspaceId: string): value is ControlApiWorkspaceVisualPlaytestTargetsResponse {
-    const parsed = controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse(value);
-    return parsed.success && parsed.data.workspaceId === workspaceId;
+): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
+    const body: WorkspacePlaytestApprovalRevokeInput = { ...payload, workspaceId };
+    return fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
+        (client, signal) => client.POST("/revoke-workspace-playtest", { body, signal }),
+        config,
+        { ...options, maxRetries: 0 }
+    ).then((result) =>
+        result.kind !== "ok" || result.data.workspaceId === workspaceId
+            ? result
+            : {
+                  kind: INVALID_RESPONSE_KIND,
+                  code: "autodev_control_api_invalid_workspace_playtest_approval",
+                  message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
+              }
+    );
 }
 
 export async function fetchWorkspaceVisualPlaytestTargets(
     workspaceId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspaceVisualPlaytestTargetsResponse>> {
-    const result = await fetchControlApi<unknown>(workspaceVisualPlaytestTargetsPath(workspaceId), config, options);
+): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
+    const result = await fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
+        (client, signal) => client.GET("/list-workspace-visual-playtest-targets", { params: { query: { workspaceId } }, signal }),
+        config,
+        options
+    );
     if (result.kind !== "ok") return result;
-    return isWorkspaceVisualPlaytestTargetsResponse(result.data, workspaceId)
-        ? { kind: "ok", data: result.data }
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: "autodev_control_api_invalid_workspace_visual_targets",
-              message: "AutoDev Control API returned an incompatible Workspace visual targets response."
-          };
-}
-
-async function postWorkspaceVisualTargetMutation(
-    workspaceId: string,
-    path: string,
-    payload: unknown,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspaceVisualPlaytestTargetsResponse>> {
-    const result = await postControlApi<unknown>(path, payload, config, options);
-    if (result.kind !== "ok") return result;
-    return isWorkspaceVisualPlaytestTargetsResponse(result.data, workspaceId)
-        ? { kind: "ok", data: result.data }
+    return result.data.workspaceId === workspaceId
+        ? result
         : {
               kind: INVALID_RESPONSE_KIND,
               code: "autodev_control_api_invalid_workspace_visual_targets",
@@ -1705,26 +1635,45 @@ async function postWorkspaceVisualTargetMutation(
 
 export function postWorkspaceVisualPlaytestTarget(
     workspaceId: string,
-    payload: unknown,
+    payload: WorkspaceVisualPlaytestTargetApproveSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspaceVisualPlaytestTargetsResponse>> {
-    return postWorkspaceVisualTargetMutation(workspaceId, workspaceVisualPlaytestTargetsPath(workspaceId), payload, config, options);
+): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
+    const body: WorkspaceVisualPlaytestTargetApproveInput = { ...payload, workspaceId };
+    return fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
+        (client, signal) => client.POST("/approve-workspace-visual-playtest-target", { body, signal }),
+        config,
+        { ...options, maxRetries: 0 }
+    ).then((result) =>
+        result.kind !== "ok" || result.data.workspaceId === workspaceId
+            ? result
+            : {
+                  kind: INVALID_RESPONSE_KIND,
+                  code: "autodev_control_api_invalid_workspace_visual_targets",
+                  message: "AutoDev Control API returned an incompatible Workspace visual targets response."
+              }
+    );
 }
 
 export function postWorkspaceVisualPlaytestTargetRevocation(
     workspaceId: string,
-    targetId: string,
-    payload: unknown,
+    payload: WorkspaceVisualPlaytestTargetRevokeSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiWorkspaceVisualPlaytestTargetsResponse>> {
-    return postWorkspaceVisualTargetMutation(
-        workspaceId,
-        `${workspaceVisualPlaytestTargetsPath(workspaceId)}/${encodeURIComponent(targetId)}/revoke`,
-        payload,
+): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
+    const body: WorkspaceVisualPlaytestTargetRevokeInput = { ...payload, workspaceId };
+    return fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
+        (client, signal) => client.POST("/revoke-workspace-visual-playtest-target", { body, signal }),
         config,
-        options
+        { ...options, maxRetries: 0 }
+    ).then((result) =>
+        result.kind !== "ok" || result.data.workspaceId === workspaceId
+            ? result
+            : {
+                  kind: INVALID_RESPONSE_KIND,
+                  code: "autodev_control_api_invalid_workspace_visual_targets",
+                  message: "AutoDev Control API returned an incompatible Workspace visual targets response."
+              }
     );
 }
 
@@ -2050,13 +1999,38 @@ export async function fetchHookDenials(
     };
 }
 
-export async function fetchChatgptTunnel(config: ControlApiConfig): Promise<ControlApiResult<ChatgptTunnelStatus>> {
-    const result = await fetchControlApi<unknown>(CHATGPT_TUNNEL_CONTROL_PATH, config);
+export async function fetchChatgptTunnel(
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ChatgptTunnelStatus>> {
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET(`/${CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME}`, { signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? CONTROL_API_TIMEOUT_MS }
+    );
     if (result.kind !== "ok") return result;
     const parsed = chatgptTunnelStatusSchema.safeParse(result.data);
-    if (!parsed.success) {
-        return invalidResponse("ChatgptTunnel", "autodev-chatgpt-tunnel-v2");
-    }
+    if (!parsed.success) return invalidResponse("ChatgptTunnel", CHATGPT_TUNNEL_SCHEMA_ID);
+    return { kind: "ok", data: parsed.data };
+}
+
+export async function updateChatgptTunnel(
+    mutation: ChatgptTunnelMutation,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ChatgptTunnelStatus>> {
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) =>
+            client.PATCH(`/${CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME}`, {
+                body: mutation,
+                signal
+            }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? 250_000, maxRetries: 0 }
+    );
+    if (result.kind !== "ok") return result;
+    const parsed = chatgptTunnelStatusSchema.safeParse(result.data);
+    if (!parsed.success) return invalidResponse("ChatgptTunnel", CHATGPT_TUNNEL_SCHEMA_ID);
     return { kind: "ok", data: parsed.data };
 }
 

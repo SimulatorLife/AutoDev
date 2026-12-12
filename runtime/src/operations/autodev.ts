@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
@@ -7,10 +10,22 @@ import {
     chatgptGoalOperatorMutationSchema,
     chatgptGoalProbeEvidenceListSchema,
     chatgptGoalsStatusSchema,
+    chatgptTunnelMutationSchema,
+    chatgptTunnelStatusSchema,
+    CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
+    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
+    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
     CONTROL_API_AGENTS_OPERATION_NAME,
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
+    CHATGPT_GOALS_CONTROL_PATH,
+    CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
     CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
@@ -27,6 +42,9 @@ import {
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
     CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
     CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
+    CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME,
+    CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
+    MCP_TOOL_INVENTORY_MAX_ROLES,
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
@@ -34,10 +52,24 @@ import {
     controlApiProviderModelsResponseSchema,
     controlApiProviderVersionsResponseSchema,
     controlApiProvidersResponseSchema,
+    controlApiProviderCheckOptionsSchema,
+    controlApiProviderCheckResponseSchema,
+    controlApiProviderHostUpdateOptionsSchema,
+    controlApiProviderHostPatchResponseSchema,
+    controlApiProviderLimitsUpdateOptionsSchema,
+    controlApiProviderLimitsPatchResponseSchema,
+    controlApiProvidersResetRequestSchema,
+    controlApiProvidersResetResponseSchema,
+    controlApiAgentDetailOptionsSchema,
+    controlApiAgentDetailResponseSchema,
     controlApiAgentEnablementPatchResponseSchema,
     controlApiAgentEnablementUpdateOptionsSchema,
+    controlApiModelEnablementUpdateOptionsSchema,
+    controlApiModelPatchResponseSchema,
     controlApiAgentsResponseSchema,
     controlApiContractResponseSchema,
+    controlApiConcurrencyUpdateOptionsSchema,
+    controlApiConcurrencyUpdateResponseSchema,
     controlApiEvaluationsResponseSchema,
     controlApiGithubManagedJobPatchResponseSchema,
     controlApiGithubManagedJobUpdateOptionsSchema,
@@ -55,6 +87,11 @@ import {
     controlApiSkillContentResponseSchema,
     controlApiSkillsResponseSchema,
     controlApiMcpAppliedResponseSchema,
+    type ControlApiMcpToolInventoryResponse,
+    controlApiMcpToolInventoryResponseSchema,
+    type ControlApiMcpsResponse,
+    type McpToolInventoryRole,
+    mcpToolInventoryOptionsSchema,
     controlApiMcpRuntimeResponseSchema,
     controlApiMcpServerPatchOperationOptionsSchema,
     controlApiMcpServerPatchResponseSchema,
@@ -65,8 +102,38 @@ import {
     controlApiRuntimeResponseSchema,
     controlApiToolsRequestSchema,
     controlApiToolsResponseSchema,
+    controlApiWorkspaceCatalogRemoveResponseSchema,
+    controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspacePatchResponseSchema,
     controlApiWorkspacesResponseSchema,
+    CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
+    WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
+    WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
+    assertWorkspacePlaytestApproval,
+    assertWorkspaceVisualPlaytestTargetApproval,
+    type WorkspacePlaytestApproval,
+    type WorkspaceVisualPlaytestTargetApproval,
+    workspacePlaytestApprovalGetInputSchema,
+    workspacePlaytestApprovalGetOutputSchema,
+    workspacePlaytestApprovalApproveInputSchema,
+    workspacePlaytestApprovalApproveOutputSchema,
+    workspacePlaytestApprovalRevokeInputSchema,
+    workspacePlaytestApprovalRevokeOutputSchema,
+    workspaceVisualPlaytestTargetsListInputSchema,
+    workspaceVisualPlaytestTargetsListOutputSchema,
+    workspaceVisualPlaytestTargetApproveInputSchema,
+    workspaceVisualPlaytestTargetApproveOutputSchema,
+    workspaceVisualPlaytestTargetRevokeInputSchema,
+    workspaceVisualPlaytestTargetRevokeOutputSchema,
     delegatedTaskLookupSchema,
     exactGoalId,
     exactTaskId,
@@ -90,6 +157,8 @@ import {
     sessionFleetScanResponseSchema,
     sessionHookDenialsResponseSchema,
     sessionRecentListResponseSchema,
+    workspaceCatalogRemoveInputSchema,
+    workspaceCatalogUpsertInputSchema,
     workspaceCatalogUpdateInputSchema
 } from "@simulatorlife/autodev-core";
 import {
@@ -101,13 +170,43 @@ import {
     RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE,
     RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE
 } from "@simulatorlife/autodev-data";
+import {
+    WorkspacePlaytestApprovalConflictError,
+    WorkspacePlaytestApprovalRepository,
+    WorkspaceVisualPlaytestTargetConflictError,
+    WorkspaceVisualPlaytestTargetRepository
+} from "@simulatorlife/autodev-data/workspaces";
 import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
+import { chatgptTunnelStatus, dependencyEnvironment } from "@simulatorlife/autodev-runtime/platform";
 import { Cli, z } from "incur";
 
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
+import { runCommand } from "../shared/subprocess.ts";
 
+import {
+    CONCURRENCY_UPDATE_AUDIT_ACTION,
+    CONCURRENCY_UPDATE_AUDIT_RESOURCE,
+    ConcurrencyMutationError,
+    updateRuntimeConcurrency
+} from "../control-api/concurrency-mutations.ts";
 import { AgentEnablementMutationError, updateAgentEnablement } from "../control-api/agent-mutations.ts";
-import { readAgentsCatalog } from "../control-api/agents-catalog.ts";
+import { ModelEnablementMutationError, updateModelEnablement } from "../control-api/model-mutations.ts";
+import {
+    AGENT_ENABLEMENT_AUDIT_ACTION,
+    AGENT_ENABLEMENT_AUDIT_RESOURCE,
+    agentAuditResource,
+    readAgentDetail,
+    readAgentsCatalog
+} from "../control-api/agents-catalog.ts";
+import { MODEL_ENABLEMENT_AUDIT_ACTION, MODEL_ENABLEMENT_AUDIT_RESOURCE, modelResource } from "../control-api/model-catalog.ts";
+import {
+    resetProviderSettings,
+    runProviderCheck,
+    updateProviderHost,
+    updateProviderLimits,
+    PROVIDER_CONTROL_AUDIT_ACTIONS,
+    providerControlOperationAuditResource
+} from "../control-api/provider-routing-mutations.ts";
 import {
     defaultCodexHomeForReconciliation,
     readPromptDetail,
@@ -119,6 +218,8 @@ import { readControlApiPermissionsView } from "../control-api/permissions-view.t
 import { readControlApiRoutingView } from "../control-api/routing-view.ts";
 import { readSkillContent, readSkillsCatalog } from "../control-api/skill-catalog.ts";
 import {
+    GITHUB_CONTROL_AUDIT_RESOURCE,
+    GITHUB_CONTROL_ERROR_STATUS,
     githubManagedJobAuditResource,
     githubWorkflowAuditResource,
     githubWorkflowsView,
@@ -129,8 +230,16 @@ import { readHooksCatalog } from "../control-api/hooks-catalog.ts";
 import { hooksAppliedView } from "../control-api/hooks-applied.ts";
 import { readMcpCatalog } from "../control-api/mcp-catalog.ts";
 import { mcpAppliedView } from "../control-api/mcp-applied.ts";
+import { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { mcpRuntimeView } from "../control-api/mcp-runtime.ts";
-import { defaultMcpCodexHome, McpServerMutationError, updateMcpServer } from "../control-api/mcp-mutations.ts";
+import {
+    defaultMcpCodexHome,
+    McpServerMutationError,
+    MCP_SERVER_MUTATION_AUDIT_ACTION,
+    MCP_SERVER_MUTATION_AUDIT_RESOURCE,
+    mcpServerMutationAuditResource,
+    updateMcpServer
+} from "../control-api/mcp-mutations.ts";
 import { auditMutation } from "../control-api/operation-audit.ts";
 import { QualificationRunUnavailableError, qualificationView } from "../control-api/qualification.ts";
 import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
@@ -171,11 +280,22 @@ import {
 } from "./autodev-diagnostics.ts";
 import { readToolsCatalog } from "./tools-catalog.ts";
 import {
+    applyWorkspaceCatalogRemoval,
+    applyWorkspaceCatalogUpsert,
     applyWorkspaceCatalogUpdate,
     readWorkspaceCatalog,
+    WORKSPACE_CATALOG_AUDIT_RESOURCE,
     workspaceCatalogEntryAuditResource,
+    workspaceCatalogRemovalResponse,
+    workspaceCatalogUpsertResponse,
     workspaceCatalogUpdateResponse
 } from "./workspace-catalog.ts";
+import {
+    manageWorkspaceCommandScripts,
+    WorkspaceCommandScriptsError,
+    workspaceCommandScriptsInputSchema,
+    workspaceCommandScriptsOutputSchema
+} from "./workspace-command-scripts.ts";
 
 const ROLE_ENV = "AUTODEV_AGENT_ROLE";
 const WORKSPACE_ENV = "AUTODEV_MCP_WORKSPACE";
@@ -194,20 +314,33 @@ export const CHATGPT_GOAL_OPERATOR_OPERATION_NAMES = {
     reconcile: "reconcile-chatgpt-goal"
 } as const;
 
-export const CHATGPT_GOAL_OPERATOR_MUTATION_OPERATIONS: ReadonlySet<string> = new Set([
-    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.pause,
-    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.resume,
-    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.cancel,
-    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.clear,
-    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.reconcile
-]);
-
 /**
 The canonical GitHub operations. The identifier of the workflow or managed job
 travels in the operation body rather than in the URL, so one operation owns one
 request contract on every surface.
 */
 export const PROVIDER_ROUTING_OPERATION_NAME = "update-provider-routing" as const;
+
+const PROVIDER_CONTROL_ERROR_STATUSES = {
+    autodev_control_api_bad_body: 400,
+    autodev_control_api_unknown_host: 400,
+    autodev_control_api_unknown_provider: 404,
+    autodev_control_api_unknown_agent_role: 404,
+    autodev_control_api_not_model_api_provider: 409,
+    autodev_control_api_provider_disabled: 409,
+    autodev_control_api_provider_cannot_delegate: 409,
+    autodev_control_api_provider_check_unavailable: 503,
+    autodev_control_api_provider_check_failed: 500,
+    autodev_control_api_provider_routing_sync_failed: 503,
+    autodev_control_api_persistence_failed: 500
+};
+
+const CONCURRENCY_CONTROL_ERROR_STATUSES = {
+    autodev_control_api_conflict: 409,
+    autodev_control_api_persistence_failed: 500
+};
+
+const GITHUB_CONTROL_ERROR_STATUSES = Object.fromEntries(GITHUB_CONTROL_ERROR_STATUS);
 
 export const GITHUB_CONTROL_OPERATION_NAMES = {
     workflows: "get-github-workflows",
@@ -225,10 +358,64 @@ export const GITHUB_CONTROL_AUDIT_ACTIONS = {
     managedJobEnablement: "patch_github_managed_job_enablement"
 } as const;
 
-export const GITHUB_CONTROL_MUTATION_OPERATIONS: ReadonlySet<string> = new Set([
-    GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement,
-    GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement
-]);
+function operationInputString(input: unknown, key: string): string | undefined {
+    if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
+    const value = (input as Record<string, unknown>)[key];
+    return typeof value === "string" ? value : undefined;
+}
+
+function operationInputNestedString(input: unknown, objectKey: string, key: string): string | undefined {
+    if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
+    return operationInputString((input as Record<string, unknown>)[objectKey], key);
+}
+
+function operationOwnsMappedOutcome(status: number, errorCode: string | undefined, errorStatuses: Readonly<Record<string, number>>): boolean {
+    return status < 400 || (errorCode !== undefined && Object.hasOwn(errorStatuses, errorCode));
+}
+
+const AGENT_ENABLEMENT_ERROR_STATUSES = {
+    autodev_control_api_unknown_agent: 404,
+    autodev_control_api_agent_alias_unavailable: 409,
+    autodev_control_api_agent_enablement_conflict: 409,
+    autodev_control_api_persistence_failed: 500
+} as const;
+
+const MODEL_ENABLEMENT_ERROR_STATUSES = {
+    autodev_control_api_unknown_model: 404,
+    autodev_control_api_model_not_currently_routeable: 409,
+    autodev_control_api_persistence_failed: 500
+} as const;
+
+const MCP_SERVER_MUTATION_ERROR_STATUSES = {
+    autodev_control_mcp_revision_conflict: 409,
+    autodev_control_mcp_invalid_declaration: 400,
+    autodev_control_mcp_apply_failed: 503,
+    autodev_control_mcp_gateway_reconcile_failed: 503
+} as const;
+
+const CHATGPT_CONVERSATION_VERIFICATION_ERROR_STATUSES = {
+    autodev_chatgpt_verification_unavailable: 503,
+    autodev_chatgpt_verification_failed: 409
+} as const;
+
+const CHATGPT_TUNNEL_STATUS_ERROR_STATUSES = {
+    autodev_chatgpt_tunnel_unavailable: 503
+} as const;
+
+const CHATGPT_TUNNEL_UPDATE_ERROR_STATUSES = {
+    autodev_chatgpt_tunnel_apply_failed: 409
+} as const;
+
+const EXTERNAL_WORKSPACE_ERROR_STATUSES = {
+    autodev_external_workspace_invalid_input: 400,
+    autodev_external_workspace_workspace_refused: 400,
+    autodev_external_workspace_already_bound: 409,
+    autodev_external_workspace_revision_mismatch: 409,
+    autodev_external_workspace_capacity_exceeded: 409,
+    autodev_external_workspace_gateway_uninstalled: 503,
+    autodev_external_workspace_store_unreadable: 503,
+    autodev_external_workspace_admissions_unavailable: 503
+} as const;
 
 export interface AutoDevelopmentMcpScope {
     readonly workspace: string;
@@ -414,7 +601,19 @@ const beginChatgptConversationVerificationOptionsSchema = registerAutoDevelopmen
             submit: operationBooleanOptionSchema.default(false)
         })
         .strict(),
-    { requiredRole: "operator", maxRequestBodyBytes: 8192 }
+    {
+        requiredRole: "operator",
+        maxRequestBodyBytes: 8192,
+        audit: {
+            action: "begin_chatgpt_conversation_verification",
+            resource: () => "/control/operations/begin-chatgpt-conversation-verification",
+            changes: null,
+            failureReason: (_status, errorCode) =>
+                errorCode === "autodev_control_api_forbidden" ? "operator_required" : "verification_apply_failed",
+            transportFailureReason: "verification_apply_failed"
+        },
+        httpErrorStatuses: CHATGPT_CONVERSATION_VERIFICATION_ERROR_STATUSES
+    }
 );
 const manualChatgptConversationVerificationSchema = z
     .object({
@@ -487,6 +686,13 @@ export interface AutoDevelopmentOperationsOptions {
     readonly evaluationRepository?: Pick<EvaluationRepository, "listEvaluations">;
     readonly operatorActor?: string | null;
     readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;
+    readonly chatgptTunnel?: {
+        readonly status?: typeof chatgptTunnelStatus;
+        readonly runCommand?: typeof runCommand;
+    };
+    readonly mcpToolInventory?: {
+        readonly discoverServerTools?: typeof discoverMcpServerTools;
+    };
     readonly playtestingOptions?: NonNullable<Parameters<typeof createAutoDevelopmentPlaytestingOperations>[0]["overrides"]>;
 }
 
@@ -588,11 +794,27 @@ const chatgptGoalLastClearOutputSchema = z.strictObject({
 });
 const chatgptGoalRecordMutationOptionsSchema = registerAutoDevelopmentOperationPolicy(
     chatgptGoalOperatorMutationSchema.options[0].omit({ action: true }),
-    { requiredRole: "operator", maxRequestBodyBytes: 32_768 }
+    {
+        requiredRole: "operator",
+        maxRequestBodyBytes: 32_768,
+        audit: {
+            action: "update_chatgpt_goals",
+            resource: () => CHATGPT_GOALS_CONTROL_PATH,
+            changes: null
+        }
+    }
 );
 const chatgptGoalReconcileOptionsSchema = registerAutoDevelopmentOperationPolicy(
     chatgptGoalOperatorMutationSchema.options[1].omit({ action: true }),
-    { requiredRole: "operator", maxRequestBodyBytes: 32_768 }
+    {
+        requiredRole: "operator",
+        maxRequestBodyBytes: 32_768,
+        audit: {
+            action: "update_chatgpt_goals",
+            resource: () => CHATGPT_GOALS_CONTROL_PATH,
+            changes: null
+        }
+    }
 );
 
 function readChatgptGoalStatus(environment: NodeJS.ProcessEnv): z.output<typeof chatgptGoalsStatusSchema> {
@@ -710,6 +932,227 @@ function requireOperatorActor(operatorActor: string | null | undefined, message:
     return actor;
 }
 
+const WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES = {
+    autodev_control_api_forbidden: 403,
+    autodev_workspace_catalog_unavailable: 503,
+    autodev_workspace_not_found: 404,
+    autodev_workspace_playtesting_disabled: 409,
+    autodev_workspace_playtesting_conflict: 409,
+    autodev_workspace_playtesting_invalid_approval: 400,
+    autodev_workspace_playtesting_invalid_revocation: 400,
+    autodev_workspace_playtesting_store_unavailable: 503,
+    autodev_workspace_visual_target_disabled: 409,
+    autodev_workspace_visual_target_revision_conflict: 409,
+    autodev_workspace_visual_target_invalid_body: 400,
+    autodev_workspace_visual_target_store_unavailable: 503
+} as const;
+
+const WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES = {
+    autodev_control_api_forbidden: 403,
+    autodev_workspace_command_scripts_checkout_unavailable: 404,
+    autodev_workspace_command_scripts_config_invalid: 400,
+    autodev_workspace_command_scripts_manifest_invalid: 400,
+    autodev_workspace_command_scripts_not_declared: 400,
+    autodev_workspace_command_scripts_manifest_mismatch: 400,
+    autodev_workspace_command_scripts_store_unavailable: 503
+} as const;
+
+function workspacePlaytestingWorkspace(repositoryRoot: string, workspaceId: string) {
+    let catalog: ReturnType<typeof readWorkspaceCatalog>;
+    try {
+        catalog = readWorkspaceCatalog(repositoryRoot);
+    } catch {
+        throw new AutoDevelopmentDiagnosticsError(
+            "autodev_workspace_catalog_unavailable",
+            "The canonical workspace catalog is unavailable."
+        );
+    }
+    if (catalog.catalogStatus !== "valid") {
+        throw new AutoDevelopmentDiagnosticsError(
+            "autodev_workspace_catalog_unavailable",
+            "The canonical workspace catalog is unavailable."
+        );
+    }
+    const workspace = catalog.workspaces.find((entry) => entry.id === workspaceId);
+    if (workspace === undefined) {
+        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_not_found", "The requested workspace was not found.");
+    }
+    return workspace;
+}
+
+function workspacePlaytestApprovalAuditResource(workspaceId: string): string {
+    return `workspace-playtest-approval:${workspaceId}`;
+}
+
+function workspaceVisualPlaytestTargetAuditResource(workspaceId: string, targetId?: string): string {
+    return targetId === undefined
+        ? `workspace-visual-playtest-targets:${workspaceId}`
+        : `workspace-visual-playtest-target:${workspaceId}:${targetId}`;
+}
+
+function workspacePlaytestApprovalResponse(workspaceId: string, workspaceEnabled: boolean, approval: WorkspacePlaytestApproval | null) {
+    return workspacePlaytestApprovalGetOutputSchema.parse({
+        schema: CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
+        workspaceId,
+        workspaceEnabled,
+        approval
+    });
+}
+
+function workspaceVisualPlaytestTargetsResponse(
+    workspaceId: string,
+    workspaceEnabled: boolean,
+    targets: readonly WorkspaceVisualPlaytestTargetApproval[]
+) {
+    const sortedTargets = [...targets].sort((left, right) => left.targetId.localeCompare(right.targetId));
+    return workspaceVisualPlaytestTargetsListOutputSchema.parse({
+        schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
+        workspaceId,
+        workspaceEnabled,
+        targets: sortedTargets
+    });
+}
+
+function throwWorkspacePlaytestApprovalFailure(error: unknown, action: "approve" | "revoke"): never {
+    if (error instanceof WorkspacePlaytestApprovalConflictError) {
+        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_playtesting_conflict", error.message);
+    }
+    if (error instanceof TypeError || error instanceof RangeError) {
+        throw new AutoDevelopmentDiagnosticsError(
+            action === "approve" ? "autodev_workspace_playtesting_invalid_approval" : "autodev_workspace_playtesting_invalid_revocation",
+            error.message
+        );
+    }
+    throw new AutoDevelopmentDiagnosticsError(
+        "autodev_workspace_playtesting_store_unavailable",
+        "Workspace approval storage is unavailable."
+    );
+}
+
+function throwWorkspaceVisualPlaytestTargetFailure(error: unknown): never {
+    if (error instanceof WorkspaceVisualPlaytestTargetConflictError) {
+        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_revision_conflict", error.message);
+    }
+    if (error instanceof TypeError || error instanceof RangeError) {
+        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_invalid_body", error.message);
+    }
+    throw new AutoDevelopmentDiagnosticsError(
+        "autodev_workspace_visual_target_store_unavailable",
+        "Visual target approval storage is unavailable."
+    );
+}
+
+function workspaceApprovalFailureReason(_status: number, errorCode: string | undefined): string | null {
+    if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+    if (errorCode === "autodev_workspace_catalog_unavailable") return "workspace_catalog_unavailable";
+    if (errorCode === "autodev_workspace_not_found") return "workspace_not_found";
+    if (errorCode === "autodev_workspace_playtesting_disabled") return "workspace_disabled";
+    if (errorCode === "autodev_workspace_playtesting_conflict") return "revision_conflict";
+    if (errorCode === "autodev_workspace_playtesting_invalid_approval") return "invalid_approval";
+    if (errorCode === "autodev_workspace_playtesting_invalid_revocation") return "invalid_revocation";
+    if (errorCode === "autodev_workspace_playtesting_store_unavailable") return "store_unavailable";
+    return errorCode === "VALIDATION_ERROR" ? "invalid_body" : "workspace_playtesting_failed";
+}
+
+function visualTargetFailureReason(_status: number, errorCode: string | undefined): string | null {
+    if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+    if (errorCode === "autodev_workspace_catalog_unavailable") return "workspace_catalog_unavailable";
+    if (errorCode === "autodev_workspace_not_found") return "workspace_not_found";
+    if (errorCode === "autodev_workspace_visual_target_disabled") return "workspace_disabled";
+    if (errorCode === "autodev_workspace_visual_target_revision_conflict") return "revision_conflict";
+    if (errorCode === "autodev_workspace_visual_target_invalid_body" || errorCode === "VALIDATION_ERROR") return "invalid_body";
+    if (errorCode === "autodev_workspace_visual_target_store_unavailable") return "store_unavailable";
+    return "visual_target_operation_failed";
+}
+
+async function runProviderControlOperation<T>(
+    environment: NodeJS.ProcessEnv,
+    operatorActor: string | null | undefined,
+    message: string,
+    operation: (actor: string) => Promise<T>
+): Promise<T> {
+    resolveAutoDevelopmentMcpScope(environment);
+    const actor = requireOperatorActor(operatorActor, message);
+    try {
+        return await operation(actor);
+    } catch (error) {
+        if (error instanceof ProviderRoutingMutationError) {
+            throw new AutoDevelopmentDiagnosticsError(error.code, error.message);
+        }
+        throw error;
+    }
+}
+
+async function runConcurrencyControlOperation(
+    environment: NodeJS.ProcessEnv,
+    operatorActor: string | null | undefined,
+    options: z.infer<typeof controlApiConcurrencyUpdateOptionsSchema>
+): Promise<z.infer<typeof controlApiConcurrencyUpdateResponseSchema>> {
+    resolveAutoDevelopmentMcpScope(environment);
+    const actor = requireOperatorActor(operatorActor, "Updating orchestrator concurrency requires an operator.");
+    try {
+        return await updateRuntimeConcurrency(options, actor);
+    } catch (error) {
+        if (error instanceof ConcurrencyMutationError) {
+            throw new AutoDevelopmentDiagnosticsError(error.code, error.message);
+        }
+        throw error;
+    }
+}
+
+function chatgptTunnelServicePaths(environment: NodeJS.ProcessEnv, repositoryRoot: string) {
+    const home = environment.HOME?.trim() || homedir();
+    return {
+        home,
+        codexHome: resolveAutoDevelopmentCodexHome(environment),
+        repositoryRoot
+    };
+}
+
+async function readChatgptTunnelStatus(
+    paths: ReturnType<typeof chatgptTunnelServicePaths>,
+    readStatus: typeof chatgptTunnelStatus
+): Promise<z.output<typeof chatgptTunnelStatusSchema>> {
+    try {
+        return chatgptTunnelStatusSchema.parse(await readStatus(paths));
+    } catch {
+        throw new AutoDevelopmentDiagnosticsError("autodev_chatgpt_tunnel_unavailable", "Tunnel state is unavailable or invalid.");
+    }
+}
+
+async function updateChatgptTunnel(
+    environment: NodeJS.ProcessEnv,
+    operatorActor: string | null | undefined,
+    mutation: z.output<typeof chatgptTunnelMutationSchema>,
+    readStatus: typeof chatgptTunnelStatus,
+    runTunnelCommand: typeof runCommand,
+    signal?: AbortSignal
+): Promise<z.output<typeof chatgptTunnelStatusSchema>> {
+    const scope = resolveAutoDevelopmentMcpScope(environment);
+    requireOperatorActor(operatorActor, "Tunnel controls require an operator.");
+    const paths = chatgptTunnelServicePaths(environment, scope.workspace);
+    try {
+        const result = await runTunnelCommand(
+            process.execPath,
+            [path.join(paths.codexHome, "src/platform/chatgpt-tunnel-install.ts"), "control", paths.repositoryRoot, paths.home, paths.codexHome],
+            {
+                input: JSON.stringify(mutation),
+                env: dependencyEnvironment(environment),
+                timeoutMs: 240_000,
+                stdio: "ignore",
+                ...(signal !== undefined && { signal })
+            }
+        );
+        if (result.status !== 0) throw result.error ?? new Error("Tunnel provisioning failed.");
+        return await readChatgptTunnelStatus(paths, readStatus);
+    } catch {
+        throw new AutoDevelopmentDiagnosticsError(
+            "autodev_chatgpt_tunnel_apply_failed",
+            "Tunnel mutation was refused or failed. Reload status before retrying."
+        );
+    }
+}
+
 function requireChatgptConversationOperator(operatorActor: string | null | undefined): void {
     if (!operatorActor?.trim()) {
         throw new AutoDevelopmentDiagnosticsError("autodev_control_api_forbidden", "ChatGPT conversation identity operations require an operator.");
@@ -723,8 +1166,12 @@ export function createAutoDevelopmentCli({
     evaluationRepository = new EvaluationRepository(),
     operatorActor = null,
     chatgptBrowserTabDriver,
+    chatgptTunnel,
+    mcpToolInventory,
     playtestingOptions
 }: AutoDevelopmentOperationsOptions = {}) {
+    const readTunnelStatus = chatgptTunnel?.status ?? chatgptTunnelStatus;
+    const runTunnelCommand = chatgptTunnel?.runCommand ?? runCommand;
     const socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
     const playtestingOperations = createAutoDevelopmentPlaytestingOperations({
         environment,
@@ -772,6 +1219,42 @@ export function createAutoDevelopmentCli({
         version: "1.0.0",
         mcp: { name: "autodev", stateless: true, tools: { discovery: "direct" } }
     })
+        .command(CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME, {
+            description: "Read the configured ChatGPT tunnel state and health.",
+            options: registerAutoDevelopmentOperationPolicy(z.object({}).strict(), {
+                readOnly: true,
+                httpErrorStatuses: CHATGPT_TUNNEL_STATUS_ERROR_STATUSES
+            }),
+            output: chatgptTunnelStatusSchema,
+            mcp: { title: "Get ChatGPT tunnel status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ error }) =>
+                execute({ error }, async () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const paths = chatgptTunnelServicePaths(environment, scope.workspace);
+                    return readChatgptTunnelStatus(paths, readTunnelStatus);
+                })
+        })
+        .command(CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME, {
+            description:
+                "Enable, disable, forget, or rotate the ChatGPT tunnel credential using the current configuration revision. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(chatgptTunnelMutationSchema, {
+                requiredRole: "operator",
+                maxRequestBodyBytes: 32_768,
+                audit: {
+                    action: "update_chatgpt_tunnel",
+                    resource: () => "/control/operations/" + CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
+                    changes: null,
+                    failureReason: (_status, errorCode) => (errorCode === "autodev_chatgpt_tunnel_apply_failed" ? "tunnel_apply_failed" : null)
+                },
+                httpErrorStatuses: CHATGPT_TUNNEL_UPDATE_ERROR_STATUSES
+            }),
+            output: chatgptTunnelStatusSchema,
+            mcp: operatorActor ? { title: "Update ChatGPT tunnel", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error, request }) =>
+                execute({ error }, () =>
+                    updateChatgptTunnel(environment, operatorActor, options, readTunnelStatus, runTunnelCommand, request?.signal)
+                )
+        })
         .command("get-router-status", {
             description: "Read current operational Router status without historical telemetry or routing event bodies.",
             options: z.object({}).strict(),
@@ -793,6 +1276,23 @@ export function createAutoDevelopmentCli({
                     resolveAutoDevelopmentMcpScope(environment);
                     return readControlApiRuntimeStatus(Date.now());
                 })
+        })
+        .command(CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, {
+            description:
+                "Update the orchestrator child concurrency limit using a compare-and-swap revision. The Router persists the change before reporting the enforced limit and reconciliation state. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(controlApiConcurrencyUpdateOptionsSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: CONCURRENCY_UPDATE_AUDIT_ACTION,
+                    resource: () => CONCURRENCY_UPDATE_AUDIT_RESOURCE,
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, CONCURRENCY_CONTROL_ERROR_STATUSES)
+                },
+                httpErrorStatuses: CONCURRENCY_CONTROL_ERROR_STATUSES
+            }),
+            output: controlApiConcurrencyUpdateResponseSchema,
+            mcp: operatorActor ? { title: "Update Runtime concurrency", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) => execute({ error }, () => runConcurrencyControlOperation(environment, operatorActor, options))
         })
         .command("get-qualification-status", {
             description: "Read the last recorded qualification report and whether it is stale for the installed Runtime generation.",
@@ -826,6 +1326,41 @@ export function createAutoDevelopmentCli({
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
                     return controlApiContractResponseSchema.parse(CONTROL_API_CONTRACT);
+                })
+        })
+        .command(CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME, {
+            description: [
+                "Change whether a currently routeable provider model can be selected for routing.",
+                "The Router persists the mutation before returning its reconciliation state. Requires an operator."
+            ].join(" "),
+            options: registerAutoDevelopmentOperationPolicy(controlApiModelEnablementUpdateOptionsSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: MODEL_ENABLEMENT_AUDIT_ACTION,
+                    resource: (input) => {
+                        const provider = operationInputString(input, "provider");
+                        const model = operationInputString(input, "model");
+                        return provider !== undefined && model !== undefined ? modelResource(provider, model) : MODEL_ENABLEMENT_AUDIT_RESOURCE;
+                    },
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, MODEL_ENABLEMENT_ERROR_STATUSES)
+                },
+                httpErrorStatuses: MODEL_ENABLEMENT_ERROR_STATUSES
+            }),
+            output: controlApiModelPatchResponseSchema,
+            mcp: operatorActor ? { title: "Update model enablement", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Updating model enablement requires an operator.");
+                    try {
+                        return await updateModelEnablement(options, actor);
+                    } catch (handlerError) {
+                        if (handlerError instanceof ModelEnablementMutationError) {
+                            throw new AutoDevelopmentDiagnosticsError(handlerError.code, handlerError.message);
+                        }
+                        throw handlerError;
+                    }
                 })
         })
         .command("get-model-catalog", {
@@ -933,6 +1468,75 @@ export function createAutoDevelopmentCli({
                     return mcpAppliedView(scope.workspace, resolveAutoDevelopmentCodexHome(environment));
                 })
         })
+        .command(CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME, {
+            description: "List native MCP tools for a declared server across its configured role surfaces through the installed role-scoped gateway.",
+            options: registerAutoDevelopmentOperationPolicy(mcpToolInventoryOptionsSchema, {
+                httpErrorStatuses: {
+                    autodev_control_api_mcp_catalogue_unavailable: 503,
+                    autodev_control_api_unknown_mcp_server: 404,
+                    autodev_control_api_mcp_inventory_limit: 503
+                }
+            }),
+            output: controlApiMcpToolInventoryResponseSchema,
+            mcp: { title: "Get MCP tool inventory", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, async () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    let catalogue: ControlApiMcpsResponse;
+                    try {
+                        catalogue = await readMcpCatalog(scope.workspace, environment);
+                    } catch {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_control_api_mcp_catalogue_unavailable",
+                            "The canonical MCP declaration could not be read."
+                        );
+                    }
+                    if (catalogue.valid !== true) {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_control_api_mcp_catalogue_unavailable",
+                            "The canonical MCP declaration is not available for tool discovery."
+                        );
+                    }
+                    const server = catalogue.servers.find((entry) => entry.name === options.server && entry.declared);
+                    if (!server) {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_control_api_unknown_mcp_server",
+                            "The canonical MCP declaration has no backend with that name."
+                        );
+                    }
+                    if (server.roles.length > MCP_TOOL_INVENTORY_MAX_ROLES) {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_control_api_mcp_inventory_limit",
+                            "The server has more role surfaces than the inventory read can safely inspect."
+                        );
+                    }
+
+                    const codexHome = resolveAutoDevelopmentCodexHome(environment);
+                    const discover = mcpToolInventory?.discoverServerTools ?? discoverMcpServerTools;
+                    const roles = await Promise.all(
+                        server.roles.map(async (role): Promise<McpToolInventoryRole> => {
+                            try {
+                                return { role, ...(await discover(codexHome, role, options.server)) };
+                            } catch {
+                                return { role, status: "unavailable", reason: "gateway_unavailable", tools: [] };
+                            }
+                        })
+                    );
+                    const observedRoles = roles.filter((role) => role.status !== "unavailable").length;
+                    const coverage = roles.every((role) => role.status === "observed")
+                        ? "complete"
+                        : observedRoles === 0
+                          ? "unavailable"
+                          : "partial";
+                    return {
+                        schema: CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
+                        server: options.server,
+                        observedAt: observedRoles > 0 ? new Date().toISOString() : null,
+                        coverage,
+                        roles
+                    } satisfies ControlApiMcpToolInventoryResponse;
+                })
+        })
         .command(CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME, {
             description: [
                 "Update one MCP server's launch configuration in the canonical declaration using a compare-and-swap on its revision.",
@@ -940,7 +1544,27 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: registerAutoDevelopmentOperationPolicy(controlApiMcpServerPatchOperationOptionsSchema, {
                 requiredRole: "operator",
-                maxRequestBodyBytes: 4096
+                maxRequestBodyBytes: 4096,
+                audit: {
+                    action: MCP_SERVER_MUTATION_AUDIT_ACTION,
+                    resource: (input) => {
+                        const name = operationInputString(input, "name");
+                        return name === undefined ? MCP_SERVER_MUTATION_AUDIT_RESOURCE : mcpServerMutationAuditResource(name);
+                    },
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, MCP_SERVER_MUTATION_ERROR_STATUSES),
+                    failureReason: (status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        if (errorCode === "VALIDATION_ERROR") return "invalid_body";
+                        if (errorCode === "autodev_control_mcp_revision_conflict") return "revision_conflict";
+                        if (errorCode === "autodev_control_mcp_invalid_declaration") return "invalid_declaration";
+                        if (errorCode === "autodev_control_mcp_apply_failed") return "projection_apply_failed";
+                        if (errorCode === "autodev_control_mcp_gateway_reconcile_failed") return "gateway_reconcile_failed";
+                        return "mcp_mutation_failed";
+                    },
+                    transportFailureReason: "mcp_mutation_failed"
+                },
+                httpErrorStatuses: MCP_SERVER_MUTATION_ERROR_STATUSES
             }),
             output: controlApiMcpServerPatchResponseSchema,
             mcp: operatorActor ? { title: "Update an MCP server", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
@@ -986,12 +1610,55 @@ export function createAutoDevelopmentCli({
                     return readAgentsCatalog(scope.workspace);
                 })
         })
+        .command(CONTROL_API_AGENT_DETAIL_OPERATION_NAME, {
+            description: "Read one configured agent role with its prompt, provider eligibility, enablement, and reconciliation state.",
+            options: registerAutoDevelopmentOperationPolicy(controlApiAgentDetailOptionsSchema, {
+                httpErrorStatuses: {
+                    autodev_control_api_unknown_agent: 404,
+                    autodev_control_api_execution_contract_not_observed: 503
+                }
+            }),
+            output: controlApiAgentDetailResponseSchema,
+            mcp: { title: "Get AutoDev agent detail", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const result = readAgentDetail(options.role, scope.workspace, environment);
+                    if (result.status === "found") return result.detail;
+                    if (result.status === "unknown") {
+                        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_unknown_agent", "Unknown agent role.");
+                    }
+                    throw new AutoDevelopmentDiagnosticsError(result.code, result.message);
+                })
+        })
         .command(CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME, {
             description: [
                 "Update one Agent's Runtime-owned enablement state using a compare-and-swap on its revision.",
                 "The Router persists the mutation before returning its reconciliation state. Requires an operator."
             ].join(" "),
-            options: registerAutoDevelopmentOperationPolicy(controlApiAgentEnablementUpdateOptionsSchema, { requiredRole: "operator" }),
+            options: registerAutoDevelopmentOperationPolicy(controlApiAgentEnablementUpdateOptionsSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: AGENT_ENABLEMENT_AUDIT_ACTION,
+                    resource: (input) => {
+                        const role = operationInputString(input, "role");
+                        return role === undefined ? AGENT_ENABLEMENT_AUDIT_RESOURCE : agentAuditResource(role);
+                    },
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, AGENT_ENABLEMENT_ERROR_STATUSES),
+                    failureReason: (status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        if (errorCode === "VALIDATION_ERROR" || status === 400) return "invalid_body";
+                        if (errorCode === "autodev_control_api_unknown_agent") return "unknown_agent";
+                        if (errorCode === "autodev_control_api_agent_alias_unavailable") return "agent_alias_unavailable";
+                        if (errorCode === "autodev_control_api_agent_enablement_conflict") return "revision_conflict";
+                        if (errorCode === "autodev_control_api_persistence_failed") return "persistence_failed";
+                        return "agent_enablement_failed";
+                    },
+                    transportFailureReason: "agent_enablement_failed"
+                },
+                httpErrorStatuses: AGENT_ENABLEMENT_ERROR_STATUSES
+            }),
             output: controlApiAgentEnablementPatchResponseSchema,
             mcp: operatorActor ? { title: "Update Agent enablement", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
             run: ({ options, error }) =>
@@ -1207,12 +1874,134 @@ export function createAutoDevelopmentCli({
         });
 
     const operationsProviders = operations
+        .command(CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME, {
+            description:
+                "Run the Router's live provider check and refresh its model listing. A passing probe clears probe-failure cooldown evidence without changing provider-declared quota state. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(controlApiProviderCheckOptionsSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: PROVIDER_CONTROL_AUDIT_ACTIONS.check,
+                    resource: (input) =>
+                        providerControlOperationAuditResource(CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME, operationInputString(input, "provider")),
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
+                },
+                httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
+            }),
+            output: controlApiProviderCheckResponseSchema,
+            mcp: operatorActor ? { title: "Refresh provider discovery", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    runProviderControlOperation(environment, operatorActor, "Checking a provider requires an operator.", (actor) =>
+                        runProviderCheck(options, actor)
+                    )
+                )
+        })
+        .command(CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME, {
+            description: "Set or clear the per-session and across-session agent limits for a provider. Null means Unlimited. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(controlApiProviderLimitsUpdateOptionsSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: PROVIDER_CONTROL_AUDIT_ACTIONS.limits,
+                    resource: (input) =>
+                        providerControlOperationAuditResource(
+                            CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
+                            operationInputString(input, "provider")
+                        ),
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
+                },
+                httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
+            }),
+            output: controlApiProviderLimitsPatchResponseSchema,
+            mcp: operatorActor ? { title: "Update provider limits", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    runProviderControlOperation(environment, operatorActor, "Changing provider agent limits requires an operator.", (actor) =>
+                        updateProviderLimits(options, actor)
+                    )
+                )
+        })
+        .command(CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME, {
+            description:
+                "Choose a registered agent CLI host for a model-API provider, or return it to the protocol default with null. Existing sessions keep their pinned executor. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(controlApiProviderHostUpdateOptionsSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: PROVIDER_CONTROL_AUDIT_ACTIONS.host,
+                    resource: (input) =>
+                        providerControlOperationAuditResource(
+                            CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
+                            operationInputString(input, "provider")
+                        ),
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
+                },
+                httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
+            }),
+            output: controlApiProviderHostPatchResponseSchema,
+            mcp: operatorActor ? { title: "Update provider host", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    runProviderControlOperation(environment, operatorActor, "Changing a provider host requires an operator.", (actor) =>
+                        updateProviderHost(options, actor)
+                    )
+                )
+        })
+        .command(CONTROL_API_PROVIDERS_RESET_OPERATION_NAME, {
+            description: "Reset provider routing overrides to their configured defaults after explicit confirmation. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(controlApiProvidersResetRequestSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: PROVIDER_CONTROL_AUDIT_ACTIONS.reset,
+                    resource: () => providerControlOperationAuditResource(CONTROL_API_PROVIDERS_RESET_OPERATION_NAME),
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
+                },
+                httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
+            }),
+            output: controlApiProvidersResetResponseSchema,
+            mcp: operatorActor ? { title: "Reset provider settings", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () =>
+                    runProviderControlOperation(environment, operatorActor, "Resetting provider settings requires an operator.", (actor) =>
+                        resetProviderSettings(options, actor)
+                    )
+                )
+        })
         .command(PROVIDER_ROUTING_OPERATION_NAME, {
             description: [
                 "Change canonical Router settings for one provider: global enablement, orchestrator or subagent priority, assigned model and reasoning effort,",
                 "or a named subagent model. To direct a child task, update the routing policy first, then create and manage it with the XACPX tools."
             ].join(" "),
-            options: registerAutoDevelopmentOperationPolicy(providerRoutingUpdateSchema, { requiredRole: "operator" }),
+            options: registerAutoDevelopmentOperationPolicy(providerRoutingUpdateSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: (input) => {
+                        if (operationInputString(input, "scope") !== undefined) return PROVIDER_CONTROL_AUDIT_ACTIONS.role;
+                        if (operationInputString(input, "agentRole") !== undefined) return PROVIDER_CONTROL_AUDIT_ACTIONS.agentModel;
+                        if (typeof input === "object" && input !== null && !Array.isArray(input) && "enabled" in input) {
+                            return PROVIDER_CONTROL_AUDIT_ACTIONS.enabled;
+                        }
+                        return PROVIDER_CONTROL_AUDIT_ACTIONS.routing;
+                    },
+                    resource: (input) => {
+                        const provider = operationInputString(input, "provider");
+                        return provider === undefined
+                            ? `/control/operations/${PROVIDER_ROUTING_OPERATION_NAME}`
+                            : providerControlOperationAuditResource(PROVIDER_ROUTING_OPERATION_NAME, provider);
+                    },
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES),
+                    failureReason: (status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        if (errorCode === "VALIDATION_ERROR" || status === 400) return "invalid_body";
+                        return "provider_routing_update_failed";
+                    },
+                    transportFailureReason: "provider_routing_update_failed"
+                },
+                httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
+            }),
             output: providerRoutingUpdateOutputSchema,
             mcp: { title: "Update AutoDev provider routing", annotations: ROUTING_UPDATE_MCP_ANNOTATIONS },
             run: ({ options, error }) =>
@@ -1391,9 +2180,160 @@ export function createAutoDevelopmentCli({
                     return readWorkspaceCatalog(scope.workspace);
                 })
         })
+        .command(CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, {
+            description: "Create or replace one workspace catalog entry using the revision returned by the catalog. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(workspaceCatalogUpsertInputSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: "upsert_workspace_catalog_entry",
+                    resource: (input) => {
+                        const workspaceId = operationInputNestedString(input, "entry", "id");
+                        return workspaceId === undefined ? WORKSPACE_CATALOG_AUDIT_RESOURCE : workspaceCatalogEntryAuditResource(workspaceId);
+                    },
+                    workspaceId: (input) => operationInputNestedString(input, "entry", "id"),
+                    changes: null,
+                    recordsOutcome: (status) => status < 400,
+                    failureReason: (status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        if (errorCode === "autodev_control_workspace_revision_conflict") return "revision_conflict";
+                        if (errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR") {
+                            return "invalid_entry";
+                        }
+                        return "workspace_upsert_failed";
+                    },
+                    transportFailureReason: "workspace_upsert_failed"
+                },
+                httpErrorStatuses: {
+                    autodev_control_workspace_revision_conflict: 409,
+                    autodev_control_workspace_invalid_update: 400
+                }
+            }),
+            output: controlApiWorkspaceCatalogUpsertResponseSchema,
+            mcp: operatorActor ? { title: "Upsert a workspace catalog entry", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Workspace catalog writes require an operator.");
+                    let written: ReturnType<typeof applyWorkspaceCatalogUpsert>;
+                    try {
+                        written = applyWorkspaceCatalogUpsert(scope.workspace, options);
+                    } catch (writeError) {
+                        if (writeError instanceof WorkspaceCatalogConflictError) {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_revision_conflict", writeError.message);
+                        }
+                        if (writeError instanceof WorkspaceCatalogValidationError) {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_invalid_update", writeError.message);
+                        }
+                        throw writeError;
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: "upsert_workspace_catalog_entry",
+                        resource: workspaceCatalogEntryAuditResource(options.entry.id),
+                        outcome: "ok",
+                        changes: { id: options.entry.id, revision: written.revision }
+                    });
+                    return workspaceCatalogUpsertResponse(written);
+                })
+        })
+        .command(CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME, {
+            description: "Remove one workspace from the canonical catalog using the revision returned by the catalog. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(workspaceCatalogRemoveInputSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: "remove_workspace_catalog_entry",
+                    resource: (input) => {
+                        const workspaceId = operationInputString(input, "workspaceId");
+                        return workspaceId === undefined ? WORKSPACE_CATALOG_AUDIT_RESOURCE : workspaceCatalogEntryAuditResource(workspaceId);
+                    },
+                    workspaceId: (input) => operationInputString(input, "workspaceId"),
+                    changes: null,
+                    recordsOutcome: (status) => status < 400,
+                    failureReason: (status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        if (errorCode === "autodev_control_workspace_revision_conflict") return "revision_conflict";
+                        if (errorCode === "autodev_control_workspace_unknown") return "unknown_workspace";
+                        if (errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR") {
+                            return "invalid_workspace_id";
+                        }
+                        return "workspace_remove_failed";
+                    },
+                    transportFailureReason: "workspace_remove_failed"
+                },
+                httpErrorStatuses: {
+                    autodev_control_workspace_revision_conflict: 409,
+                    autodev_control_workspace_unknown: 404,
+                    autodev_control_workspace_invalid_update: 400
+                }
+            }),
+            output: controlApiWorkspaceCatalogRemoveResponseSchema,
+            mcp: operatorActor ? { title: "Remove a workspace catalog entry", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Workspace catalog writes require an operator.");
+                    let written: ReturnType<typeof applyWorkspaceCatalogRemoval>;
+                    try {
+                        written = applyWorkspaceCatalogRemoval(scope.workspace, options);
+                    } catch (writeError) {
+                        if (writeError instanceof WorkspaceCatalogConflictError) {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_revision_conflict", writeError.message);
+                        }
+                        if (writeError instanceof WorkspaceCatalogUnknownWorkspaceError) {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_unknown", writeError.message);
+                        }
+                        if (writeError instanceof WorkspaceCatalogValidationError) {
+                            throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_invalid_update", writeError.message);
+                        }
+                        throw writeError;
+                    }
+                    if (!written.removed) {
+                        throw new AutoDevelopmentDiagnosticsError("autodev_control_workspace_unknown", "Workspace is not in the canonical catalog.");
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: "remove_workspace_catalog_entry",
+                        resource: workspaceCatalogEntryAuditResource(options.workspaceId),
+                        outcome: "ok",
+                        changes: { id: options.workspaceId, revision: written.revision, removed: true }
+                    });
+                    return workspaceCatalogRemovalResponse(options.workspaceId, written);
+                })
+        })
         .command("update-workspace-catalog-entry", {
             description: "Update one workspace's canonical configuration using the revision returned by the workspace catalog. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspaceCatalogUpdateInputSchema, { requiredRole: "operator" }),
+            options: registerAutoDevelopmentOperationPolicy(workspaceCatalogUpdateInputSchema, {
+                requiredRole: "operator",
+                audit: {
+                    action: "update_workspace_catalog_entry",
+                    resource: (input) => {
+                        const workspaceId = operationInputString(input, "workspaceId");
+                        return workspaceId === undefined ? WORKSPACE_CATALOG_AUDIT_RESOURCE : workspaceCatalogEntryAuditResource(workspaceId);
+                    },
+                    workspaceId: (input) => operationInputString(input, "workspaceId"),
+                    changes: null,
+                    recordsOutcome: (status) => status < 400,
+                    failureReason: (status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        if (errorCode === "autodev_control_workspace_revision_conflict") return "revision_conflict";
+                        if (errorCode === "autodev_control_workspace_unknown") return "unknown_workspace";
+                        if (errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR") {
+                            return "invalid_update";
+                        }
+                        return "workspace_update_failed";
+                    },
+                    transportFailureReason: "workspace_update_failed"
+                },
+                httpErrorStatuses: {
+                    autodev_control_workspace_revision_conflict: 409,
+                    autodev_control_workspace_unknown: 404,
+                    autodev_control_workspace_invalid_update: 400
+                }
+            }),
             output: controlApiWorkspacePatchResponseSchema,
             mcp: operatorActor ? { title: "Update a workspace configuration", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
             run: ({ options, error }) =>
@@ -1430,6 +2370,412 @@ export function createAutoDevelopmentCli({
                     return workspaceCatalogUpdateResponse(scope.workspace, written);
                 })
         })
+        .command(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME, {
+            description: "Read the current playtesting approval and enablement state for one configured workspace.",
+            options: registerAutoDevelopmentOperationPolicy(workspacePlaytestApprovalGetInputSchema, {
+                readOnly: true,
+                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
+            }),
+            output: workspacePlaytestApprovalGetOutputSchema,
+            mcp: { title: "Get workspace playtesting approval", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    try {
+                        return workspacePlaytestApprovalResponse(
+                            options.workspaceId,
+                            workspace.enabled,
+                            new WorkspacePlaytestApprovalRepository().read(options.workspaceId)
+                        );
+                    } catch {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_workspace_playtesting_store_unavailable",
+                            "Workspace approval storage is unavailable."
+                        );
+                    }
+                })
+        })
+        .command(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME, {
+            description: "Create or replace one workspace's Playtesting approval using the current approval revision. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(workspacePlaytestApprovalApproveInputSchema, {
+                requiredRole: "operator",
+                maxRequestBodyBytes: 32_768,
+                audit: {
+                    action: "approve_workspace_playtest",
+                    resource: (input) => {
+                        const workspaceId = operationInputString(input, "workspaceId");
+                        return workspaceId === undefined ? "workspace-playtest-approval" : workspacePlaytestApprovalAuditResource(workspaceId);
+                    },
+                    workspaceId: (input) => operationInputString(input, "workspaceId"),
+                    changes: null,
+                    recordsOutcome: (status) => status < 400,
+                    failureReason: workspaceApprovalFailureReason,
+                    transportFailureReason: "workspace_playtesting_approval_failed"
+                },
+                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
+            }),
+            output: workspacePlaytestApprovalApproveOutputSchema,
+            mcp: operatorActor ? { title: "Approve workspace Playtesting", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Workspace Playtesting approvals require an operator.");
+                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    if (!workspace.enabled) {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_workspace_playtesting_disabled",
+                            "A disabled workspace cannot receive a Playtesting approval."
+                        );
+                    }
+                    let approved: WorkspacePlaytestApproval;
+                    try {
+                        const candidate: WorkspacePlaytestApproval = {
+                            schema: WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
+                            workspaceId: options.workspaceId,
+                            revision: 1,
+                            approvalId: randomUUID(),
+                            checkoutRoot: options.checkoutRoot,
+                            adapterImageDigest: options.adapterImageDigest,
+                            workingDirectory: options.workingDirectory,
+                            adapterCommand: options.adapterCommand,
+                            allowedScenarios: options.allowedScenarios,
+                            allowedPolicies: options.allowedPolicies,
+                            limits: options.limits,
+                            retentionDays: options.retentionDays,
+                            issueReporting: options.issueReporting,
+                            humanStudyAllowed: options.humanStudyAllowed,
+                            approvedAt: new Date().toISOString(),
+                            approvedBy: actor,
+                            revokedAt: null,
+                            revokedBy: null,
+                            revocationReason: null
+                        };
+                        assertWorkspacePlaytestApproval(candidate);
+                        approved = new WorkspacePlaytestApprovalRepository().approve(candidate, options.expectedRevision);
+                    } catch (failure) {
+                        throwWorkspacePlaytestApprovalFailure(failure, "approve");
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: "approve_workspace_playtest",
+                        resource: workspacePlaytestApprovalAuditResource(options.workspaceId),
+                        outcome: "ok",
+                        changes: {
+                            approvalId: approved.approvalId,
+                            revision: approved.revision,
+                            checkoutRoot: approved.checkoutRoot,
+                            adapterImageDigest: approved.adapterImageDigest
+                        }
+                    });
+                    return workspacePlaytestApprovalApproveOutputSchema.parse(
+                        workspacePlaytestApprovalResponse(options.workspaceId, workspace.enabled, approved)
+                    );
+                })
+        })
+        .command(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME, {
+            description: "Revoke the current workspace Playtesting approval with a revision-fenced reason. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(workspacePlaytestApprovalRevokeInputSchema, {
+                requiredRole: "operator",
+                maxRequestBodyBytes: 4096,
+                audit: {
+                    action: "revoke_workspace_playtest",
+                    resource: (input) => {
+                        const workspaceId = operationInputString(input, "workspaceId");
+                        return workspaceId === undefined ? "workspace-playtest-approval" : workspacePlaytestApprovalAuditResource(workspaceId);
+                    },
+                    workspaceId: (input) => operationInputString(input, "workspaceId"),
+                    changes: null,
+                    recordsOutcome: (status) => status < 400,
+                    failureReason: workspaceApprovalFailureReason,
+                    transportFailureReason: "workspace_playtesting_approval_failed"
+                },
+                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
+            }),
+            output: workspacePlaytestApprovalRevokeOutputSchema,
+            mcp: operatorActor ? { title: "Revoke workspace Playtesting", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Workspace Playtesting revocations require an operator.");
+                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    let revoked: WorkspacePlaytestApproval;
+                    try {
+                        revoked = new WorkspacePlaytestApprovalRepository().revoke(
+                            options.workspaceId,
+                            options.approvalId,
+                            options.expectedRevision,
+                            new Date().toISOString(),
+                            actor,
+                            options.reason.trim()
+                        );
+                    } catch (failure) {
+                        throwWorkspacePlaytestApprovalFailure(failure, "revoke");
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: "revoke_workspace_playtest",
+                        resource: workspacePlaytestApprovalAuditResource(options.workspaceId),
+                        outcome: "ok",
+                        changes: {
+                            approvalId: revoked.approvalId,
+                            revision: revoked.revision,
+                            revokedAt: revoked.revokedAt,
+                            reason: options.reason.trim()
+                        }
+                    });
+                    return workspacePlaytestApprovalRevokeOutputSchema.parse(
+                        workspacePlaytestApprovalResponse(options.workspaceId, workspace.enabled, revoked)
+                    );
+                })
+        })
+        .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME, {
+            description: "List approved visual Playtesting targets for one configured workspace.",
+            options: registerAutoDevelopmentOperationPolicy(workspaceVisualPlaytestTargetsListInputSchema, {
+                readOnly: true,
+                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
+            }),
+            output: workspaceVisualPlaytestTargetsListOutputSchema,
+            mcp: { title: "List workspace visual Playtesting targets", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    try {
+                        return workspaceVisualPlaytestTargetsResponse(
+                            options.workspaceId,
+                            workspace.enabled,
+                            new WorkspaceVisualPlaytestTargetRepository().list(options.workspaceId)
+                        );
+                    } catch {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_workspace_visual_target_store_unavailable",
+                            "Visual target approval storage is unavailable."
+                        );
+                    }
+                })
+        })
+        .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME, {
+            description: "Create or replace one visual Playtesting target using its current target revision. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(workspaceVisualPlaytestTargetApproveInputSchema, {
+                requiredRole: "operator",
+                maxRequestBodyBytes: 32_768,
+                audit: {
+                    action: "approve_visual_playtest_target",
+                    resource: (input) => {
+                        const workspaceId = operationInputString(input, "workspaceId");
+                        const targetId = operationInputString(input, "targetId");
+                        return workspaceId === undefined
+                            ? "workspace-visual-playtest-targets"
+                            : workspaceVisualPlaytestTargetAuditResource(workspaceId, targetId);
+                    },
+                    workspaceId: (input) => operationInputString(input, "workspaceId"),
+                    changes: null,
+                    recordsOutcome: (status) => status < 400,
+                    failureReason: visualTargetFailureReason,
+                    transportFailureReason: "workspace_visual_target_approval_failed"
+                },
+                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
+            }),
+            output: workspaceVisualPlaytestTargetApproveOutputSchema,
+            mcp: operatorActor ? { title: "Approve workspace visual Playtesting target", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Visual Playtesting target approvals require an operator.");
+                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    if (!workspace.enabled) {
+                        throw new AutoDevelopmentDiagnosticsError(
+                            "autodev_workspace_visual_target_disabled",
+                            "A disabled workspace cannot receive a visual target approval."
+                        );
+                    }
+                    let saved: WorkspaceVisualPlaytestTargetApproval;
+                    let previousTargets: readonly WorkspaceVisualPlaytestTargetApproval[];
+                    try {
+                        const repository = new WorkspaceVisualPlaytestTargetRepository();
+                        previousTargets = repository.list(options.workspaceId);
+                        const now = new Date().toISOString();
+                        const candidate: WorkspaceVisualPlaytestTargetApproval = {
+                            schema: WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
+                            workspaceId: options.workspaceId,
+                            targetId: options.targetId,
+                            revision: options.expectedRevision === null ? 1 : options.expectedRevision + 1,
+                            approvalId: randomUUID(),
+                            name: options.name,
+                            entryUrl: options.entryUrl,
+                            allowedOrigins: options.allowedOrigins,
+                            inputCapabilities: options.inputCapabilities,
+                            controlTimingClass: options.controlTimingClass,
+                            entryRequirements: options.entryRequirements,
+                            sandboxProfile: "transient-browser-profile",
+                            capturePolicy: "screenshots-only-redact-or-refuse",
+                            limits: options.limits,
+                            ...(options.progressPolicy !== undefined && { progressPolicy: options.progressPolicy }),
+                            approvedAt: now,
+                            approvedBy: actor,
+                            revokedAt: null,
+                            revokedBy: null,
+                            revocationReason: null
+                        };
+                        assertWorkspaceVisualPlaytestTargetApproval(candidate);
+                        saved = repository.approve(candidate, options.expectedRevision);
+                    } catch (failure) {
+                        throwWorkspaceVisualPlaytestTargetFailure(failure);
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: "approve_visual_playtest_target",
+                        resource: workspaceVisualPlaytestTargetAuditResource(options.workspaceId, saved.targetId),
+                        outcome: "ok",
+                        changes: {
+                            origin: new URL(saved.entryUrl).origin,
+                            allowedOrigins: saved.allowedOrigins,
+                            inputCapabilities: saved.inputCapabilities,
+                            controlTimingClass: saved.controlTimingClass,
+                            entryRequirements: saved.entryRequirements,
+                            limits: saved.limits,
+                            progressPolicy: saved.progressPolicy ?? null,
+                            revision: saved.revision
+                        }
+                    });
+                    return workspaceVisualPlaytestTargetApproveOutputSchema.parse(
+                        workspaceVisualPlaytestTargetsResponse(
+                            options.workspaceId,
+                            workspace.enabled,
+                            [...previousTargets.filter((target) => target.targetId !== saved.targetId), saved]
+                        )
+                    );
+                })
+        })
+        .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME, {
+            description: "Revoke one visual Playtesting target with a revision-fenced reason. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(workspaceVisualPlaytestTargetRevokeInputSchema, {
+                requiredRole: "operator",
+                maxRequestBodyBytes: 4096,
+                audit: {
+                    action: "revoke_visual_playtest_target",
+                    resource: (input) => {
+                        const workspaceId = operationInputString(input, "workspaceId");
+                        const targetId = operationInputString(input, "targetId");
+                        return workspaceId === undefined
+                            ? "workspace-visual-playtest-targets"
+                            : workspaceVisualPlaytestTargetAuditResource(workspaceId, targetId);
+                    },
+                    workspaceId: (input) => operationInputString(input, "workspaceId"),
+                    changes: null,
+                    recordsOutcome: (status) => status < 400,
+                    failureReason: visualTargetFailureReason,
+                    transportFailureReason: "workspace_visual_target_approval_failed"
+                },
+                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
+            }),
+            output: workspaceVisualPlaytestTargetRevokeOutputSchema,
+            mcp: operatorActor ? { title: "Revoke workspace visual Playtesting target", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Visual Playtesting target revocations require an operator.");
+                    const workspace = workspacePlaytestingWorkspace(scope.workspace, options.workspaceId);
+                    let revoked: WorkspaceVisualPlaytestTargetApproval;
+                    let previousTargets: readonly WorkspaceVisualPlaytestTargetApproval[];
+                    try {
+                        const repository = new WorkspaceVisualPlaytestTargetRepository();
+                        previousTargets = repository.list(options.workspaceId);
+                        revoked = repository.revoke(
+                            options.workspaceId,
+                            options.targetId,
+                            options.approvalId,
+                            options.expectedRevision,
+                            new Date().toISOString(),
+                            actor,
+                            options.reason.trim()
+                        );
+                    } catch (failure) {
+                        throwWorkspaceVisualPlaytestTargetFailure(failure);
+                    }
+                    auditMutation({
+                        actor,
+                        actorVerified: true,
+                        role: "operator",
+                        action: "revoke_visual_playtest_target",
+                        resource: workspaceVisualPlaytestTargetAuditResource(options.workspaceId, options.targetId),
+                        outcome: "ok",
+                        changes: {
+                            approvalId: revoked.approvalId,
+                            revision: revoked.revision
+                        }
+                    });
+                    return workspaceVisualPlaytestTargetRevokeOutputSchema.parse(
+                        workspaceVisualPlaytestTargetsResponse(
+                            options.workspaceId,
+                            workspace.enabled,
+                            previousTargets.map((target) => (target.targetId === revoked.targetId ? revoked : target))
+                        )
+                    );
+                })
+        })
+        .command("manage-workspace-command-scripts", {
+            description: "Approve or revoke exactly the scripts declared by one workspace. Requires an operator.",
+            options: registerAutoDevelopmentOperationPolicy(workspaceCommandScriptsInputSchema, {
+                requiredRole: "operator",
+                maxRequestBodyBytes: 8192,
+                audit: {
+                    action: (input) =>
+                        operationInputString(input, "action") === "revoke"
+                            ? "revoke_workspace_command_scripts"
+                            : "approve_workspace_command_scripts",
+                    resource: (input) => {
+                        const workspaceId = operationInputString(input, "workspaceId");
+                        return workspaceId ? `workspace-command-scripts:${workspaceId}` : "workspace-command-scripts";
+                    },
+                    workspaceId: (input) => operationInputString(input, "workspaceId"),
+                    changes: (input) => ({ action: operationInputString(input, "action") }),
+                    recordsOutcome: (status, errorCode) =>
+                        status < 400 || (errorCode !== undefined && Object.hasOwn(WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES, errorCode)),
+                    failureReason: (_status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        return errorCode === "VALIDATION_ERROR" ? "invalid_input" : "workspace_command_scripts_failed";
+                    },
+                    transportFailureReason: "workspace_command_scripts_failed"
+                },
+                httpErrorStatuses: WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES
+            }),
+            output: workspaceCommandScriptsOutputSchema,
+            mcp: operatorActor ? { title: "Manage workspace command script approval", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    const actor = requireOperatorActor(operatorActor, "Workspace command script approvals require an operator.");
+                    try {
+                        const result = manageWorkspaceCommandScripts(scope.workspace, environment, options);
+                        auditMutation({
+                            actor,
+                            actorVerified: true,
+                            role: "operator",
+                            action: options.action === "approve" ? "approve_workspace_command_scripts" : "revoke_workspace_command_scripts",
+                            resource: `workspace-command-scripts:${options.workspaceId}`,
+                            outcome: "ok",
+                            changes:
+                                result.action === "approve"
+                                    ? { scripts: result.scripts, approvedAt: result.approvedAt }
+                                    : { revoked: result.revoked }
+                        });
+                        return result;
+                    } catch (failure) {
+                        if (failure instanceof WorkspaceCommandScriptsError) {
+                            throw new AutoDevelopmentDiagnosticsError(failure.code, failure.message);
+                        }
+                        throw failure;
+                    }
+                })
+        })
         .command(GITHUB_CONTROL_OPERATION_NAMES.workflows, {
             description: [
                 "Read the GitHub Actions workflow catalog, the observed Actions runtime state, the bounded recent run sample,",
@@ -1453,7 +2799,22 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: registerAutoDevelopmentOperationPolicy(controlApiGithubWorkflowEnablementUpdateOptionsSchema, {
                 requiredRole: "operator",
-                maxRequestBodyBytes: 4096
+                maxRequestBodyBytes: 4096,
+                audit: {
+                    action: GITHUB_CONTROL_AUDIT_ACTIONS.workflowEnablement,
+                    resource: (input) => {
+                        const workflowId = operationInputString(input, "workflowId");
+                        return workflowId === undefined ? GITHUB_CONTROL_AUDIT_RESOURCE : githubWorkflowAuditResource(workflowId);
+                    },
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => status < 400 || (errorCode !== undefined && GITHUB_CONTROL_ERROR_STATUS.has(errorCode)),
+                    failureReason: (_status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        return errorCode === "VALIDATION_ERROR" ? "invalid_body" : "github_mutation_failed";
+                    },
+                    transportFailureReason: "github_mutation_failed"
+                },
+                httpErrorStatuses: GITHUB_CONTROL_ERROR_STATUSES
             }),
             output: controlApiGithubWorkflowEnablementPatchResponseSchema,
             mcp: operatorActor ? { title: "Update GitHub workflow enablement", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
@@ -1499,7 +2860,22 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: registerAutoDevelopmentOperationPolicy(controlApiGithubManagedJobUpdateOptionsSchema, {
                 requiredRole: "operator",
-                maxRequestBodyBytes: 4096
+                maxRequestBodyBytes: 4096,
+                audit: {
+                    action: GITHUB_CONTROL_AUDIT_ACTIONS.managedJobEnablement,
+                    resource: (input) => {
+                        const jobId = operationInputString(input, "jobId");
+                        return jobId === undefined ? GITHUB_CONTROL_AUDIT_RESOURCE : githubManagedJobAuditResource(jobId);
+                    },
+                    changes: null,
+                    recordsOutcome: (status, errorCode) => status < 400 || (errorCode !== undefined && GITHUB_CONTROL_ERROR_STATUS.has(errorCode)),
+                    failureReason: (_status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        return errorCode === "VALIDATION_ERROR" ? "invalid_body" : "github_mutation_failed";
+                    },
+                    transportFailureReason: "github_mutation_failed"
+                },
+                httpErrorStatuses: GITHUB_CONTROL_ERROR_STATUSES
             }),
             output: controlApiGithubManagedJobPatchResponseSchema,
             mcp: operatorActor ? { title: "Update a GitHub managed job", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
@@ -1676,7 +3052,21 @@ export function createAutoDevelopmentCli({
                 "Admit a verified external conversation digest to an authorized workspace. Requires an operator and the current admission revision.",
             options: registerAutoDevelopmentOperationPolicy(externalWorkspaceAdmissionInputSchema, {
                 requiredRole: "operator",
-                maxRequestBodyBytes: 32_768
+                maxRequestBodyBytes: 32_768,
+                audit: {
+                    action: "update_external_workspace_admissions",
+                    resource: () => "/control/mcp-gateway/external-workspaces",
+                    changes: null,
+                    failureReason: (status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        if (errorCode?.startsWith("autodev_external_workspace_")) {
+                            return errorCode.slice("autodev_external_workspace_".length);
+                        }
+                        return status === 400 ? "invalid_body" : "admission_apply_failed";
+                    },
+                    transportFailureReason: "admission_apply_failed"
+                },
+                httpErrorStatuses: EXTERNAL_WORKSPACE_ERROR_STATUSES
             }),
             output: externalWorkspaceAdmissionsStatusSchema,
             mcp: operatorActor ? { title: "Admit an external workspace", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
@@ -1700,7 +3090,21 @@ export function createAutoDevelopmentCli({
             description: "Revoke an external conversation workspace binding. Requires an operator and the current admission revision.",
             options: registerAutoDevelopmentOperationPolicy(externalWorkspaceRevocationInputSchema, {
                 requiredRole: "operator",
-                maxRequestBodyBytes: 32_768
+                maxRequestBodyBytes: 32_768,
+                audit: {
+                    action: "update_external_workspace_admissions",
+                    resource: () => "/control/mcp-gateway/external-workspaces",
+                    changes: null,
+                    failureReason: (status, errorCode) => {
+                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                        if (errorCode?.startsWith("autodev_external_workspace_")) {
+                            return errorCode.slice("autodev_external_workspace_".length);
+                        }
+                        return status === 400 ? "invalid_body" : "admission_apply_failed";
+                    },
+                    transportFailureReason: "admission_apply_failed"
+                },
+                httpErrorStatuses: EXTERNAL_WORKSPACE_ERROR_STATUSES
             }),
             output: externalWorkspaceAdmissionsStatusSchema,
             mcp: operatorActor ? { title: "Revoke an external workspace", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,

@@ -6,7 +6,7 @@ import {
     validatedAutoDevelopmentOtelResourceAttributes,
     withAutoDevelopmentOtelResourceContext
 } from "@simulatorlife/autodev-runtime/telemetry/otel-resource-context";
-import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 test("AutoDev OTel resource context is bounded, source-owned, and preserves other attributes", () => {
     const environment = {
@@ -35,8 +35,8 @@ test("missing or unsafe context cannot inherit stale AutoDev resource identity",
     );
 
     assert.equal(updated.OTEL_RESOURCE_ATTRIBUTES, "service.name=bridge");
-    assert.equal(safeAutoDevWorkspaceKey("file:///Users/private/AutoDev"), null);
-    assert.equal(safeAutoDevWorkspaceKey("unknown"), null);
+    assert.equal(safeAutoDevelopmentWorkspaceKey("file:///Users/private/AutoDev"), null);
+    assert.equal(safeAutoDevelopmentWorkspaceKey("unknown"), null);
     assert.equal(safeAutoDevelopmentAgentRole("unattributed"), null);
     assert.equal(safeAutoDevelopmentAgentRole("worker"), "worker");
 });
@@ -44,9 +44,9 @@ test("missing or unsafe context cannot inherit stale AutoDev resource identity",
 test("long canonical workspace keys remain bounded while path labels stay limited", () => {
     const canonical = `owner/${"r".repeat(94)}`;
     assert.ok(canonical.length > 64 && canonical.length <= 100);
-    assert.equal(safeAutoDevWorkspaceKey(canonical), canonical);
-    assert.equal(safeAutoDevWorkspaceKey("a".repeat(65)), null);
-    assert.equal(safeAutoDevWorkspaceKey(`owner/${"r".repeat(95)}`), null);
+    assert.equal(safeAutoDevelopmentWorkspaceKey(canonical), canonical);
+    assert.equal(safeAutoDevelopmentWorkspaceKey("a".repeat(65)), null);
+    assert.equal(safeAutoDevelopmentWorkspaceKey(`owner/${"r".repeat(95)}`), null);
 });
 
 test("child MCP resource context forwards only validated AutoDev identity", () => {

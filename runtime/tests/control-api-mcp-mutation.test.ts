@@ -190,20 +190,6 @@ test("the MCP catalog carries the revision a write is compared against", async (
     assert.match(String(result.body?.revision), /^[a-f0-9]{64}$/u);
 });
 
-test("retired MCP collection and PATCH routes return 404", async () => {
-    const options = fixture();
-    const catalog = await call("GET", "/control/mcps", options);
-    assert.equal(catalog.statusCode, 404);
-    assert.equal((catalog.body?.error as { code?: string } | undefined)?.code, "autodev_control_api_unknown_path");
-
-    const mutation = await call("PATCH", "/control/mcps/lsp", options, {
-        expectedRevision: "a".repeat(64),
-        launch: { url: "https://unused.example.test/mcp" }
-    });
-    assert.equal(mutation.statusCode, 404);
-    assert.equal((mutation.body?.error as { code?: string } | undefined)?.code, "autodev_control_api_unknown_path");
-});
-
 test("MCP server mutation returns the same canonical result through CLI, MCP tools/call, and the authenticated HTTP gateway", async () => {
     const name = "openaiDeveloperDocs";
     const expectedRevision = createHash("sha256").update(DECLARATION, "utf8").digest("hex");

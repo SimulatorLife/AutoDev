@@ -72,22 +72,23 @@ test("Providers header offers a modal-confirmed reset and no Add provider or inl
     assert.doesNotMatch(markup, /Add provider|Add a Runtime adapter/u);
 });
 
-test("provider reset client uses the typed server-only Control API path and confirmation", async () => {
-    let captured: { url: string; init: RequestInit } | undefined;
+test("provider reset client uses its generated operation and confirmation", async () => {
+    let captured: Request | undefined;
     const result = await resetProviderSettings(
         { baseUrl: "http://runtime.test", serviceToken: "server-secret" },
         {
             fetchImpl: async (input, init) => {
-                captured = { url: String(input), init: init ?? {} };
-                return Response.json(RESET_RESPONSE);
+                captured = input instanceof Request ? input : new Request(input, init);
+                return Response.json({ ok: true, data: RESET_RESPONSE });
             }
         }
     );
     assert.equal(result.kind, "ok");
-    assert.equal(captured?.url, "http://runtime.test/control/providers/reset");
-    assert.equal(captured?.init.method, "POST");
-    assert.deepEqual(JSON.parse(String(captured?.init.body)), { confirm: true });
-    assert.equal(new Headers(captured?.init.headers).get("authorization"), "Bearer server-secret");
+    assert.equal(captured?.url, "http://runtime.test/control/operations/reset-provider-settings");
+    assert.equal(captured?.method, "POST");
+    assert.deepEqual(await captured?.clone().json(), { confirm: true });
+    assert.equal(captured?.headers.get("authorization"), "Bearer server-secret");
+    assert.equal(captured?.headers.get("x-autodev-actor"), "autodev-local");
 });
 
 test("same-origin provider reset confirms on Runtime before redirecting to the selected tab", async () => {
@@ -97,9 +98,10 @@ test("same-origin provider reset confirms on Runtime before redirecting to the s
     process.env.AUTODEV_CONTROL_API_TOKEN = "server-secret";
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://runtime.test";
     let requestBody: unknown;
-    const fetchMock1 = mock.method(globalThis, "fetch", (async (_input, init) => {
-        requestBody = JSON.parse(String(init?.body));
-        return Response.json(RESET_RESPONSE);
+    const fetchMock1 = mock.method(globalThis, "fetch", (async (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        requestBody = await request.clone().json();
+        return Response.json({ ok: true, data: RESET_RESPONSE });
     }) as typeof fetch);
     try {
         const response = await POST(
@@ -131,7 +133,7 @@ test("provider reset refuses an unchecked confirmation without calling Runtime",
     let isCalled = false;
     const fetchMock2 = mock.method(globalThis, "fetch", (async () => {
         isCalled = true;
-        return Response.json(RESET_RESPONSE);
+        return Response.json({ ok: true, data: RESET_RESPONSE });
     }) as typeof fetch);
     try {
         const response = await POST(sameOriginForm(new URLSearchParams({ returnTo: "/providers" })));

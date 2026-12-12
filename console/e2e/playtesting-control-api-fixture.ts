@@ -8,6 +8,9 @@ import {
     buildPlaytestCoverageManifestDraft,
     buildPlaytestFindingIdentity,
     compareStrings,
+    CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
+    CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENTS_OPERATION_NAME,
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
@@ -15,7 +18,16 @@ import {
     CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
     CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,
+    CONTROL_API_MCP_APPLIED_OPERATION_NAME,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
     CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
+    CONTROL_API_MODELS_SCHEMA_ID,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
@@ -83,8 +95,10 @@ const FIXTURE_CONVERGED_EXPLANATION = "The runtime has observed the latest desir
 
 const PORT = Number(process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? 4311);
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
-const DIAGNOSTICS_OPERATIONS_PATH = "/control/operations";
-const DIAGNOSTICS_TASK_LOOKUP_PATH = "/control/diagnostics/tasks/lookup";
+
+function operationPath(operation: string): string {
+    return `${CONTROL_API_PATHS.operations}/${operation}`;
+}
 const SYNTHETIC_VISUAL_LAUNCH_KEYS = new Set([
     "schema",
     "mode",
@@ -887,6 +901,14 @@ function sendJson(response: ServerResponse, value: unknown, status = 200): void 
         "cache-control": "no-store"
     });
     response.end(body);
+}
+
+function sendOperationSuccess(response: ServerResponse, operation: string, data: Record<string, unknown>): void {
+    sendJson(response, { ok: true, data, meta: { command: operation, duration: "0ms" } });
+}
+
+function sendOperationFailure(response: ServerResponse, operation: string, code: string, message: string, status: number): void {
+    sendJson(response, { ok: false, error: { code, message }, meta: { command: operation, duration: "0ms" } }, status);
 }
 
 /**
@@ -2953,21 +2975,6 @@ The route that assigns the roles of one skill.
 const SKILL_ROLES_ROUTE = /^\/control\/skills\/([^/]+)$/u;
 
 /**
-The route that reads one skill's canonical source.
-*/
-const SKILL_CONTENT_ROUTE = /^\/control\/skills\/([^/]+)\/content$/u;
-
-/**
-The route that reads one agent's detail.
-*/
-const AGENT_DETAIL_ROUTE = /^\/control\/agents\/([^/]+)$/u;
-
-/**
-The route that reads one prompt's detail.
-*/
-const PROMPT_DETAIL_ROUTE = /^\/control\/prompts\/([^/]+)$/u;
-
-/**
 The moment the fixture says a write was applied.
 */
 const FIXTURE_APPLIED_AT = "2026-01-01T00:00:00.000Z";
@@ -3296,20 +3303,19 @@ runtime projection has nothing to enable, so the write is refused there too
 rather than inventing a value for it.
 */
 async function didHandleAgentEnablementMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    const match = url.pathname.match(AGENT_DETAIL_ROUTE);
-    if (match === null || request.method !== "PATCH") return false;
+    const operation = CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME;
+    if (url.pathname !== operationPath(operation) || request.method !== "PATCH") return false;
 
-    const role = decodeURIComponent(match[1] ?? "");
     const body = await readJsonBody(request);
+    const role = typeof body?.role === "string" ? body.role.trim().toLowerCase() : "";
     const enabled = body?.enabled;
     const expectedRevision = body?.expectedRevision;
-    if (typeof enabled !== "boolean" || typeof expectedRevision !== "string") {
-        sendJson(
+    if (!role || typeof enabled !== "boolean" || typeof expectedRevision !== "string") {
+        sendOperationFailure(
             response,
-            {
-                code: "autodev_control_api_invalid_body",
-                message: "The fixture needs an enabled boolean and an expectedRevision."
-            },
+            operation,
+            "autodev_control_api_invalid_body",
+            "The fixture needs a role, enabled boolean, and expectedRevision.",
             400
         );
         return true;
@@ -3317,34 +3323,25 @@ async function didHandleAgentEnablementMutation(request: IncomingMessage, respon
 
     const state = agentEnablement[role];
     if (state === undefined) {
-        sendJson(
-            response,
-            {
-                code: "autodev_control_agent_not_found",
-                message: "The fixture has no agent with that role."
-            },
-            404
-        );
+        sendOperationFailure(response, operation, "autodev_control_agent_not_found", "The fixture has no agent with that role.", 404);
         return true;
     }
     if (!state.mutable) {
-        sendJson(
+        sendOperationFailure(
             response,
-            {
-                code: "autodev_control_agent_enablement_not_mutable",
-                message: "The fixture has no runtime enablement projection for that agent, so there is nothing to enable."
-            },
+            operation,
+            "autodev_control_agent_enablement_not_mutable",
+            "The fixture has no runtime enablement projection for that agent, so there is nothing to enable.",
             409
         );
         return true;
     }
     if (expectedRevision !== state.revision) {
-        sendJson(
+        sendOperationFailure(
             response,
-            {
-                code: "autodev_control_agent_enablement_conflict",
-                message: "The enablement changed after this page was read, so nothing was written."
-            },
+            operation,
+            "autodev_control_agent_enablement_conflict",
+            "The enablement changed after this page was read, so nothing was written.",
             409
         );
         return true;
@@ -3353,7 +3350,7 @@ async function didHandleAgentEnablementMutation(request: IncomingMessage, respon
     const previous = state.enabled;
     state.enabled = enabled;
     state.revision = nextAgentEnablementRevision(state.revision);
-    sendJson(response, {
+    sendOperationSuccess(response, operation, {
         schema: "autodev-control-agent-enablement-v1",
         role,
         enabled,
@@ -4326,12 +4323,17 @@ function didHandleRuntimeFixture(request: IncomingMessage, response: ServerRespo
         });
         return true;
     }
-    if (url.pathname !== "/control/runtime") return false;
-    if (runtimeState.isUnavailable) {
-        response.writeHead(503).end();
+    const operation = "get-runtime-status";
+    if (url.pathname !== operationPath(operation)) return false;
+    if (request.method !== "GET") {
+        response.writeHead(405).end();
         return true;
     }
-    sendJson(response, {
+    if (runtimeState.isUnavailable) {
+        sendOperationFailure(response, operation, "autodev_control_runtime_unavailable", "The fixture Runtime is unavailable.", 503);
+        return true;
+    }
+    sendOperationSuccess(response, operation, {
         schema: "autodev-control-runtime-v3",
         routerInstanceId: "fixture-router",
         lifecycle: {
@@ -4464,17 +4466,15 @@ page has to render the store's size and the window's size as the different
 facts they are.
 */
 function didHandleEvaluationsRead(url: URL, response: ServerResponse): boolean {
-    if (url.pathname !== `${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`) return false;
+    if (url.pathname !== operationPath(CONTROL_API_EVALUATIONS_OPERATION_NAME)) return false;
     const rows = evaluationRows();
-    sendJson(response, {
-        data: {
-            schema: "autodev-control-evaluations-v1",
-            source: "fixture",
-            readOnly: true,
-            totalEvaluations: EVALUATION_STORE,
-            truncated: EVALUATION_STORE > rows.length,
-            evaluations: rows
-        }
+    sendOperationSuccess(response, CONTROL_API_EVALUATIONS_OPERATION_NAME, {
+        schema: "autodev-control-evaluations-v1",
+        source: "fixture",
+        readOnly: true,
+        totalEvaluations: EVALUATION_STORE,
+        truncated: EVALUATION_STORE > rows.length,
+        evaluations: rows
     });
     return true;
 }
@@ -4491,21 +4491,19 @@ and an unobserved one -- so the pages are exercised against the states
 rather than against a single happy row.
 */
 function didHandleCatalogResourceRead(url: URL, response: ServerResponse): boolean {
-    if (url.pathname === `${DIAGNOSTICS_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`) {
-        sendJson(response, {
-            data: {
-                schema: CONTROL_API_CONTRACT.schema,
-                version: CONTROL_API_CONTRACT.version
-            }
+    if (url.pathname === operationPath(CONTROL_API_CONTRACT_OPERATION_NAME)) {
+        sendOperationSuccess(response, CONTROL_API_CONTRACT_OPERATION_NAME, {
+            schema: CONTROL_API_CONTRACT.schema,
+            version: CONTROL_API_CONTRACT.version
         });
         return true;
     }
-    if (url.pathname === "/control/mcps") {
+    if (url.pathname === operationPath(CONTROL_API_MCP_CATALOG_OPERATION_NAME)) {
         // Three servers that keep the three states apart: a declared and enabled
         // stdio server with a target override, a server that is only present in a
         // target projection (so its default state is not observed), and a
         // declared http server with no target overrides at all.
-        sendJson(response, {
+        sendOperationSuccess(response, CONTROL_API_MCP_CATALOG_OPERATION_NAME, {
             schema: "autodev-control-mcps-v3",
             source: ".rulesync/mcp.jsonc",
             gateway: {
@@ -4576,11 +4574,11 @@ function didHandleCatalogResourceRead(url: URL, response: ServerResponse): boole
 }
 
 function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): boolean {
-    if (url.pathname === "/control/agents") {
+    if (url.pathname === operationPath(CONTROL_API_AGENTS_OPERATION_NAME)) {
         // Two agents: one whose enablement the Runtime reported and one whose
         // enablement it could not report. The second is the state the Console
         // has to keep distinct from "disabled".
-        sendJson(response, {
+        sendOperationSuccess(response, CONTROL_API_AGENTS_OPERATION_NAME, {
             schema: "autodev-control-agents-v2",
             source: ".rulesync/agents.jsonc",
             readOnly: false,
@@ -4623,8 +4621,8 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
         });
         return true;
     }
-    if (url.pathname === "/control/skills") {
-        sendJson(response, {
+    if (url.pathname === operationPath(CONTROL_API_SKILLS_OPERATION_NAME)) {
+        sendOperationSuccess(response, CONTROL_API_SKILLS_OPERATION_NAME, {
             schema: "autodev-control-skills-v2",
             source: ".rulesync/skills",
             readOnly: true,
@@ -4675,8 +4673,8 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
         });
         return true;
     }
-    if (url.pathname === "/control/prompts") {
-        sendJson(response, {
+    if (url.pathname === operationPath(CONTROL_API_PROMPTS_OPERATION_NAME)) {
+        sendOperationSuccess(response, CONTROL_API_PROMPTS_OPERATION_NAME, {
             schema: "autodev-control-prompts-v2",
             source: ".rulesync/prompts",
             readOnly: true,
@@ -4694,8 +4692,8 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
         });
         return true;
     }
-    if (url.pathname === "/control/permissions") {
-        sendJson(response, {
+    if (url.pathname === operationPath(CONTROL_API_PERMISSIONS_OPERATION_NAME)) {
+        sendOperationSuccess(response, CONTROL_API_PERMISSIONS_OPERATION_NAME, {
             schema: "autodev-control-permissions-v2",
             source: ".rulesync/permissions.jsonc",
             readOnly: true,
@@ -4738,10 +4736,13 @@ function didHandleAgentAndSkillCatalogRead(url: URL, response: ServerResponse): 
 }
 
 function didHandleCatalogDetailRead(url: URL, response: ServerResponse): boolean {
-    const agentDetail = url.pathname.match(AGENT_DETAIL_ROUTE);
-    if (agentDetail !== null) {
-        const role = decodeURIComponent(agentDetail[1] ?? "");
-        sendJson(response, {
+    if (url.pathname === operationPath(CONTROL_API_AGENT_DETAIL_OPERATION_NAME)) {
+        const role = url.searchParams.get("role")?.trim().toLowerCase();
+        if (!role) {
+            sendOperationFailure(response, CONTROL_API_AGENT_DETAIL_OPERATION_NAME, "VALIDATION_ERROR", "The role query parameter is required.", 400);
+            return true;
+        }
+        sendOperationSuccess(response, CONTROL_API_AGENT_DETAIL_OPERATION_NAME, {
             schema: "autodev-control-agent-detail-v3",
             id: role,
             role,
@@ -4774,25 +4775,30 @@ function didHandleCatalogDetailRead(url: URL, response: ServerResponse): boolean
         });
         return true;
     }
-    const skillContent = url.pathname.match(SKILL_CONTENT_ROUTE);
-    if (skillContent !== null) {
-        const name = decodeURIComponent(skillContent[1] ?? "");
+    if (url.pathname === operationPath(CONTROL_API_SKILL_CONTENT_OPERATION_NAME)) {
+        const name = url.searchParams.get("name")?.trim() ?? "";
+        if (!name) {
+            sendOperationFailure(
+                response,
+                CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+                "VALIDATION_ERROR",
+                "The name query parameter is required.",
+                400
+            );
+            return true;
+        }
         const source = canonicalSource("skill", name);
         if (source === null) {
-            sendJson(
+            sendOperationFailure(
                 response,
-                {
-                    error: {
-                        message: `The skill "${name}" does not exist.`,
-                        type: "autodev_control_api_error",
-                        code: "autodev_control_skill_not_found"
-                    }
-                },
+                CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+                "autodev_control_skill_not_found",
+                `The skill "${name}" does not exist.`,
                 404
             );
             return true;
         }
-        sendJson(response, {
+        sendOperationSuccess(response, CONTROL_API_SKILL_CONTENT_OPERATION_NAME, {
             schema: "autodev-control-skill-content-v2",
             name: source.name,
             path: source.path,
@@ -4817,25 +4823,30 @@ function didHandleCatalogDetailRead(url: URL, response: ServerResponse): boolean
         });
         return true;
     }
-    const promptDetail = url.pathname.match(PROMPT_DETAIL_ROUTE);
-    if (promptDetail !== null) {
-        const name = decodeURIComponent(promptDetail[1] ?? "");
+    if (url.pathname === operationPath(CONTROL_API_PROMPT_DETAIL_OPERATION_NAME)) {
+        const name = url.searchParams.get("name")?.trim() ?? "";
+        if (!name) {
+            sendOperationFailure(
+                response,
+                CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+                "VALIDATION_ERROR",
+                "The name query parameter is required.",
+                400
+            );
+            return true;
+        }
         const source = canonicalSource("prompt", name);
         if (source === null) {
-            sendJson(
+            sendOperationFailure(
                 response,
-                {
-                    error: {
-                        message: `The command "${name}" does not exist.`,
-                        type: "autodev_control_api_error",
-                        code: "autodev_control_api_unknown_path"
-                    }
-                },
+                CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+                "autodev_control_api_unknown_path",
+                `The command "${name}" does not exist.`,
                 404
             );
             return true;
         }
-        sendJson(response, {
+        sendOperationSuccess(response, CONTROL_API_PROMPT_DETAIL_OPERATION_NAME, {
             schema: "autodev-control-prompt-detail-v4",
             name: source.name,
             type: "command",
@@ -4920,11 +4931,11 @@ function didHandleFixtureCatalogRoutes(request: IncomingMessage, response: Serve
         didConfigureWorkspaceFixture(request, response, url) ||
         didConfigurePermissionPolicyFixture(request, response, url) ||
         didConfigureCanonicalSourceFixture(request, response, url) ||
-        didHandleRuntimeFixture(request, response, url) ||
-        didHandleGithubRead(request, response, url) ||
-        didHandleEvaluationsRead(url, response)
+        didHandleRuntimeFixture(request, response, url)
     )
         return true;
+    if (request.method !== "GET") return false;
+    if (didHandleGithubRead(request, response, url) || didHandleEvaluationsRead(url, response)) return true;
     return didHandleCatalogResourceRead(url, response);
 }
 
@@ -5118,63 +5129,20 @@ async function didHandleSyntheticMutationRoutes(request: IncomingMessage, respon
     ) {
         return true;
     }
-    if (url.pathname.startsWith("/control/hooks/")) {
-        sendJson(
-            response,
-            {
-                error: {
-                    code: "autodev_control_api_unknown_path",
-                    message: "Unknown Control API path."
-                }
-            },
-            404
-        );
-        return true;
-    }
     if (await didHandleWorkspaceConfigWrite(request, response, url)) {
-        return true;
-    }
-    if ((PROMPT_DETAIL_ROUTE.test(url.pathname) || SKILL_CONTENT_ROUTE.test(url.pathname)) && request.method !== "GET") {
-        response.setHeader("allow", "GET");
-        sendJson(
-            response,
-            {
-                error: {
-                    code: "autodev_control_api_method_not_allowed",
-                    message: PROMPT_DETAIL_ROUTE.test(url.pathname)
-                        ? "Prompt detail is read-only via GET."
-                        : "Canonical skill content is read-only; a skill is changed in its repository source and reconciled by the standard workflow."
-                }
-            },
-            405
-        );
-        return true;
-    }
-    if (url.pathname === "/control/permissions" && request.method !== "GET") {
-        response.setHeader("allow", "GET");
-        sendJson(
-            response,
-            {
-                error: {
-                    code: "autodev_control_api_method_not_allowed",
-                    message: "Control API collections are read-only via GET."
-                }
-            },
-            405
-        );
         return true;
     }
     return didConfigureAgentEnablementFixture(request, response, url);
 }
 
 /**
-The diagnostics operation paths generated by Incur.
+The operation paths generated by Incur.
 
 The Console consumes the operation envelope and Core report data, while an
 unknown session remains a successful report with `found: false`.
 */
-function didRespondDiagnosticsOperation(url: URL, response: ServerResponse): boolean {
-    const operationPrefix = DIAGNOSTICS_OPERATIONS_PATH + "/";
+function didRespondOperation(url: URL, response: ServerResponse): boolean {
+    const operationPrefix = `${CONTROL_API_PATHS.operations}/`;
     if (!url.pathname.startsWith(operationPrefix)) return false;
 
     const operation = url.pathname.slice(operationPrefix.length);
@@ -5232,7 +5200,7 @@ function didRespondDiagnosticsOperation(url: URL, response: ServerResponse): boo
             };
             break;
         }
-        case "get-mcp-applied":
+        case CONTROL_API_MCP_APPLIED_OPERATION_NAME:
             data = {
                 schema: "autodev-control-mcp-applied-v3",
                 source: "/codex/provider-runtime/mcp-servers.json",
@@ -5303,25 +5271,20 @@ function didRespondDiagnosticsOperation(url: URL, response: ServerResponse): boo
             break;
         }
         default:
-            response.writeHead(404).end();
-            return true;
+            return false;
     }
 
-    sendJson(response, {
-        ok: true,
-        data,
-        meta: { command: operation, duration: "0ms" }
-    });
+    sendOperationSuccess(response, operation, data);
     return true;
 }
 
 /**
-The execution lookup remains a separate Control API read until its operation
-is migrated to the canonical Incur registry.
+The execution lookup operation carries the task identity as query input.
 */
-function didRespondDiagnosticsTaskLookup(url: URL, response: ServerResponse): boolean {
-    if (url.pathname !== DIAGNOSTICS_TASK_LOOKUP_PATH) return false;
-    sendJson(response, fixtureTaskLookup(url.searchParams.get("taskId")));
+function didRespondTaskLookupOperation(url: URL, response: ServerResponse): boolean {
+    const operation = "get-delegated-task-lookup";
+    if (url.pathname !== operationPath(operation)) return false;
+    sendOperationSuccess(response, operation, fixtureTaskLookup(url.searchParams.get("taskId")));
     return true;
 }
 
@@ -5347,13 +5310,13 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         response.writeHead(405).end();
         return;
     }
-    if (didRespondDiagnosticsOperation(url, response) || didRespondDiagnosticsTaskLookup(url, response)) return;
-    if (url.pathname === "/control/mcp-gateway/goals") {
-        sendJson(response, GOALS_FIXTURE);
+    if (didRespondOperation(url, response) || didRespondTaskLookupOperation(url, response)) return;
+    if (url.pathname === operationPath("get-chatgpt-goal-status")) {
+        sendOperationSuccess(response, "get-chatgpt-goal-status", GOALS_FIXTURE);
         return;
     }
-    if (url.pathname === "/control/workspaces") {
-        sendJson(response, {
+    if (url.pathname === operationPath("list-workspace-catalog")) {
+        sendOperationSuccess(response, "list-workspace-catalog", {
             schema: "autodev-control-workspaces-v3",
             source: "fixture",
             readOnly: false,
@@ -5374,7 +5337,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         });
         return;
     }
-    if (url.pathname === "/control/providers") {
+    if (url.pathname === operationPath("get-providers")) {
         const convergence = {
             convergence: NOT_OBSERVED_CONVERGENCE,
             desiredGeneration: "fixture",
@@ -5431,7 +5394,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
                 history: []
             }
         });
-        sendJson(response, {
+        sendOperationSuccess(response, "get-providers", {
             schema: "autodev-control-providers-v5",
             quotaAxi: null,
             orchestratorTier: "orchestrator",
@@ -5447,7 +5410,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         });
         return;
     }
-    if (url.pathname === "/control/models") {
+    if (url.pathname === operationPath("get-model-catalog")) {
         const convergence = {
             convergence: NOT_OBSERVED_CONVERGENCE,
             desiredGeneration: "enabled=true",
@@ -5457,8 +5420,8 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
             lastError: null,
             explanation: "Model fixture state."
         };
-        sendJson(response, {
-            schema: "autodev-control-models-v2",
+        sendOperationSuccess(response, "get-model-catalog", {
+            schema: CONTROL_API_MODELS_SCHEMA_ID,
             source: "synthetic-provider-fixture",
             models: [
                 {
@@ -5479,8 +5442,8 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         });
         return;
     }
-    if (url.pathname === "/control/provider-models") {
-        sendJson(response, {
+    if (url.pathname === operationPath("get-provider-models")) {
+        sendOperationSuccess(response, "get-provider-models", {
             schema: "autodev-control-provider-model-discovery-v2",
             source: "runtime-provider-discovery",
             providers: [
@@ -5543,11 +5506,11 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         });
         return;
     }
-    if (url.pathname === "/control/provider-versions") {
+    if (url.pathname === operationPath("get-provider-versions")) {
         // The three cases the page has to tell apart: a CLI that reported its
         // version, one that is installed but would not answer, and one that is
         // not installed at all.
-        sendJson(response, {
+        sendOperationSuccess(response, "get-provider-versions", {
             schema: "autodev-control-provider-versions-v1",
             source: "runtime-provider-cli-versions",
             providers: [
@@ -5584,8 +5547,8 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         });
         return;
     }
-    if (url.pathname === "/control/tools") {
-        sendJson(response, {
+    if (url.pathname === operationPath(CONTROL_API_TOOLS_OPERATION_NAME)) {
+        sendOperationSuccess(response, CONTROL_API_TOOLS_OPERATION_NAME, {
             schema: "autodev-control-tools-v2",
             source: "synthetic-tools-fixture",
             readOnly: true,

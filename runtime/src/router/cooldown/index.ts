@@ -19,6 +19,25 @@ export interface CooldownEntry {
     detail?: string | null;
 }
 
+export interface CooldownSyncSnapshot {
+    cooldowns: Record<string, CooldownEntry>;
+    modelCooldowns: Record<string, CooldownEntry>;
+    failureStreaks: Record<string, number>;
+    probeStreaks: Record<string, number>;
+}
+
+export interface CooldownSyncMapDelta<T> {
+    upsert: Record<string, T>;
+    remove: string[];
+}
+
+export interface CooldownSyncDelta {
+    cooldowns: CooldownSyncMapDelta<CooldownEntry>;
+    modelCooldowns: CooldownSyncMapDelta<CooldownEntry>;
+    failureStreaks: CooldownSyncMapDelta<number>;
+    probeStreaks: CooldownSyncMapDelta<number>;
+}
+
 export interface CooldownResult {
     provider: string;
     kind: CooldownKind;
@@ -117,6 +136,49 @@ export const COOLDOWN_CONFIG: Readonly<CooldownConfig> = Object.freeze({
     probeCooldownMaxMs
 });
 
+export function emptyCooldownSyncSnapshot(): CooldownSyncSnapshot {
+    return {
+        cooldowns: {},
+        modelCooldowns: {},
+        failureStreaks: {},
+        probeStreaks: {}
+    };
+}
+
+function syncMapValueEqual<T>(left: T, right: T): boolean {
+    if (Object.is(left, right)) return true;
+    if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
+    const leftRecord = left as Record<string, unknown>;
+    const rightRecord = right as Record<string, unknown>;
+    const leftKeys = Object.keys(leftRecord);
+    return leftKeys.length === Object.keys(rightRecord).length && leftKeys.every((key) => Object.is(leftRecord[key], rightRecord[key]));
+}
+
+function syncMapDelta<T>(previous: Record<string, T>, next: Record<string, T>): CooldownSyncMapDelta<T> {
+    const upsert: Record<string, T> = {};
+    const remove: string[] = [];
+    for (const key of Object.keys(previous)) {
+        if (!Object.hasOwn(next, key)) remove.push(key);
+    }
+    for (const [key, value] of Object.entries(next)) {
+        if (!Object.hasOwn(previous, key) || !syncMapValueEqual(previous[key], value)) upsert[key] = value;
+    }
+    return { upsert, remove };
+}
+
+function cooldownSyncDelta(previous: CooldownSyncSnapshot, next: CooldownSyncSnapshot): CooldownSyncDelta {
+    return {
+        cooldowns: syncMapDelta(previous.cooldowns, next.cooldowns),
+        modelCooldowns: syncMapDelta(previous.modelCooldowns, next.modelCooldowns),
+        failureStreaks: syncMapDelta(previous.failureStreaks, next.failureStreaks),
+        probeStreaks: syncMapDelta(previous.probeStreaks, next.probeStreaks)
+    };
+}
+
+function hasCooldownSyncChanges(delta: CooldownSyncDelta): boolean {
+    return Object.values(delta).some(({ upsert, remove }) => Object.keys(upsert).length > 0 || remove.length > 0);
+}
+
 export class ProviderCooldowns {
     private readonly cooldowns = new Map<string, CooldownEntry>();
     private readonly modelCooldowns = new Map<string, CooldownEntry>();
@@ -124,14 +186,8 @@ export class ProviderCooldowns {
     private readonly probeStreaks = new Map<string, number>();
     private runtime: CooldownRuntime;
     private isApplyingRemoteSync = false;
-    private mutationListener:
-        | ((snapshot: {
-              cooldowns: Record<string, CooldownEntry>;
-              modelCooldowns: Record<string, CooldownEntry>;
-              failureStreaks: Record<string, number>;
-              probeStreaks: Record<string, number>;
-          }) => void)
-        | null = null;
+    private lastMutationSnapshot = emptyCooldownSyncSnapshot();
+    private mutationListener: ((delta: CooldownSyncDelta) => void) | null = null;
 
     readonly config: Readonly<CooldownConfig>;
 
@@ -141,8 +197,11 @@ export class ProviderCooldowns {
     }
 
     private emitMutation(): void {
-        if (!this.isApplyingRemoteSync) {
-            this.mutationListener?.(this.snapshotSyncState());
+        const current = this.snapshotSyncState();
+        const delta = cooldownSyncDelta(this.lastMutationSnapshot, current);
+        this.lastMutationSnapshot = current;
+        if (!this.isApplyingRemoteSync && hasCooldownSyncChanges(delta)) {
+            this.mutationListener?.(delta);
         }
     }
 
@@ -150,28 +209,15 @@ export class ProviderCooldowns {
         this.runtime = runtime;
     }
 
-    setMutationListener(
-        listener:
-            | ((snapshot: {
-                  cooldowns: Record<string, CooldownEntry>;
-                  modelCooldowns: Record<string, CooldownEntry>;
-                  failureStreaks: Record<string, number>;
-                  probeStreaks: Record<string, number>;
-              }) => void)
-            | null
-    ): void {
+    setMutationListener(listener: ((delta: CooldownSyncDelta) => void) | null): void {
         this.mutationListener = listener;
+        this.lastMutationSnapshot = this.snapshotSyncState();
     }
 
-    snapshotSyncState(): {
-        cooldowns: Record<string, CooldownEntry>;
-        modelCooldowns: Record<string, CooldownEntry>;
-        failureStreaks: Record<string, number>;
-        probeStreaks: Record<string, number>;
-    } {
+    snapshotSyncState(): CooldownSyncSnapshot {
         return {
-            cooldowns: Object.fromEntries(this.cooldowns),
-            modelCooldowns: Object.fromEntries(this.modelCooldowns),
+            cooldowns: Object.fromEntries(Array.from(this.cooldowns, ([key, value]) => [key, { ...value }] as const)),
+            modelCooldowns: Object.fromEntries(Array.from(this.modelCooldowns, ([key, value]) => [key, { ...value }] as const)),
             failureStreaks: Object.fromEntries(this.failureStreaks),
             probeStreaks: Object.fromEntries(this.probeStreaks)
         };
@@ -216,6 +262,7 @@ export class ProviderCooldowns {
         } finally {
             this.isApplyingRemoteSync = false;
         }
+        this.lastMutationSnapshot = this.snapshotSyncState();
     }
 
     /**

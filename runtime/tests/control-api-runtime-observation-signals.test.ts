@@ -9,11 +9,12 @@ import { didHandleControlApiRequest } from "../src/control-api/request-handler.t
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "t".repeat(64);
+const RUNTIME_STATUS_OPERATION_PATH = "/control/operations/get-runtime-status";
 
 function authenticatedRequest(): IncomingMessage {
     return Object.assign(Readable.from([]), {
         method: "GET",
-        url: "/control/runtime",
+        url: RUNTIME_STATUS_OPERATION_PATH,
         headers: {
             host: "127.0.0.1",
             authorization: `Bearer ${SERVICE_TOKEN}`,
@@ -29,9 +30,10 @@ test("the runtime projection declares what its telemetry observes, and what it c
     process.env.AUTODEV_CONTROL_OPERATORS = "runtime-signal-test";
     try {
         const response = responseRecorder();
-        await didHandleControlApiRequest(authenticatedRequest(), response, "/control/runtime");
+        await didHandleControlApiRequest(authenticatedRequest(), response, RUNTIME_STATUS_OPERATION_PATH);
         assert.equal(response.statusCode, 200);
-        const body = responseBody(response);
+        const envelope = responseBody(response);
+        const body = envelope?.data as Record<string, unknown> | undefined;
 
         // The declaration is the authority a Usage panel consults before it
         // reports a count, so it travels with the projection itself.

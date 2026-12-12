@@ -20,7 +20,16 @@ spec that flips the state and puts it back is leaving no trace.
 */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
-import { isRecord } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_AGENTS_OPERATION_NAME,
+    CONTROL_API_HOOKS_OPERATION_NAME,
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_TOOLS_OPERATION_NAME,
+    isRecord
+} from "@simulatorlife/autodev-core";
 
 const PORT = Number(process.env.AUTODEV_STATE_PROXY_PORT ?? 4370);
 const UPSTREAM = process.env.AUTODEV_STATE_PROXY_UPSTREAM ?? "http://127.0.0.1:4368";
@@ -123,27 +132,33 @@ and it has told the truth: the declaration is invalid, or nobody read it.
 That is a state the transport-level degradations above cannot express,
 because they replace the answer instead of describing it.
 */
+const operationPath = (operation: string): string => `/control/operations/${operation}`;
+
 const CATALOGUE_ROUTES: Readonly<Record<string, string>> = {
-    "/control/agents": ".rulesync/agents.jsonc",
-    "/control/hooks": ".rulesync/hooks.jsonc",
-    "/control/mcps": ".rulesync/mcp.jsonc",
-    "/control/permissions": "config/config.autodev.toml",
-    "/control/prompts": ".rulesync/prompts",
-    "/control/skills": ".rulesync/skills"
+    [operationPath(CONTROL_API_AGENTS_OPERATION_NAME)]: ".rulesync/agents.jsonc",
+    [operationPath(CONTROL_API_HOOKS_OPERATION_NAME)]: ".rulesync/hooks.jsonc",
+    [operationPath(CONTROL_API_MCP_CATALOG_OPERATION_NAME)]: ".rulesync/mcp.jsonc",
+    [operationPath(CONTROL_API_PERMISSIONS_OPERATION_NAME)]: "config/config.autodev.toml",
+    [operationPath(CONTROL_API_PROMPTS_OPERATION_NAME)]: ".rulesync/prompts",
+    [operationPath(CONTROL_API_SKILLS_OPERATION_NAME)]: ".rulesync/skills",
+    [operationPath(CONTROL_API_TOOLS_OPERATION_NAME)]: "tool catalog"
 };
 
 /**
 The catalogue answer a broken declaration produces.
 
-The catalogue's own entries are removed with it: a declaration that could
-not be applied declares nothing that may be shown, and leaving the entries
-in place would let a page render a thing the Runtime has disowned.
+The operation envelope stays intact while its data describes the declaration
+that could not be applied.
 */
 function brokenCatalogue(pathname: string, body: unknown): unknown {
-    if (!isRecord(body)) return body;
-    if (pathname === "/control/hooks") {
-        return {
-            ...body,
+    if (!isRecord(body) || !isRecord(body.data)) return body;
+
+    const data = body.data;
+    let brokenData: Record<string, unknown>;
+
+    if (pathname === operationPath(CONTROL_API_HOOKS_OPERATION_NAME)) {
+        brokenData = {
+            ...data,
             valid: false,
             issues: [
                 {
@@ -153,10 +168,9 @@ function brokenCatalogue(pathname: string, body: unknown): unknown {
             ],
             events: []
         };
-    }
-    if (pathname === "/control/mcps") {
-        return {
-            ...body,
+    } else if (pathname === operationPath(CONTROL_API_MCP_CATALOG_OPERATION_NAME)) {
+        brokenData = {
+            ...data,
             valid: false,
             issues: [
                 {
@@ -166,18 +180,16 @@ function brokenCatalogue(pathname: string, body: unknown): unknown {
             ],
             servers: []
         };
-    }
-    if (pathname === "/control/tools") {
-        return {
-            ...body,
+    } else if (pathname === operationPath(CONTROL_API_TOOLS_OPERATION_NAME)) {
+        brokenData = {
+            ...data,
             validity: "invalid",
             totalTools: null,
             tools: []
         };
-    }
-    if (pathname === "/control/skills") {
-        return {
-            ...body,
+    } else if (pathname === operationPath(CONTROL_API_SKILLS_OPERATION_NAME)) {
+        brokenData = {
+            ...data,
             valid: false,
             issues: [
                 {
@@ -188,10 +200,9 @@ function brokenCatalogue(pathname: string, body: unknown): unknown {
             skills: [],
             unresolvedAssignments: []
         };
-    }
-    if (pathname === "/control/prompts") {
-        return {
-            ...body,
+    } else if (pathname === operationPath(CONTROL_API_PROMPTS_OPERATION_NAME)) {
+        brokenData = {
+            ...data,
             valid: false,
             issues: [
                 {
@@ -202,28 +213,29 @@ function brokenCatalogue(pathname: string, body: unknown): unknown {
             totalCommands: null,
             commands: []
         };
-    }
-    if (pathname === "/control/agents") {
+    } else if (pathname === operationPath(CONTROL_API_AGENTS_OPERATION_NAME)) {
         // The agent catalogue is the execution contract's roles, so an unread
         // contract is an unread catalogue -- and the response says which of the
         // two it is.
-        return {
-            ...body,
+        brokenData = {
+            ...data,
             executionContractObserved: false,
             totalAgents: null,
             agents: []
         };
-    }
-    if (pathname === "/control/permissions") {
+    } else if (pathname === operationPath(CONTROL_API_PERMISSIONS_OPERATION_NAME)) {
         // The role matrices are the execution contract's roles, for the same
         // reason: an unread contract leaves no matrix and is not an empty one.
-        return {
-            ...body,
+        brokenData = {
+            ...data,
             executionContractObserved: false,
             rolePermissions: {}
         };
+    } else {
+        return body;
     }
-    return body;
+
+    return { ...body, data: brokenData };
 }
 
 const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {

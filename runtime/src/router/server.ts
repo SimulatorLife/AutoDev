@@ -17,12 +17,11 @@ import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import {
     didHandleControlApiRequest,
     getControlApiAvailability,
-    setControlApiProviderCheckSource,
     warmupDefaultPlaytestingRepository
 } from "../control-api/request-handler.ts";
 import { setControlApiProviderCliVersionSource, setControlApiProviderQuotaAxiSource } from "../control-api/provider-catalog.ts";
 import { setControlApiProviderModelDiscoverySource } from "../control-api/model-catalog.ts";
-import { createProviderRoutingRpcHandler } from "../control-api/provider-routing-mutations.ts";
+import { createProviderRoutingRpcHandler, setControlApiProviderCheckSource } from "../control-api/provider-routing-mutations.ts";
 import { setControlApiLiveSessionsSource } from "../control-api/live-agent-source.ts";
 import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../operations/autodev-diagnostics.ts";
 import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";

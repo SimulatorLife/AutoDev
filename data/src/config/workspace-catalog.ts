@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -61,8 +61,8 @@ export interface WorkspaceCatalogEntry {
     readonly baseBranch: string;
     readonly enabled: boolean;
     /**
-  Null means the workspace declares no role scope.
-  */
+Null means the workspace declares no role scope.
+*/
     readonly agentRoles: readonly string[] | null;
     readonly kind?: WorkspaceCatalogKind;
     readonly localPath?: string;
@@ -240,9 +240,9 @@ export interface WorkspaceCatalogRead {
     readonly workspaces: readonly WorkspaceCatalogEntry[];
     readonly reason?: string;
     /**
-  The revision of the file the catalog was read from: the sha256 of its
-  exact bytes, or null when the file could not be read at all.
-  */
+The revision of the file the catalog was read from: the sha256 of its
+exact bytes, or null when the file could not be read at all.
+*/
     readonly revision: string | null;
 }
 
@@ -398,25 +398,25 @@ What a write to the catalog did.
 */
 export interface WorkspaceCatalogWrite {
     /**
-  The revision of the catalog after the write.
-  */
+The revision of the catalog after the write.
+*/
     readonly revision: string;
     /**
-  The workspace as the catalog now declares it.
-  */
+The workspace as the catalog now declares it.
+*/
     readonly workspace: WorkspaceCatalogEntry;
     /**
-  Whether the write moved the catalog.
-  */
+Whether the write moved the catalog.
+*/
     readonly changed: boolean;
     /**
-  The fields whose value the write actually changed.
-  
-  A write that sets a field to the value the catalog already holds changed
-  nothing, so it is not reported as a change: the operator is told what moved,
-  not what they asked for. The fields are the catalog's own names, because
-  the write is the only place that knows which of them moved.
-  */
+The fields whose value the write actually changed.
+ 
+A write that sets a field to the value the catalog already holds changed
+nothing, so it is not reported as a change: the operator is told what moved,
+not what they asked for. The fields are the catalog's own names, because
+the write is the only place that knows which of them moved.
+*/
     readonly changedFields: readonly WorkspaceCatalogField[];
 }
 
@@ -563,6 +563,24 @@ function readCatalogBytes(catalogPath: string): Buffer {
 }
 
 /**
+Require the revision the caller decided on.
+*/
+function assertExpectedCatalogRevision(expectedRevision: string): void {
+    if (!REVISION_PATTERN.test(expectedRevision)) {
+        throw new WorkspaceCatalogValidationError("A workspace write must name the revision it was decided on.");
+    }
+}
+
+/**
+Reject a catalog that has moved since the caller read it.
+*/
+function assertCatalogRevision(bytes: Buffer, expectedRevision: string): void {
+    if (workspaceCatalogRevision(bytes) !== expectedRevision) {
+        throw new WorkspaceCatalogConflictError("The workspace catalog changed after it was read, so the write was not applied.");
+    }
+}
+
+/**
 The catalog's document, checked against the catalog's own rules.
 
 A catalog that cannot be read as a catalog is not written: the write would
@@ -641,16 +659,11 @@ export function updateWorkspaceCatalogEntry(
     expectedRevision: string,
     update: WorkspaceCatalogUpdate
 ): WorkspaceCatalogWrite {
-    if (!REVISION_PATTERN.test(expectedRevision)) {
-        throw new WorkspaceCatalogValidationError("A workspace write must name the revision it was decided on.");
-    }
+    assertExpectedCatalogRevision(expectedRevision);
     const absolute = path.resolve(catalogPath);
     const change = readCatalogUpdate(update);
     const bytes = readCatalogBytes(absolute);
-    const revision = workspaceCatalogRevision(bytes);
-    if (revision !== expectedRevision) {
-        throw new WorkspaceCatalogConflictError("The workspace catalog changed after it was read, so the write was not applied.");
-    }
+    assertCatalogRevision(bytes, expectedRevision);
     const document = readCatalogDocument(bytes);
     const entry = findCatalogEntry(document, workspaceId);
     // The fields the catalog already declares are written in place, so the
@@ -865,16 +878,50 @@ export function ensureWorkspaceCatalogFile(catalogPath: string): {
 
 /**
 Add or replace one validated workspace entry in a catalog file atomically.
+
+The caller must name the catalog revision it read. A stale revision is
+rejected before the file is changed.
 */
 export function upsertWorkspaceCatalogEntry(
     catalogPath: string,
-    entryInput: WorkspaceCatalogEntry
+    entryInput: WorkspaceCatalogEntry,
+    expectedRevision: string | null
 ): { readonly path: string; readonly workspace: WorkspaceCatalogEntry; readonly created: boolean; readonly revision: string } {
-    const absolute = path.resolve(catalogPath);
-    ensureWorkspaceCatalogFile(absolute);
-    const bytes = readCatalogBytes(absolute);
-    const document = readCatalogDocument(bytes);
     const normalized = readWorkspaceEntry(entryInput);
+    const absolute = path.resolve(catalogPath);
+    if (expectedRevision === null) {
+        const document = { schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [normalized] };
+        parseWorkspaceCatalog(document);
+        mkdirSync(path.dirname(absolute), { recursive: true });
+        let descriptor: number;
+        try {
+            descriptor = openSync(absolute, "wx", 0o644);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+                throw new WorkspaceCatalogConflictError("The workspace catalog was created after it was read, so the write was not applied.");
+            }
+            throw error;
+        }
+        try {
+            writeFileSync(descriptor, `${JSON.stringify(document, null, 2)}\n`);
+            fsyncSync(descriptor);
+        } catch (error) {
+            closeSync(descriptor);
+            unlinkSync(absolute);
+            throw error;
+        }
+        closeSync(descriptor);
+        return {
+            path: absolute,
+            workspace: normalized,
+            created: true,
+            revision: workspaceCatalogRevision(readFileSync(absolute))
+        };
+    }
+    assertExpectedCatalogRevision(expectedRevision);
+    const bytes = readCatalogBytes(absolute);
+    assertCatalogRevision(bytes, expectedRevision);
+    const document = readCatalogDocument(bytes);
     const rawEntries = [...(document.workspaces as unknown[])];
     const index = rawEntries.findIndex(
         (candidate) => isPlainRecord(candidate) && typeof candidate.id === "string" && candidate.id.trim() === normalized.id
@@ -898,13 +945,19 @@ export function upsertWorkspaceCatalogEntry(
 
 /**
 Remove one workspace entry from a catalog file atomically.
+
+The caller must name the catalog revision it read. A stale revision is
+rejected before the file is changed.
 */
 export function removeWorkspaceCatalogEntry(
     catalogPath: string,
-    workspaceId: string
+    workspaceId: string,
+    expectedRevision: string
 ): { readonly path: string; readonly removed: boolean; readonly revision: string } {
+    assertExpectedCatalogRevision(expectedRevision);
     const absolute = path.resolve(catalogPath);
     const bytes = readCatalogBytes(absolute);
+    assertCatalogRevision(bytes, expectedRevision);
     const document = readCatalogDocument(bytes);
     const targetId = workspaceId.trim();
     const rawEntries = document.workspaces as unknown[];

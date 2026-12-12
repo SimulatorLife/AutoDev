@@ -1182,7 +1182,16 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
             if (dependencies.driver.bindEnrollmentProof) {
                 await Promise.allSettled(
                     dependencies.enrollments.listPendingIdentity().map(async (held) => {
-                        if (!held.proofToken || !held.proofTarget) return;
+                        const { registeredGoalId, registeredWorkspace } = held.activation;
+                        if (!registeredGoalId || !registeredWorkspace || !held.proofToken || !held.proofTarget) return;
+                        const activation: GoalEnrollmentRequest = {
+                            conversationKey: held.activation.conversationKey,
+                            role: held.activation.role,
+                            conversationIdentity: held.activation.conversationIdentity,
+                            input: held.activation.input,
+                            registeredGoalId,
+                            registeredWorkspace
+                        };
                         const digest = browserEnrollmentProofDigest(held.proofToken);
                         // A durable request-derived lease survives gateway restart after
                         // binding but before the enrollment transaction commits.
@@ -1222,7 +1231,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
                             const bound = dependencies.enrollments.beginForGoal({
                                 ...resolved,
                                 heldId: held.id,
-                                activation: held.activation,
+                                activation,
                                 now: now()
                             });
                             if (bound.reused) await releaseIfUnowned();
@@ -1367,10 +1376,10 @@ export async function enrollChatgptConversation(
 }
 
 /**
-Hold the authenticated request before any browser discovery or mutation.
-Only the coordinator's trusted identity resolver can promote it to a bound
-candidate. A missing proof is a bounded, durable wait, never a focused-tab
-fallback or speculative challenge.
+Hold an association for an already registered goal before browser discovery or
+mutation. Only the coordinator's trusted identity resolver can promote it to a
+bound candidate. A missing proof is a bounded, durable transport wait; it does
+not delay or undo goal registration.
 */
 export function requestGoalTabEnrollment(
     dependencies: Pick<BrowserEnrollmentDependencies, "enrollments"> & { readonly driver?: ChatgptBrowserTabDriver },

@@ -9,6 +9,10 @@ export const CONTROL_API_PROVIDERS_SCHEMA_ID = "autodev-control-providers-v5" as
 export const CONTROL_API_PROVIDERS_OPERATION_NAME = "get-providers" as const;
 export const CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME = "get-provider-versions" as const;
 export const CONTROL_API_PROVIDER_CHECK_SCHEMA_ID = "autodev-control-provider-check-v1" as const;
+export const CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME = "refresh-provider" as const;
+export const CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME = "update-provider-limits" as const;
+export const CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME = "update-provider-host" as const;
+export const CONTROL_API_PROVIDERS_RESET_OPERATION_NAME = "reset-provider-settings" as const;
 export const CONTROL_API_PROVIDER_VERSIONS_SCHEMA_ID = "autodev-control-provider-versions-v1" as const;
 export const CONTROL_API_PROVIDER_VERSIONS_SOURCE = "runtime-provider-cli-versions" as const;
 export const CONTROL_API_PROVIDER_ROLE_PATCH_SCHEMA_ID = "autodev-control-provider-role-v3" as const;
@@ -19,6 +23,8 @@ export const CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID = "autodev-control-provid
 export const CONTROL_API_PROVIDERS_RESET_SCHEMA_ID = "autodev-control-providers-reset-v1" as const;
 
 const nonNegativeSafeIntSchema = z.number().int().min(0).refine(Number.isSafeInteger);
+const positiveSafeIntSchema = z.number().int().min(1).refine(Number.isSafeInteger);
+const providerOperationIdSchema = z.string().regex(/^[A-Za-z0-9._-]+$/u);
 
 const failureClassSchema = z.string().max(128).nullable();
 
@@ -81,6 +87,8 @@ export const controlApiProviderHealthSchema = z
         lastCheck: controlApiProviderCheckSchema.nullable()
     })
     .readonly();
+
+export const controlApiProviderCheckOptionsSchema = z.strictObject({ provider: providerOperationIdSchema });
 
 export const controlApiProviderCheckResponseSchema = z
     .object({
@@ -356,6 +364,12 @@ export const controlApiProviderRoutingUpdateResponseSchema = z
     .union([controlApiProviderRolePatchResponseSchema, controlApiProviderAgentModelPatchResponseSchema, controlApiProviderEnabledPatchResponseSchema])
     .readonly();
 
+export const controlApiProviderLimitsUpdateOptionsSchema = z.strictObject({
+    provider: providerOperationIdSchema,
+    perSession: positiveSafeIntSchema.nullable(),
+    acrossSessions: positiveSafeIntSchema.nullable()
+});
+
 export const controlApiProviderLimitsPatchResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_PROVIDER_LIMITS_PATCH_SCHEMA_ID),
@@ -368,15 +382,18 @@ export const controlApiProviderLimitsPatchResponseSchema = z
     .readonly();
 
 /**
-`PATCH /control/providers/:provider/host` body: a registered host id, or
-null to return the provider to its protocol's default host.
+Select a registered host that speaks the provider's protocol, or use null to
+return it to the protocol's default host.
 */
-export const controlApiProviderHostPatchRequestSchema = z
-    .object({
-        host: z.string().min(1).nullable()
-    })
-    .strict()
-    .readonly();
+const controlApiProviderHostPatchRequestFieldsSchema = z.strictObject({
+    host: z.string().min(1).nullable()
+});
+
+export const controlApiProviderHostPatchRequestSchema = controlApiProviderHostPatchRequestFieldsSchema.readonly();
+
+export const controlApiProviderHostUpdateOptionsSchema = controlApiProviderHostPatchRequestFieldsSchema.extend({
+    provider: providerOperationIdSchema
+});
 
 export const controlApiProviderHostPatchResponseSchema = z
     .object({
@@ -389,11 +406,9 @@ export const controlApiProviderHostPatchResponseSchema = z
     })
     .readonly();
 
-export const controlApiProvidersResetRequestSchema = z
-    .object({
-        confirm: z.literal(true)
-    })
-    .readonly();
+export const controlApiProvidersResetRequestSchema = z.strictObject({
+    confirm: z.literal(true)
+});
 
 export const controlApiProvidersResetResponseSchema = z
     .object({
@@ -416,6 +431,7 @@ export const controlApiProvidersResetResponseSchema = z
 export type ControlApiProviderCooldown = z.infer<typeof controlApiProviderCooldownSchema>;
 export type ControlApiProviderCheck = z.infer<typeof controlApiProviderCheckSchema>;
 export type ControlApiProviderHealth = z.infer<typeof controlApiProviderHealthSchema>;
+export type ControlApiProviderCheckOptions = z.infer<typeof controlApiProviderCheckOptionsSchema>;
 export type ControlApiProviderCheckResponse = z.infer<typeof controlApiProviderCheckResponseSchema>;
 export type ControlApiProviderRoleAssignment = z.infer<typeof controlApiProviderRoleAssignmentSchema>;
 export type ControlApiProviderAgentLimits = z.infer<typeof controlApiProviderAgentLimitsSchema>;
@@ -430,10 +446,12 @@ export type ControlApiProviderRolePatchResponse = z.infer<typeof controlApiProvi
 export type ControlApiProviderEnabledPatchResponse = z.infer<typeof controlApiProviderEnabledPatchResponseSchema>;
 export type ControlApiProviderAgentModelPatchResponse = z.infer<typeof controlApiProviderAgentModelPatchResponseSchema>;
 export type ControlApiProviderRoutingUpdateResponse = z.infer<typeof controlApiProviderRoutingUpdateResponseSchema>;
+export type ControlApiProviderLimitsUpdateOptions = z.infer<typeof controlApiProviderLimitsUpdateOptionsSchema>;
 export type ControlApiProviderLimitsPatchResponse = z.infer<typeof controlApiProviderLimitsPatchResponseSchema>;
 export type ControlApiModelApiHost = z.infer<typeof controlApiModelApiHostSchema>;
 export type ControlApiProviderModelApi = z.infer<typeof controlApiProviderModelApiSchema>;
 export type ControlApiProviderHostPatchRequest = z.infer<typeof controlApiProviderHostPatchRequestSchema>;
+export type ControlApiProviderHostUpdateOptions = z.infer<typeof controlApiProviderHostUpdateOptionsSchema>;
 export type ControlApiProviderHostPatchResponse = z.infer<typeof controlApiProviderHostPatchResponseSchema>;
 export type ControlApiProvidersResetRequest = z.infer<typeof controlApiProvidersResetRequestSchema>;
 export type ControlApiProvidersResetResponse = z.infer<typeof controlApiProvidersResetResponseSchema>;

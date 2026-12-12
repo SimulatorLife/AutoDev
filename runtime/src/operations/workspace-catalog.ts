@@ -1,7 +1,14 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
 import {
     buildReconciliationView,
+    controlApiWorkspaceCatalogRemoveResponseSchema,
+    controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspacePatchResponseSchema,
     controlApiWorkspacesResponseSchema,
+    CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
     type ControlApiWorkspacePatchResponse,
     type ControlApiWorkspacesResponse,
     type ControlApiLiveAgentCounts,
@@ -10,17 +17,28 @@ import {
     type ReconciliationView,
     workspaceConfigHealth,
     type WorkspaceRuntimeAvailability,
-    type WorkspaceCatalogUpdateInput
+    type WorkspaceCatalogRemoveInput,
+    type WorkspaceCatalogUpdateInput,
+    type WorkspaceCatalogUpsertInput,
+    workspaceCatalogEntryInputSchema,
+    workspaceCatalogEntrySchema
 } from "@simulatorlife/autodev-core";
 import {
     ConfigRepository,
+    WorkspaceCatalogValidationError,
     reconcileDiffSummary,
     reconcileDiffWithIdentifier,
     boundReconciliationError,
+    removeWorkspaceCatalogEntry,
     updateWorkspaceCatalogEntry,
+    upsertWorkspaceCatalogEntry,
+    type WorkspaceCatalogEntry,
     type WorkspaceCatalogField,
     type WorkspaceCatalogWrite
 } from "@simulatorlife/autodev-data";
+import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
+import { detectWorkspaceCommandProfile } from "../mcp/commands-main.ts";
+import { runCommandSync } from "../shared/subprocess.ts";
 
 import { getOperationHistory, historyForResource, latestAuditEvidence } from "../control-api/operation-audit.ts";
 import { readControlApiLiveAgentCounts } from "../control-api/live-agent-source.ts";
@@ -107,9 +125,111 @@ export function readWorkspaceCatalog(repositoryRoot: string): ControlApiWorkspac
     });
 }
 
+const REMOTE_HEAD_PREFIX = "refs/remotes/origin/";
+
+function workspaceBaseBranch(repositoryRoot: string, localPath: string): string {
+    const remoteHead = runCommandSync("git", ["-C", localPath, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], {
+        cwd: repositoryRoot,
+        stdio: ["ignore", "pipe", "ignore"]
+    });
+    if (remoteHead.status === 0 && remoteHead.stdout) {
+        const reference = String(remoteHead.stdout).trim();
+        const branch = reference.startsWith(REMOTE_HEAD_PREFIX) ? reference.slice(REMOTE_HEAD_PREFIX.length) : reference;
+        if (branch) return branch;
+    }
+    const currentBranch = runCommandSync("git", ["-C", localPath, "symbolic-ref", "--quiet", "--short", "HEAD"], {
+        cwd: repositoryRoot,
+        stdio: ["ignore", "pipe", "ignore"]
+    });
+    if (currentBranch.status === 0 && currentBranch.stdout) {
+        const branch = String(currentBranch.stdout).trim();
+        if (branch && branch !== "HEAD") return branch;
+    }
+    return "main";
+}
+
+function workspaceProfiles(repositoryRoot: string, localPath: string): { readonly commandProfile: string; readonly validationProfile: string } {
+    const commandsPath = path.join(repositoryRoot, "config", "commands.json");
+    if (existsSync(commandsPath)) {
+        try {
+            const catalogue = parseCommandCatalogueText(readFileSync(commandsPath, "utf8"));
+            const commandProfile = detectWorkspaceCommandProfile(localPath, catalogue) ?? "none";
+            return {
+                commandProfile,
+                validationProfile: commandProfile === "autodev" ? "pnpm-monorepo" : commandProfile
+            };
+        } catch {
+            // Fall back to project markers when the command catalog cannot be read.
+        }
+    }
+    if (existsSync(path.join(localPath, "pnpm-lock.yaml"))) return { commandProfile: "pnpm-node", validationProfile: "pnpm-node" };
+    if (existsSync(path.join(localPath, "package.json"))) return { commandProfile: "npm-node", validationProfile: "npm-node" };
+    if (existsSync(path.join(localPath, "pyproject.toml"))) return { commandProfile: "python-uv", validationProfile: "python-uv" };
+    if (existsSync(path.join(localPath, "Cargo.toml"))) return { commandProfile: "rust-cargo", validationProfile: "rust-cargo" };
+    if (existsSync(path.join(localPath, "go.mod"))) return { commandProfile: "go", validationProfile: "go" };
+    return { commandProfile: "none", validationProfile: "none" };
+}
+
+/**
+Apply the workspace catalog input defaults shared by discovery and every write
+surface. A local path supplies branch and profile defaults; other entries use
+the main branch and leave profiles unset.
+*/
+export function resolveWorkspaceCatalogEntryDefaults(repositoryRoot: string, input: unknown): WorkspaceCatalogEntry {
+    const entry = workspaceCatalogEntryInputSchema.parse(input);
+    if (entry.localPath !== undefined && !path.isAbsolute(entry.localPath)) {
+        throw new WorkspaceCatalogValidationError("Workspace localPath must be a valid absolute path.");
+    }
+    const detected = entry.localPath === undefined ? undefined : workspaceProfiles(repositoryRoot, entry.localPath);
+    const validated = workspaceCatalogEntrySchema.parse({
+        ...entry,
+        baseBranch: entry.baseBranch ?? (entry.localPath === undefined ? "main" : workspaceBaseBranch(repositoryRoot, entry.localPath)),
+        ...(entry.commandProfile === undefined && detected !== undefined ? { commandProfile: detected.commandProfile } : {}),
+        ...(entry.validationProfile === undefined && detected !== undefined ? { validationProfile: detected.validationProfile } : {})
+    });
+    return {
+        id: validated.id,
+        baseBranch: validated.baseBranch,
+        enabled: validated.enabled,
+        agentRoles: validated.agentRoles,
+        ...(validated.kind !== undefined ? { kind: validated.kind } : {}),
+        ...(validated.localPath !== undefined ? { localPath: validated.localPath } : {}),
+        ...(validated.commandProfile !== undefined ? { commandProfile: validated.commandProfile } : {}),
+        ...(validated.validationProfile !== undefined ? { validationProfile: validated.validationProfile } : {}),
+        ...(validated.visibility !== undefined ? { visibility: validated.visibility } : {})
+    };
+}
+
 export function applyWorkspaceCatalogUpdate(repositoryRoot: string, input: WorkspaceCatalogUpdateInput): WorkspaceCatalogWrite {
     const { workspaceId, expectedRevision, ...change } = input;
     return updateWorkspaceCatalogEntry(new ConfigRepository(repositoryRoot).workspaceCatalogPath(), workspaceId, expectedRevision, change);
+}
+
+export function applyWorkspaceCatalogUpsert(repositoryRoot: string, input: WorkspaceCatalogUpsertInput) {
+    const entry = resolveWorkspaceCatalogEntryDefaults(repositoryRoot, input.entry);
+    return upsertWorkspaceCatalogEntry(new ConfigRepository(repositoryRoot).workspaceCatalogPath(), entry, input.expectedRevision);
+}
+
+export function applyWorkspaceCatalogRemoval(repositoryRoot: string, input: WorkspaceCatalogRemoveInput) {
+    return removeWorkspaceCatalogEntry(new ConfigRepository(repositoryRoot).workspaceCatalogPath(), input.workspaceId, input.expectedRevision);
+}
+
+export function workspaceCatalogUpsertResponse(written: ReturnType<typeof applyWorkspaceCatalogUpsert>) {
+    return controlApiWorkspaceCatalogUpsertResponseSchema.parse({
+        schema: CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
+        created: written.created,
+        revision: written.revision,
+        workspace: written.workspace
+    });
+}
+
+export function workspaceCatalogRemovalResponse(workspaceId: string, written: ReturnType<typeof applyWorkspaceCatalogRemoval>) {
+    return controlApiWorkspaceCatalogRemoveResponseSchema.parse({
+        schema: CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
+        workspaceId,
+        removed: written.removed,
+        revision: written.revision
+    });
 }
 
 export function workspaceCatalogUpdateResponse(repositoryRoot: string, written: WorkspaceCatalogWrite): ControlApiWorkspacePatchResponse {

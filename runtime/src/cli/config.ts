@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import { workspaceCatalogUpsertInputSchema } from "@simulatorlife/autodev-core";
 import {
     ConfigRepository,
     type ConsumerConfigPatch,
@@ -9,9 +10,7 @@ import {
     loadEffectiveConsumerConfig,
     readConsumerConfig,
     updateConsumerConfig,
-    upsertWorkspaceCatalogEntry,
     WORKSPACE_CATALOG_SCHEMA,
-    type WorkspaceCatalogEntry,
     writableSchedulerPolicyFilePath,
     writableValidationProfilesFilePath,
     writableWorkspaceCatalogFilePath
@@ -24,6 +23,7 @@ import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
+import { applyWorkspaceCatalogUpsert } from "../operations/workspace-catalog.ts";
 import { unsupportedChoice } from "./command-choice.ts";
 
 export const CONFIG_SUBCOMMANDS = ["show", "init", "set", "validate", "import"] as const;
@@ -299,7 +299,7 @@ function validateConfig(arguments_: readonly string[]): number {
 
 interface ConsumerBundleDocument {
     readonly consumer?: ConsumerConfigPatch;
-    readonly workspaces?: readonly WorkspaceCatalogEntry[];
+    readonly workspaces?: readonly unknown[];
     readonly weights?: Record<string, unknown>;
     readonly validationProfiles?: Record<string, unknown>;
 }
@@ -327,8 +327,10 @@ function importConfig(arguments_: readonly string[]): number {
         const target = writableWorkspaceCatalogFilePath();
         mkdirSync(path.dirname(target), { recursive: true });
         atomicWriteSync(target, `${JSON.stringify({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [] }, null, 2)}\n`, { mode: 0o644 });
-        for (const workspace of bundle.workspaces) {
-            upsertWorkspaceCatalogEntry(target, workspace);
+        let expectedRevision = ensureWorkspaceCatalogFile(target).revision;
+        for (const entry of bundle.workspaces) {
+            const input = workspaceCatalogUpsertInputSchema.parse({ expectedRevision, entry });
+            expectedRevision = applyWorkspaceCatalogUpsert(repositoryRoot, input).revision;
         }
     }
     if (bundle.weights) {

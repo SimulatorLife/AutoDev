@@ -29,8 +29,11 @@ duplicating it.
 export function rememberRecentId<T>(ids: Set<T>, id: T, limit: number): void {
     ids.delete(id);
     ids.add(id);
-    const expired = [...ids].slice(0, Math.max(0, ids.size - limit));
-    for (const oldest of expired) ids.delete(oldest);
+    for (let excess = Math.trunc(Math.max(0, ids.size - limit)); excess > 0; excess -= 1) {
+        const oldest = ids.values().next();
+        if (oldest.done) break;
+        ids.delete(oldest.value);
+    }
 }
 const MAX_ACTIVE_USAGE_SUBJECTS = 4096;
 const STRING_COLLATOR = new Intl.Collator();

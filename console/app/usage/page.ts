@@ -1,5 +1,4 @@
 import {
-    type CanonicalNavSection,
     type ChatgptConversationReference,
     type ChatgptGoalOperatorView,
     type DelegatedTaskEvidence,
@@ -17,6 +16,7 @@ import {
 import type { Metadata } from "next";
 import React from "react";
 
+import type { CanonicalNavSection } from "../../src/lib/navigation.ts";
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
 import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";

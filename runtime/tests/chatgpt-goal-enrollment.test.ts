@@ -30,7 +30,7 @@ import {
 import { GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, CONTINUATION_PROMPT_PREFIX } from "../src/mcp/chatgpt-goals.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { activateEnrolledGoal, createWorkspaceControlServer, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
+import { createWorkspaceControlServer, settleEnrolledGoalRegistration, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
 
 const A = "1234567890abcdef12345678";
 const B = "abcdef1234567890abcdef12";
@@ -164,7 +164,14 @@ function goalInput(key: string, workspace?: string) {
 }
 
 function activationFor(conversationKey: string, key = conversationKey) {
-    return { conversationKey, role: ROLE, conversationIdentity: `raw-${conversationKey}`, input: goalInput(key) };
+    return {
+        conversationKey,
+        role: ROLE,
+        conversationIdentity: `raw-${conversationKey}`,
+        input: goalInput(key),
+        registeredGoalId: conversationKey === A ? "00000000-0000-4000-8000-0000000000a1" : "00000000-0000-4000-8000-0000000000b2",
+        registeredWorkspace: "/fixture/workspace"
+    };
 }
 
 function beginCandidate(store: BrowserEnrollmentStore, browserConversationId: string, conversationKey: string, now = T0, key = conversationKey) {
@@ -498,7 +505,8 @@ function gatewayFixture(directory: string) {
 async function gatewayHarness(
     control: WorkspaceControl & { browserTabs: BrowserEnrollmentStore },
     driver: ReturnType<typeof fakeBrowser>["driver"],
-    shouldAutoProof = true
+    shouldAutoProof = true,
+    inspectScopeActivity?: Parameters<typeof createWorkspaceControlServer>[0]["inspectScopeActivity"]
 ) {
     // The store's own confirmations use the wall clock.
     const clock = { now: Date.now() };
@@ -510,6 +518,7 @@ async function gatewayHarness(
         conversationKey: () => conversation,
         conversationIdentity: () => `raw-${conversation}`,
         browserDriver: driver,
+        ...(inspectScopeActivity && { inspectScopeActivity }),
         changeWorkspace: async () => assert.fail("unexpected switch"),
         requestGoalEnrollment: (request) => requestGoalTabEnrollment({ enrollments: control.browserTabs, driver }, request)
     });
@@ -531,7 +540,7 @@ async function gatewayHarness(
             inspectActivity: () => ({ busy: false }),
             conversationMetadata: (identity) => ({ "openai/session": identity }),
             activateGoal: (enrollment) => {
-                activateEnrolledGoal(control, enrollment);
+                settleEnrolledGoalRegistration(control, enrollment);
             },
             record: (event) => {
                 decisions.push(event.decision);
@@ -609,35 +618,98 @@ test("authenticated proof refresh recovers a bridge outage without re-registerin
         assert.equal(proof.expiresAt, enrollment.expiresAt);
         assert.equal(JSON.stringify(restored.structuredContent).includes(String(proof.token)), false);
         assert.equal(control.browserTabs.listPendingIdentity().length, 1);
-        assert.equal(control.get(A, ROLE), null);
+        const scope = { conversationKey: A, role: ROLE, ...control.get(A, ROLE)! };
+        const before = control.goals.get(scope);
+        assert.equal(before.goal?.id, first.structuredContent.goalId);
         control.browserTabs.revokePendingIdentity(String(enrollment.enrollmentId), "Operator cancelled");
         assert.equal((await h.call(A, "get_goal", { enrollmentProofFor: enrollment.enrollmentId })).isError, true);
         assert.equal(control.browserTabs.listPendingIdentity().length, 0);
+        assert.equal(control.goals.get(scope).goal?.id, before.goal?.id);
+        assert.equal(control.goals.get(scope).revision, before.revision);
     } finally {
         await h.close();
     }
 });
 
-test("explicit clear cancels only the authenticated pending enrollment and never assigns a workspace", async () => {
+test("explicit clear cancels pending browser enrollment and clears the registered goal", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-clear-pending-"));
     const { control } = gatewayFixture(root.path);
     const { driver } = fakeBrowser();
-    const h = await gatewayHarness(control, driver, false);
+    const h = await gatewayHarness(control, driver, false, async () => ({ busy: false }));
     try {
-        await h.call(A, "set_goal", goalInput(A, "AutoDev"));
+        await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
         const lookup = await h.structured(A, "get_goal", {});
+        assert.equal(lookup.status, "set");
         assert.ok(isRecord(lookup.goalEnrollment));
         const enrollmentId = lookup.goalEnrollment.enrollmentId;
-        const clear = { rawCommand: "/goal clear", enrollmentId, expectedRevision: 0, idempotencyKey: "clear-pending-request-1" };
+        const expectedRevision = lookup.revision;
+        const clear = { rawCommand: "/goal clear", enrollmentId, expectedRevision, idempotencyKey: "clear-pending-request-1" };
         assert.equal((await h.call(B, "clear_goal", clear)).isError, true);
-        assert.equal((await h.call(A, "clear_goal", { ...clear, expectedRevision: 1 })).isError, true);
+        assert.equal((await h.call(A, "clear_goal", { ...clear, expectedRevision: Number(expectedRevision) + 1 })).isError, true);
+        assert.equal(control.browserTabs.pendingActivationFor(A, ROLE)?.activation?.state, "awaiting_identity");
         assert.equal((await h.structured(A, "clear_goal", clear)).status, "cleared");
-        assert.equal(control.get(A, ROLE), null);
+        const binding = control.get(A, ROLE);
+        assert.ok(binding, "the registered workspace remains bound");
+        assert.equal(control.goals.get({ conversationKey: A, role: ROLE, ...binding }).goal, null);
+        assert.equal(control.browserTabs.pendingActivationFor(A, ROLE)?.activation?.state, "failed");
         assert.equal((await h.call(A, "set_goal", goalInput(A, "AutoDev"))).isError, true);
-        await h.call(A, "set_goal", { ...goalInput(A, "AutoDev"), idempotencyKey: "new-pending-request-1" });
-        assert.equal((await h.structured(A, "clear_goal", clear)).status, "already_clear");
+        const next = await h.structured(A, "set_goal", {
+            ...goalInput(A, "AutoDev"),
+            expectedRevision: Number(expectedRevision) + 1,
+            idempotencyKey: "new-pending-request-1"
+        });
+        assert.equal(next.status, "set");
+        assert.equal((await h.call(A, "clear_goal", clear)).isError, true, "an old enrollment ID cannot clear a replacement goal");
+        assert.equal(control.goals.get({ conversationKey: A, role: ROLE, ...binding }).goal?.id, next.goalId);
         assert.equal(control.browserTabs.listPendingIdentity().length, 1);
-        assert.equal(control.get(A, ROLE), null);
+    } finally {
+        await h.close();
+    }
+});
+
+test("clearing after challenge dispatch prevents late browser proof from restoring the goal", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-clear-after-challenge-"));
+    const { control } = gatewayFixture(root.path);
+    const { browser, driver, addTab } = fakeBrowser();
+    const tab = addTab("a", midTurn(BROWSER_A));
+    browser.focused = "a";
+    const h = await gatewayHarness(control, driver, true, async () => ({ busy: false }));
+    try {
+        await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
+        const lookup = await h.structured(A, "get_goal", {});
+        assert.equal(lookup.status, "set");
+        assert.ok(isRecord(lookup.goalEnrollment));
+        const enrollmentId = lookup.goalEnrollment.enrollmentId;
+        const binding = control.get(A, ROLE);
+        assert.ok(binding);
+        const scope = { conversationKey: A, role: ROLE, ...binding };
+        const registered = control.goals.get(scope);
+        assert.ok(registered.goal);
+
+        const coordinator = h.coordinator();
+        h.clock.now += 30_000;
+        tab.state = turnState({ observedAt: h.clock.now });
+        await coordinator.tick();
+        await coordinator.tick();
+        const challenge = challengeOf(tab.sent[0]);
+        assert.ok(challenge, "the browser received a challenge before the clear");
+
+        const cleared = await h.structured(A, "clear_goal", {
+            rawCommand: "/goal clear",
+            enrollmentId,
+            expectedRevision: lookup.revision,
+            idempotencyKey: "clear-after-challenge-1"
+        });
+        assert.equal(cleared.status, "cleared");
+        assert.equal(control.goals.get(scope).goal, null);
+        const cancelled = control.browserTabs.list().find((entry) => entry.id === enrollmentId);
+        assert.equal(cancelled?.status, "revoked");
+        assert.equal(cancelled?.activation?.state, "failed");
+
+        const lateSubmission = await h.call(A, "get_goal", { enrollmentChallenge: challenge });
+        assert.equal(lateSubmission.isError, true);
+        await coordinator.tick();
+        assert.equal(control.goals.get(scope).goal, null, "late browser proof cannot recreate the cleared goal");
     } finally {
         await h.close();
     }
@@ -695,21 +767,27 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
         assert.equal(browser.binds, 0);
 
         const pending = await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
-        assert.equal(pending.status, "enrollment_pending");
-        assert.equal(pending.goalId, null);
+        assert.equal(pending.status, "set");
+        assert.ok(typeof pending.goalId === "string");
         assert.ok(isRecord(pending.enrollment));
-        assert.match(String(pending.enrollment.nextStep), /Do not start any goal work/u);
-        // Nothing is registered or assigned before verification.
-        assert.equal(control.get(A, ROLE), null);
+        assert.match(String(pending.enrollment.nextStep), /first turn may proceed/u);
+        const binding = control.get(A, ROLE);
+        assert.ok(binding);
+        const scope = { conversationKey: A, role: ROLE, ...binding };
+        const registered = control.goals.get(scope);
+        assert.equal(registered.goal?.id, pending.goalId);
+        const registeredRevision = registered.revision;
         const retried = await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
         assert.deepEqual(retried.enrollment, pending.enrollment);
+        assert.equal(retried.goalId, pending.goalId);
+        assert.equal(control.goals.get(scope).revision, registeredRevision);
         assert.equal(browser.binds, 0);
         assert.partialDeepStrictEqual(await h.structured(A, "get_goal", {}), {
-            status: "unbound",
+            status: "set",
             goalEnrollment: {
                 state: "awaiting_identity",
                 message:
-                    "Browser Bridge profile is pinned; waiting for the authenticated proof from the requesting conversation. Check MCP widget rendering and proof delivery if this persists. No goal work is authorized yet."
+                    "Browser Bridge profile is pinned; waiting for the authenticated proof from the requesting conversation. Check MCP widget rendering and proof delivery if this persists. The goal is registered and work may proceed; automatic continuation waits for authenticated identity."
             }
         });
 
@@ -727,7 +805,7 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
         assert.ok(challenge);
         assert.equal(tab.sent[0], browserEnrollmentPrompt(challenge));
 
-        // The requesting conversation presents it: the goal registers as requested.
+        // The requesting conversation proves the page; the existing goal remains unchanged.
         const confirmed = await h.structured(A, "get_goal", { enrollmentChallenge: challenge });
         assert.partialDeepStrictEqual(confirmed, {
             status: "set",
@@ -737,6 +815,8 @@ test("submitting only /goal enrolls the tab, registers the exact request and con
             goal: { title: `Goal ${A}`, objective: `Ship feature ${A}\nwith a multiline objective`, status: "open" }
         });
         assert.equal(control.get(A, ROLE)?.workspace, projectA);
+        assert.equal(control.goals.get(scope).goal?.id, pending.goalId);
+        assert.equal(control.goals.get(scope).revision, registeredRevision);
 
         // After the enrollment reply settles, exactly one continuation follows.
         h.clock.now += 30_000;
@@ -760,19 +840,22 @@ test("a foreign foreground conversation never receives a speculative enrollment 
     browser.focused = "a";
     const h = await gatewayHarness(control, driver);
     try {
-        assert.equal((await h.structured(B, "set_goal", goalInput(B, "AutoDev"))).status, "enrollment_pending");
+        const registered = await h.structured(B, "set_goal", goalInput(B, "AutoDev"));
+        assert.equal(registered.status, "set");
+        assert.ok(typeof registered.goalId === "string");
         const coordinator = h.coordinator();
         h.clock.now += 30_000;
         tabA.state = turnState({ observedAt: h.clock.now });
         await coordinator.tick();
         assert.deepEqual(tabA.sent, []);
         assert.equal(browser.binds, 0);
-        assert.equal(control.get(B, ROLE), null);
+        assert.ok(control.get(B, ROLE));
         assert.equal(control.get(A, ROLE), null);
         assert.equal(control.browserTabs.pendingActivationFor(B, ROLE)?.activation?.state, "awaiting_identity");
         h.clock.now += GOAL_ENROLLMENT_ACTIVATION_TTL_MS;
         await coordinator.tick();
         assert.equal(control.browserTabs.pendingActivationFor(B, ROLE)?.activation?.state, "failed");
+        assert.ok(control.goals.get({ conversationKey: B, role: ROLE, ...control.get(B, ROLE)! }).goal);
         assert.deepEqual(tabA.sent, []);
     } finally {
         await h.close();
@@ -815,7 +898,7 @@ test("concurrent /goal requests in separate tabs enroll and continue independent
     }
 });
 
-test("a restart between verification and registration still activates the held goal once", async () => {
+test("a restart between browser verification and association keeps the registered goal unchanged", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-restart-"));
     const { control } = gatewayFixture(root.path);
     const { browser, driver, addTab } = fakeBrowser();
@@ -824,31 +907,36 @@ test("a restart between verification and registration still activates the held g
     const h = await gatewayHarness(control, driver);
     try {
         await h.structured(A, "set_goal", goalInput(A, "AutoDev"));
+        const binding = control.get(A, ROLE);
+        assert.ok(binding);
+        const scope = { conversationKey: A, role: ROLE, ...binding };
+        const before = control.goals.get(scope);
+        assert.ok(before.goal);
         h.clock.now += 30_000;
         tab.state = turnState({ observedAt: h.clock.now });
         await h.coordinator().tick();
-        // Verification committed by the store, but the gateway stopped before activation.
+        // Verification committed by the store, but the gateway stopped before association settlement.
         const verified = control.browserTabs.confirm(challengeOf(tab.sent[0])!, { conversationKey: A, role: ROLE, conversationIdentity: `raw-${A}` });
         assert.equal(verified?.activation?.state, "challenge_submitted");
-        assert.equal(control.get(A, ROLE), null);
+        assert.equal(control.goals.get(scope).goal?.id, before.goal.id);
 
         const restarted = h.coordinator();
         await restarted.tick();
         assert.equal(control.browserTabs.verifiedFor(A, ROLE)?.activation?.state, "activated");
-        const scope = { conversationKey: A, role: ROLE, ...control.get(A, ROLE)! };
-        const { revision } = control.goals.get(scope);
         await restarted.tick();
-        assert.equal(control.goals.get(scope).revision, revision, "activation is not repeated");
+        assert.equal(control.goals.get(scope).goal?.id, before.goal.id);
+        assert.equal(control.goals.get(scope).revision, before.revision, "verification never re-registers or updates the goal");
     } finally {
         await h.close();
     }
 });
 
-test("closed tabs, expiry and composer refusals never leave a goal half-enrolled", async () => {
+test("closed tabs, expiry and composer refusals preserve registered goals", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-failures-"));
     const { control } = gatewayFixture(root.path);
     const { browser, driver, addTab } = fakeBrowser();
     const tab = addTab("a", midTurn(BROWSER_A));
+    const tabB = addTab("b", midTurn(BROWSER_B));
     browser.focused = "a";
     const h = await gatewayHarness(control, driver);
     try {
@@ -873,25 +961,31 @@ test("closed tabs, expiry and composer refusals never leave a goal half-enrolled
         const [expired] = control.browserTabs.list();
         assert.equal(expired?.status, "revoked");
         assert.match(expired?.activation?.outcome ?? "", /did not confirm its browser tab in time/u);
-        assert.equal(control.get(A, ROLE), null);
+        const binding = control.get(A, ROLE);
+        assert.ok(binding);
+        const scope = { conversationKey: A, role: ROLE, ...binding };
+        assert.ok(control.goals.get(scope).goal, "identity expiry does not clear a registered goal");
 
-        // A closed candidate tab fails its request (a new request, back on the wall clock).
+        // Closing a different conversation's candidate page fails its transport only.
         h.clock.now = Date.now();
-        tab.state = midTurn(BROWSER_A, h.clock.now);
-        await h.structured(A, "set_goal", { ...goalInput(A, "AutoDev"), idempotencyKey: "goal-enrollment-retry" });
+        tabB.state = midTurn(BROWSER_B, h.clock.now);
+        const other = await h.structured(B, "set_goal", goalInput(B, "RacingGame"));
         await coordinator.tick();
-        tab.closed = true;
+        tabB.closed = true;
         await coordinator.tick();
-        const closed = control.browserTabs.list().at(-1);
+        const closed = control.browserTabs.list().find((entry) => entry.activation?.conversationKey === B);
         assert.equal(closed?.status, "revoked");
         assert.equal(closed?.activation?.state, "failed");
         assert.equal(closed?.observation?.decision, "tab_closed");
+        const otherBinding = control.get(B, ROLE);
+        assert.ok(otherBinding);
+        assert.equal(control.goals.get({ conversationKey: B, role: ROLE, ...otherBinding }).goal?.id, other.goalId);
     } finally {
         await h.close();
     }
 });
 
-test("without a browser bridge a /goal fails closed and names the explicit fallback", async () => {
+test("without a browser bridge a /goal registers and allows first-turn work", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-nobridge-"));
     const { control } = gatewayFixture(root.path);
     const server = createWorkspaceControlServer({
@@ -910,10 +1004,15 @@ test("without a browser bridge a /goal fails closed and names the explicit fallb
         const { tools } = await client.listTools();
         assert.deepEqual(tools.find((tool) => tool.name === "set_goal")?._meta?.ui, { resourceUri: GOAL_UI_URI });
         assert.equal((await client.listResources()).resources[0]?.uri, GOAL_UI_URI);
-        const refused = await client.callTool({ name: "set_goal", arguments: goalInput(A, "AutoDev") });
-        assert.equal(refused.isError, true);
-        assert.match(JSON.stringify(refused.content), /needs the AutoDev browser bridge/u);
-        assert.equal(control.get(A, ROLE), null);
+        const registered = await client.callTool({ name: "set_goal", arguments: goalInput(A, "AutoDev") });
+        assert.equal(registered.isError, undefined);
+        assert.ok(isRecord(registered.structuredContent));
+        assert.equal(registered.structuredContent.status, "set");
+        assert.ok(typeof registered.structuredContent.goalId === "string");
+        assert.match(String(registered.structuredContent.enrollmentError), /goal is registered and work may proceed/u);
+        const binding = control.get(A, ROLE);
+        assert.ok(binding);
+        assert.ok(control.goals.get({ conversationKey: A, role: ROLE, ...binding }).goal);
     } finally {
         await Promise.allSettled([client.close(), server.close()]);
     }

@@ -6,6 +6,12 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
+import {
+    CONTROL_API_OPERATIONS_PATH,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME
+} from "@simulatorlife/autodev-core";
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -13,7 +19,14 @@ import { responseRecorder } from "./support/control-api-harness.ts";
 
 const TOKEN = "v".repeat(64);
 const WORKSPACE_ID = "fixture/game";
-const TARGETS_PATH = `/control/workspaces/${encodeURIComponent(WORKSPACE_ID)}/playtesting-visual-targets`;
+
+function operationPath(name: string): string {
+    return `${CONTROL_API_OPERATIONS_PATH}/${name}`;
+}
+
+const LIST_TARGETS_PATH = operationPath(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME);
+const APPROVE_TARGET_PATH = operationPath(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME);
+const REVOKE_TARGET_PATH = operationPath(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME);
 
 function request(method: string, url: string, actor: string, body?: Record<string, unknown>): IncomingMessage {
     const headers: Record<string, string> = {
@@ -70,9 +83,11 @@ function environment(root: string) {
     const previous = {
         token: process.env.AUTODEV_CONTROL_API_TOKEN,
         viewers: process.env.AUTODEV_CONTROL_VIEWERS,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS
+        operators: process.env.AUTODEV_CONTROL_OPERATORS,
+        codexHome: process.env.CODEX_HOME
     };
     process.env.AUTODEV_CONTROL_API_TOKEN = TOKEN;
+    process.env.CODEX_HOME = root;
     process.env.AUTODEV_CONTROL_VIEWERS = "workspace-viewer";
     process.env.AUTODEV_CONTROL_OPERATORS = "workspace-operator";
     return {
@@ -84,47 +99,53 @@ function environment(root: string) {
             else process.env.AUTODEV_CONTROL_VIEWERS = previous.viewers;
             if (previous.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
             else process.env.AUTODEV_CONTROL_OPERATORS = previous.operators;
+            if (previous.codexHome === undefined) delete process.env.CODEX_HOME;
+            else process.env.CODEX_HOME = previous.codexHome;
         }
     };
 }
 
 async function call(
     root: string,
-    repository: WorkspaceVisualPlaytestTargetRepository,
+    _repository: WorkspaceVisualPlaytestTargetRepository,
     method: string,
     route: string,
     actor: string,
     body?: Record<string, unknown>
 ) {
+    const requestBody = body === undefined ? undefined : { workspaceId: WORKSPACE_ID, ...body };
     const response = responseRecorder();
-    await didHandleControlApiRequest(request(method, route, actor, body), response, new URL(route, "http://127.0.0.1").pathname, {
-        repositoryRoot: root,
-        workspaceVisualPlaytestTargetRepository: repository
-    });
+    await didHandleControlApiRequest(
+        request(method, route, actor, requestBody),
+        response,
+        new URL(route, "http://127.0.0.1").pathname,
+        { repositoryRoot: root, codexHome: root }
+    );
+    const envelope = JSON.parse(response.body || "{}") as Record<string, unknown>;
     return {
         status: response.statusCode,
         headers: response.headers,
-        body: JSON.parse(response.body || "{}") as Record<string, unknown>
+        body: typeof envelope.data === "object" && envelope.data !== null ? envelope.data as Record<string, unknown> : envelope
     };
 }
 
-test("visual target approval is operator-only, separate, revisioned, and revocable", async () => {
+test("visual target operations are operator-only, separate, revisioned, and revocable", async () => {
     const rawRoot = mkdtempSync(path.join(tmpdir(), "visual-target-control-api-"));
     const root = realpathSync(rawRoot);
     const environment_ = environment(root);
-    const repository = new WorkspaceVisualPlaytestTargetRepository(path.join(root, "visual-target-approvals"));
+    const repository = new WorkspaceVisualPlaytestTargetRepository();
     try {
-        const viewerWrite = await call(root, repository, "POST", TARGETS_PATH, "workspace-viewer", approvalBody(null));
+        const viewerWrite = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-viewer", approvalBody(null));
         assert.equal(viewerWrite.status, 403);
 
-        const extra = await call(root, repository, "POST", TARGETS_PATH, "workspace-operator", {
+        const extra = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", {
             ...approvalBody(null),
             shellCommand: ["node", "server.mjs"]
         });
         assert.equal(extra.status, 400);
         assert.deepEqual(repository.list(WORKSPACE_ID), []);
 
-        const approved = await call(root, repository, "POST", TARGETS_PATH, "workspace-operator", approvalBody(null));
+        const approved = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", approvalBody(null));
         assert.equal(approved.status, 200);
         assert.equal(approved.body.workspaceId, WORKSPACE_ID);
         const targets = approved.body.targets as Record<string, unknown>[];
@@ -135,15 +156,15 @@ test("visual target approval is operator-only, separate, revisioned, and revocab
         assert.equal(saved.approvedBy, "workspace-operator");
         assert.equal(saved.sandboxProfile, "transient-browser-profile");
 
-        const viewerRead = await call(root, repository, "GET", TARGETS_PATH, "workspace-viewer");
+        const viewerRead = await call(root, repository, "GET", `${LIST_TARGETS_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`, "workspace-viewer");
         assert.equal(viewerRead.status, 200);
         assert.deepEqual(viewerRead.body.targets, targets);
 
-        const activeOverwrite = await call(root, repository, "POST", TARGETS_PATH, "workspace-operator", approvalBody(1));
+        const activeOverwrite = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", approvalBody(1));
         assert.equal(activeOverwrite.status, 409);
 
-        const revokePath = `${TARGETS_PATH}/racing-game-local/revoke`;
-        const revoked = await call(root, repository, "POST", revokePath, "workspace-operator", {
+        const revoked = await call(root, repository, "POST", REVOKE_TARGET_PATH, "workspace-operator", {
+            targetId: "racing-game-local",
             expectedRevision: 1,
             approvalId: saved.approvalId,
             reason: "The target URL is no longer controlled"
@@ -153,7 +174,7 @@ test("visual target approval is operator-only, separate, revisioned, and revocab
         assert.equal(revokedTarget.revision, 2);
         assert.equal(revokedTarget.revokedBy, "workspace-operator");
 
-        const reapproved = await call(root, repository, "POST", TARGETS_PATH, "workspace-operator", approvalBody(2));
+        const reapproved = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", approvalBody(2));
         assert.equal(reapproved.status, 200);
         assert.equal((reapproved.body.targets as Record<string, unknown>[])[0]?.revision, 3);
     } finally {
@@ -162,26 +183,26 @@ test("visual target approval is operator-only, separate, revisioned, and revocab
     }
 });
 
-test("visual target approval binds workspace scope and refuses unsafe URLs and unknown fields", async () => {
+test("visual target operations bind workspace scope and refuse unsafe URLs and unknown fields", async () => {
     const rawRoot = mkdtempSync(path.join(tmpdir(), "visual-target-invalid-api-"));
     const root = realpathSync(rawRoot);
     const environment_ = environment(root);
-    const repository = new WorkspaceVisualPlaytestTargetRepository(path.join(root, "visual-target-approvals"));
+    const repository = new WorkspaceVisualPlaytestTargetRepository();
     try {
         const unknownWorkspace = await call(
             root,
             repository,
             "POST",
-            "/control/workspaces/other%2Fgame/playtesting-visual-targets",
+            APPROVE_TARGET_PATH,
             "workspace-operator",
-            approvalBody(null)
+            { ...approvalBody(null), workspaceId: "other/game" }
         );
         assert.equal(unknownWorkspace.status, 404);
 
-        const query = await call(root, repository, "GET", `${TARGETS_PATH}?workspaceId=other%2Fgame`, "workspace-viewer");
+        const query = await call(root, repository, "GET", `${LIST_TARGETS_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}&unexpected=value`, "workspace-viewer");
         assert.equal(query.status, 400);
 
-        const unsafeUrl = await call(root, repository, "POST", TARGETS_PATH, "workspace-operator", {
+        const unsafeUrl = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", {
             ...approvalBody(null),
             entryUrl: "http://games.example.test/"
         });
@@ -203,7 +224,7 @@ test("visual target approval binds workspace scope and refuses unsafe URLs and u
             }),
             "utf8"
         );
-        const disabled = await call(root, repository, "POST", TARGETS_PATH, "workspace-operator", approvalBody(null));
+        const disabled = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", approvalBody(null));
         assert.equal(disabled.status, 409);
     } finally {
         environment_.restore();

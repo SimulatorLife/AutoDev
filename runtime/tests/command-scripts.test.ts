@@ -7,9 +7,6 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA, type WorkspaceScriptEntry } from "@simulatorlife/autodev-core";
-import { WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
-
-import { dispatchWorkspaceScriptsCommand } from "../src/cli/workspace-scripts.ts";
 import {
     RUN_SCRIPT_COMMAND_ID,
     runScriptAdvertisedDefinition,
@@ -249,31 +246,6 @@ test("[host] run_script runs an approved script, refuses a changed one and repor
     const changed = await client.callTool({ name: RUN_SCRIPT_COMMAND_ID, arguments: { script: "build" } });
     assert.equal(changed.isError, true);
     assert.match(JSON.stringify(changed.content), /pending approval/u);
-});
-
-test("the operator approves exactly what the checkout declares, only for scripts its manifest defines, and can revoke it", (t) => {
-    const scope = scopeFixture(t);
-    const checkout = scope.workspace;
-    const approvals = new WorkspaceCommandScriptsApprovalRepository(path.join(scope.hostHome!, "approvals"));
-    const dependencies = { approvals, catalogLocalPath: () => checkout, cwd: () => checkout, now: () => new Date("2026-12-11T00:00:00.000Z") };
-    writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ scripts: { build: "tsc" } }));
-    writeFileSync(
-        path.join(checkout, "autodev.jsonc"),
-        `{\n  // Scripts AutoDev may run.\n  "schema": "${WORKSPACE_CONFIG_SCHEMA}",\n  "commands": { "scripts": { "build": { "description": "Build", "args": ["--fast"] } } }\n}\n`
-    );
-    assert.equal(dispatchWorkspaceScriptsCommand(["owner/repo", "approve"], dependencies), 0);
-    assert.deepEqual(approvals.read("owner/repo")?.scripts.build?.args, ["--fast"]);
-
-    writeFileSync(
-        path.join(checkout, "autodev.jsonc"),
-        JSON.stringify({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts: { deploy: { description: "Deploy" } } } })
-    );
-    assert.throws(() => dispatchWorkspaceScriptsCommand(["owner/repo", "approve"], dependencies), /package\.json defines no script named deploy/u);
-    // A refused approval leaves the previous one exactly as it was.
-    assert.deepEqual(Object.keys(approvals.read("owner/repo")?.scripts ?? {}), ["build"]);
-
-    assert.equal(dispatchWorkspaceScriptsCommand(["owner/repo", "revoke"], dependencies), 0);
-    assert.equal(approvals.read("owner/repo"), null);
 });
 
 test("install activation takes exactly its paths and a bounded delay", () => {

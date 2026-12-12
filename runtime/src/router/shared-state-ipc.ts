@@ -3,7 +3,13 @@ import { connect as connectUnixSocket, createServer, type Socket } from "node:ne
 
 import { isRecord, ManagedTurnReservations } from "@simulatorlife/autodev-core";
 import { type ConcurrencyDenialRecord, SUBAGENT_SLOT_KIND } from "@simulatorlife/autodev-runtime/router/concurrency";
-import { type CooldownEntry, type PersistedCooldownEntry, ProviderCooldowns } from "@simulatorlife/autodev-runtime/router/cooldown";
+import {
+    type CooldownEntry,
+    type CooldownSyncSnapshot,
+    emptyCooldownSyncSnapshot,
+    type PersistedCooldownEntry,
+    ProviderCooldowns
+} from "@simulatorlife/autodev-runtime/router/cooldown";
 import { effectiveStateFile, RouterPersistence } from "@simulatorlife/autodev-runtime/router/persistence";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
@@ -19,13 +25,6 @@ import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES
 import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(SHARED_ROUTER_STATE_RPC_ACTIONS);
-
-export interface CooldownSyncSnapshot {
-    cooldowns: Record<string, CooldownEntry>;
-    modelCooldowns: Record<string, CooldownEntry>;
-    failureStreaks: Record<string, number>;
-    probeStreaks: Record<string, number>;
-}
 
 export interface SharedConcurrencyState {
     storedLimit: number | null | undefined;
@@ -104,12 +103,28 @@ function cloneRecord<T>(value: T): T {
     return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
 }
 
-function emptyCooldownSyncSnapshot(): CooldownSyncSnapshot {
+function applyCooldownMapDelta<T>(current: Record<string, T>, input: unknown): Record<string, T> {
+    if (
+        !isRecord(input) ||
+        !isRecord(input.upsert) ||
+        !Array.isArray(input.remove) ||
+        !input.remove.every((key): key is string => typeof key === "string")
+    ) {
+        throw new Error("Cooldown updates require upsert records and removed keys.");
+    }
+    const next = new Map(Object.entries(current));
+    for (const key of input.remove) next.delete(key);
+    for (const [key, value] of Object.entries(input.upsert)) next.set(key, cloneRecord(value as T));
+    return Object.fromEntries(next);
+}
+
+function applyCooldownDelta(current: CooldownSyncSnapshot, input: unknown): CooldownSyncSnapshot {
+    if (!isRecord(input)) throw new Error("A cooldown delta is required.");
     return {
-        cooldowns: {},
-        modelCooldowns: {},
-        failureStreaks: {},
-        probeStreaks: {}
+        cooldowns: applyCooldownMapDelta(current.cooldowns, input.cooldowns),
+        modelCooldowns: applyCooldownMapDelta(current.modelCooldowns, input.modelCooldowns),
+        failureStreaks: applyCooldownMapDelta(current.failureStreaks, input.failureStreaks),
+        probeStreaks: applyCooldownMapDelta(current.probeStreaks, input.probeStreaks)
     };
 }
 
@@ -381,16 +396,19 @@ export class SharedRouterStateServer {
                     );
                 }
                 const requiredCapabilities = payload.requiredCapabilities;
-                if (requiredCapabilities !== undefined) {
-                    if (!Array.isArray(requiredCapabilities) || !requiredCapabilities.every((item): item is string => typeof item === "string")) {
-                        throw new Error("Invalid requiredCapabilities in shared-state hello.");
-                    }
-                    const unsupported = requiredCapabilities.filter((capability) => !SUPPORTED_RPC_ACTION_SET.has(capability));
-                    if (unsupported.length > 0) {
-                        throw new Error(
-                            `Incompatible Router shared-state capabilities: ingress lacks ${unsupported.join(", ")}. Restart the ingress with a compatible Runtime.`
-                        );
-                    }
+                if (!Array.isArray(requiredCapabilities) || !requiredCapabilities.every((item): item is string => typeof item === "string")) {
+                    throw new Error("Versioned shared-state capabilities are required.");
+                }
+                const capabilities = new Set(requiredCapabilities);
+                const unsupported = requiredCapabilities.filter((capability) => !SUPPORTED_RPC_ACTION_SET.has(capability));
+                if (unsupported.length > 0) {
+                    throw new Error("Incompatible Router shared-state capabilities. Restart the ingress with a compatible Runtime.");
+                }
+                const missing = SHARED_ROUTER_STATE_RPC_ACTIONS.filter((capability) => !capabilities.has(capability));
+                if (missing.length > 0) {
+                    throw new Error(
+                        `Incompatible Router shared-state capabilities: worker lacks ${missing.join(", ")}. Restart the worker with a compatible Runtime.`
+                    );
                 }
                 const isStandalone = payload.clientKind === "standalone-allocation";
                 if (isStandalone && (typeof required !== "number" || required < 5)) {
@@ -729,17 +747,8 @@ export class SharedRouterStateServer {
                 return { ok: true, version: this.version };
             }
 
-            case "update_cooldowns": {
-                if (!isRecord(payload.cooldowns)) {
-                    throw new Error("cooldowns object is required");
-                }
-                const incoming = payload.cooldowns as unknown as CooldownSyncSnapshot;
-                this.cooldowns = {
-                    cooldowns: cloneRecord(incoming.cooldowns ?? {}),
-                    modelCooldowns: cloneRecord(incoming.modelCooldowns ?? {}),
-                    failureStreaks: cloneRecord(incoming.failureStreaks ?? {}),
-                    probeStreaks: cloneRecord(incoming.probeStreaks ?? {})
-                };
+            case "update_cooldown_delta": {
+                this.cooldowns = applyCooldownDelta(this.cooldowns, payload.delta);
                 this.version += 1;
                 this.persistence.schedulePersist();
                 this.broadcast(socket);
@@ -795,7 +804,7 @@ export class SharedRouterStateServer {
             }
 
             default: {
-                throw new Error(`Unknown shared state RPC action: ${action}`);
+                throw new Error("Unknown shared-state RPC action.");
             }
         }
     }

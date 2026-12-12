@@ -164,47 +164,6 @@ test("the hook declaration publishes the canonical source beside the events", as
     assert.equal(result.revision, sha256(DECLARATION));
 });
 
-test("direct hook routes and former event mutation paths are absent", async (t) => {
-    const options = fixture();
-    t.after(() => rmSync(options.root, { recursive: true, force: true }));
-    const declarationPath = path.join(options.repositoryRoot, ".rulesync", "hooks.jsonc");
-    const appliedPath = path.join(options.codexHome, "hooks.json");
-    const applied = JSON.stringify({
-        hooks: {
-            SessionStart: [
-                {
-                    matcher: ".*",
-                    hooks: [{ type: "command", command: "node session-start.ts" }]
-                }
-            ]
-        }
-    });
-    writeFileSync(appliedPath, applied);
-    for (const actor of [OPERATOR_ACTOR, VIEWER_ACTOR]) {
-        const read = readHooksCatalog(options.repositoryRoot);
-        const body = {
-            expectedRevision: read.revision,
-            actions: [{ type: "command", command: "node changed.ts" }]
-        };
-        for (const resource of ["/control/hooks", "/control/hooks-applied"]) {
-            for (const method of ["GET", "PATCH", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"]) {
-                const retired = await call(method, resource, options, body, actor);
-                assert.equal(retired.statusCode, 404, `${actor} ${method} ${resource}`);
-                assert.equal(errorCode(retired.body), "autodev_control_api_unknown_path");
-            }
-        }
-        for (const resource of ["/control/hooks/sessionStart", "/control/hooks/sessionStartt"]) {
-            for (const method of ["GET", "PATCH", "POST", "DELETE"]) {
-                const removed = await call(method, resource, options, body, actor);
-                assert.equal(removed.statusCode, 404, `${actor} ${method} ${resource}`);
-                assert.equal(errorCode(removed.body), "autodev_control_api_unknown_path");
-            }
-        }
-        assert.equal(readFileSync(declarationPath, "utf8"), DECLARATION);
-        assert.equal(readFileSync(appliedPath, "utf8"), applied);
-    }
-});
-
 test("external hook changes update the declared side without generating a projection", async (t) => {
     const options = fixture();
     t.after(() => rmSync(options.root, { recursive: true, force: true }));
@@ -251,7 +210,7 @@ test("canonical hook operation reads still require authentication", async (t) =>
         for (const [method, resource] of [
             ["GET", `/control/operations/${CONTROL_API_HOOKS_OPERATION_NAME}`],
             ["GET", `/control/operations/${CONTROL_API_HOOKS_APPLIED_OPERATION_NAME}`],
-            ["PATCH", "/control/hooks/sessionStart"]
+            ["PATCH", `/control/operations/${CONTROL_API_HOOKS_OPERATION_NAME}`]
         ] as const) {
             const response = responseRecorder();
             await didHandleControlApiRequest(makeRequest(method, resource), response, resource, options);

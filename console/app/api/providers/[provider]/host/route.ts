@@ -18,7 +18,7 @@ refreshed provider state is authoritative.
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { isProvidersReturnPath, providersPath } from "../../../../../src/lib/routes.ts";
-import { patchProviderHost, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
+import { readControlApiConfig, updateProviderHost } from "../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
 import { mutationFailure, redirectTo, runtimeRejection } from "../../../../../src/lib/server/mutation-rejection.ts";
 
@@ -53,7 +53,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pr
     const config = readControlApiConfig();
     if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
 
-    const result = await patchProviderHost(provider, host === DEFAULT_HOST ? null : host, config);
+    const result = await updateProviderHost({ provider, host: host === DEFAULT_HOST ? null : host }, config);
     if (result.kind === "ok") return redirectTo(returnTo);
     return failed({ ...runtimeRejection(result), resource }, returnTo);
 }

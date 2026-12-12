@@ -6,8 +6,7 @@ import {
     type ControlApiWorkspaceRecord,
     isRecord,
     type ReconciliationView,
-    type WorkspacePlaytestApproval,
-    type WorkspaceVisualPlaytestTargetApproval
+    type WorkspacePlaytestApproval
 } from "@simulatorlife/autodev-core";
 import React from "react";
 
@@ -31,7 +30,11 @@ import { WorkspaceConfigForm } from "./WorkspaceConfigForm.ts";
 import { WorkspacePlaytestApprovalForm } from "./WorkspacePlaytestApprovalForm.ts";
 import { WorkspacePlaytestRevokeForm } from "./WorkspacePlaytestRevokeForm.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
-import { WorkspaceVisualPlaytestTargetManager, type WorkspaceVisualTargetUnavailable } from "./WorkspaceVisualPlaytestTargetManager.ts";
+import {
+    WorkspaceVisualPlaytestTargetManager,
+    type ConsoleWorkspaceVisualPlaytestTargetApproval,
+    type WorkspaceVisualTargetUnavailable
+} from "./WorkspaceVisualPlaytestTargetManager.ts";
 
 interface WorkspaceApprovalUnavailable {
     readonly code: string;
@@ -48,7 +51,7 @@ export interface WorkspaceDetailViewProperties {
   Set instead of `approval` when the Control API read itself failed.
   */
     readonly approvalUnavailable?: WorkspaceApprovalUnavailable | undefined;
-    readonly visualTargets?: readonly WorkspaceVisualPlaytestTargetApproval[] | null | undefined;
+    readonly visualTargets?: readonly ConsoleWorkspaceVisualPlaytestTargetApproval[] | null | undefined;
     readonly visualTargetsUnavailable?: WorkspaceVisualTargetUnavailable | undefined;
     /**
   This workspace's logical-request count over the last 24 hours.

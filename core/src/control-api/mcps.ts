@@ -12,6 +12,8 @@ export const CONTROL_API_MCP_APPLIED_SCHEMA_ID = "autodev-control-mcp-applied-v3
 export const CONTROL_API_MCP_APPLIED_OPERATION_NAME = "get-mcp-applied" as const;
 export const CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID = "autodev-control-mcp-server-patch-v2" as const;
 export const CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME = "update-mcp-server" as const;
+export const CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME = "get-chatgpt-tunnel-status" as const;
+export const CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME = "update-chatgpt-tunnel" as const;
 export const CHATGPT_TUNNEL_SCHEMA_ID = "autodev-chatgpt-tunnel-v2" as const;
 export const EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID = "autodev-external-workspace-admissions-v1" as const;
 export const EXTERNAL_WORKSPACE_ADMISSION_CONTROL_PATH = "/control/mcp-gateway/external-workspaces";
@@ -483,18 +485,29 @@ export const chatgptTunnelStatusSchema = z
     .readonly();
 export type ChatgptTunnelStatus = z.infer<typeof chatgptTunnelStatusSchema>;
 
-export const chatgptTunnelMutationSchema = z.discriminatedUnion("action", [
-    z.object({ action: z.literal("disable"), expectedRevision: controlApiRevisionSchema }).strict(),
-    z.object({ action: z.literal("enable"), expectedRevision: controlApiRevisionSchema }).strict(),
-    z.object({ action: z.literal("forget"), expectedRevision: controlApiRevisionSchema }).strict(),
-    z
-        .object({
-            action: z.literal("rotate"),
-            expectedRevision: controlApiRevisionSchema,
-            runtimeKey: z.string().min(1).max(4096)
-        })
-        .strict()
-]);
+export const chatgptTunnelMutationSchema = z
+    .object({
+        action: z.enum(["disable", "enable", "forget", "rotate"]),
+        expectedRevision: controlApiRevisionSchema,
+        runtimeKey: z.string().min(1).max(4096).exactOptional()
+    })
+    .strict()
+    .superRefine((mutation, context) => {
+        const hasRuntimeKey = Object.hasOwn(mutation, "runtimeKey");
+        if (mutation.action === "rotate" && !hasRuntimeKey) {
+            context.addIssue({
+                code: "custom",
+                path: ["runtimeKey"],
+                message: "A runtime key is required when rotating the tunnel."
+            });
+        } else if (mutation.action !== "rotate" && hasRuntimeKey) {
+            context.addIssue({
+                code: "custom",
+                path: ["runtimeKey"],
+                message: "A runtime key is only accepted when rotating the tunnel."
+            });
+        }
+    });
 export type ChatgptTunnelMutation = z.infer<typeof chatgptTunnelMutationSchema>;
 
 const externalConversationDigestSchema = z.string().regex(/^[0-9a-f]{24}$/u);

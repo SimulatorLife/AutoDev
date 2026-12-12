@@ -45,7 +45,8 @@ import {
 
 export const PLAYTESTS_GAME_OUTCOMES = ["win", "loss", "dnf", "other", "unknown"] as const;
 export type PlaytestGameOutcomeKind = (typeof PLAYTESTS_GAME_OUTCOMES)[number];
-export type PlaytestReplayStatus = "verified" | "trace-replayable" | "non-reproducible" | "unavailable" | "invalid";
+export const PLAYTESTS_REPLAY_STATUSES = ["verified", "trace-replayable", "non-reproducible", "unavailable", "invalid"] as const;
+export type PlaytestReplayStatus = (typeof PLAYTESTS_REPLAY_STATUSES)[number];
 
 export interface PlaytestObservationField {
     /**

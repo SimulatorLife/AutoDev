@@ -5,290 +5,321 @@ name: "Gates"
 # runs them on main, the gates are a claim anybody can make and nobody can
 # check.
 on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-  pull_request:
+    workflow_dispatch:
+    push:
+        branches:
+            - main
+    pull_request:
 
 permissions:
-  contents: read
+    contents: read
 
 jobs:
-  gates:
-    # The full suite includes macOS-specific launchd and installer tests.
-    # Run it on macOS so those host contracts are measured instead of skipped.
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
+    gates:
+        # The full suite includes macOS-specific launchd and installer tests.
+        # Run it on macOS so those host contracts are measured instead of skipped.
+        runs-on: macos-latest
+        timeout-minutes: 45
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v6
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v6
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+            - name: Setup Node
+              uses: actions/setup-node@v6
+              with:
+                  node-version-file: .node-version
+                  cache: pnpm
+                  cache-dependency-path: pnpm-lock.yaml
 
-      - name: Install AutoDev dependencies
-        run: pnpm install --frozen-lockfile
+            - name: Install AutoDev dependencies
+              run: pnpm install --frozen-lockfile
 
-      # Incur publishes the OpenAPI document the Console's generated client
-      # types are derived from. The generated file is committed, so a change
-      # to the document that does not regenerate it leaves the Console
-      # compiling against a client that no longer describes the API. The
-      # check regenerates in memory and compares, so it fails on the drift
-      # itself instead of on whichever consumer of the types happens to
-      # break first, and it runs before the gates below so the failure
-      # names the drift rather than a downstream symptom.
-      - name: Check generated Incur operation types
-        run: pnpm check:operation-types
+            # Incur publishes the OpenAPI document the Console's generated client
+            # types are derived from. The generated file is committed, so a change
+            # to the document that does not regenerate it leaves the Console
+            # compiling against a client that no longer describes the API. The
+            # check regenerates in memory and compares, so it fails on the drift
+            # itself instead of on whichever consumer of the types happens to
+            # break first, and it runs before the gates below so the failure
+            # names the drift rather than a downstream symptom.
+            - name: Check generated Incur operation types
+              run: pnpm check:operation-types
 
-      - name: Test pinned Supergateway MCP integration
-        env:
-          AUTODEV_TEST_SUPERGATEWAY: "1"
-        working-directory: runtime
-        run: node --test tests/chatgpt-supergateway.integration.test.ts
+            - name: Test pinned Supergateway MCP integration
+              env:
+                  AUTODEV_TEST_SUPERGATEWAY: "1"
+              working-directory: runtime
+              run: node --test tests/chatgpt-supergateway.integration.test.ts
 
-      # The playtesting statistics worker is a Python program the Runtime
-      # starts through `uv`. The repository pins its lockfile and the Runtime
-      # refuses to analyze with a drifted one, so a runner without `uv` is a
-      # runner that cannot run the product's own analysis at all.
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v10.3.2
+            # The playtesting statistics worker is a Python program the Runtime
+            # starts through `uv`. The repository pins its lockfile and the Runtime
+            # refuses to analyze with a drifted one, so a runner without `uv` is a
+            # runner that cannot run the product's own analysis at all.
+            - name: Setup uv
+              uses: astral-sh/setup-uv@v10.3.2
 
-      # The visual browser driver drives a Playwright Chromium. Without one the
-      # driver reports itself unavailable, and the suites that measure it
-      # measure a machine that has no browser rather than a product that
-      # works.
-      - name: Install the browser the visual driver needs
-        working-directory: runtime
-        run: pnpm exec playwright-core install --with-deps chromium
+            # The visual browser driver drives a Playwright Chromium. Without one the
+            # driver reports itself unavailable, and the suites that measure it
+            # measure a machine that has no browser rather than a product that
+            # works.
+            - name: Install the browser the visual driver needs
+              working-directory: runtime
+              run: pnpm exec playwright-core install --with-deps chromium
 
-      # The four gates, in the order that fails fastest. Formatting first
-      # because it is a second, and the slowest gate is the test suite.
-      #
-      # Every gate runs even when an earlier one has failed. This workflow is
-      # the evidence the migration gate is read against, and evidence that
-      # stops at the first failure is evidence about one gate.
-      - name: Check formatting
-        if: always()
-        run: pnpm format:check
+            # The four gates, in the order that fails fastest. Formatting first
+            # because it is a second, and the slowest gate is the test suite.
+            #
+            # Every gate runs even when an earlier one has failed. This workflow is
+            # the evidence the migration gate is read against, and evidence that
+            # stops at the first failure is evidence about one gate.
+            - name: Check formatting
+              if: always()
+              run: pnpm format:check
 
-      - name: Lint
-        if: always()
-        run: pnpm lint:ci
+            - name: Lint
+              if: always()
+              run: pnpm lint:ci
 
-      # Initial duplication baseline: report findings without introducing
-      # a percentage gate before the existing clones have been reviewed.
-      - name: Report code duplication
-        run: pnpm run duplicates
-        continue-on-error: true
+            # Initial duplication baseline: report findings without introducing
+            # a percentage gate before the existing clones have been reviewed.
+            - name: Report code duplication
+              run: pnpm run duplicates
+              continue-on-error: true
 
-      - name: Typecheck
-        if: always()
-        run: pnpm typecheck
+            - name: Typecheck
+              if: always()
+              run: pnpm typecheck
 
-      # The root suite and every workspace suite. `--workspace-concurrency=1`
-      # is the repository's own choice: the suites share temporary roots, and
-      # running them at once has them collide.
-      #
-      # The root suite's Rulesync check installs the pinned skill sources from
-      # GitHub. An unauthenticated GitHub API allows 60 requests an hour per
-      # address, so a runner behind a shared address reaches that limit and the
-      # gate fails on the quota rather than on the code. The automatic token
-      # raises the limit, and the permissions here are read-only.
-      #
-      # The inventory suite skips its enforcement assertion unless the
-      # environment asks for it, so a lane that does not set the flag measures
-      # nothing about the legacy implementation files it is meant to keep out
-      # of the tree.
-      - name: Test
-        if: always()
-        env:
-          AUTODEV_ENFORCE_INVENTORY: "1"
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm test
+            # The root suite and every workspace suite. `--workspace-concurrency=1`
+            # is the repository's own choice: the suites share temporary roots, and
+            # running them at once has them collide.
+            #
+            # The root suite's Rulesync check installs the pinned skill sources from
+            # GitHub. An unauthenticated GitHub API allows 60 requests an hour per
+            # address, so a runner behind a shared address reaches that limit and the
+            # gate fails on the quota rather than on the code. The automatic token
+            # raises the limit, and the permissions here are read-only.
+            #
+            # The inventory suite skips its enforcement assertion unless the
+            # environment asks for it, so a lane that does not set the flag measures
+            # nothing about the legacy implementation files it is meant to keep out
+            # of the tree.
+            - name: Test
+              if: always()
+              env:
+                  AUTODEV_ENFORCE_INVENTORY: "1"
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: pnpm test
 
-      # Tests named `[host] ...` need what a confined command cannot have: a
-      # nested Seatbelt profile, setuid `/bin/ps`, the Keychain, the host's
-      # Python, Chromium or network. `pnpm test` skips them so it passes inside
-      # the Commands sandbox; this lane runs exactly those, unconfined.
-      - name: Host integration tests
-        if: always()
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm run test:host
+            # Tests named `[host] ...` need what a confined command cannot have: a
+            # nested Seatbelt profile, setuid `/bin/ps`, the Keychain, the host's
+            # Python, Chromium or network. `pnpm test` skips them so it passes inside
+            # the Commands sandbox; this lane runs exactly those, unconfined.
+            - name: Host integration tests
+              if: always()
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: pnpm run test:host
 
-  sandbox:
-    # The playtesting sandbox runs an approved container, and a container needs
-    # a daemon. A macOS runner has no Docker daemon, so the sandbox contract
-    # cannot be measured there: the suite fails on the missing socket rather
-    # than on the sandbox. It is measured here, where a daemon exists, rather
-    # than skipped where one does not.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
+    sandbox:
+        # The playtesting sandbox runs an approved container, and a container needs
+        # a daemon. A macOS runner has no Docker daemon, so the sandbox contract
+        # cannot be measured there: the suite fails on the missing socket rather
+        # than on the sandbox. It is measured here, where a daemon exists, rather
+        # than skipped where one does not.
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v6
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v6
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+            - name: Setup Node
+              uses: actions/setup-node@v6
+              with:
+                  node-version-file: .node-version
+                  cache: pnpm
+                  cache-dependency-path: pnpm-lock.yaml
 
-      - name: Install AutoDev dependencies
-        run: pnpm install --frozen-lockfile
+            - name: Install AutoDev dependencies
+              run: pnpm install --frozen-lockfile
 
-      - name: Check generated Incur operation types on Linux
-        run: pnpm check:operation-types
+            - name: Check generated Incur operation types on Linux
+              run: pnpm check:operation-types
 
-      - name: Test Incur operation parity on Linux
-        working-directory: runtime
-        run: >-
-          node
-          --import ./tests/support/isolate-autodev-state.ts
-          --test
-          tests/autodev-mcp.test.ts
-          tests/autodev-operations-cli.test.ts
-          tests/playtesting-operation-definitions.test.ts
-          tests/control-api-operations.test.ts
-          tests/control-api-mcp-evidence.test.ts
-          tests/control-api-preflight.test.ts
-          tests/operation-transport.integration.test.ts
-          tests/operation-supergateway-stdio.integration.test.ts
-          tests/qualification-operation.test.ts
-          tests/control-api-github.test.ts
+            - name: Test Incur operation parity on Linux
+              working-directory: runtime
+              run: >-
+                  node
+                  --import ./tests/support/isolate-autodev-state.ts
+                  --test
+                  tests/autodev-mcp.test.ts
+                  tests/autodev-operations-cli.test.ts
+                  tests/playtesting-operation-definitions.test.ts
+                  tests/control-api-operations.test.ts
+                  tests/model-enablement-operation.test.ts
+                  tests/chatgpt-tunnel-operations.test.ts
+                  tests/mcp-tool-inventory.test.ts
+                  tests/workspace-playtest-approval-operations.test.ts
+                  tests/workspace-visual-playtest-target-operations.test.ts
+                  tests/config-import.test.ts
+                  tests/workspace-command-scripts-operations.test.ts
+                  tests/control-api-mcp-evidence.test.ts
+                  tests/control-api-preflight.test.ts
+                  tests/operation-transport.integration.test.ts
+                  tests/operation-supergateway-stdio.integration.test.ts
+                  tests/qualification-operation.test.ts
+                  tests/control-api-github.test.ts
 
-      - name: Test pinned Supergateway MCP transport on Linux
-        env:
-          AUTODEV_TEST_SUPERGATEWAY: "1"
-        working-directory: runtime
-        run: >-
-          node
-          --import ./tests/support/isolate-autodev-state.ts
-          --test
-          --test-name-pattern
-          "real combined MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery"
-          tests/chatgpt-supergateway.integration.test.ts
+            - name: Test pinned Supergateway MCP transport on Linux
+              env:
+                  AUTODEV_TEST_SUPERGATEWAY: "1"
+              working-directory: runtime
+              run: >-
+                  node
+                  --import ./tests/support/isolate-autodev-state.ts
+                  --test
+                  --test-name-pattern
+                  "real combined MCP protocol: pagination, images, cancellation, list changes and backend failure/recovery"
+                  tests/chatgpt-supergateway.integration.test.ts
 
-      - name: Test portable Commands MCP task lifecycle on Linux
-        working-directory: runtime
-        run: >-
-          node
-          --import ./tests/support/isolate-autodev-state.ts
-          --test
-          --test-skip-pattern
-          '^\[host\] '
-          tests/command-task-store.test.ts
-          tests/command-workspace-lease.test.ts
-          tests/command-scheduler-admission.test.ts
-          tests/commands-mcp.test.ts
+            - name: Test portable Commands MCP task lifecycle on Linux
+              working-directory: runtime
+              run: >-
+                  node
+                  --import ./tests/support/isolate-autodev-state.ts
+                  --test
+                  --test-skip-pattern
+                  '^\[host\] '
+                  tests/command-task-store.test.ts
+                  tests/command-workspace-lease.test.ts
+                  tests/command-scheduler-admission.test.ts
+                  tests/commands-mcp.test.ts
 
-      - name: Test the container sandbox
-        working-directory: runtime
-        run: >-
-          node --test
-          tests/playtesting-docker-sandbox.test.ts
-          tests/playtesting-generic-adapter-episode.test.ts
+            - name: Test the container sandbox
+              working-directory: runtime
+              run: >-
+                  node --test
+                  tests/playtesting-docker-sandbox.test.ts
+                  tests/playtesting-generic-adapter-episode.test.ts
 
-  operations-latest-node:
-    # Run the transport surface on current hosted images for each supported
-    # OS and architecture with the latest Node 26 release.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
+    operations-latest-node:
+        # Run the transport surface on current hosted images for each supported
+        # OS and architecture with the latest Node 26 release.
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [macos-15, macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm]
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v6
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v6
 
-      - name: Setup latest supported Node 26
-        uses: actions/setup-node@v6
-        with:
-          node-version: "26"
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+            - name: Setup latest supported Node 26
+              uses: actions/setup-node@v6
+              with:
+                  node-version: "26"
+                  cache: pnpm
+                  cache-dependency-path: pnpm-lock.yaml
 
-      - name: Install AutoDev dependencies
-        run: pnpm install --frozen-lockfile
+            - name: Install AutoDev dependencies
+              run: pnpm install --frozen-lockfile
 
-      - name: Check generated Incur operation types on latest Node 26
-        run: pnpm check:operation-types
+            - name: Check generated Incur operation types on latest Node 26
+              run: pnpm check:operation-types
 
-      - name: Test Incur operation surfaces on latest Node 26
-        working-directory: runtime
-        run: >-
-          node
-          --import ./tests/support/isolate-autodev-state.ts
-          --test
-          tests/autodev-mcp.test.ts
-          tests/autodev-operations-cli.test.ts
-          tests/playtesting-operation-definitions.test.ts
-          tests/control-api-operations.test.ts
-          tests/control-api-mcp-evidence.test.ts
-          tests/control-api-preflight.test.ts
-          tests/operation-transport.integration.test.ts
-          tests/operation-supergateway-stdio.integration.test.ts
-          tests/qualification-operation.test.ts
-          tests/control-api-github.test.ts
+            - name: Test Incur operation surfaces on latest Node 26
+              working-directory: runtime
+              run: >-
+                  node
+                  --import ./tests/support/isolate-autodev-state.ts
+                  --test
+                  tests/autodev-mcp.test.ts
+                  tests/autodev-operations-cli.test.ts
+                  tests/playtesting-operation-definitions.test.ts
+                  tests/control-api-operations.test.ts
+                  tests/model-enablement-operation.test.ts
+                  tests/chatgpt-tunnel-operations.test.ts
+                  tests/mcp-tool-inventory.test.ts
+                  tests/workspace-playtest-approval-operations.test.ts
+                  tests/workspace-visual-playtest-target-operations.test.ts
+                  tests/config-import.test.ts
+                  tests/workspace-command-scripts-operations.test.ts
+                  tests/control-api-concurrency-reconciliation.test.ts
+                  tests/control-api-mcp-evidence.test.ts
+                  tests/control-api-preflight.test.ts
+                  tests/operation-transport.integration.test.ts
+                  tests/operation-supergateway-stdio.integration.test.ts
+                  tests/qualification-operation.test.ts
+                  tests/control-api-github.test.ts
 
-  windows:
-    # Native Windows is a first-class target. This lane checks the pinned
-    # minimum Node version and the operation transport surface there.
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
+            - name: Test provider operation reconciliation parity on Unix
+              if: runner.os != 'Windows'
+              working-directory: runtime
+              run: >-
+                  node
+                  --import ./tests/support/isolate-autodev-state.ts
+                  --test
+                  tests/control-api-provider-reconciliation.test.ts
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+    windows:
+        # Native Windows is a first-class target. This lane checks the pinned
+        # minimum Node version and the operation transport surface there.
+        runs-on: windows-latest
+        timeout-minutes: 30
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v6
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v6
 
-      - name: Install AutoDev dependencies
-        run: pnpm install --frozen-lockfile
+            - name: Setup Node
+              uses: actions/setup-node@v6
+              with:
+                  node-version-file: .node-version
+                  cache: pnpm
+                  cache-dependency-path: pnpm-lock.yaml
 
-      - name: Check generated Incur operation types on Windows
-        run: pnpm check:operation-types
+            - name: Install AutoDev dependencies
+              run: pnpm install --frozen-lockfile
 
-      - name: Test Incur operation and transport surfaces on Windows
-        working-directory: runtime
-        run: >-
-          node
-          --import ./tests/support/isolate-autodev-state.ts
-          --test
-          tests/autodev-mcp.test.ts
-          tests/autodev-operations-cli.test.ts
-          tests/autodev-diagnostics.test.ts
-          tests/playtesting-operation-definitions.test.ts
-          tests/control-api-diagnostics.test.ts
-          tests/control-api-operations.test.ts
-          tests/control-api-mcp-evidence.test.ts
-          tests/control-api-preflight.test.ts
-          tests/operation-transport.integration.test.ts
-          tests/operation-supergateway-stdio.integration.test.ts
-          tests/qualification-operation.test.ts
-          tests/control-api-github.test.ts
+            - name: Check generated Incur operation types on Windows
+              run: pnpm check:operation-types
+
+            - name: Test Incur operation and transport surfaces on Windows
+              working-directory: runtime
+              run: >-
+                  node
+                  --import ./tests/support/isolate-autodev-state.ts
+                  --test
+                  tests/autodev-mcp.test.ts
+                  tests/autodev-operations-cli.test.ts
+                  tests/autodev-diagnostics.test.ts
+                  tests/playtesting-operation-definitions.test.ts
+                  tests/control-api-diagnostics.test.ts
+                  tests/control-api-operations.test.ts
+                  tests/model-enablement-operation.test.ts
+                  tests/chatgpt-tunnel-operations.test.ts
+                  tests/mcp-tool-inventory.test.ts
+                  tests/workspace-playtest-approval-operations.test.ts
+                  tests/workspace-visual-playtest-target-operations.test.ts
+                  tests/config-import.test.ts
+                  tests/workspace-command-scripts-operations.test.ts
+                  tests/control-api-mcp-evidence.test.ts
+                  tests/control-api-preflight.test.ts
+                  tests/operation-transport.integration.test.ts
+                  tests/operation-supergateway-stdio.integration.test.ts
+                  tests/qualification-operation.test.ts
+                  tests/control-api-github.test.ts

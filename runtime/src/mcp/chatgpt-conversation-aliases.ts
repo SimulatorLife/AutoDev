@@ -16,7 +16,7 @@ Only source-confirmed proof is persisted:
 Nothing here guesses a mapping from an opaque `openai/session` digest, workspace,
 timestamps, or hashing a browser UUID.
 */
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, lstatSync } from "node:fs";
 import path from "node:path";
 
@@ -33,6 +33,7 @@ import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
 import { type ChatgptBrowserTabDriver, isChatgptTabGone, isChatgptTabUnavailable } from "./chatgpt-browser-turns.ts";
 import { BROWSER_ENROLLMENT_CHALLENGE_PATTERN } from "./chatgpt-goals.ts";
@@ -101,16 +102,6 @@ function upsertVerifiedAlias(
     if (existingIndex === -1) return [...aliases, candidate];
     // Preserve the earliest verified record for an identical mapping without duplicating.
     return [...aliases];
-}
-
-function sha256Hex(value: string): string {
-    return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-function isDigestMatch(expectedHex: string, candidate: string): boolean {
-    const left = Buffer.from(expectedHex, "hex");
-    const right = Buffer.from(sha256Hex(candidate), "hex");
-    return left.length === right.length && timingSafeEqual(left, right);
 }
 
 const LEASE_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
@@ -286,7 +277,7 @@ export function createChatgptConversationAliasStore(directory: string): ChatgptC
             const nowIso = new Date(now).toISOString();
             return withAliasStoreLock(root, "exclusive", () => {
                 const current = readLocked();
-                const target = current.pendingVerifications.find((entry) => isDigestMatch(entry.challengeDigest, challenge));
+                const target = current.pendingVerifications.find((entry) => isSha256DigestMatch(entry.challengeDigest, challenge));
                 if (!target) return null;
                 const remaining = current.pendingVerifications.filter((entry) => entry.id !== target.id && Date.parse(entry.expiresAt) > now);
                 if (Date.parse(target.expiresAt) <= now) {

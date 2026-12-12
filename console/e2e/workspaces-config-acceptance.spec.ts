@@ -46,24 +46,26 @@ async function readWorkspaceConfig(request: APIRequestContext): Promise<{
     agentRoles: string[] | null;
     revision: string;
 }> {
-    const response = await request.get(`${FIXTURE_BASE_URL}/control/workspaces`);
+    const response = await request.get(`${FIXTURE_BASE_URL}/control/operations/list-workspace-catalog`);
     expect(response.ok()).toBe(true);
     const body = (await response.json()) as {
-        revision: string;
-        workspaces: {
-            id: string;
-            baseBranch: string;
-            enabled: boolean;
-            agentRoles: string[] | null;
-        }[];
+        data: {
+            revision: string;
+            workspaces: {
+                id: string;
+                baseBranch: string;
+                enabled: boolean;
+                agentRoles: string[] | null;
+            }[];
+        };
     };
-    const workspace = body.workspaces.find((entry) => entry.id === WORKSPACE_ID);
+    const workspace = body.data.workspaces.find((entry) => entry.id === WORKSPACE_ID);
     expect(workspace).toBeDefined();
     return {
         enabled: workspace?.enabled ?? false,
         baseBranch: workspace?.baseBranch ?? "",
         agentRoles: workspace?.agentRoles ?? null,
-        revision: body.revision
+        revision: body.data.revision
     };
 }
 

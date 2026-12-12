@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_SKILLS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 import { executionContractRevision } from "@simulatorlife/autodev-data";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -23,6 +24,7 @@ and the write that refuses to put it anywhere else.
 const SERVICE_TOKEN = "s".repeat(64);
 const OPERATOR_ACTOR = "test-operator";
 const WORKSPACE = "SimulatorLife/AutoDev";
+const SKILLS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_SKILLS_OPERATION_NAME}`;
 
 function request(method: string, url: string, actor: string, body?: Record<string, unknown>): IncomingMessage {
     const headers: Record<string, string> = {
@@ -178,7 +180,8 @@ function harness(): Harness {
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {
-                    parsed = JSON.parse(response.body) as Record<string, unknown>;
+                    const envelope = JSON.parse(response.body) as Record<string, unknown>;
+                    parsed = (envelope.data as Record<string, unknown> | undefined) ?? envelope;
                 } catch {
                     parsed = null;
                 }
@@ -199,7 +202,7 @@ function skillRow(body: unknown, name: string): SkillRow | undefined {
 test("the read says where a skill is installed and which workspace it belongs to", async () => {
     const h = harness();
     try {
-        const response = await h.call("GET", "/control/skills");
+        const response = await h.call("GET", SKILLS_OPERATION_PATH);
         assert.equal(response.status, 200);
 
         const repositoryOnly = skillRow(response.body, "repo-only");
@@ -240,7 +243,7 @@ test("observed skill reads report uses and failed reads as separate counts", asy
             workspace: "ws-skill-scope"
         });
 
-        const response = await h.call("GET", "/control/skills");
+        const response = await h.call("GET", SKILLS_OPERATION_PATH);
         assert.equal(response.body?.telemetryObserved, true);
         const observedRow = skillRow(response.body, "release-checklist");
         // A failed read delivered no skill: it is a failure, not a use.
@@ -259,7 +262,7 @@ test("observed skill reads report uses and failed reads as separate counts", asy
 test("no skill telemetry at all is reported as not observed", async () => {
     const h = harness();
     try {
-        const response = await h.call("GET", "/control/skills");
+        const response = await h.call("GET", SKILLS_OPERATION_PATH);
         assert.equal(response.body?.telemetryObserved, false);
         assert.equal(skillRow(response.body, "release-checklist")?.observedUse, null);
     } finally {

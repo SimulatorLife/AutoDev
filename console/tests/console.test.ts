@@ -7,11 +7,10 @@ import test from "node:test";
 import {
     type AgentDefinition,
     APPROVAL_POLICIES,
-    CANONICAL_NAV_GROUPS,
-    CANONICAL_NAVIGATION,
-    type CanonicalNavSection,
     type ChatgptTunnelStatus,
     compareStrings,
+    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
     CONTROL_API_TOOLS_OPERATION_NAME,
@@ -39,6 +38,7 @@ import { NextRequest } from "next/server.js";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { CANONICAL_NAV_GROUPS, CANONICAL_NAVIGATION, type CanonicalNavSection } from "../src/lib/navigation.ts";
 import * as chatgptTunnelRoute from "../app/api/chatgpt-tunnel/route.ts";
 import * as mcpServerRoute from "../app/api/mcps/[name]/route.ts";
 import * as modelRoute from "../app/api/models/[provider]/[model]/route.ts";
@@ -3545,12 +3545,12 @@ test("Control API detail fetchers encode identifiers and preserve not-found stat
         serviceToken: "server-only"
     };
 
-    const agent = await fetchAgentDetail("role/name", config, { fetchImpl });
+    const agent = await fetchAgentDetail("role-name", config, { fetchImpl });
     const prompt = await fetchPromptDetail("name with spaces", config, {
         fetchImpl
     });
 
-    assert.equal(urls[0], "http://127.0.0.1:4101/control/agents/role%2Fname");
+    assert.equal(urls[0], `http://127.0.0.1:4101/control/operations/${CONTROL_API_AGENT_DETAIL_OPERATION_NAME}?role=role-name`);
     assert.equal(urls[1], "http://127.0.0.1:4101/control/operations/get-prompt-detail?name=name%20with%20spaces");
     assert.equal(agent.kind, "http-error");
     assert.equal(agent.status, 404);
@@ -13485,7 +13485,7 @@ test("provider-role Console route returns an unconfirmed failure when Runtime re
     );
 });
 
-test("model Console route sends a typed model PATCH and returns to the toggle's page", async () => {
+test("model Console route uses the canonical enablement operation and returns to the toggle's page", async () => {
     const token = "model-route-server-token";
     const requests: Array<{
         readonly url: string;
@@ -13496,13 +13496,14 @@ test("model Console route sends a typed model PATCH and returns to the toggle's 
     await withControlRouteEnvironment(
         token,
         async (input, init) => {
+            const request = input instanceof Request ? input : new Request(input, init);
             requests.push({
-                url: String(input),
-                method: init?.method,
-                headers: new Headers(init?.headers),
-                body: String(init?.body ?? "")
+                url: request.url,
+                method: request.method,
+                headers: request.headers,
+                body: await request.text()
             });
-            return Response.json({
+            return incurOperationResponse({
                 schema: "autodev-control-model-v2",
                 provider: "antigravity-gemini",
                 model: "gemini-3.8-flash-high",
@@ -13544,10 +13545,12 @@ test("model Console route sends a typed model PATCH and returns to the toggle's 
             assert.equal(response.status, 303);
             assert.equal(response.headers.get("location"), "/providers?tab=models");
             assert.equal(requests.length, 1);
-            assert.equal(requests[0]?.url, "http://127.0.0.1:4101/control/models/antigravity-gemini/gemini-3.8-flash-high");
+            assert.equal(requests[0]?.url, "http://127.0.0.1:4101/control/operations/update-model-enablement");
             assert.equal(requests[0]?.method, "PATCH");
             assert.equal(requests[0]?.headers.get("authorization"), "Bearer " + token);
             assert.deepEqual(JSON.parse(requests[0]?.body ?? "{}"), {
+                provider: "antigravity-gemini",
+                model: "gemini-3.8-flash-high",
                 enabled: false
             });
         }
@@ -17459,8 +17462,13 @@ test("ChatGPT tunnel Console route enforces same-origin and forwards valid mutat
             });
             return Response.json({
                 schema: "autodev-chatgpt-tunnel-v2",
-                revision: "b".repeat(64)
-            });
+                revision: "b".repeat(64),
+                configured: true,
+                enabled: false,
+                ready: false,
+                roles: ["orchestrator"],
+                tunnelId: "tunnel_fixture"
+            } satisfies ChatgptTunnelStatus);
         },
         async () => {
             const revision = "a".repeat(64);
@@ -17515,7 +17523,10 @@ test("ChatGPT tunnel Console route enforces same-origin and forwards valid mutat
             );
             assert.equal(disabled.headers.get("location"), "/mcps?tunnel=ok");
             assert.equal(requests.length, 1);
-            assert.match(requests[0]!.url, /\/control\/chatgpt-tunnel$/u);
+            assert.equal(
+                new URL(requests[0]!.url).pathname,
+                "/control/operations/" + CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME
+            );
             assert.equal(requests[0]!.method, "POST");
             assert.deepEqual(requests[0]!.body, {
                 action: "disable",

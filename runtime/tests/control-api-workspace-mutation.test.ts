@@ -330,12 +330,3 @@ test("a workspace write without an operator is refused", async () => {
 
     assert.equal(readFileSync(options.catalogPath, "utf8"), before);
 });
-
-test("the superseded direct workspace routes are retired", async () => {
-    const options = fixture();
-    const collection = await call("GET", "/control/workspaces", options);
-    const detail = await call("PATCH", "/control/workspaces/SimulatorLife/AutoDev", options, { enabled: false });
-    assert.equal(collection.statusCode, 404);
-    assert.equal(detail.statusCode, 404);
-    assert.equal(errorCode(detail.body), "autodev_control_api_unknown_path");
-});

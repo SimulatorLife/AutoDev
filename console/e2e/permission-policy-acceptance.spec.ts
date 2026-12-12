@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
+import { CONTROL_API_PERMISSIONS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const PERMISSIONS_URL = "/permissions";
@@ -24,17 +25,19 @@ async function readPermissionPolicy(request: APIRequestContext): Promise<{
     webSearch: boolean;
     revision: string;
 }> {
-    const response = await request.get(`${FIXTURE_BASE_URL}/control/permissions`);
+    const response = await request.get(`${FIXTURE_BASE_URL}/control/operations/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`);
     expect(response.ok()).toBe(true);
     const body = (await response.json()) as {
-        revision: string;
-        policy: {
-            approvalPolicy: string;
-            approvalsReviewer: string;
-            webSearch: boolean;
+        data: {
+            revision: string;
+            policy: {
+                approvalPolicy: string;
+                approvalsReviewer: string;
+                webSearch: boolean;
+            };
         };
     };
-    return { ...body.policy, revision: body.revision };
+    return { ...body.data.policy, revision: body.data.revision };
 }
 
 /**

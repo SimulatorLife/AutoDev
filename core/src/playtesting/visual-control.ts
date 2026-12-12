@@ -9,6 +9,7 @@ input boundary.
 */
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { isBoundedText as isText } from "../shared/text-guards.ts";
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
     WORKSPACE_VISUAL_PLAYTEST_INPUTS,
@@ -239,18 +240,6 @@ const TEXT_CONTROL_ROLES = new Set<PlaytestVisualControlRole>(["textbox", "combo
 function hasOnlyKeys(value: Readonly<Record<string, unknown>>, allowed: readonly string[]): boolean {
     const keys = new Set(allowed);
     return Object.keys(value).every((key) => keys.has(key));
-}
-
-function isText(value: unknown, maximum: number): value is string {
-    return (
-        typeof value === "string" &&
-        value.trim().length > 0 &&
-        value.length <= maximum &&
-        ![...value].some((character) => {
-            const point = character.codePointAt(0) ?? 0;
-            return point < 32 || point === 127;
-        })
-    );
 }
 
 function isFiniteNumber(value: unknown): value is number {

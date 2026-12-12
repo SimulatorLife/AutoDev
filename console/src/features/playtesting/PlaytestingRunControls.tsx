@@ -1,7 +1,7 @@
 "use client";
 
 import {
-    assertWorkspaceVisualPlaytestLimits,
+    workspaceVisualPlaytestLimitsSchema,
     type ControlApiPlaytestingCapabilitiesResponse,
     type ControlApiPlaytestingRunRequestLookupResponse,
     type ControlApiPlaytestingRunStartedResponse,
@@ -716,12 +716,9 @@ function restorePendingLaunch(serialized: string, workspaceId: string): Recovera
     ) {
         return null;
     }
-    try {
-        assertWorkspaceVisualPlaytestLimits(value.limits);
-    } catch {
-        return null;
-    }
-    return value as unknown as AutonomousVisualPlaytestLaunchRequest;
+    const parsedLimits = workspaceVisualPlaytestLimitsSchema.safeParse(value.limits);
+    if (!parsedLimits.success) return null;
+    return { ...value, limits: parsedLimits.data } as unknown as AutonomousVisualPlaytestLaunchRequest;
 }
 
 function isRunRequestLookup(value: unknown, workspaceId: string, requestId: string): value is ControlApiPlaytestingRunRequestLookupResponse {

@@ -395,14 +395,19 @@ test("ensureWorkspaceCatalogFile, upsertWorkspaceCatalogEntry, and removeWorkspa
         assert.equal(created.created, true);
         assert.deepEqual(readWorkspaceCatalogFile(file).workspaces, []);
 
-        upsertWorkspaceCatalogEntry(file, makeWorkspace({ id: "alice/app" }));
-        upsertWorkspaceCatalogEntry(file, makeWorkspace({ id: "acme/app", kind: "local", visibility: "local", commandProfile: "none" }));
+        let revision = created.revision;
+        revision = upsertWorkspaceCatalogEntry(file, makeWorkspace({ id: "alice/app" }), revision).revision;
+        revision = upsertWorkspaceCatalogEntry(
+            file,
+            makeWorkspace({ id: "acme/app", kind: "local", visibility: "local", commandProfile: "none" }),
+            revision
+        ).revision;
         assert.deepEqual(
             readWorkspaceCatalogFile(file).workspaces.map((w) => w.id),
             ["alice/app", "acme/app"]
         );
 
-        const removed = removeWorkspaceCatalogEntry(file, "alice/app");
+        const removed = removeWorkspaceCatalogEntry(file, "alice/app", revision);
         assert.equal(removed.removed, true);
         assert.deepEqual(
             readWorkspaceCatalogFile(file).workspaces.map((w) => w.id),

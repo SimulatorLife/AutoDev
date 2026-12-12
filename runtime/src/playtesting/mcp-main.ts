@@ -208,7 +208,7 @@ export function playtestMcpSessionProvider(config: PlaytestStdioConfig): Playtes
 }
 
 type PlaytestingOperationOverrides = Partial<
-    Pick<PlaytestMcpOptions, "sessionProvider" | "playtestRunControl" | "playtestRepository" | "approvalRepository" | "readWorkspaceCatalog">
+    Pick<PlaytestMcpOptions, "sessionProvider" | "playtestRunControl" | "playtestRepository" | "approvalRepository" | "readWorkspaceCatalog" | "capabilityVisualTargetRepository" | "capabilityActor" | "visualReadinessProbes">
 >;
 
 type PlaytestingOperationOptionsInput = {
@@ -248,7 +248,10 @@ export function createPlaytestingOperationOptions({
         get approvalRepository() {
             return (approvalRepository ??= new WorkspacePlaytestApprovalRepository());
         },
-        readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog())
+        readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog()),
+        ...(overrides.capabilityVisualTargetRepository !== undefined && { capabilityVisualTargetRepository: overrides.capabilityVisualTargetRepository }),
+        ...(overrides.capabilityActor !== undefined && { capabilityActor: overrides.capabilityActor }),
+        ...(overrides.visualReadinessProbes !== undefined && { visualReadinessProbes: overrides.visualReadinessProbes })
     };
 }
 

@@ -8,12 +8,12 @@ admitted workspace labels) recorded at gateway admission. Never grants
 authority, never guesses by workspace or time, and fails closed to empty when
 missing, symlinked, world-readable, or malformed.
 */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { compareStrings, isChatgptConversationDigest, isRecord, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 
-const MAX_EXTERNAL_WORKSPACES_BYTES = 1024 * 1024;
+import { readPrivateDiagnosticJson } from "./private-json.ts";
+
 const NATIVE_CHATGPT_PREFIX = "native:chatgpt:";
 const ROLE_PATTERN = /^[a-z0-9-]+$/u;
 const WORKSPACE_LABEL_PATTERN = /^[A-Za-z0-9_. -]{1,128}$/u;
@@ -47,25 +47,8 @@ function parseBindingEntry(raw: unknown): ChatgptWorkspaceBindingEvidence | null
 }
 
 export function readChatgptWorkspaceBindings(codexHome: string): readonly ChatgptWorkspaceBindingEvidence[] {
-    const file = externalWorkspacesFile(codexHome);
     try {
-        const directoryStat = lstatSync(path.dirname(file));
-        if (!directoryStat.isDirectory() || (directoryStat.mode & 0o077) !== 0) return [];
-    } catch {
-        return [];
-    }
-    let descriptor: number;
-    try {
-        descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch {
-        return [];
-    }
-    try {
-        const stat = fstatSync(descriptor);
-        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > MAX_EXTERNAL_WORKSPACES_BYTES) {
-            return [];
-        }
-        const parsed: unknown = JSON.parse(readFileSync(descriptor, "utf8"));
+        const parsed = readPrivateDiagnosticJson(externalWorkspacesFile(codexHome));
         if (!isRecord(parsed)) return [];
         const entries: ChatgptWorkspaceBindingEvidence[] = [];
         // Read active bindings and archived historical bindings (workspace switches,
@@ -80,8 +63,6 @@ export function readChatgptWorkspaceBindings(codexHome: string): readonly Chatgp
         return entries;
     } catch {
         return [];
-    } finally {
-        closeSync(descriptor);
     }
 }
 

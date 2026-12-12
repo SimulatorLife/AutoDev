@@ -8,8 +8,11 @@ import test from "node:test";
 import {
     loadWorkspaceCatalog,
     readWorkspaceCatalogFile,
+    removeWorkspaceCatalogEntry,
     updateWorkspaceCatalogEntry,
+    upsertWorkspaceCatalogEntry,
     WorkspaceCatalogConflictError,
+    WorkspaceCatalogError,
     WorkspaceCatalogUnknownWorkspaceError,
     WorkspaceCatalogValidationError
 } from "../src/config/workspace-catalog.ts";
@@ -57,6 +60,162 @@ function fixture(): string {
 function revisionOf(catalogPath: string): string {
     return createHash("sha256").update(readFileSync(catalogPath)).digest("hex");
 }
+
+test("an upsert adds a workspace using the catalog revision it read", () => {
+    const catalogPath = fixture();
+    const revision = revisionOf(catalogPath);
+    const workspace = {
+        id: "SimulatorLife/New-Workspace",
+        baseBranch: "main",
+        enabled: false,
+        agentRoles: null
+    };
+
+    const written = upsertWorkspaceCatalogEntry(catalogPath, workspace, revision);
+
+    assert.equal(written.created, true);
+    assert.equal(written.workspace.id, workspace.id);
+    assert.equal(written.revision, revisionOf(catalogPath));
+    assert.notEqual(written.revision, revision);
+    assert.deepEqual(loadWorkspaceCatalog(catalogPath).workspaces.get(workspace.id), workspace);
+});
+
+test("an upsert creates a catalog when the caller observed that it was absent", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-workspace-catalog-create-"));
+    createdRoots.push(root);
+    const catalogPath = path.join(root, "config", "workspaces.json");
+    const workspace = {
+        id: "SimulatorLife/New-Workspace",
+        baseBranch: "main",
+        enabled: true,
+        agentRoles: null
+    };
+
+    const written = upsertWorkspaceCatalogEntry(catalogPath, workspace, null);
+
+    assert.equal(written.created, true);
+    assert.deepEqual(loadWorkspaceCatalog(catalogPath).workspaces.get(workspace.id), workspace);
+    assert.equal(written.revision, revisionOf(catalogPath));
+    assert.ok(readFileSync(catalogPath, "utf8").endsWith("\n"));
+});
+
+test("an upsert with no observed revision never overwrites an existing catalog", () => {
+    const catalogPath = fixture();
+    const before = readFileSync(catalogPath, "utf8");
+
+    assert.throws(
+        () =>
+            upsertWorkspaceCatalogEntry(
+                catalogPath,
+                {
+                    id: "SimulatorLife/New-Workspace",
+                    baseBranch: "main",
+                    enabled: true,
+                    agentRoles: null
+                },
+                null
+            ),
+        WorkspaceCatalogConflictError
+    );
+    assert.equal(readFileSync(catalogPath, "utf8"), before);
+});
+
+test("an upsert rejects a stale revision without changing the catalog", () => {
+    const catalogPath = fixture();
+    const staleRevision = revisionOf(catalogPath);
+    writeFileSync(catalogPath, CATALOG.replace('"baseBranch": "master"', '"baseBranch": "trunk"'), "utf8");
+    const moved = readFileSync(catalogPath, "utf8");
+
+    assert.throws(
+        () =>
+            upsertWorkspaceCatalogEntry(
+                catalogPath,
+                {
+                    id: "SimulatorLife/New-Workspace",
+                    baseBranch: "main",
+                    enabled: true,
+                    agentRoles: null
+                },
+                staleRevision
+            ),
+        WorkspaceCatalogConflictError
+    );
+    assert.equal(readFileSync(catalogPath, "utf8"), moved);
+});
+
+test("an upsert replaces an existing workspace without creating a duplicate", () => {
+    const catalogPath = fixture();
+    const revision = revisionOf(catalogPath);
+    const replacement = {
+        id: "SimulatorLife/AutoDev",
+        baseBranch: "release",
+        enabled: false,
+        agentRoles: ["worker"]
+    };
+
+    const written = upsertWorkspaceCatalogEntry(catalogPath, replacement, revision);
+    const catalog = loadWorkspaceCatalog(catalogPath);
+
+    assert.equal(written.created, false);
+    assert.equal(catalog.workspaces.size, 2);
+    assert.deepEqual(catalog.workspaces.get(replacement.id), replacement);
+    assert.equal(written.revision, revisionOf(catalogPath));
+    assert.notEqual(written.revision, revision);
+});
+
+test("an upsert rejects an invalid workspace entry without changing the catalog", () => {
+    const catalogPath = fixture();
+    const revision = revisionOf(catalogPath);
+
+    assert.throws(
+        () =>
+            upsertWorkspaceCatalogEntry(
+                catalogPath,
+                {
+                    id: "SimulatorLife/New-Workspace",
+                    baseBranch: "   ",
+                    enabled: true,
+                    agentRoles: null
+                },
+                revision
+            ),
+        WorkspaceCatalogError
+    );
+    assert.equal(readFileSync(catalogPath, "utf8"), CATALOG);
+});
+
+test("a remove deletes a workspace using the catalog revision it read", () => {
+    const catalogPath = fixture();
+    const revision = revisionOf(catalogPath);
+
+    const removed = removeWorkspaceCatalogEntry(catalogPath, "SimulatorLife/AutoDev", revision);
+
+    assert.equal(removed.removed, true);
+    assert.equal(removed.revision, revisionOf(catalogPath));
+    assert.notEqual(removed.revision, revision);
+    assert.equal(loadWorkspaceCatalog(catalogPath).workspaces.has("SimulatorLife/AutoDev"), false);
+});
+
+test("a remove rejects a stale revision without changing the catalog", () => {
+    const catalogPath = fixture();
+    const staleRevision = revisionOf(catalogPath);
+    writeFileSync(catalogPath, CATALOG.replace('"baseBranch": "master"', '"baseBranch": "trunk"'), "utf8");
+    const moved = readFileSync(catalogPath, "utf8");
+
+    assert.throws(() => removeWorkspaceCatalogEntry(catalogPath, "SimulatorLife/AutoDev", staleRevision), WorkspaceCatalogConflictError);
+    assert.equal(readFileSync(catalogPath, "utf8"), moved);
+});
+
+test("a missing remove is a no-op at the revision it read", () => {
+    const catalogPath = fixture();
+    const revision = revisionOf(catalogPath);
+
+    const removed = removeWorkspaceCatalogEntry(catalogPath, "SimulatorLife/Missing", revision);
+
+    assert.equal(removed.removed, false);
+    assert.equal(removed.revision, revision);
+    assert.equal(readFileSync(catalogPath, "utf8"), CATALOG);
+});
 
 test("a write changes the catalog and answers with the revision of the file it wrote", () => {
     const catalogPath = fixture();

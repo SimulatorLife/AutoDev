@@ -205,8 +205,19 @@ test("Attribution diagnostics tracks counts, reason breakdowns, and caps unknown
     }
     const cappedStatus = tracker.attributionDiagnosticsStatus();
     assert.equal(cappedStatus.unknownWorkspaceIds.length, MAX_UNKNOWN_WORKSPACE_IDS);
+    assert.equal(cappedStatus.unknownWorkspaceIds[0], "ws-unknown-20");
     assert.equal(cappedStatus.unknownWorkspaceIds.includes("ws-bad"), false);
     assert.equal(cappedStatus.unknownWorkspaceIds.includes("ws-unknown-119"), true);
+
+    tracker.recordAttributionDiagnostic({
+        attributed: false,
+        reason: "unknown_workspace_id",
+        unknownWorkspaceId: "ws-unknown-20"
+    });
+    const refreshedStatus = tracker.attributionDiagnosticsStatus();
+    assert.equal(refreshedStatus.unknownWorkspaceIds.length, MAX_UNKNOWN_WORKSPACE_IDS);
+    assert.equal(refreshedStatus.unknownWorkspaceIds[0], "ws-unknown-21");
+    assert.equal(refreshedStatus.unknownWorkspaceIds.at(-1), "ws-unknown-20");
 
     tracker.resetAttributionDiagnostics();
     assert.equal(tracker.attributionDiagnosticsStatus().total, 0);

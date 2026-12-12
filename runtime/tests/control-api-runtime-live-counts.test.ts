@@ -33,23 +33,6 @@ async function readRuntime(): Promise<Record<string, unknown> | null> {
     return (envelope?.data as Record<string, unknown> | undefined) ?? null;
 }
 
-test("the direct runtime route is retired in favor of the canonical Incur operation", async () => {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
-    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
-    process.env.AUTODEV_CONTROL_OPERATORS = "runtime-count-test";
-    try {
-        const response = responseRecorder();
-        await didHandleControlApiRequest(authenticatedRequest("/control/runtime"), response, "/control/runtime");
-        assert.equal(response.statusCode, 404);
-    } finally {
-        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
-    }
-});
-
 test("runtime distinguishes unobserved live activity from an observed zero", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;

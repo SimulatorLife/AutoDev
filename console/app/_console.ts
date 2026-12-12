@@ -5,7 +5,7 @@ Server-only. Imports `./src/lib/server/...` and `./src/components/...`.
 Must never be imported from any client component.
 */
 
-import { type CanonicalNavSection, canonicalSectionPurpose } from "@simulatorlife/autodev-core";
+import { type CanonicalNavSection, canonicalSectionPurpose } from "../src/lib/navigation.ts";
 import React from "react";
 
 import { AppShell } from "../src/components/layout/AppShell.ts";

@@ -2,7 +2,7 @@
 Server-only, typed Playtesting batch request; Runtime owns approval and execution.
 */
 import {
-    assertWorkspaceVisualPlaytestLimits,
+    workspaceVisualPlaytestLimitsSchema,
     hasControlCharacters,
     isPlaytestVisualPolicyId,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -42,12 +42,8 @@ const ALLOWED_VISUAL_RECORD_KEYS = new Set([
     "limits"
 ]);
 function parseVisualLimits(limits: unknown): WorkspaceVisualPlaytestLimits | null {
-    try {
-        assertWorkspaceVisualPlaytestLimits(limits);
-        return limits;
-    } catch {
-        return null;
-    }
+    const parsed = workspaceVisualPlaytestLimitsSchema.safeParse(limits);
+    return parsed.success ? parsed.data : null;
 }
 
 function parseVisualLaunchRequest(record: Record<string, unknown>): PlaytestLaunchRequest | null {

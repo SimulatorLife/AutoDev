@@ -1528,10 +1528,8 @@ export async function initializeWorkerSharedState(): Promise<SharedRouterStateCl
             routingPolicy: state
         });
     });
-    COOLDOWNS.setMutationListener((cooldownSnapshot) => {
-        client.notify("update_cooldowns", {
-            cooldowns: cooldownSnapshot
-        });
+    COOLDOWNS.setMutationListener((delta) => {
+        client.notify("update_cooldown_delta", { delta });
     });
     setLocalProviderRequestsListener((counts) => {
         client.notify("update_active_provider_requests", {

@@ -108,7 +108,7 @@ test("a command invoked without its subcommand names the values it accepts", () 
     // the owning subsystem migration", which is not something a caller can do.
     for (const [command, label, expected] of [
         ["config", "config subcommand", "show, init, set, validate, or import"],
-        ["workspaces", "workspaces subcommand", "discover, add, or remove"],
+        ["workspaces", "workspaces subcommand", "discover or scripts"],
         ["render", "render target", "contract or mcp"],
         ["router", "router command", "run, ensure, or rollback"],
         ["repo", "repo subcommand", "bootstrap"],
@@ -165,7 +165,7 @@ function acceptedList(command: string): string {
             return "show, init, set, validate, or import";
         }
         case "workspaces": {
-            return "discover, add, or remove";
+            return "discover or scripts";
         }
         case "render": {
             return "contract or mcp";
@@ -214,9 +214,9 @@ test("help advertises exactly what each command accepts", async () => {
     // the link through the real dispatch path: a value the help shows must not be
     // rejected as unsupported, and a value it does not show must be.
     const help = await capture(["--", "--help"]);
-    assert.match(help, /Read the canonical catalog with `operations list-workspace-catalog`/u);
-    assert.match(help, /Update an entry with `operations update-workspace-catalog-entry`/u);
     const rows = advertisedCommands(help);
+    assert.deepEqual(rows.get("workspaces"), ["discover", "scripts"]);
+    assert.match(help, /Catalog mutations require the revision returned by its read operation/u);
     assert.deepEqual(rows.keys().toArray(), [
         "check",
         "operations",
@@ -278,14 +278,6 @@ test("help shows required and optional arguments for every render target", async
     }
     assert.match(help, /Defaults \(checkout-relative\): --subagents-dir \.rulesync\/subagents,[\s\S]*--contract config\/execution-contract\.json\./u);
     assert.match(help, /--mcp-source expects Codex TOML generated from the RuleSync MCP catalog/u);
-});
-
-test("retired workspace catalog leaves are absent from help and dispatch", async () => {
-    const help = await capture(["--", "--help"]);
-    assert.doesNotMatch(help, /workspaces (?:list|enable|disable)/u);
-    for (const command of ["list", "enable", "disable"]) {
-        assert.throws(() => runMain(["workspaces", command, "owner/repository"], STUBS), /unsupported workspaces subcommand/u);
-    }
 });
 
 test("retired gateway subcommands are absent from help and dispatch", async () => {

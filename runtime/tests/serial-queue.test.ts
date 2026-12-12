@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { createSerialQueue } from "../src/shared/serial-queue.ts";
+import { createKeyedSerialQueue, createSerialQueue } from "../src/shared/serial-queue.ts";
 
 test("createSerialQueue runs operations one at a time in call order", async () => {
     const serialize = createSerialQueue();
@@ -68,4 +68,49 @@ test("separate serial queues do not wait on each other", async () => {
     assert.equal(await second(async () => "independent"), "independent");
     release();
     await held;
+});
+
+test("createKeyedSerialQueue serializes each key while independent keys proceed", async () => {
+    const serialize = createKeyedSerialQueue();
+    const { promise: hold, resolve: release } = Promise.withResolvers<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const events: string[] = [];
+    let secondStarted = false;
+
+    const first = serialize("same", async () => {
+        events.push("first:start");
+        firstStarted.resolve();
+        await hold;
+        events.push("first:end");
+        return "first";
+    });
+    await firstStarted.promise;
+
+    const second = serialize("same", async () => {
+        secondStarted = true;
+        events.push("second");
+        return "second";
+    });
+    const independent = serialize("other", async () => {
+        events.push("other");
+        return "other";
+    });
+
+    assert.equal(await independent, "other");
+    assert.equal(secondStarted, false);
+    release();
+
+    assert.deepEqual(await Promise.all([first, second]), ["first", "second"]);
+    assert.deepEqual(events, ["first:start", "other", "first:end", "second"]);
+});
+
+test("createKeyedSerialQueue reports a failed operation and continues that key", async () => {
+    const serialize = createKeyedSerialQueue();
+    const failure = new Error("repository write failed");
+
+    await assert.rejects(
+        serialize("finding", async () => Promise.reject(failure)),
+        (error) => error === failure
+    );
+    assert.equal(await serialize("finding", async () => "next revision"), "next revision");
 });

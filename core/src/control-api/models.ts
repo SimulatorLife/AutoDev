@@ -1,19 +1,25 @@
 import { z } from "zod";
 
+import { CONTROL_API_PROVIDER_ID_PATTERN } from "./provider-model-discovery.ts";
 import { enablementWithConvergenceSchema, reconciliationViewSchema } from "./shared.ts";
 
-/**
-The body a model enablement write carries.
+export const CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME = "update-model-enablement" as const;
+export const CONTROL_API_MODEL_ENABLEMENT_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
-A model's enablement is not a compare-and-swap on a canonical file, so the
-body is the flag alone.
-*/
-export const controlApiModelEnablementPatchRequestSchema = z
+/** The single operation contract for changing one discovered model’s enablement. */
+export const controlApiModelEnablementUpdateOptionsSchema = z
     .object({
-        enabled: z.boolean()
+        provider: z
+            .string()
+            .regex(CONTROL_API_PROVIDER_ID_PATTERN)
+            .transform((value) => value.toLowerCase())
+            .describe("Provider identifier from the Runtime model catalog."),
+        model: z.string().regex(CONTROL_API_MODEL_ENABLEMENT_MODEL_ID_PATTERN).describe("Model identifier from the Runtime model catalog."),
+        enabled: z.boolean().describe("Whether the model should be enabled for routing.")
     })
-    .strict()
-    .readonly();
+    .strict();
+
+export type ControlApiModelEnablementUpdateOptions = z.infer<typeof controlApiModelEnablementUpdateOptionsSchema>;
 
 export const CONTROL_API_MODELS_SCHEMA_ID = "autodev-control-models-v2" as const;
 export const CONTROL_API_MODEL_PATCH_SCHEMA_ID = "autodev-control-model-v2" as const;

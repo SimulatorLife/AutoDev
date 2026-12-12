@@ -133,10 +133,10 @@ installed runtime. The clients' configuration now carries the cut-over:
   gateway resolves itself. Rendered from `.rulesync/mcp.jsonc`, all 14 entries
   are identical to the installed file, so the applied state and the declaration
   describe the same set.
-- `GET /control/mcp-applied` reports `convergence: "converged"` with
+- `get-mcp-applied` reports `convergence: "converged"` with
   `desiredGeneration` and `observedGeneration` equal
   (`41a1565f89d773b1c96555ce89dd8aebf3823eb816f329abedbd77add64b3bbe`), and
-  `GET /control/mcp-runtime` reports the gateway's own live evidence for the
+  `get-mcp-runtime` reports the gateway's own live evidence for the
   same period — observed servers with their health, tool counts, errors and
   role attribution.
 - The read-only install check (`bash scripts/install.sh --check`) exits **1**.

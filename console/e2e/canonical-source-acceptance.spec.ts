@@ -3,6 +3,7 @@ Read-only source and rendered content share one loaded revision.
 */
 
 import { type APIRequestContext, expect, test } from "@playwright/test";
+import { CONTROL_API_PROMPT_DETAIL_OPERATION_NAME, CONTROL_API_SKILL_CONTENT_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
 import { waitForPageContent } from "./acceptance-helpers.ts";
 
@@ -48,11 +49,11 @@ was refused must leave the source as it was, and only the service can say
 what it holds.
 */
 async function storedCanonicalSource(request: APIRequestContext, kind: "prompt" | "skill", name: string): Promise<string> {
-    const path = kind === "skill" ? `/control/skills/${name}/content` : `/control/prompts/${name}`;
-    const response = await request.get(`${FIXTURE_BASE_URL}${path}`);
+    const operation = kind === "skill" ? CONTROL_API_SKILL_CONTENT_OPERATION_NAME : CONTROL_API_PROMPT_DETAIL_OPERATION_NAME;
+    const response = await request.get(`${FIXTURE_BASE_URL}/control/operations/${operation}?name=${encodeURIComponent(name)}`);
     expect(response.ok()).toBe(true);
-    const body = (await response.json()) as { readonly content: string };
-    return body.content;
+    const body = (await response.json()) as { readonly data: { readonly content: string } };
+    return body.data.content;
 }
 
 test.beforeEach(async ({ request }) => {

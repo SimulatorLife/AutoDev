@@ -1,5 +1,9 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
-import { CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID, type ControlApiMcpToolInventoryResponse } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_MCP_APPLIED_OPERATION_NAME,
+    CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
+    type ControlApiMcpToolInventoryResponse
+} from "@simulatorlife/autodev-core";
 
 import { doesDocumentFitViewport } from "./acceptance-helpers.ts";
 
@@ -512,11 +516,11 @@ test("the MCP configuration tab refuses a write against a declaration that moved
     await expect(editor.locator('input[name="expectedRevision"]')).toHaveValue(revision);
     // And the declaration kept the change that moved it: the refused write
     // changed nothing.
-    const applied = await request.get(`${FIXTURE_BASE_URL}/control/mcp-applied`);
+    const applied = await request.get(`${FIXTURE_BASE_URL}/control/operations/${CONTROL_API_MCP_APPLIED_OPERATION_NAME}`);
     expect(applied.ok()).toBe(true);
     const declared = (await applied.json()) as {
-        declaredServers: { url: string | null }[];
+        data: { declaredServers: { url: string | null }[] };
     };
-    expect(declared.declaredServers[0]?.url).toBe(MOVED_DOCS_URL);
-    expect(declared.declaredServers[0]?.url).not.toBe(EDITED_DOCS_URL);
+    expect(declared.data.declaredServers[0]?.url).toBe(MOVED_DOCS_URL);
+    expect(declared.data.declaredServers[0]?.url).not.toBe(EDITED_DOCS_URL);
 });

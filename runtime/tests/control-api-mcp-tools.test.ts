@@ -8,27 +8,34 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME,
     CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
+    CONTROL_API_OPERATIONS_PATH,
     controlApiMcpToolInventoryResponseSchema,
     type McpToolInventoryRole
 } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "i".repeat(64);
 const OPERATOR_ACTOR = "mcp-tool-inventory-operator";
+const VIEWER_ACTOR = "mcp-tool-inventory-viewer";
+const MCP_TOOL_INVENTORY_OPERATION_PATH = CONTROL_API_OPERATIONS_PATH + "/" + CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME;
+const MCP_CATALOG_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`;
 type DiscoverMcpServerTools = (codexHome: string, role: string, server: string) => Promise<Pick<McpToolInventoryRole, "status" | "reason" | "tools">>;
 
-function request(method: string, url: string): IncomingMessage {
+function request(method: string, url: string, actor = OPERATOR_ACTOR, serviceToken: string | null = SERVICE_TOKEN): IncomingMessage {
     return Object.assign(Readable.from([]), {
         method,
         url,
         headers: {
             host: "127.0.0.1",
-            authorization: `Bearer ${SERVICE_TOKEN}`,
-            "x-autodev-actor": OPERATOR_ACTOR
+            ...(serviceToken !== null && { authorization: "Bearer " + serviceToken }),
+            "x-autodev-actor": actor
         }
     }) as unknown as IncomingMessage;
 }
@@ -38,29 +45,47 @@ function harness(
     discoverMcpServerTools?: DiscoverMcpServerTools
 ): {
     readonly restore: () => void;
-    readonly call: (method: string, url: string) => Promise<{ status: number; body: Record<string, unknown> | null }>;
+    readonly call: (
+        method: string,
+        url: string,
+        actor?: string,
+        serviceToken?: string | null
+    ) => Promise<{ status: number; body: Record<string, unknown> | null }>;
 } {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
     process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
+    process.env.AUTODEV_CONTROL_VIEWERS = VIEWER_ACTOR;
     return {
         restore: () => {
             if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
             else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
             if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
             else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+            if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
+            else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
         },
-        call: async (method, url) => {
+        call: async (method, url, actor = OPERATOR_ACTOR, serviceToken = SERVICE_TOKEN) => {
             const response = responseRecorder();
             const queryIndex = url.indexOf("?");
             const pathname = queryIndex === -1 ? url : url.slice(0, queryIndex);
-            await didHandleControlApiRequest(request(method, url), response, pathname, {
+            await didHandleControlApiRequest(request(method, url, actor, serviceToken), response, pathname, {
                 repositoryRoot: REPOSITORY_ROOT,
                 codexHome,
-                ...(discoverMcpServerTools && { discoverMcpServerTools })
+                operationsCliFactory: (environment, authenticatedActor) =>
+                    createAutoDevelopmentCli({
+                        environment,
+                        operatorActor: authenticatedActor.role === "operator" ? authenticatedActor.actor : null,
+                        ...(discoverMcpServerTools && {
+                            mcpToolInventory: { discoverServerTools: discoverMcpServerTools }
+                        })
+                    })
             });
-            return { status: response.statusCode, body: responseBody(response) };
+            const envelope = responseBody(response);
+            const body = (envelope?.data as Record<string, unknown> | undefined) ?? envelope;
+            return { status: response.statusCode, body };
         }
     };
 }
@@ -95,7 +120,7 @@ test("Control API discovers the live MCP tool inventory only on role surfaces th
         };
     });
     try {
-        const catalogue = await h.call("GET", "/control/mcps");
+        const catalogue = await h.call("GET", MCP_CATALOG_OPERATION_PATH);
         assert.equal(catalogue.status, 200);
         const server = (catalogue.body?.servers as { readonly name: string; readonly roles: readonly string[] }[]).find(
             (entry) => entry.name === "lsp"
@@ -103,7 +128,7 @@ test("Control API discovers the live MCP tool inventory only on role surfaces th
         assert.ok(server);
         assert.ok(server.roles.length > 0);
 
-        const read = await h.call("GET", "/control/mcp-tool-inventory/lsp");
+        const read = await h.call("GET", MCP_TOOL_INVENTORY_OPERATION_PATH + "?server=lsp", VIEWER_ACTOR);
         assert.equal(read.status, 200);
         const parsed = controlApiMcpToolInventoryResponseSchema.safeParse(read.body);
         assert.equal(parsed.success, true);
@@ -124,7 +149,7 @@ test("Control API discovers the live MCP tool inventory only on role surfaces th
     }
 });
 
-test("Control API keeps unavailable, unknown-server, and read-only outcomes distinct", async () => {
+test("Control API keeps unavailable, unknown-server, invalid-input, and read-only outcomes distinct", async () => {
     const home = emptyCodexHome();
     let discoveryCalls = 0;
     const h = harness(home.codexHome, async () => {
@@ -132,18 +157,31 @@ test("Control API keeps unavailable, unknown-server, and read-only outcomes dist
         return { status: "unavailable", reason: "gateway_unavailable", tools: [] };
     });
     try {
-        const unavailable = await h.call("GET", "/control/mcp-tool-inventory/lsp");
+        const unavailable = await h.call("GET", MCP_TOOL_INVENTORY_OPERATION_PATH + "?server=lsp");
         assert.equal(unavailable.status, 200);
         assert.equal(unavailable.body?.coverage, "unavailable");
         assert.equal(unavailable.body?.observedAt, null);
         assert.ok(discoveryCalls > 0);
 
         discoveryCalls = 0;
-        const unknown = await h.call("GET", "/control/mcp-tool-inventory/not-configured");
+        const unknown = await h.call("GET", MCP_TOOL_INVENTORY_OPERATION_PATH + "?server=not-configured");
         assert.equal(unknown.status, 404);
         assert.equal(discoveryCalls, 0);
 
-        const write = await h.call("POST", "/control/mcp-tool-inventory/lsp");
+        const invalid = await h.call("GET", MCP_TOOL_INVENTORY_OPERATION_PATH + "?server=bad%2Fname");
+        assert.equal(invalid.status, 400);
+        assert.equal(discoveryCalls, 0);
+
+        const unauthenticated = await h.call(
+            "GET",
+            MCP_TOOL_INVENTORY_OPERATION_PATH + "?server=lsp",
+            OPERATOR_ACTOR,
+            null
+        );
+        assert.equal(unauthenticated.status, 401);
+        assert.equal(discoveryCalls, 0);
+
+        const write = await h.call("POST", MCP_TOOL_INVENTORY_OPERATION_PATH + "?server=lsp");
         assert.equal(write.status, 405);
         assert.equal(discoveryCalls, 0);
     } finally {

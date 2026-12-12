@@ -1,6 +1,6 @@
 "use client";
 
-import type { CanonicalNavSection } from "@simulatorlife/autodev-core";
+import type { CanonicalNavSection } from "../../lib/navigation.ts";
 import React from "react";
 
 import { Icon } from "../icons/Icon.ts";

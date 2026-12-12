@@ -9,15 +9,29 @@ import { fileURLToPath } from "node:url";
 import { Parser, z } from "incur";
 
 import {
+    controlApiProviderCheckResponseSchema,
+    controlApiProviderHostPatchResponseSchema,
+    controlApiProviderLimitsPatchResponseSchema,
     controlApiProviderRolePatchResponseSchema,
+    controlApiProvidersResetResponseSchema,
     CONTROL_API_OPERATIONS_PATH,
-    CONTROL_API_PROVIDERS_OPERATION_NAME
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
+    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME
 } from "@simulatorlife/autodev-core";
 
 import { didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { historyForResource, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
-import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../src/control-api/provider-routing-mutations.ts";
+import {
+    ProviderRoutingMutationError,
+    providerControlOperationAuditResource,
+    setControlApiProviderCheckSource,
+    updateProviderRoutingControl
+} from "../src/control-api/provider-routing-mutations.ts";
+import { modelApiView } from "../src/control-api/provider-catalog.ts";
 import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
@@ -38,6 +52,12 @@ test("Incur CLI parser coerces numeric literals inside mixed unions", () => {
     assert.deepEqual(Parser.parse(["--priority", "1"], { options }).options, { priority: 1 });
     assert.deepEqual(Parser.parse(["--priority", "auto"], { options }).options, { priority: "auto" });
     assert.throws(() => Parser.parse(["--priority", "3"], { options }), { name: "Incur.ValidationError" });
+});
+
+test("Incur CLI parser treats literal true as a valueless boolean flag", () => {
+    const options = z.object({ confirm: z.literal(true) });
+
+    assert.deepEqual(Parser.parse(["--confirm"], { options }).options, { confirm: true });
 });
 
 interface ProviderReconciliation {
@@ -220,18 +240,21 @@ function createProviderOperationCli(events: string[], updateWorker?: () => void 
     });
 }
 
-async function runProviderOperationGateway(
+async function runOperationGateway(
     cli: ReturnType<typeof createAutoDevelopmentCli>,
+    operation: string,
     body: Record<string, unknown> | string,
-    role: "viewer" | "operator" = "operator"
+    role: "viewer" | "operator" = "operator",
+    method = "POST"
 ): Promise<{ readonly status: number; readonly body: Record<string, unknown> | null }> {
     const actor = role === "operator" ? OPERATOR_ACTOR : VIEWER_ACTOR;
-    const incoming = request("PATCH", PROVIDER_ROUTING_PATH, body, actor);
+    const pathname = `${CONTROL_API_OPERATIONS_PATH}/${operation}`;
+    const incoming = request(method, pathname, body, actor);
     const response = responseRecorder();
     const handled = await didHandleAutoDevelopmentOperationsRequest(
         incoming,
         response,
-        PROVIDER_ROUTING_PATH,
+        pathname,
         { actor, role },
         { cli, fetch: (forwarded) => cli.fetch(forwarded) }
     );
@@ -242,7 +265,19 @@ async function runProviderOperationGateway(
     };
 }
 
-async function callProviderOperationMcp(cli: ReturnType<typeof createAutoDevelopmentCli>, input: Record<string, unknown>): Promise<unknown> {
+async function runProviderOperationGateway(
+    cli: ReturnType<typeof createAutoDevelopmentCli>,
+    body: Record<string, unknown> | string,
+    role: "viewer" | "operator" = "operator"
+) {
+    return runOperationGateway(cli, PROVIDER_ROUTING_OPERATION_NAME, body, role, "PATCH");
+}
+
+async function callOperationMcp(
+    cli: ReturnType<typeof createAutoDevelopmentCli>,
+    operation: string,
+    input: Record<string, unknown>
+): Promise<unknown> {
     const response = await cli.fetch(
         new Request("http://autodev.test/mcp", {
             method: "POST",
@@ -251,7 +286,7 @@ async function callProviderOperationMcp(cli: ReturnType<typeof createAutoDevelop
                 jsonrpc: "2.0",
                 id: 1,
                 method: "tools/call",
-                params: { name: PROVIDER_ROUTING_OPERATION_NAME, arguments: input }
+                params: { name: operation, arguments: input }
             })
         })
     );
@@ -269,10 +304,14 @@ async function callProviderOperationMcp(cli: ReturnType<typeof createAutoDevelop
     return JSON.parse(textContent);
 }
 
-async function callProviderOperationCli(cli: ReturnType<typeof createAutoDevelopmentCli>): Promise<unknown> {
+async function callOperationCli(
+    cli: ReturnType<typeof createAutoDevelopmentCli>,
+    operation: string,
+    arguments_: readonly string[]
+): Promise<unknown> {
     const output: string[] = [];
     let exitCode: number | null = 0;
-    await cli.serve([PROVIDER_ROUTING_OPERATION_NAME, "--provider", PROVIDER, "--scope", "subagent", "--priority", "1", "--json"], {
+    await cli.serve([operation, ...arguments_, "--json"], {
         exit: (code) => {
             exitCode = code;
         },
@@ -283,6 +322,14 @@ async function callProviderOperationCli(cli: ReturnType<typeof createAutoDevelop
     assert.equal(exitCode, 0, output.join(""));
     const envelope = JSON.parse(output.join("")) as { readonly ok?: boolean; readonly data?: unknown };
     return envelope.ok === true ? envelope.data : envelope;
+}
+
+async function callProviderOperationMcp(cli: ReturnType<typeof createAutoDevelopmentCli>, input: Record<string, unknown>): Promise<unknown> {
+    return callOperationMcp(cli, PROVIDER_ROUTING_OPERATION_NAME, input);
+}
+
+async function callProviderOperationCli(cli: ReturnType<typeof createAutoDevelopmentCli>): Promise<unknown> {
+    return callOperationCli(cli, PROVIDER_ROUTING_OPERATION_NAME, ["--provider", PROVIDER, "--scope", "subagent", "--priority", "1"]);
 }
 
 function comparableProviderRoleResult(value: unknown): unknown {
@@ -342,30 +389,142 @@ test("the providers read carries each provider's own reconciliation view", async
     }
 });
 
-test("the retired provider role, agent-model and enablement routes never reach provider mutation handlers", async () => {
-    resetOperationHistoryForTests();
-    const h = await harness();
-    const before = ROUTING_POLICY.runtimeState();
-    try {
-        const retiredRoutes = [
-            [`/control/providers/${PROVIDER}`, { disabled: true }],
-            [`/control/providers/${PROVIDER}/roles/subagent`, { priority: 1, model: null }],
-            [`/control/providers/${PROVIDER}/agents/worker`, { model: "sonnet" }]
-        ] as const;
-        for (const [pathname, body] of retiredRoutes) {
-            const response = await h.call("PATCH", pathname, body, OPERATOR_ACTOR);
-            assert.equal(response.status, 404, `${pathname} is removed`);
-        }
+test("provider control operations execute the same contracts through CLI, MCP, and HTTP", async () => {
+    const originalState = ROUTING_POLICY.runtimeState();
+    const modelApiProvider = ROUTING_POLICY.providerIds().find((provider) => ROUTING_POLICY.modelApiFor(provider) !== null);
+    assert.ok(modelApiProvider, "the provider registry includes a model-API provider");
+    const availableHosts = modelApiView(modelApiProvider)?.hosts ?? [];
+    assert.ok(availableHosts.length > 0, "the model-API provider has a registered host");
 
-        assert.deepEqual(ROUTING_POLICY.runtimeState(), before);
-        const retiredAudit = historyForResource(`/control/providers/${PROVIDER}`);
-        assert.equal(retiredAudit.length, retiredRoutes.length);
-        assert.ok(
-            retiredAudit.every((entry) => entry.action === "patch" && entry.outcome === "denied" && entry.reason === "unknown_control_resource"),
-            "the gateway records route retirement denials without entering provider mutation auditing"
+    ROUTING_POLICY.setModelApiHost(modelApiProvider, null);
+    ROUTING_POLICY.setProviderLimits(PROVIDER, { perSession: 2, acrossSessions: 4 });
+    const baseline = ROUTING_POLICY.runtimeState();
+    const events: string[] = [];
+    const operation = providerOperationCli(events, { persistNow: async () => true });
+    const cli = operation.cli;
+    const checkResponse = {
+        schema: "autodev-control-provider-check-v1",
+        provider: PROVIDER,
+        check: {
+            at: "2026-12-12T00:00:00.000Z",
+            ok: true,
+            failureClass: null,
+            detail: "Provider probe succeeded."
+        },
+        health: null
+    } as const;
+    let checkCalls = 0;
+    setControlApiProviderCheckSource(async (provider) => {
+        assert.equal(provider, PROVIDER);
+        checkCalls += 1;
+        return checkResponse;
+    });
+
+    const compareReconciliation = (value: {
+        readonly status: {
+            readonly convergence: string;
+            readonly desiredGeneration: string | null;
+            readonly observedGeneration: string | null;
+            readonly lastError: string | null;
+        };
+        readonly history: readonly { readonly action: string; readonly resource: string; readonly outcome: string }[];
+    }) => ({
+        status: {
+            convergence: value.status.convergence,
+            desiredGeneration: value.status.desiredGeneration,
+            observedGeneration: value.status.observedGeneration,
+            lastError: value.status.lastError
+        },
+        history: value.history.map(({ action, resource, outcome }) => ({ action, resource, outcome }))
+    });
+
+    const compareBySurface = async <T>(
+        name: string,
+        input: Record<string, unknown>,
+        cliArguments: readonly string[],
+        parse: (value: unknown) => T,
+        project: (value: T) => unknown,
+        method: "POST" | "PATCH" = "POST"
+    ): Promise<void> => {
+        const results: T[] = [];
+        const surfaces: readonly (() => Promise<unknown>)[] = [
+            () => callOperationCli(cli, name, cliArguments),
+            () => callOperationMcp(cli, name, input),
+            async () => {
+                const response = await runOperationGateway(cli, name, input, "operator", method);
+                assert.equal(response.status, 200);
+                return response.body?.data ?? response.body;
+            }
+        ];
+        for (const invoke of surfaces) {
+            ROUTING_POLICY.restoreRuntimeState(baseline);
+            resetOperationHistoryForTests();
+            results.push(parse(await invoke()));
+        }
+        assert.deepEqual(project(results[1]!), project(results[0]!), name + " MCP uses the CLI contract");
+        assert.deepEqual(project(results[2]!), project(results[0]!), name + " HTTP uses the CLI contract");
+    };
+
+    try {
+        await compareBySurface(
+            CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
+            { provider: PROVIDER },
+            ["--provider", PROVIDER],
+            (value) => controlApiProviderCheckResponseSchema.parse(value),
+            (value) => value
         );
+
+        await compareBySurface(
+            CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
+            { provider: PROVIDER, perSession: 3, acrossSessions: 8 },
+            ["--provider", PROVIDER, "--per-session", "3", "--across-sessions", "8"],
+            (value) => controlApiProviderLimitsPatchResponseSchema.parse(value),
+            (value) => ({
+                schema: value.schema,
+                provider: value.provider,
+                agentLimits: value.agentLimits,
+                previous: value.previous,
+                actor: value.actor,
+                reconciliation: compareReconciliation(value.reconciliation)
+            }),
+            "PATCH"
+        );
+
+        const host = availableHosts[0]!.id;
+        await compareBySurface(
+            CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
+            { provider: modelApiProvider, host },
+            ["--provider", modelApiProvider, "--host", host],
+            (value) => controlApiProviderHostPatchResponseSchema.parse(value),
+            (value) => ({
+                schema: value.schema,
+                provider: value.provider,
+                modelApi: value.modelApi,
+                previous: value.previous,
+                actor: value.actor,
+                reconciliation: compareReconciliation(value.reconciliation)
+            }),
+            "PATCH"
+        );
+
+        await compareBySurface(
+            CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
+            { confirm: true },
+            ["--confirm"],
+            (value) => controlApiProvidersResetResponseSchema.parse(value),
+            (value) => ({
+                schema: value.schema,
+                actor: value.actor,
+                cleared: value.cleared,
+                reconciliation: compareReconciliation(value.reconciliation)
+            })
+        );
+
+        assert.equal(checkCalls, 3, "every interface uses the same registered live provider probe");
     } finally {
-        await h.restore();
+        setControlApiProviderCheckSource(null);
+        ROUTING_POLICY.restoreRuntimeState(originalState);
+        operation.restorePersistence();
     }
 });
 
@@ -374,7 +533,11 @@ test("an applied provider write is observed on the next read", async () => {
     const h = await harness();
     try {
         const before = await readProvider(h.call);
-        const applied = await h.call("PATCH", `/control/providers/${PROVIDER}/limits`, { perSession: 3, acrossSessions: 8 });
+        const applied = await h.call("PATCH", `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME}`, {
+            provider: PROVIDER,
+            perSession: 3,
+            acrossSessions: 8
+        });
         assert.equal(applied.status, 200);
 
         const after = await readProvider(h.call);
@@ -390,7 +553,10 @@ test("an applied provider write is observed on the next read", async () => {
         assert.equal(status.lastError, null);
         assert.equal(after.reconciliation.history.length, 1);
         assert.equal(after.reconciliation.history[0]?.action, "patch_provider_limits");
-        assert.equal(after.reconciliation.history[0]?.resource, `/control/providers/${PROVIDER}/limits`);
+        assert.equal(
+            after.reconciliation.history[0]?.resource,
+            providerControlOperationAuditResource(CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME, PROVIDER)
+        );
     } finally {
         await h.restore();
         ROUTING_POLICY.clearProviderLimits(PROVIDER);

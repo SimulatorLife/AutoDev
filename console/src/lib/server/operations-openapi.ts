@@ -2,6 +2,44 @@
 
 export type JsonValue = import("@simulatorlife/autodev-core").PlaytestJsonValue;
 export interface paths {
+    "/get-chatgpt-tunnel-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the configured ChatGPT tunnel state and health.
+        */
+        get: operations["getGetChatgptTunnelStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update-chatgpt-tunnel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Enable, disable, forget, or rotate the ChatGPT tunnel credential using the current configuration revision. Requires an operator.
+        */
+        patch: operations["patchUpdateChatgptTunnel"];
+        trace?: never;
+    };
     "/get-router-status": {
         parameters: {
             query?: never;
@@ -40,6 +78,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/update-runtime-concurrency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Update the orchestrator child concurrency limit using a compare-and-swap revision. The Router persists the change before reporting the enforced limit and reconciliation state. Requires an operator.
+        */
+        patch: operations["patchUpdateRuntimeConcurrency"];
+        trace?: never;
+    };
     "/get-qualification-status": {
         parameters: {
             query?: never;
@@ -76,6 +133,25 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/update-model-enablement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Change whether a currently routeable provider model can be selected for routing. The Router persists the mutation before returning its reconciliation state. Requires an operator.
+        */
+        patch: operations["patchUpdateModelEnablement"];
         trace?: never;
     };
     "/get-model-catalog": {
@@ -249,6 +325,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/get-mcp-tool-inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List native MCP tools for a declared server across its configured role surfaces through the installed role-scoped gateway.
+        */
+        get: operations["getGetMcpToolInventory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/update-mcp-server": {
         parameters: {
             query?: never;
@@ -298,6 +393,25 @@ export interface paths {
         Read configured agent roles, prompt availability, provider eligibility, and Runtime enablement state.
         */
         get: operations["getGetAgents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/get-agent-detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read one configured agent role with its prompt, provider eligibility, enablement, and reconciliation state.
+        */
+        get: operations["getGetAgentDetail"];
         put?: never;
         post?: never;
         delete?: never;
@@ -515,6 +629,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/refresh-provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Run the Router's live provider check and refresh its model listing. A passing probe clears probe-failure cooldown evidence without changing provider-declared quota state. Requires an operator.
+        */
+        post: operations["postRefreshProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/update-provider-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Set or clear the per-session and across-session agent limits for a provider. Null means Unlimited. Requires an operator.
+        */
+        patch: operations["patchUpdateProviderLimits"];
+        trace?: never;
+    };
+    "/update-provider-host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+        Choose a registered agent CLI host for a model-API provider, or return it to the protocol default with null. Existing sessions keep their pinned executor. Requires an operator.
+        */
+        patch: operations["patchUpdateProviderHost"];
+        trace?: never;
+    };
+    "/reset-provider-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Reset provider routing overrides to their configured defaults after explicit confirmation. Requires an operator.
+        */
+        post: operations["postResetProviderSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/update-provider-routing": {
         parameters: {
             query?: never;
@@ -686,6 +876,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/upsert-workspace-catalog-entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Create or replace one workspace catalog entry using the revision returned by the catalog. Requires an operator.
+        */
+        post: operations["postUpsertWorkspaceCatalogEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remove-workspace-catalog-entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+        Remove one workspace from the canonical catalog using the revision returned by the catalog. Requires an operator.
+        */
+        delete: operations["deleteRemoveWorkspaceCatalogEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/update-workspace-catalog-entry": {
         parameters: {
             query?: never;
@@ -703,6 +931,120 @@ export interface paths {
         Update one workspace's canonical configuration using the revision returned by the workspace catalog. Requires an operator.
         */
         patch: operations["patchUpdateWorkspaceCatalogEntry"];
+        trace?: never;
+    };
+    "/get-workspace-playtest-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the current playtesting approval and enablement state for one configured workspace.
+        */
+        get: operations["getGetWorkspacePlaytestApproval"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approve-workspace-playtest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Create or replace one workspace's Playtesting approval using the current approval revision. Requires an operator.
+        */
+        post: operations["postApproveWorkspacePlaytest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/revoke-workspace-playtest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Revoke the current workspace Playtesting approval with a revision-fenced reason. Requires an operator.
+        */
+        post: operations["postRevokeWorkspacePlaytest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/list-workspace-visual-playtest-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List approved visual Playtesting targets for one configured workspace.
+        */
+        get: operations["getListWorkspaceVisualPlaytestTargets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approve-workspace-visual-playtest-target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Create or replace one visual Playtesting target using its current target revision. Requires an operator.
+        */
+        post: operations["postApproveWorkspaceVisualPlaytestTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/revoke-workspace-visual-playtest-target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Revoke one visual Playtesting target with a revision-fenced reason. Requires an operator.
+        */
+        post: operations["postRevokeWorkspaceVisualPlaytestTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/get-github-workflows": {
@@ -5331,6 +5673,207 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getGetChatgptTunnelStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-chatgpt-tunnel-v2";
+                            revision: string;
+                            configured: boolean;
+                            enabled: boolean;
+                            ready: boolean;
+                            readonly roles: string[];
+                            tunnelId: string | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    patchUpdateChatgptTunnel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                    @enum {string}
+                    */
+                    action: "disable" | "enable" | "forget" | "rotate";
+                    expectedRevision: string;
+                    runtimeKey?: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-chatgpt-tunnel-v2";
+                            revision: string;
+                            configured: boolean;
+                            enabled: boolean;
+                            ready: boolean;
+                            readonly roles: string[];
+                            tunnelId: string | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     getGetRouterStatus: {
         parameters: {
             query?: never;
@@ -5722,6 +6265,165 @@ export interface operations {
             };
         };
     };
+    patchUpdateRuntimeConcurrency: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    maxConcurrentThreadsPerSession?: number | null;
+                    resetToConfigFile?: boolean;
+                    revision?: number;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-concurrency-v2";
+                            readonly concurrency: {
+                                scope?: string;
+                                /**
+                                @enum {string}
+                                */
+                                configSource?: "stored_override" | "config_file" | "default";
+                                /**
+                                @enum {string}
+                                */
+                                configFileSource?: "default_codex_home" | "env_override";
+                                configFileExists?: boolean;
+                                maxConcurrentThreadsPerSession?: number | null;
+                                effectivePerSessionLimit?: number | null;
+                                activeSubagentThreads?: number;
+                                activeSessions?: number;
+                                denials?: number;
+                                readonly denialsByReason?: {
+                                    [key: string]: number;
+                                };
+                                lastDenial?:
+                                    | ({
+                                          requestId?: string;
+                                          role?: string;
+                                          requestedModel?: string;
+                                          reason?: string;
+                                          timestamp?: string;
+                                      } & {
+                                          [key: string]: unknown;
+                                      })
+                                    | null;
+                                revision?: number;
+                            };
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     getGetQualificationStatus: {
         parameters: {
             query?: never;
@@ -5902,7 +6604,148 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 64;
+                            version: 66;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    patchUpdateModelEnablement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                    @description Provider identifier from the Runtime model catalog.
+                    */
+                    provider: string;
+                    /**
+                    @description Model identifier from the Runtime model catalog.
+                    */
+                    model: string;
+                    /**
+                    @description Whether the model should be enabled for routing.
+                    */
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-model-v2";
+                            provider: string;
+                            model: string;
+                            enabled: boolean;
+                            previous: boolean;
+                            actor: string;
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
                         };
                         meta: {
                             command: string;
@@ -7658,6 +8501,131 @@ export interface operations {
             };
         };
     };
+    getGetMcpToolInventory: {
+        parameters: {
+            query: {
+                server: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-mcp-tool-inventory-v1";
+                            server: string;
+                            observedAt: string | null;
+                            /**
+                            @enum {string}
+                            */
+                            coverage: "complete" | "partial" | "unavailable";
+                            readonly roles: {
+                                role: string;
+                                /**
+                                @enum {string}
+                                */
+                                status: "observed" | "partial" | "unavailable";
+                                reason: ("gateway_unavailable" | "discovery_failed" | "inventory_limit") | null;
+                                readonly tools: {
+                                    name: string;
+                                    description: string | null;
+                                    descriptionTruncated: boolean;
+                                    inputSchema: {
+                                        [key: string]: unknown;
+                                    } | null;
+                                    outputSchema: {
+                                        [key: string]: unknown;
+                                    } | null;
+                                    annotations: {
+                                        title?: string;
+                                        readOnlyHint?: boolean;
+                                        destructiveHint?: boolean;
+                                        idempotentHint?: boolean;
+                                        openWorldHint?: boolean;
+                                    } | null;
+                                    annotationsTruncated: boolean;
+                                    schemaTruncated: boolean;
+                                }[];
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     patchUpdateMcpServer: {
         parameters: {
             query?: never;
@@ -8028,6 +8996,172 @@ export interface operations {
                                 readonly skills: string[];
                                 hasPrompt: boolean;
                             }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetAgentDetail: {
+        parameters: {
+            query: {
+                role: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            id: string;
+                            role: string;
+                            /**
+                            @enum {string}
+                            */
+                            kind: "orchestrator" | "leaf";
+                            readOnly: boolean;
+                            configured: boolean;
+                            valid: boolean | null;
+                            status: unknown;
+                            /**
+                            @enum {string}
+                            */
+                            convergence: "converged" | "pending" | "error" | "not-observed";
+                            enablement:
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      kind: "observed";
+                                      enabled: boolean;
+                                      /**
+                                @constant
+                                */
+                                      mutable: true;
+                                      revision: string;
+                                  }
+                                | {
+                                      /**
+                                @constant
+                                */
+                                      kind: "unavailable";
+                                      enabled: null;
+                                      /**
+                                @constant
+                                */
+                                      mutable: false;
+                                      reason: string;
+                                  };
+                            primaryModel: string;
+                            readonly allowedProviders: string[];
+                            readonly mcps: string[];
+                            readonly skills: string[];
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-agent-detail-v3";
+                            promptPath: string | null;
+                            systemPrompt: string | null;
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
                         };
                         meta: {
                             command: string;
@@ -9419,6 +10553,857 @@ export interface operations {
                                 };
                                 modelApi: unknown | null;
                             }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postRefreshProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    provider: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-provider-check-v1";
+                            provider: string;
+                            readonly check: {
+                                at: string;
+                                ok: boolean;
+                                failureClass: string | null;
+                                detail: string;
+                                models?:
+                                    | (
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                status: "observed";
+                                                source: string;
+                                                observedAt: string;
+                                                lastAttemptAt: string;
+                                                models: {
+                                                    id: string;
+                                                    displayName: string | null;
+                                                    routeability:
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "supported";
+                                                          }
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "unsupported";
+                                                              reason: string;
+                                                          };
+                                                }[];
+                                            }
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                status: "declared";
+                                                /**
+                                    Format: uri
+                                    */
+                                                source: string;
+                                                models: {
+                                                    id: string;
+                                                    displayName: string | null;
+                                                    routeability:
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "supported";
+                                                          }
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "unsupported";
+                                                              reason: string;
+                                                          };
+                                                }[];
+                                            }
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                status: "stale";
+                                                source: string;
+                                                observedAt: string;
+                                                lastAttemptAt: string;
+                                                reason: string;
+                                                models: {
+                                                    id: string;
+                                                    displayName: string | null;
+                                                    routeability:
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "supported";
+                                                          }
+                                                        | {
+                                                              /**
+                                            @constant
+                                            */
+                                                              status: "unsupported";
+                                                              reason: string;
+                                                          };
+                                                }[];
+                                            }
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                status: "unavailable";
+                                                source: string | null;
+                                                lastAttemptAt: string | null;
+                                                reason: string;
+                                            }
+                                      )
+                                    | null;
+                            };
+                            health: {
+                                cooldown: {
+                                    kind: string;
+                                    failureClass: string | null;
+                                    until: string;
+                                    resetsAt: string | null;
+                                    lastResortEligible: boolean;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    scope?: "provider" | "model";
+                                    model?: string | null;
+                                } | null;
+                                readonly modelCooldowns?: {
+                                    [key: string]: {
+                                        kind: string;
+                                        failureClass: string | null;
+                                        until: string;
+                                        resetsAt: string | null;
+                                        lastResortEligible: boolean;
+                                        /**
+                                        @enum {string}
+                                        */
+                                        scope?: "provider" | "model";
+                                        model?: string | null;
+                                    };
+                                };
+                                failureStreak: number;
+                                probeFailureStreak: number;
+                                inFlightRequests: number;
+                                activeAgents: number;
+                                attempts: number;
+                                successes: number;
+                                failures: number;
+                                lastSuccessAt: string | null;
+                                lastFailure: {
+                                    at: string;
+                                    failureClass: string | null;
+                                    status: number | null;
+                                    model?: string | null;
+                                } | null;
+                                lastCheck: {
+                                    at: string;
+                                    ok: boolean;
+                                    failureClass: string | null;
+                                    detail: string;
+                                    models?:
+                                        | (
+                                              | {
+                                                    /**
+                                        @constant
+                                        */
+                                                    status: "observed";
+                                                    source: string;
+                                                    observedAt: string;
+                                                    lastAttemptAt: string;
+                                                    models: {
+                                                        id: string;
+                                                        displayName: string | null;
+                                                        routeability:
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "supported";
+                                                              }
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "unsupported";
+                                                                  reason: string;
+                                                              };
+                                                    }[];
+                                                }
+                                              | {
+                                                    /**
+                                        @constant
+                                        */
+                                                    status: "declared";
+                                                    /**
+                                        Format: uri
+                                        */
+                                                    source: string;
+                                                    models: {
+                                                        id: string;
+                                                        displayName: string | null;
+                                                        routeability:
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "supported";
+                                                              }
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "unsupported";
+                                                                  reason: string;
+                                                              };
+                                                    }[];
+                                                }
+                                              | {
+                                                    /**
+                                        @constant
+                                        */
+                                                    status: "stale";
+                                                    source: string;
+                                                    observedAt: string;
+                                                    lastAttemptAt: string;
+                                                    reason: string;
+                                                    models: {
+                                                        id: string;
+                                                        displayName: string | null;
+                                                        routeability:
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "supported";
+                                                              }
+                                                            | {
+                                                                  /**
+                                                @constant
+                                                */
+                                                                  status: "unsupported";
+                                                                  reason: string;
+                                                              };
+                                                    }[];
+                                                }
+                                              | {
+                                                    /**
+                                        @constant
+                                        */
+                                                    status: "unavailable";
+                                                    source: string | null;
+                                                    lastAttemptAt: string | null;
+                                                    reason: string;
+                                                }
+                                          )
+                                        | null;
+                                } | null;
+                            } | null;
+                            models?:
+                                | (
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            status: "observed";
+                                            source: string;
+                                            observedAt: string;
+                                            lastAttemptAt: string;
+                                            models: {
+                                                id: string;
+                                                displayName: string | null;
+                                                routeability:
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "supported";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "unsupported";
+                                                          reason: string;
+                                                      };
+                                            }[];
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            status: "declared";
+                                            /**
+                                Format: uri
+                                */
+                                            source: string;
+                                            models: {
+                                                id: string;
+                                                displayName: string | null;
+                                                routeability:
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "supported";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "unsupported";
+                                                          reason: string;
+                                                      };
+                                            }[];
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            status: "stale";
+                                            source: string;
+                                            observedAt: string;
+                                            lastAttemptAt: string;
+                                            reason: string;
+                                            models: {
+                                                id: string;
+                                                displayName: string | null;
+                                                routeability:
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "supported";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "unsupported";
+                                                          reason: string;
+                                                      };
+                                            }[];
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            status: "unavailable";
+                                            source: string | null;
+                                            lastAttemptAt: string | null;
+                                            reason: string;
+                                        }
+                                  )
+                                | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    patchUpdateProviderLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    provider: string;
+                    perSession: number | null;
+                    acrossSessions: number | null;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-provider-limits-v1";
+                            provider: string;
+                            readonly agentLimits: {
+                                perSession: number | null;
+                                acrossSessions: number | null;
+                            };
+                            previous: {
+                                perSession: number | null;
+                                acrossSessions: number | null;
+                            } | null;
+                            actor: string;
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    patchUpdateProviderHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    host: string | null;
+                    provider: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-provider-host-v1";
+                            provider: string;
+                            readonly modelApi: {
+                                api: string;
+                                host: string | null;
+                                chosenHost: string | null;
+                                readonly hosts: {
+                                    id: string;
+                                    label: string;
+                                    installed: boolean;
+                                }[];
+                            };
+                            previous: string | null;
+                            actor: string;
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postResetProviderSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                    @constant
+                    */
+                    confirm: true;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-providers-reset-v1";
+                            actor: string;
+                            readonly cleared: {
+                                roleAssignments: number;
+                                disabledProviders: number;
+                                disabledModels: number;
+                                providerLimits: number;
+                                providerHosts: number;
+                                agentModels: number;
+                            };
+                            readonly reconciliation: {
+                                readonly status: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    convergence: "converged" | "pending" | "error" | "not-observed";
+                                    desiredGeneration: string | null;
+                                    observedGeneration: string | null;
+                                    lastApplyAt: string | null;
+                                    lastObservationAt: string | null;
+                                    lastError: string | null;
+                                    explanation: string;
+                                };
+                                readonly history: {
+                                    action: string;
+                                    resource: string;
+                                    timestamp: string;
+                                    actor: string | null;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    outcome: "ok" | "denied" | "error";
+                                    reason: string | null;
+                                    readonly changes: {
+                                        desiredGeneration: string | null;
+                                        observedGeneration: string | null;
+                                        restartRequired: boolean;
+                                    };
+                                }[];
+                            };
                         };
                         meta: {
                             command: string;
@@ -11780,6 +13765,244 @@ export interface operations {
             };
         };
     };
+    postUpsertWorkspaceCatalogEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedRevision: string | null;
+                    entry: {
+                        id: string;
+                        /**
+                        @description Branch name. Inferred from localPath when supplied; defaults to main otherwise.
+                        */
+                        baseBranch?: string;
+                        /**
+                        @default true
+                        */
+                        enabled?: boolean;
+                        /**
+                        @default null
+                        */
+                        agentRoles?: string[] | null;
+                        /**
+                        @enum {string}
+                        */
+                        kind?: "github" | "local";
+                        localPath?: string;
+                        commandProfile?: string;
+                        validationProfile?: string;
+                        /**
+                        @enum {string}
+                        */
+                        visibility?: "public" | "private" | "local";
+                    };
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-catalog-upsert-v1";
+                            created: boolean;
+                            revision: string;
+                            readonly workspace: {
+                                id: string;
+                                baseBranch: string;
+                                enabled: boolean;
+                                agentRoles: string[] | null;
+                                /**
+                                @enum {string}
+                                */
+                                kind?: "github" | "local";
+                                localPath?: string;
+                                commandProfile?: string;
+                                validationProfile?: string;
+                                /**
+                                @enum {string}
+                                */
+                                visibility?: "public" | "private" | "local";
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    deleteRemoveWorkspaceCatalogEntry: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                expectedRevision: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-catalog-remove-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            removed: true;
+                            revision: string;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     patchUpdateWorkspaceCatalogEntry: {
         parameters: {
             query?: never;
@@ -11899,6 +14122,896 @@ export interface operations {
                                 summary: string;
                                 identifier: string;
                             };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetWorkspacePlaytestApproval: {
+        parameters: {
+            query: {
+                workspaceId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-playtest-approval-v1";
+                            workspaceId: string;
+                            workspaceEnabled: boolean;
+                            approval: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-workspace-playtest-approval-v2";
+                                workspaceId: string;
+                                revision: number;
+                                approvalId: string;
+                                checkoutRoot: string;
+                                adapterImageDigest: string;
+                                workingDirectory: string;
+                                readonly adapterCommand: string[];
+                                readonly allowedScenarios: string[];
+                                readonly allowedPolicies: string[];
+                                limits: {
+                                    cpuCores: number;
+                                    memoryBytes: number;
+                                    processCount: number;
+                                    wallTimeMs: number;
+                                    artifactBytes: number;
+                                    workerCount: number;
+                                    episodeCount: number;
+                                    maxStepsPerEpisode: number;
+                                    critiqueCount: number;
+                                };
+                                retentionDays: number;
+                                /**
+                                @enum {string}
+                                */
+                                issueReporting: "disabled" | "review";
+                                humanStudyAllowed: boolean;
+                                approvedAt: string;
+                                approvedBy: string;
+                                revokedAt: string | null;
+                                revokedBy: string | null;
+                                revocationReason: string | null;
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postApproveWorkspacePlaytest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    expectedRevision: number | null;
+                    checkoutRoot: string;
+                    adapterImageDigest: string;
+                    workingDirectory: string;
+                    readonly adapterCommand: string[];
+                    readonly allowedScenarios: string[];
+                    readonly allowedPolicies: string[];
+                    limits: {
+                        cpuCores: number;
+                        memoryBytes: number;
+                        processCount: number;
+                        wallTimeMs: number;
+                        artifactBytes: number;
+                        workerCount: number;
+                        episodeCount: number;
+                        maxStepsPerEpisode: number;
+                        critiqueCount: number;
+                    };
+                    retentionDays: number;
+                    /**
+                    @enum {string}
+                    */
+                    issueReporting: "disabled" | "review";
+                    humanStudyAllowed: boolean;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-playtest-approval-v1";
+                            workspaceId: string;
+                            workspaceEnabled: boolean;
+                            approval: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-workspace-playtest-approval-v2";
+                                workspaceId: string;
+                                revision: number;
+                                approvalId: string;
+                                checkoutRoot: string;
+                                adapterImageDigest: string;
+                                workingDirectory: string;
+                                readonly adapterCommand: string[];
+                                readonly allowedScenarios: string[];
+                                readonly allowedPolicies: string[];
+                                limits: {
+                                    cpuCores: number;
+                                    memoryBytes: number;
+                                    processCount: number;
+                                    wallTimeMs: number;
+                                    artifactBytes: number;
+                                    workerCount: number;
+                                    episodeCount: number;
+                                    maxStepsPerEpisode: number;
+                                    critiqueCount: number;
+                                };
+                                retentionDays: number;
+                                /**
+                                @enum {string}
+                                */
+                                issueReporting: "disabled" | "review";
+                                humanStudyAllowed: boolean;
+                                approvedAt: string;
+                                approvedBy: string;
+                                revokedAt: string | null;
+                                revokedBy: string | null;
+                                revocationReason: string | null;
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postRevokeWorkspacePlaytest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    expectedRevision: number;
+                    approvalId: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-playtest-approval-v1";
+                            workspaceId: string;
+                            workspaceEnabled: boolean;
+                            approval: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-workspace-playtest-approval-v2";
+                                workspaceId: string;
+                                revision: number;
+                                approvalId: string;
+                                checkoutRoot: string;
+                                adapterImageDigest: string;
+                                workingDirectory: string;
+                                readonly adapterCommand: string[];
+                                readonly allowedScenarios: string[];
+                                readonly allowedPolicies: string[];
+                                limits: {
+                                    cpuCores: number;
+                                    memoryBytes: number;
+                                    processCount: number;
+                                    wallTimeMs: number;
+                                    artifactBytes: number;
+                                    workerCount: number;
+                                    episodeCount: number;
+                                    maxStepsPerEpisode: number;
+                                    critiqueCount: number;
+                                };
+                                retentionDays: number;
+                                /**
+                                @enum {string}
+                                */
+                                issueReporting: "disabled" | "review";
+                                humanStudyAllowed: boolean;
+                                approvedAt: string;
+                                approvedBy: string;
+                                revokedAt: string | null;
+                                revokedBy: string | null;
+                                revocationReason: string | null;
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getListWorkspaceVisualPlaytestTargets: {
+        parameters: {
+            query: {
+                workspaceId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-visual-playtest-targets-v1";
+                            workspaceId: string;
+                            workspaceEnabled: boolean;
+                            readonly targets: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-workspace-visual-playtest-target-v1";
+                                workspaceId: string;
+                                targetId: string;
+                                revision: number;
+                                approvalId: string;
+                                name: string;
+                                entryUrl: string;
+                                readonly allowedOrigins: string[];
+                                readonly inputCapabilities: ("keyboard" | "pointer" | "gamepad")[];
+                                /**
+                                @enum {string}
+                                */
+                                controlTimingClass: "turn-based" | "pausable" | "continuous";
+                                /**
+                                @enum {string}
+                                */
+                                entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
+                                /**
+                                @constant
+                                */
+                                sandboxProfile: "transient-browser-profile";
+                                /**
+                                @constant
+                                */
+                                capturePolicy: "screenshots-only-redact-or-refuse";
+                                limits: {
+                                    episodeCount: number;
+                                    maxStepsPerEpisode: number;
+                                    wallTimeMs: number;
+                                    smartRequestsPerEpisode: number;
+                                    smartTokensPerEpisode: number;
+                                    screenshotCountPerEpisode: number;
+                                    artifactBytesPerEpisode: number;
+                                };
+                                progressPolicy?: {
+                                    maxUnchangedDecisions: number;
+                                    maxUnchangedMs: number;
+                                };
+                                approvedAt: string;
+                                approvedBy: string;
+                                revokedAt: string | null;
+                                revokedBy: string | null;
+                                revocationReason: string | null;
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postApproveWorkspaceVisualPlaytestTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    expectedRevision: number | null;
+                    targetId: string;
+                    name: string;
+                    /**
+                    Format: uri
+                    */
+                    entryUrl: string;
+                    readonly allowedOrigins: string[];
+                    readonly inputCapabilities: ("keyboard" | "pointer" | "gamepad")[];
+                    /**
+                    @enum {string}
+                    */
+                    controlTimingClass: "turn-based" | "pausable" | "continuous";
+                    /**
+                    @enum {string}
+                    */
+                    entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
+                    limits: {
+                        episodeCount: number;
+                        maxStepsPerEpisode: number;
+                        wallTimeMs: number;
+                        smartRequestsPerEpisode: number;
+                        smartTokensPerEpisode: number;
+                        screenshotCountPerEpisode: number;
+                        artifactBytesPerEpisode: number;
+                    };
+                    progressPolicy?: {
+                        maxUnchangedDecisions: number;
+                        maxUnchangedMs: number;
+                    };
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-visual-playtest-targets-v1";
+                            workspaceId: string;
+                            workspaceEnabled: boolean;
+                            readonly targets: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-workspace-visual-playtest-target-v1";
+                                workspaceId: string;
+                                targetId: string;
+                                revision: number;
+                                approvalId: string;
+                                name: string;
+                                entryUrl: string;
+                                readonly allowedOrigins: string[];
+                                readonly inputCapabilities: ("keyboard" | "pointer" | "gamepad")[];
+                                /**
+                                @enum {string}
+                                */
+                                controlTimingClass: "turn-based" | "pausable" | "continuous";
+                                /**
+                                @enum {string}
+                                */
+                                entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
+                                /**
+                                @constant
+                                */
+                                sandboxProfile: "transient-browser-profile";
+                                /**
+                                @constant
+                                */
+                                capturePolicy: "screenshots-only-redact-or-refuse";
+                                limits: {
+                                    episodeCount: number;
+                                    maxStepsPerEpisode: number;
+                                    wallTimeMs: number;
+                                    smartRequestsPerEpisode: number;
+                                    smartTokensPerEpisode: number;
+                                    screenshotCountPerEpisode: number;
+                                    artifactBytesPerEpisode: number;
+                                };
+                                progressPolicy?: {
+                                    maxUnchangedDecisions: number;
+                                    maxUnchangedMs: number;
+                                };
+                                approvedAt: string;
+                                approvedBy: string;
+                                revokedAt: string | null;
+                                revokedBy: string | null;
+                                revocationReason: string | null;
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postRevokeWorkspaceVisualPlaytestTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    targetId: string;
+                    expectedRevision: number;
+                    approvalId: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-workspace-visual-playtest-targets-v1";
+                            workspaceId: string;
+                            workspaceEnabled: boolean;
+                            readonly targets: {
+                                /**
+                                @constant
+                                */
+                                schema: "autodev-workspace-visual-playtest-target-v1";
+                                workspaceId: string;
+                                targetId: string;
+                                revision: number;
+                                approvalId: string;
+                                name: string;
+                                entryUrl: string;
+                                readonly allowedOrigins: string[];
+                                readonly inputCapabilities: ("keyboard" | "pointer" | "gamepad")[];
+                                /**
+                                @enum {string}
+                                */
+                                controlTimingClass: "turn-based" | "pausable" | "continuous";
+                                /**
+                                @enum {string}
+                                */
+                                entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
+                                /**
+                                @constant
+                                */
+                                sandboxProfile: "transient-browser-profile";
+                                /**
+                                @constant
+                                */
+                                capturePolicy: "screenshots-only-redact-or-refuse";
+                                limits: {
+                                    episodeCount: number;
+                                    maxStepsPerEpisode: number;
+                                    wallTimeMs: number;
+                                    smartRequestsPerEpisode: number;
+                                    smartTokensPerEpisode: number;
+                                    screenshotCountPerEpisode: number;
+                                    artifactBytesPerEpisode: number;
+                                };
+                                progressPolicy?: {
+                                    maxUnchangedDecisions: number;
+                                    maxUnchangedMs: number;
+                                };
+                                approvedAt: string;
+                                approvedBy: string;
+                                revokedAt: string | null;
+                                revokedBy: string | null;
+                                revocationReason: string | null;
+                            }[];
                         };
                         meta: {
                             command: string;

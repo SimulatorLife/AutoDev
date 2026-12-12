@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+    CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
+    CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_AGENTS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
@@ -29,11 +31,15 @@ import {
 
 test("runtime exports canonical Control API paths", () => {
     assert.equal(CONTROL_API_PATHS.providers, "/control/providers");
-    assert.equal(CONTROL_API_PATHS.models, "/control/models");
+    assert.equal(
+        `${CONTROL_API_PATHS.operations}/${CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME}`,
+        "/control/operations/update-model-enablement"
+    );
     assert.equal(CONTROL_API_PATHS.mcps, "/control/mcps");
     assert.equal(CONTROL_API_PATHS.workspaces, "/control/workspaces");
     assert.equal(CONTROL_API_PATHS.operations, "/control/operations");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENTS_OPERATION_NAME}`, "/control/operations/get-agents");
+    assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_DETAIL_OPERATION_NAME}`, "/control/operations/get-agent-detail");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`, "/control/operations/get-evaluations");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_HOOKS_OPERATION_NAME}`, "/control/operations/get-hooks");
     assert.equal(`${CONTROL_API_PATHS.operations}/${CONTROL_API_HOOKS_APPLIED_OPERATION_NAME}`, "/control/operations/get-hooks-applied");

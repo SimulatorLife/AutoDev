@@ -44,7 +44,11 @@ import { operatorCodexHome } from "../shared/codex-login.ts";
 import { MAX_DELEGATION_OPERATION_TASKS, verifyDelegationContext, type XacpxTaskProvenance } from "../shared/execution-context.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
-import { ProviderRoutingMutationError, type ProviderRoutingUpdateRequest, providerRoutingUpdateRpcSchema } from "../shared/provider-routing-contract.ts";
+import {
+    ProviderRoutingMutationError,
+    type ProviderRoutingUpdateRequest,
+    providerRoutingUpdateRpcSchema
+} from "../shared/provider-routing-contract.ts";
 import {
     isReadOnlyXacpxRpc,
     isSameXacpxCoordinatorSession,
@@ -1403,7 +1407,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 if (!options.updateProviderRouting) {
                     throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider routing mutation is unavailable on this Router.");
                 }
-                return await options.updateProviderRouting(request);
+                return options.updateProviderRouting(request);
             }
 
             case "group.new": {

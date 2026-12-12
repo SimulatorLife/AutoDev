@@ -5,6 +5,7 @@ import {
     CONTROL_API_AGENT_DETAIL_SCHEMA_ID,
     CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
     CONTROL_API_AGENTS_SCHEMA_ID,
+    controlApiAgentDetailOptionsSchema,
     controlApiAgentDetailResponseSchema,
     controlApiAgentEnablementPatchResponseSchema,
     controlApiAgentsResponseSchema
@@ -81,6 +82,13 @@ test("agents catalog and detail schemas enforce enablement and convergence invar
         }).success,
         true
     );
+});
+
+test("agent detail options validate and normalize role identifiers", () => {
+    assert.deepEqual(controlApiAgentDetailOptionsSchema.parse({ role: "Coder" }), { role: "coder" });
+    assert.equal(controlApiAgentDetailOptionsSchema.safeParse({ role: "role/name" }).success, false);
+    assert.equal(controlApiAgentDetailOptionsSchema.safeParse({ role: "x".repeat(129) }).success, false);
+    assert.equal(controlApiAgentDetailOptionsSchema.safeParse({ role: "coder", extra: true }).success, false);
 });
 
 test("agent enablement patch contract rejects empty actors and malformed revisions", () => {

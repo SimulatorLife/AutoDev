@@ -3,8 +3,8 @@ Server-only Console workspace playtesting-approval revocation route.
 
 Receives the bounded form submission from a workspace's Revoke form,
 validates its same-origin browser context, and forwards a typed POST to
-Runtime's `/control/workspaces/:id/playtesting-approval/revoke` route using
-the server-side Control API credential. Unlike approval, revocation is not
+Runtime's canonical Playtesting revocation operation using the
+server-side Control API credential. Unlike approval, revocation is not
 blocked by a disabled workspace -- an operator must be able to retire a
 risky approval whether or not the workspace is currently enabled -- so this
 route forwards the request and lets Runtime decide.
@@ -20,14 +20,15 @@ Native no-JavaScript form submissions use a redirect fallback; the Console
 never claims a mutation succeeded before receiving the Runtime response.
 */
 
-import type { ControlApiWorkspacePlaytestApprovalResponse } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { type ControlRefusalReason, withControlFailure, withControlRefusal } from "../../../../../../../src/lib/control-failure.ts";
 import {
     fetchWorkspacePlaytestApproval,
     postWorkspacePlaytestRevocation,
-    readControlApiConfig
+    readControlApiConfig,
+    type WorkspacePlaytestApprovalRevokeSubmission,
+    type WorkspacePlaytestApprovalResponse
 } from "../../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../../../src/lib/server/mutation-rejection.ts";
@@ -95,13 +96,14 @@ export async function POST(
     const config = readControlApiConfig();
     if (!config) return failed(returnTo, "unavailable", 503);
 
-    const result = await postWorkspacePlaytestRevocation(id, { expectedRevision, approvalId, reason }, config);
+    const submission: WorkspacePlaytestApprovalRevokeSubmission = { expectedRevision, approvalId, reason };
+    const result = await postWorkspacePlaytestRevocation(id, submission, config);
     if (result.kind !== "ok") {
         const refusal = workspacePlaytestingRefusalFor(result);
         if (!doesAcceptJson(request)) {
             return redirectTo(withControlRefusal(returnTo, refusal));
         }
-        let currentApproval: ControlApiWorkspacePlaytestApprovalResponse | undefined;
+        let currentApproval: WorkspacePlaytestApprovalResponse | undefined;
         if (refusal === "conflicted" || refusal === "forbidden") {
             const current = await fetchWorkspacePlaytestApproval(id, config);
             if (current.kind === "ok") currentApproval = current.data;

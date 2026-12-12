@@ -67,7 +67,7 @@ export interface WorkspaceCommitObserverOptions {
     /**
   The opaque workspace key, source-confirmed.
   
-  Validated through `safeAutoDevWorkspaceKey`: a path, URL, empty
+  Validated through `safeAutoDevelopmentWorkspaceKey`: a path, URL, empty
   string, or reserved word is rejected at construction time. A key
   that fails the validator is a caller error rather than a runtime
   failure, and would produce a metric dimension the rest of the

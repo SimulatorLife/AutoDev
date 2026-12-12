@@ -1506,7 +1506,7 @@ browser flow **12/12**; root/Core/Data/Runtime/Console typechecks pass. Changed
 files pass targeted ESLint, Prettier, and `git diff --check`.
 
 **Installed service probe (2026-10-14):** The current server-side Control API
-read for `/control/contracts` returns `404 autodev_control_api_unknown_path`
+read for `get-control-api-contract` returns `404 autodev_control_api_unknown_path`
 (expected contract version 3), and a real RacingGame episode-page read returns
 `autodev_control_playtesting_source_unavailable` although ClickHouse `/ping`
 returns 200; a direct read identified ClickHouse error 60 (`UNKNOWN_TABLE`).

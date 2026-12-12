@@ -9,6 +9,7 @@ cross-session context) stay owned by their respective packet modules.
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import { compareStrings } from "../shared/sorting.ts";
+import { isBoundedText as isText } from "../shared/text-guards.ts";
 import {
     type PlaytestEvidenceOmittedArtifact,
     type PlaytestEvidenceSuppliedArtifact,
@@ -46,18 +47,6 @@ Core-owned packet ID syntax shared by every packet, receipt and review.
 */
 export function isPlaytestEvidencePacketId(value: unknown): value is string {
     return typeof value === "string" && PLAYTEST_EVIDENCE_PACKET_ID_PATTERN.test(value);
-}
-
-export function isText(value: unknown, max = 256): value is string {
-    return (
-        typeof value === "string" &&
-        value.trim().length > 0 &&
-        value.length <= max &&
-        ![...value].some((character) => {
-            const point = character.codePointAt(0) ?? 0;
-            return point < 32 || point === 127;
-        })
-    );
 }
 
 export function isJson(value: unknown, depth = 0): boolean {

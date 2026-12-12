@@ -186,6 +186,15 @@ catalogs:
     '@opentelemetry/api':
       specifier: ^1.10.0
       version: 1.10.0
+    '@opentelemetry/context-async-hooks':
+      specifier: ^3.1.2
+      version: 3.1.2
+    '@opentelemetry/core':
+      specifier: ^3.1.2
+      version: 3.1.2
+    '@opentelemetry/resources':
+      specifier: ^3.1.2
+      version: 3.1.2
     '@opentelemetry/sdk-metrics':
       specifier: ^3.1.2
       version: 3.1.2
@@ -228,7 +237,7 @@ overrides:
 patchedDependencies:
   '@ganglion/xacpx@0.24.10': befd3d0f9a73036d4b041b3bb65a0a7d9d08e96715b9ba14a27bb01ecc514d3d
   '@jackwener/opencli@2.0.3': e6f09af65cde9bf8733f1803632898134a0ed04865758869ce6399053862d5c5
-  incur@0.11.0: cd59ff005001b10afb256f1b8cdbd41ed48311069e58b0a63d66c8e25cc42017
+  incur@0.11.0: c3efd52b3ec42dec9844df0072b7cff59cb70f3011736370f43cec70a7b15e0a
   supergateway@4.4.0: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
   zod@3.25.76: cb9e5439444816fe787af573a161ccd944a7fc2fe530929493bae426c567139e
 
@@ -486,10 +495,10 @@ importers:
         specifier: 'catalog:'
         version: 1.10.0
       '@opentelemetry/context-async-hooks':
-        specifier: ^3.1.2
+        specifier: 'catalog:'
         version: 3.1.2(@opentelemetry/api@1.10.0)
       '@opentelemetry/core':
-        specifier: ^3.1.2
+        specifier: 'catalog:'
         version: 3.1.2(@opentelemetry/api@1.10.0)
       '@opentelemetry/exporter-metrics-otlp-http':
         specifier: ^0.302.0
@@ -498,7 +507,7 @@ importers:
         specifier: ^0.302.0
         version: 0.302.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/resources':
-        specifier: ^3.1.2
+        specifier: 'catalog:'
         version: 3.1.2(@opentelemetry/api@1.10.0)
       '@opentelemetry/sdk-metrics':
         specifier: 'catalog:'
@@ -532,7 +541,7 @@ importers:
         version: 2.1.1
       incur:
         specifier: 0.11.0
-        version: 0.11.0(patch_hash=cd59ff005001b10afb256f1b8cdbd41ed48311069e58b0a63d66c8e25cc42017)
+        version: 0.11.0(patch_hash=c3efd52b3ec42dec9844df0072b7cff59cb70f3011736370f43cec70a7b15e0a)
       lsp-mcp-server:
         specifier: ^1.1.28
         version: 1.1.28(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)
@@ -8325,7 +8334,7 @@ snapshots:
 
   imurmurhash@0.1.4: {}
 
-  incur@0.11.0(patch_hash=cd59ff005001b10afb256f1b8cdbd41ed48311069e58b0a63d66c8e25cc42017):
+  incur@0.11.0(patch_hash=c3efd52b3ec42dec9844df0072b7cff59cb70f3011736370f43cec70a7b15e0a):
     dependencies:
       '@cfworker/json-schema': 4.1.8
       '@modelcontextprotocol/server': 2.4.0

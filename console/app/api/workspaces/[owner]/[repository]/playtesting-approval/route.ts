@@ -5,9 +5,8 @@ Receives the bounded form submission from a workspace's Approve form,
 validates its same-origin browser context, and forwards a typed POST to
 Runtime using the server-side Control API credential. The browser never
 receives that credential and never bypasses Runtime -- this route only
-assembles the checkout approval body the Runtime's
-`/control/workspaces/:id/playtesting-approval` route reads, it never
-decides whether the approval is accepted.
+assembles the checkout approval body for Runtime's canonical Playtesting
+approval operation, it never decides whether the approval is accepted.
 
 Every field is required: a checkout approval with an omitted field is
 not a narrower grant, it is a malformed one, so a missing or malformed
@@ -20,12 +19,17 @@ Native no-JavaScript form submissions use a redirect fallback to the owning
 workspace detail page; neither response claims an unconfirmed mutation.
 */
 
-import type { ControlApiWorkspacePlaytestApprovalResponse } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { parseWorkspacePlaytestLimitValue, WORKSPACE_PLAYTEST_LIMIT_FIELDS } from "../../../../../../src/features/workspaces/limits-fields.ts";
 import { type ControlRefusalReason, withControlFailure, withControlRefusal } from "../../../../../../src/lib/control-failure.ts";
-import { fetchWorkspacePlaytestApproval, postWorkspacePlaytestApproval, readControlApiConfig } from "../../../../../../src/lib/server/control-api.ts";
+import {
+    fetchWorkspacePlaytestApproval,
+    postWorkspacePlaytestApproval,
+    readControlApiConfig,
+    type WorkspacePlaytestApprovalApproveSubmission,
+    type WorkspacePlaytestApprovalResponse
+} from "../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../../src/lib/server/mutation-rejection.ts";
 import { workspacePlaytestingRefusalFor } from "../../../../../../src/lib/server/workspace-playtesting-refusal.ts";
@@ -91,28 +95,16 @@ function parseExpectedRevision(raw: string | null): number | null | undefined {
     return REVISION_PATTERN.test(raw) ? Number(raw) : undefined;
 }
 
-interface WorkspaceApprovalSubmission {
-    readonly expectedRevision: number | null;
-    readonly checkoutRoot: string;
-    readonly adapterImageDigest: string;
-    readonly workingDirectory: string;
-    readonly adapterCommand: readonly string[];
-    readonly allowedScenarios: readonly string[];
-    readonly allowedPolicies: readonly string[];
-    readonly limits: Readonly<Record<string, number>>;
-    readonly retentionDays: number;
-    readonly issueReporting: "disabled" | "review";
-    readonly humanStudyAllowed: boolean;
-}
+type WorkspaceApprovalSubmission = WorkspacePlaytestApprovalApproveSubmission;
 
-function parseLimits(form: URLSearchParams): Readonly<Record<string, number>> | null {
+function parseLimits(form: URLSearchParams): WorkspaceApprovalSubmission["limits"] | null {
     const limits: Record<string, number> = {};
     for (const field of WORKSPACE_PLAYTEST_LIMIT_FIELDS) {
         const value = parseWorkspacePlaytestLimitValue(field, form.get(field.name));
         if (value === null) return null;
         limits[field.name] = value;
     }
-    return limits;
+    return limits as WorkspaceApprovalSubmission["limits"];
 }
 
 function parseApprovalSubmission(form: URLSearchParams, workspaceId: string): WorkspaceApprovalSubmission | null {
@@ -153,9 +145,9 @@ function parseApprovalSubmission(form: URLSearchParams, workspaceId: string): Wo
         checkoutRoot,
         adapterImageDigest,
         workingDirectory,
-        adapterCommand,
-        allowedScenarios,
-        allowedPolicies,
+        adapterCommand: [...adapterCommand],
+        allowedScenarios: [...allowedScenarios],
+        allowedPolicies: [...allowedPolicies],
         limits,
         retentionDays,
         issueReporting: issueReporting as "disabled" | "review",
@@ -177,7 +169,7 @@ async function respondToApprovalResult(
     if (!doesAcceptJson(request)) {
         return redirectTo(withControlRefusal(returnTo, refusal));
     }
-    let currentApproval: ControlApiWorkspacePlaytestApprovalResponse | undefined;
+    let currentApproval: WorkspacePlaytestApprovalResponse | undefined;
     if (refusal === "conflicted" || refusal === "forbidden") {
         const current = await fetchWorkspacePlaytestApproval(workspaceId, config);
         if (current.kind === "ok") currentApproval = current.data;

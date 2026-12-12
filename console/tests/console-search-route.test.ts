@@ -48,13 +48,16 @@ async function withSearchRoute(
 test("console search API identifies partial failures and returns the available canonical source", async () => {
     const { response, requests } = await withSearchRoute("search-test-token", (url) =>
         Response.json(
-            url.endsWith("/control/models")
+            url.endsWith("/control/operations/get-model-catalog")
                 ? {
-                      schema: "autodev-control-models-v2",
-                      source: "fixture",
-                      models: []
+                      ok: true,
+                      data: {
+                          schema: "autodev-control-models-v2",
+                          source: "fixture",
+                          models: []
+                      }
                   }
-                : { schema: "unrecognized" }
+                : { ok: true, data: { schema: "unrecognized" } }
         )
     );
     assert.equal(response.status, 200);
@@ -62,10 +65,10 @@ test("console search API identifies partial failures and returns the available c
     assert.deepEqual(body.unavailableSources, ["providers", "agentRoles", "workspaces"]);
     assert.equal(body.models.schema, "autodev-control-models-v2");
     assert.deepEqual([...requests].sort(compareStrings), [
-        "http://control.test/control/agents",
-        "http://control.test/control/models",
-        "http://control.test/control/providers",
-        "http://control.test/control/workspaces"
+        "http://control.test/control/operations/get-agents",
+        "http://control.test/control/operations/get-model-catalog",
+        "http://control.test/control/operations/get-providers",
+        "http://control.test/control/operations/list-workspace-catalog"
     ]);
 });
 

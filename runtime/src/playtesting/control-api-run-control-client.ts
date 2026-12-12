@@ -3,6 +3,9 @@ MCP-side client for the single Runtime Control API run owner.
 */
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
+    CONTROL_API_OPERATIONS_PATH,
+    CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
     type ControlApiPlaytestingActiveRunsResponse,
     type ControlApiPlaytestingCapabilitiesResponse,
     type ControlApiPlaytestingComparisonDecisionResponse,
@@ -32,7 +35,7 @@ import {
 
 const RUNS_PATH = "/control/playtesting/runs";
 const REQUEST_LOOKUP_PATH = RUNS_PATH + "/by-request";
-const CAPABILITIES_PATH = "/control/playtesting/capabilities";
+const PLAYTESTING_OPERATIONS_PATH = CONTROL_API_OPERATIONS_PATH + "/playtesting";
 const COMPARISONS_PATH = "/control/playtesting/comparisons";
 const ANALYSES_PATH = "/control/playtesting/analyses";
 const SESSION_HEADER = "x-autodev-playtest-session";
@@ -289,10 +292,16 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
             return response.comparison;
         },
         async getCapabilities(session, workspaceId): Promise<PlaytestRunCapabilities> {
-            const query = new URLSearchParams({ workspaceId });
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/capabilities", session, { workspaceId })
+            );
+            const data = record(envelope?.data);
+            if (envelope?.ok !== true || !data || data.workspaceId !== workspaceId) {
+                throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incompatible playtest response.");
+            }
             const response = assertResponse<ControlApiPlaytestingCapabilitiesResponse>(
-                await request("GET", CAPABILITIES_PATH + "?" + query, session),
-                "autodev-control-playtesting-capabilities-v3",
+                { ...data, schema: CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID },
+                CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
                 workspaceId
             );
             const modes = record(response.modeReadiness);
@@ -424,10 +433,16 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
             return response;
         },
         async listActiveRuns(session, workspaceId) {
-            const query = new URLSearchParams({ workspaceId });
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/activeRuns", session, { workspaceId })
+            );
+            const data = record(envelope?.data);
+            if (envelope?.ok !== true || !data || (data.workspaceId !== undefined && data.workspaceId !== workspaceId)) {
+                throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incompatible playtest response.");
+            }
             const response = assertResponse<ControlApiPlaytestingActiveRunsResponse>(
-                await request("GET", RUNS_PATH + "?" + query.toString(), session),
-                "autodev-control-playtesting-runs-v2",
+                { ...data, schema: CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID, workspaceId },
+                CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
                 workspaceId
             );
             if (

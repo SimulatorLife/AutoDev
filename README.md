@@ -73,36 +73,25 @@ Verify installation health read-only at any time:
 scripts/install.sh --check
 ```
 
-### 4. Discover and Register Your Workspaces
+### 4. Discover Workspaces
 
-Initialize/discover repositories on your machine across default development folders (`~/Projects`, `~/Developer`, `~/Code`, `~/GitHub`, `~/src`, `~/workspace`) or custom roots:
+Scan the default development folders or configured/custom roots for local project candidates:
 
 ```bash
 # Preview discovered GitHub and local-only repositories
 pnpm autodev -- workspaces discover
 
-# Register discovered projects into ~/.autodev/config/workspaces.json
-pnpm autodev -- workspaces discover --register
+# Return candidate details as JSON
+pnpm autodev -- workspaces discover --json
 ```
 
-Or add specific repositories explicitly across distinct owners and toolchains:
-
-```bash
-# Public or private GitHub repository using npm
-pnpm autodev -- workspaces add alice/web-app --base-branch main --command-profile npm-node --validation-profile npm-node --local-path ~/Projects/alice-web-app
-
-# Repository in another GitHub organization using Python uv
-pnpm autodev -- workspaces add acme-org/api-service --base-branch main --command-profile python-uv --validation-profile python-uv --visibility private --local-path ~/Projects/acme-api
-
-# Local-only workspace (no GitHub remote; excluded from GitHub Actions scheduling)
-pnpm autodev -- workspaces add scratch-notes --kind local --local-path ~/Projects/scratch-notes --command-profile none
-```
+Discovery is read-only. To change the persistent workspace catalog, read its current revision with `pnpm autodev -- operations list-workspace-catalog`, then use the canonical `upsert-workspace-catalog-entry`, `update-workspace-catalog-entry`, or `remove-workspace-catalog-entry` operation. Incur provides the operation input help, including the required revision.
 
 Validate your consumer and workspace configuration:
 
 ```bash
 pnpm autodev -- config validate
-pnpm autodev -- workspaces list
+pnpm autodev -- operations list-workspace-catalog
 ```
 
 ### 5. Run Your First Local Task and Open the Console
@@ -154,11 +143,11 @@ pnpm autodev -- config set openlit.organisationSlug acme-engineering
 # Import a complete portable bundle (consumer settings + workspaces + optional weights/profiles)
 pnpm autodev -- config import --file config/examples/consumer-bundle.example.json
 
-# Manage registered workspaces cleanly with optimistic concurrency validation
-pnpm autodev -- workspaces enable alice/web-app
-pnpm autodev -- workspaces disable alice/web-app
-pnpm autodev -- workspaces remove local/scratch-notes
+# Read the canonical catalog and its current revision before a workspace write
+pnpm autodev -- operations list-workspace-catalog
 ```
+
+Create or replace, update, and remove workspace entries with the canonical catalog operations; each mutation requires the current revision returned by `list-workspace-catalog`.
 
 See [`config/examples/consumer-bundle.example.json`](config/examples/consumer-bundle.example.json) for a multi-owner example containing personal, organization-private, and local-only workspaces.
 

@@ -47,7 +47,7 @@ import {
 import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 import { readOtlpHeaders, readOtlpMetricEndpoint, readOtlpTraceEndpoint } from "@simulatorlife/autodev-runtime/telemetry/otlp-config";
 import type { ProviderPhaseTiming } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
-import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
 import { SKILL_READ_SOURCE } from "../shared/skill-read-observation.ts";
@@ -408,7 +408,7 @@ function metricAttributes(options: {
     const attributes: Record<string, string> = {};
     const provider = safeProviderName(options.provider);
     const model = safeModelName(options.model);
-    const workspace = safeAutoDevWorkspaceKey(options.workspace?.key);
+    const workspace = safeAutoDevelopmentWorkspaceKey(options.workspace?.key);
     const role = metricRole(options.role);
     if (provider) attributes[ATTR_GEN_AI_PROVIDER_NAME] = provider;
     if (model) attributes[ATTR_GEN_AI_REQUEST_MODEL] = model;
@@ -757,7 +757,7 @@ function addAutoDevelopmentSpanContext(
         readonly clientSurface?: ClientSurface | null | undefined;
     }
 ): void {
-    const workspace = safeAutoDevWorkspaceKey(requestContext.workspace?.key);
+    const workspace = safeAutoDevelopmentWorkspaceKey(requestContext.workspace?.key);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
     const role = safeAutoDevelopmentAgentRole(requestContext.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
@@ -902,7 +902,7 @@ export function didRecordSkillReadTelemetry(options: {
     };
     const role = safeAutoDevelopmentAgentRole(options.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-    const workspace = safeAutoDevWorkspaceKey(options.workspace);
+    const workspace = safeAutoDevelopmentWorkspaceKey(options.workspace);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
     // Span-only: the session a read belongs to is what lets a session's page
     // list the skills it read. Never a metric dimension.
@@ -987,7 +987,7 @@ compaction identities remain span-only.
 */
 function contextCompactionMetricAttributes(options: ContextCompactionSpanOptions): Record<string, string> {
     const attributes: Record<string, string> = {};
-    const workspace = safeAutoDevWorkspaceKey(options.workspace?.key);
+    const workspace = safeAutoDevelopmentWorkspaceKey(options.workspace?.key);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
     const role = metricRole(options.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
@@ -1011,58 +1011,56 @@ completed compaction. The summary is published as its size and never as its
 content: a compaction's summary is the agent's own context. The failure text
 the agent may report stays out too; its status is the fact that matters.
 */
+function contextCompactionSpanAttributes(options: ContextCompactionSpanOptions, status: string): Record<string, string | number | boolean> {
+    const attributes: Record<string, string | number | boolean> = {
+        "autodev.compaction.status": status,
+        ...contextCompactionMetricAttributes(options)
+    };
+    const sessionId = safeAutoDevelopmentSessionId(options.sessionId);
+    if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
+    const compactionId = typeof options.compactionId === "string" ? options.compactionId.trim() : "";
+    if (SAFE_COMPACTION_ID_PATTERN.test(compactionId)) attributes["autodev.compaction.id"] = compactionId;
+    if (typeof options.summaryChars === "number" && Number.isFinite(options.summaryChars)) {
+        attributes["autodev.compaction.summary_chars"] = options.summaryChars;
+    }
+    const durationMs =
+        typeof options.startedAtMs === "number" && typeof options.endedAtMs === "number" ? options.endedAtMs - options.startedAtMs : null;
+    if (durationMs !== null && Number.isFinite(durationMs) && durationMs >= 0) {
+        attributes["autodev.compaction.duration_ms"] = durationMs;
+    }
+    return attributes;
+}
+
+function recordCompletedContextCompactionMetric(options: ContextCompactionSpanOptions): void {
+    try {
+        routerInstruments.current?.contextCompactions.add(1, contextCompactionMetricAttributes(options));
+    } catch {
+        logTelemetryError("context_compaction_metric_recording_failed");
+    }
+}
+
+function recordContextCompactionSpan(options: ContextCompactionSpanOptions, status: string): void {
+    const startedAtMs = options.startedAtMs;
+    const endedAtMs = options.endedAtMs;
+    const span = state.tracer.startSpan(
+        "autodev.context_compaction",
+        {
+            kind: SpanKind.INTERNAL,
+            attributes: contextCompactionSpanAttributes(options, status),
+            ...(typeof startedAtMs === "number" && { startTime: startedAtMs })
+        },
+        options.parent ? trace.setSpan(context.active(), options.parent) : context.active()
+    );
+    span.setStatus(status === "completed" ? { code: SpanStatusCode.OK } : { code: SpanStatusCode.ERROR, message: status });
+    span.end(typeof endedAtMs === "number" ? endedAtMs : undefined);
+}
+
 export function recordContextCompaction(options: ContextCompactionSpanOptions): void {
     try {
         ensureOtelInitialized();
         const status = safeTrim(options.status) ?? "completed";
-        const attributes: Record<string, string | number | boolean> = {
-            "autodev.compaction.status": status
-        };
-        const workspace = safeAutoDevWorkspaceKey(options.workspace?.key);
-        if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
-        const role = safeAutoDevelopmentAgentRole(options.role);
-        if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-        const sessionId = safeAutoDevelopmentSessionId(options.sessionId);
-        if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
-        const requestedModel = safeModelName(options.requestedModel);
-        if (requestedModel) attributes["autodev.requested_model"] = requestedModel;
-        const provider = safeProviderName(options.provider);
-        if (provider) attributes["autodev.compaction.provider"] = provider;
-        const compactionId = typeof options.compactionId === "string" ? options.compactionId.trim() : "";
-        if (SAFE_COMPACTION_ID_PATTERN.test(compactionId)) attributes["autodev.compaction.id"] = compactionId;
-        if (typeof options.summaryChars === "number" && Number.isFinite(options.summaryChars)) {
-            attributes["autodev.compaction.summary_chars"] = options.summaryChars;
-        }
-        const startedAtMs = options.startedAtMs;
-        const endedAtMs = options.endedAtMs;
-        const durationMs = typeof startedAtMs === "number" && typeof endedAtMs === "number" ? endedAtMs - startedAtMs : null;
-        if (durationMs !== null && Number.isFinite(durationMs) && durationMs >= 0) {
-            attributes["autodev.compaction.duration_ms"] = durationMs;
-        }
-
-        if (status === "completed") {
-            try {
-                routerInstruments.current?.contextCompactions.add(1, contextCompactionMetricAttributes(options));
-            } catch {
-                logTelemetryError("context_compaction_metric_recording_failed");
-            }
-        }
-
-        const span = state.tracer.startSpan(
-            "autodev.context_compaction",
-            {
-                kind: SpanKind.INTERNAL,
-                attributes,
-                ...(typeof startedAtMs === "number" && { startTime: startedAtMs })
-            },
-            options.parent ? trace.setSpan(context.active(), options.parent) : context.active()
-        );
-        if (status === "completed") {
-            span.setStatus({ code: SpanStatusCode.OK });
-        } else {
-            span.setStatus({ code: SpanStatusCode.ERROR, message: status });
-        }
-        span.end(typeof endedAtMs === "number" ? endedAtMs : undefined);
+        if (status === "completed") recordCompletedContextCompactionMetric(options);
+        recordContextCompactionSpan(options, status);
     } catch {
         logTelemetryError("context_compaction_observation_failed");
     }

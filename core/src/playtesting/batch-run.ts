@@ -7,7 +7,9 @@ Pure and infrastructure-free. Runtime executes assignments and computes the
 SHA-256 of {@link playtestAssignmentManifestHashInput}; Data re-verifies it.
 */
 
-import { assertWorkspaceVisualPlaytestLimits } from "../workspaces/visual-playtesting.ts";
+import { z } from "zod";
+
+import { workspaceVisualPlaytestLimitsSchema } from "../workspaces/visual-playtesting.ts";
 import type { PlaytestBatchState, PlaytestBenchmark, PlaytestGameOutcomeKind } from "./artifacts.ts";
 import { assertPlaytestAssignmentBranch } from "./branching.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
@@ -30,7 +32,7 @@ import {
     type PlaytestSelectedReviewSession,
     type PlaytestSurveillanceSelection
 } from "./types.ts";
-import { isPlaytestVisualPolicyId } from "./visual-decision.ts";
+import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "./visual-decision.ts";
 
 /**
 First-milestone bound: one batch freezes at most 1,000 assignments.
@@ -72,40 +74,89 @@ function isText(value: unknown, maximum = MAX_ASSIGNMENT_TEXT): boolean {
     );
 }
 
+const manifestTextSchema = (maximum = MAX_ASSIGNMENT_TEXT) => z.string().refine((value) => isText(value, maximum));
+const requiredUnknownSchema = z.unknown().refine((value) => value !== undefined);
+const safeIntegerSchema = (minimum: number) => z.number().refine((value) => Number.isSafeInteger(value) && value >= minimum);
+const validTimestampSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)));
+const sha256Schema = z.string().regex(SHA256_PATTERN);
+
+function playtestBatchAssignmentSchema(shouldAllowUnresolvedCohorts: boolean) {
+    const text = manifestTextSchema();
+    return z.strictObject({
+        assignmentId: z.string().regex(PLAYTESTS_ASSIGNMENT_ID_PATTERN),
+        scenarioId: text,
+        scenarioFamily: text,
+        policyId: text,
+        policyVersion: text,
+        cohort: shouldAllowUnresolvedCohorts ? text.nullable() : text,
+        seed: text,
+        maxSteps: z.number().refine((value) => Number.isSafeInteger(value) && value >= 1 && value <= MAX_ASSIGNMENT_STEPS),
+        branch: z.unknown().optional()
+    });
+}
+
+const adapterAssignmentManifestSchema = z.strictObject({
+    schema: z.literal(PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA),
+    mode: z.literal("adapter-accelerated"),
+    batchId: manifestTextSchema(128),
+    workspaceId: manifestTextSchema(),
+    buildSha: manifestTextSchema(),
+    configHash: manifestTextSchema(),
+    rubricHash: manifestTextSchema(),
+    approvalRevision: safeIntegerSchema(1),
+    createdAt: validTimestampSchema,
+    assignments: requiredUnknownSchema,
+    contentHash: sha256Schema
+});
+
+const visualAssignmentManifestSchema = z.strictObject({
+    schema: z.literal(PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA),
+    mode: z.literal("autonomous-visual"),
+    batchId: manifestTextSchema(128),
+    workspaceId: manifestTextSchema(),
+    targetId: manifestTextSchema(128),
+    targetApprovalId: manifestTextSchema(128),
+    targetRevision: safeIntegerSchema(1),
+    targetOrigin: z.string().refine((value) => approvedOrigin(value) === value),
+    policyId: z.custom<PlaytestVisualPolicyId>(isPlaytestVisualPolicyId),
+    policyVersion: manifestTextSchema(),
+    cohortId: manifestTextSchema().nullable(),
+    areasOfFocus: manifestTextSchema(2000).nullable(),
+    limits: requiredUnknownSchema,
+    createdAt: validTimestampSchema,
+    assignments: z.array(z.unknown()).min(1).max(PLAYTESTS_MAX_BATCH_ASSIGNMENTS),
+    contentHash: sha256Schema
+});
+
+const visualBatchAssignmentSchema = z.strictObject({
+    assignmentId: z.string().regex(PLAYTESTS_ASSIGNMENT_ID_PATTERN),
+    ordinal: safeIntegerSchema(0),
+    maxSteps: safeIntegerSchema(1)
+});
+
 /**
 Reject malformed, oversized, duplicate-ID or duplicate-content inventories.
 Identical seed text under different policies/scenarios is a valid paired
 design; an exact repeated (scenario, policy, version, seed) cell is not.
 */
-export function assertPlaytestBatchAssignments(assignments: readonly PlaytestBatchAssignment[], shouldAllowUnresolvedCohorts = false): void {
+export function assertPlaytestBatchAssignments(
+    assignments: unknown,
+    shouldAllowUnresolvedCohorts = false
+): asserts assignments is readonly PlaytestBatchAssignment[] {
     if (!Array.isArray(assignments) || assignments.length === 0 || assignments.length > PLAYTESTS_MAX_BATCH_ASSIGNMENTS) {
         throw new RangeError("A playtest batch requires between 1 and " + String(PLAYTESTS_MAX_BATCH_ASSIGNMENTS) + " assignments.");
     }
+    const parsed = z.array(playtestBatchAssignmentSchema(shouldAllowUnresolvedCohorts)).safeParse(assignments);
+    if (!parsed.success) throw new TypeError("A playtest batch assignment is malformed.");
+
     const ids = new Set<string>();
     const cells = new Set<string>();
-    for (const assignment of assignments) {
-        if (
-            typeof assignment.assignmentId !== "string" ||
-            !PLAYTESTS_ASSIGNMENT_ID_PATTERN.test(assignment.assignmentId) ||
-            !isText(assignment.scenarioId) ||
-            !isText(assignment.scenarioFamily) ||
-            !isText(assignment.policyId) ||
-            !isText(assignment.policyVersion) ||
-            (!isText(assignment.cohort) && (!shouldAllowUnresolvedCohorts || assignment.cohort !== null)) ||
-            !isText(assignment.seed) ||
-            !Number.isSafeInteger(assignment.maxSteps) ||
-            assignment.maxSteps < 1 ||
-            assignment.maxSteps > MAX_ASSIGNMENT_STEPS
-        ) {
-            throw new TypeError("A playtest batch assignment is malformed.");
-        }
+    for (const assignment of parsed.data) {
+        if (assignment.branch !== undefined) assertPlaytestAssignmentBranch(assignment.branch);
         if (ids.has(assignment.assignmentId)) {
             throw new TypeError("Duplicate playtest assignment id: " + assignment.assignmentId + ".");
         }
         ids.add(assignment.assignmentId);
-        if (assignment.branch !== undefined) {
-            assertPlaytestAssignmentBranch(assignment.branch);
-        }
         const cell = canonicalPlaytestJson([
             assignment.scenarioId,
             assignment.policyId,
@@ -202,119 +253,32 @@ the canonical JSON of the commit's `autodev.jsonc` `playtest.config` and
 and of every other section of that file.
 */
 function assertAdapterAssignmentManifest(manifest: Record<string, unknown>): void {
-    const keys = new Set([
-        "schema",
-        "mode",
-        "batchId",
-        "workspaceId",
-        "buildSha",
-        "configHash",
-        "rubricHash",
-        "approvalRevision",
-        "createdAt",
-        "assignments",
-        "contentHash"
-    ]);
-    if (
-        Object.keys(manifest).length !== keys.size ||
-        Object.keys(manifest).some((key) => !keys.has(key)) ||
-        manifest.schema !== PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA ||
-        !isText(manifest.batchId, 128) ||
-        !isText(manifest.workspaceId) ||
-        !isText(manifest.buildSha) ||
-        !isText(manifest.configHash) ||
-        !isText(manifest.rubricHash) ||
-        !Number.isSafeInteger(manifest.approvalRevision) ||
-        (manifest.approvalRevision as number) < 1 ||
-        typeof manifest.createdAt !== "string" ||
-        Number.isNaN(Date.parse(manifest.createdAt)) ||
-        typeof manifest.contentHash !== "string" ||
-        !SHA256_PATTERN.test(manifest.contentHash)
-    ) {
-        throw new TypeError("Adapter assignment manifest is malformed.");
-    }
-    assertPlaytestBatchAssignments(manifest.assignments as readonly PlaytestBatchAssignment[], true);
+    const parsed = adapterAssignmentManifestSchema.safeParse(manifest);
+    if (!parsed.success) throw new TypeError("Adapter assignment manifest is malformed.");
+    assertPlaytestBatchAssignments(parsed.data.assignments, true);
 }
 
 function assertVisualAssignmentManifest(manifest: Record<string, unknown>): void {
-    const keys = new Set([
-        "schema",
-        "mode",
-        "batchId",
-        "workspaceId",
-        "targetId",
-        "targetApprovalId",
-        "targetRevision",
-        "targetOrigin",
-        "policyId",
-        "policyVersion",
-        "cohortId",
-        "areasOfFocus",
-        "limits",
-        "createdAt",
-        "assignments",
-        "contentHash"
-    ]);
-    const origin = typeof manifest.targetOrigin === "string" ? approvedOrigin(manifest.targetOrigin) : null;
-    if (
-        Object.keys(manifest).length !== keys.size ||
-        Object.keys(manifest).some((key) => !keys.has(key)) ||
-        manifest.schema !== PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA ||
-        !isText(manifest.batchId, 128) ||
-        !isText(manifest.workspaceId) ||
-        !isText(manifest.targetId, 128) ||
-        !isText(manifest.targetApprovalId, 128) ||
-        !Number.isSafeInteger(manifest.targetRevision) ||
-        (manifest.targetRevision as number) < 1 ||
-        origin !== manifest.targetOrigin ||
-        !isPlaytestVisualPolicyId(manifest.policyId) ||
-        !isText(manifest.policyVersion) ||
-        (manifest.cohortId !== null && !isText(manifest.cohortId)) ||
-        (manifest.areasOfFocus !== null && !isText(manifest.areasOfFocus, 2000)) ||
-        typeof manifest.createdAt !== "string" ||
-        Number.isNaN(Date.parse(manifest.createdAt)) ||
-        typeof manifest.contentHash !== "string" ||
-        !SHA256_PATTERN.test(manifest.contentHash) ||
-        !Array.isArray(manifest.assignments) ||
-        manifest.assignments.length === 0 ||
-        manifest.assignments.length > PLAYTESTS_MAX_BATCH_ASSIGNMENTS
-    ) {
-        throw new TypeError("Visual assignment manifest is malformed.");
-    }
-    try {
-        assertWorkspaceVisualPlaytestLimits(manifest.limits);
-    } catch {
-        throw new TypeError("Visual assignment manifest limits are malformed.");
-    }
-    const limits = manifest.limits as {
-        readonly episodeCount: number;
-        readonly maxStepsPerEpisode: number;
-    };
-    if (manifest.assignments.length > limits.episodeCount) {
+    const parsedManifest = visualAssignmentManifestSchema.safeParse(manifest);
+    if (!parsedManifest.success) throw new TypeError("Visual assignment manifest is malformed.");
+
+    const parsedLimits = workspaceVisualPlaytestLimitsSchema.safeParse(parsedManifest.data.limits);
+    if (!parsedLimits.success) throw new TypeError("Visual assignment manifest limits are malformed.");
+    const limits = parsedLimits.data;
+    const { assignments } = parsedManifest.data;
+    if (assignments.length > limits.episodeCount) {
         throw new TypeError("Visual assignment inventory exceeds its approved episode count.");
     }
+
     const ids = new Set<string>();
-    for (let index = 0; index < manifest.assignments.length; index += 1) {
-        const assignment = manifest.assignments[index];
-        if (typeof assignment !== "object" || assignment === null || Array.isArray(assignment)) {
+    for (const [index, value] of assignments.entries()) {
+        const parsedAssignment = visualBatchAssignmentSchema.safeParse(value);
+        if (!parsedAssignment.success) throw new TypeError("Visual batch assignment is malformed.");
+        const { assignmentId, ordinal, maxSteps } = parsedAssignment.data;
+        if (ids.has(assignmentId) || ordinal !== index || maxSteps > limits.maxStepsPerEpisode) {
             throw new TypeError("Visual batch assignment is malformed.");
         }
-        const current = assignment as Record<string, unknown>;
-        const assignmentKeys = new Set(["assignmentId", "ordinal", "maxSteps"]);
-        if (
-            Object.keys(current).length !== assignmentKeys.size ||
-            Object.keys(current).some((key) => !assignmentKeys.has(key)) ||
-            typeof current.assignmentId !== "string" ||
-            !PLAYTESTS_ASSIGNMENT_ID_PATTERN.test(current.assignmentId) ||
-            ids.has(current.assignmentId) ||
-            current.ordinal !== index ||
-            !Number.isSafeInteger(current.maxSteps) ||
-            (current.maxSteps as number) < 1 ||
-            (current.maxSteps as number) > limits.maxStepsPerEpisode
-        ) {
-            throw new TypeError("Visual batch assignment is malformed.");
-        }
-        ids.add(current.assignmentId);
+        ids.add(assignmentId);
     }
 }
 

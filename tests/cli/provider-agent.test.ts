@@ -1345,20 +1345,23 @@ test("standalone role launch obtains the authoritative model and shares worker c
         assert.deepEqual(await worker.call("release_managed_turn", { id }), { ok: true });
 
         const now = Date.now();
-        await worker.call("update_cooldowns", {
-            cooldowns: {
+        await worker.call("update_cooldown_delta", {
+            delta: {
                 cooldowns: {
-                    codex: {
-                        kind: "hard",
-                        failureClass: "quota_exhausted",
-                        since: now,
-                        until: now + 60_000,
-                        resetsAt: new Date(now + 60_000).toISOString()
-                    }
+                    upsert: {
+                        codex: {
+                            kind: "hard",
+                            failureClass: "quota_exhausted",
+                            since: now,
+                            until: now + 60_000,
+                            resetsAt: new Date(now + 60_000).toISOString()
+                        }
+                    },
+                    remove: []
                 },
-                modelCooldowns: {},
-                failureStreaks: {},
-                probeStreaks: {}
+                modelCooldowns: { upsert: {}, remove: [] },
+                failureStreaks: { upsert: {}, remove: [] },
+                probeStreaks: { upsert: {}, remove: [] }
             }
         });
         await assert.rejects(run(), /cooling down/u);

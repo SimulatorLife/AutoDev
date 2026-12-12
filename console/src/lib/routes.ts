@@ -1,4 +1,5 @@
-import { CANONICAL_NAVIGATION, type CanonicalNavSection, type UsageCustomRange } from "@simulatorlife/autodev-core";
+import type { UsageCustomRange } from "@simulatorlife/autodev-core";
+import { CANONICAL_NAVIGATION, type CanonicalNavSection } from "./navigation.ts";
 
 const LEADING_SLASHES = /^\/+/u;
 const SECTION_BY_SLUG: ReadonlyMap<string, CanonicalNavSection> = new Map(CANONICAL_NAVIGATION.map((section) => [section.toLowerCase(), section]));

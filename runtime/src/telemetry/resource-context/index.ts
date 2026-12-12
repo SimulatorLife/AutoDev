@@ -33,8 +33,3 @@ export function safeAutoDevelopmentWorkspaceKey(value: unknown): string | null {
     }
     return key;
 }
-
-// The published name predates the spelled-out `Development` in the function's
-// own name and is imported across the Runtime's telemetry, MCP and Router
-// layers, so the export keeps the name those callers already depend on.
-export { safeAutoDevelopmentWorkspaceKey as safeAutoDevWorkspaceKey };

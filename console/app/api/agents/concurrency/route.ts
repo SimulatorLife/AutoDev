@@ -3,18 +3,19 @@ Server-only Console orchestrator concurrency limit mutation route.
 
 Receives the bounded form submission from the concurrency stepper, Unlimited
 control, or reset button, validates its same-origin browser context, and
-forwards a typed PATCH to Runtime using the server-side Control API credential.
+forwards a typed PATCH through the generated Runtime operation client using the server-side Control API credential.
 
 Only POST is exported. The response redirects back to the Agents page or
 Agent detail page the control was rendered on; any error or conflict attaches
 a refusal/failure query parameter.
 */
 
+import type { ControlApiConcurrencyUpdateOptions } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
 import { AGENTS_PATH, isAgentsReturnPath } from "../../../../src/lib/routes.ts";
-import { patchConcurrencyLimit, readControlApiConfig } from "../../../../src/lib/server/control-api.ts";
+import { readControlApiConfig, updateRuntimeConcurrency } from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
 import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../src/lib/server/mutation-rejection.ts";
 
@@ -38,13 +39,7 @@ function parseRevision(raw: string | null): { readonly valid: true; readonly rev
     return { valid: true, revision: Number(raw) };
 }
 
-interface ConcurrencyMutationPayload {
-    readonly maxConcurrentThreadsPerSession?: number | null;
-    readonly resetToConfigFile?: boolean;
-    readonly revision?: number;
-}
-
-function resolvePayload(form: URLSearchParams, revision: number | undefined): ConcurrencyMutationPayload | null {
+function resolvePayload(form: URLSearchParams, revision: number | undefined): ControlApiConcurrencyUpdateOptions | null {
     const revisionEntry = revision === undefined ? {} : { revision };
     if (form.get("resetToConfigFile") === "true") {
         return { resetToConfigFile: true, ...revisionEntry };
@@ -84,7 +79,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const config = readControlApiConfig();
     if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
 
-    const result = await patchConcurrencyLimit(requestPayload, config);
+    const result = await updateRuntimeConcurrency(requestPayload, config);
     if (result.kind === "ok") {
         // The Runtime published its reconciliation view with the write, so the
         // route can say whether the limit it is enforcing is the one that was

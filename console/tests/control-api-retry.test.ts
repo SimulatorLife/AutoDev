@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 
-import { fetchControlApi, fetchControlApiBinary, postControlApi } from "../src/lib/server/control-api.ts";
+import { CONTROL_API_AGENTS_OPERATION_NAME, CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME } from "@simulatorlife/autodev-core";
+
+import { CONTROL_API_PATHS, fetchControlApi, fetchControlApiBinary, postControlApi } from "../src/lib/server/control-api.ts";
+
+const AGENTS_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENTS_OPERATION_NAME}`;
+const AGENT_ENABLEMENT_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",
@@ -31,7 +36,7 @@ function scripted(
 
 test("a read retries a transport failure and then succeeds", async () => {
     const { fetchImpl, times } = scripted([transportError("ECONNRESET")]);
-    const result = await fetchControlApi<unknown>("/control/agents", CONFIG, {
+    const result = await fetchControlApi<unknown>(AGENTS_PATH, CONFIG, {
         fetchImpl,
         retryDelayMs: 1
     });
@@ -111,7 +116,7 @@ test("a service error answer is a result, never a retry", async () => {
 
 test("a mutation is never retried", async () => {
     const { fetchImpl, times } = scripted([transportError("ECONNRESET")]);
-    const result = await postControlApi("/control/agents/x", {}, CONFIG, {
+    const result = await postControlApi(AGENT_ENABLEMENT_PATH, { role: "x", enabled: true, expectedRevision: "a".repeat(64) }, CONFIG, {
         fetchImpl,
         maxRetries: 5,
         retryDelayMs: 1

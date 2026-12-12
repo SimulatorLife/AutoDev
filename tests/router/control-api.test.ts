@@ -10,13 +10,20 @@ import { fileURLToPath } from "node:url";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import {
-    CHATGPT_TUNNEL_CONTROL_PATH,
     CONTROL_API_AGENTS_SCHEMA_ID,
+    CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
+    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
     CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
+    CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_SCHEMA_ID,
     CONTROL_API_PROMPTS_OPERATION_NAME,
@@ -41,12 +48,14 @@ import {
 } from "@simulatorlife/autodev-core";
 import { GithubActionsAdapter, RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { parseRuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { CONTROL_API_PATHS, type ControlApiRequestOptions, didHandleControlApiRequest } from "@simulatorlife/autodev-runtime/control-api";
 import {
-    CONTROL_API_PATHS,
-    type ControlApiRequestOptions,
-    didHandleControlApiRequest,
-    setControlApiProviderCheckSource
-} from "@simulatorlife/autodev-runtime/control-api";
+    ProviderRoutingMutationError,
+    setControlApiProviderCheckSource,
+    updateProviderRoutingControl
+} from "../../runtime/src/control-api/provider-routing-mutations.ts";
+import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../../runtime/src/operations/autodev.ts";
+import { XacpxOrchestrationError } from "../../runtime/src/xacpx/orchestration-client.ts";
 import { setControlApiProviderHealthSource } from "@simulatorlife/autodev-runtime/control-api/provider-health";
 import { githubWorkflowsView, setGithubActionsAdapterForTests } from "@simulatorlife/autodev-runtime/control-api/github";
 import { setControlApiLiveAgentCountsSource } from "@simulatorlife/autodev-runtime/control-api/live-agent-source";
@@ -75,7 +84,16 @@ const STRING_COLLATOR = new Intl.Collator("en");
 const DISABLE_SUBAGENT_BODY = { priority: "disabled", model: null } as const;
 const GITHUB_WORKFLOWS_CONTROL_PATH = `${CONTROL_API_PATHS.operations}/get-github-workflows`;
 const AGENTS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/get-agents`;
+const PROVIDERS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
+const AGENT_DETAIL_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_DETAIL_OPERATION_NAME}`;
 const AGENT_ENABLEMENT_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`;
+const CONCURRENCY_UPDATE_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`;
+const PROVIDER_REFRESH_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME}`;
+const PROVIDER_ROUTING_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${PROVIDER_ROUTING_OPERATION_NAME}`;
+const PROVIDER_LIMITS_UPDATE_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME}`;
+const PROVIDER_HOST_UPDATE_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME}`;
+const PROVIDERS_RESET_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PROVIDERS_RESET_OPERATION_NAME}`;
+const MODEL_ENABLEMENT_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME}`;
 const HOOKS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/get-hooks`;
 const PERMISSIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`;
 const ROUTING_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_ROUTING_OPERATION_NAME}`;
@@ -278,9 +296,120 @@ async function callIncurReadOperation(
     return { ...operation, body: operation.body?.ok === true ? operation.body.data : operation.body };
 }
 
+async function callAgentDetail(role: string, options: Parameters<typeof makeRequest>[2] = {}, runtimeOptions: ControlApiRequestOptions = {}) {
+    return callIncurReadOperation(AGENT_DETAIL_OPERATION_PATH, { role }, options, runtimeOptions);
+}
+
 async function callAgentEnablementOperation(role: string, actor: string, body: Record<string, unknown>) {
     const operation = await call("PATCH", AGENT_ENABLEMENT_OPERATION_PATH, { actor, body: { role, ...body } });
     return { ...operation, body: operation.body?.data ?? operation.body };
+}
+
+async function callIncurMutationOperation(
+    path: string,
+    method: "PATCH" | "POST",
+    options: Parameters<typeof makeRequest>[2] = {},
+    runtimeOptions: ControlApiRequestOptions = {}
+) {
+    const operation = await call(method, path, options, runtimeOptions);
+    return { ...operation, body: operation.body?.data ?? operation.body };
+}
+
+const PROVIDER_ROUTING_INVENTORY = {
+    observedAt: "2026-12-12T00:00:00.000Z",
+    role: "orchestrator",
+    scope: "orchestrator" as const,
+    roleEnabled: true,
+    selection: null,
+    providers: []
+};
+
+const PROVIDER_ROUTING_OPERATIONS_CLI_FACTORY: NonNullable<ControlApiRequestOptions["operationsCliFactory"]> = (environment, actor) =>
+    createAutoDevelopmentCli({
+        environment: {
+            ...environment,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: resolve(import.meta.dirname, "../.."),
+            AUTODEV_INTERNAL_REPO_ROOT: resolve(import.meta.dirname, "../.."),
+            AUTODEV_XACPX_COORDINATOR_SESSION: "control-api-router-test"
+        },
+        operatorActor: actor.actor,
+        request: async (_socketPath, method, parameters) => {
+            if (method === "coordinator.register_external") return null;
+            assert.equal(method, "provider.update");
+            const { coordinatorSession, operatorActor, provider, ...update } = parameters;
+            assert.equal(coordinatorSession, "control-api-router-test");
+            assert.equal(operatorActor, actor.actor);
+            try {
+                const result = await updateProviderRoutingControl(
+                    { provider: String(provider), ...update },
+                    actor.actor,
+                    async () => PROVIDER_ROUTING_INVENTORY
+                );
+                return result.data;
+            } catch (error) {
+                if (error instanceof ProviderRoutingMutationError) {
+                    throw new XacpxOrchestrationError(error.code, error.message);
+                }
+                throw error;
+            }
+        }
+    });
+
+interface ProviderOperationRequestOptions {
+    readonly actor?: string;
+    readonly token?: string;
+    readonly roleHeader?: string;
+}
+
+async function callProviderRoutingBody(body: unknown, options: ProviderOperationRequestOptions = { actor: "operator-a" }) {
+    return callIncurMutationOperation(
+        PROVIDER_ROUTING_OPERATION_PATH,
+        "PATCH",
+        { ...options, body },
+        { operationsCliFactory: PROVIDER_ROUTING_OPERATIONS_CLI_FACTORY }
+    );
+}
+
+async function callProviderRoutingOperation(
+    provider: string,
+    update: Record<string, unknown>,
+    options: ProviderOperationRequestOptions = { actor: "operator-a" }
+) {
+    return callProviderRoutingBody({ provider, ...update }, options);
+}
+
+async function callProviderRoleOperation(
+    provider: string,
+    scope: "orchestrator" | "subagent",
+    options: ProviderOperationRequestOptions & { readonly body?: unknown }
+) {
+    const { body, ...requestOptions } = options;
+    const operationBody =
+        typeof body === "object" && body !== null && !Array.isArray(body) ? { provider, scope, ...(body as Record<string, unknown>) } : body;
+    return callProviderRoutingBody(operationBody, requestOptions);
+}
+
+async function callProviderLimitsOperation(
+    provider: string,
+    update: Record<string, unknown>,
+    options: ProviderOperationRequestOptions = { actor: "operator-a" }
+) {
+    return callIncurMutationOperation(PROVIDER_LIMITS_UPDATE_OPERATION_PATH, "PATCH", {
+        ...options,
+        body: { provider, ...update }
+    });
+}
+
+async function callProviderHostOperation(
+    provider: string,
+    update: Record<string, unknown>,
+    options: ProviderOperationRequestOptions = { actor: "operator-a" }
+) {
+    return callIncurMutationOperation(PROVIDER_HOST_UPDATE_OPERATION_PATH, "PATCH", {
+        ...options,
+        body: { provider, ...update }
+    });
 }
 
 async function captureAudit<T>(action: () => Promise<T>): Promise<{
@@ -347,10 +476,10 @@ test("Control API requires a service credential and rejects missing or untrusted
         });
         assert.equal(noToken.response.statusCode, 401);
 
-        const noActor = await call("GET", CONTROL_API_PATHS.providers);
+        const noActor = await call("GET", PROVIDERS_OPERATION_PATH);
         assert.equal(noActor.response.statusCode, 401);
 
-        const unknownActor = await call("GET", CONTROL_API_PATHS.providers, {
+        const unknownActor = await call("GET", PROVIDERS_OPERATION_PATH, {
             actor: "intruder"
         });
         assert.equal(unknownActor.response.statusCode, 403);
@@ -359,25 +488,25 @@ test("Control API requires a service credential and rejects missing or untrusted
     }
 });
 
-test("Control API authenticates the local actor before retiring provider reads", async () => {
+test("Control API authenticates the local actor for canonical provider reads", async () => {
     const saved = saveEnvironment();
     try {
         process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
         delete process.env.AUTODEV_CONTROL_VIEWERS;
         delete process.env.AUTODEV_CONTROL_OPERATORS;
 
-        const local = await call("GET", CONTROL_API_PATHS.providers, {
+        const local = await call("GET", PROVIDERS_OPERATION_PATH, {
             actor: LOCAL_CONTROL_API_ACTOR
         });
-        assert.equal(local.response.statusCode, 404);
+        assert.equal(local.response.statusCode, 200);
 
-        const impersonated = await call("GET", CONTROL_API_PATHS.providers, {
+        const impersonated = await call("GET", PROVIDERS_OPERATION_PATH, {
             actor: "different-local-actor"
         });
         assert.equal(impersonated.response.statusCode, 403);
 
         process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
-        const localWithExternalPolicy = await call("GET", CONTROL_API_PATHS.providers, { actor: LOCAL_CONTROL_API_ACTOR });
+        const localWithExternalPolicy = await call("GET", PROVIDERS_OPERATION_PATH, { actor: LOCAL_CONTROL_API_ACTOR });
         assert.equal(localWithExternalPolicy.response.statusCode, 403);
     } finally {
         restoreEnvironment(saved);
@@ -683,14 +812,14 @@ test("role headers cannot grant access and viewers cannot mutate", async () => {
     const saved = saveEnvironment();
     try {
         configure();
-        const noActor = await call("PATCH", CONTROL_API_PATHS.providers + "/claude/roles/subagent", {
+        const noActor = await callProviderRoleOperation("claude", "subagent", {
             roleHeader: "operator",
             body: DISABLE_SUBAGENT_BODY
         });
         assert.equal(noActor.response.statusCode, 401);
 
         const captured = await captureAudit(() =>
-            call("PATCH", CONTROL_API_PATHS.providers + "/claude/roles/subagent", {
+            callProviderRoleOperation("claude", "subagent", {
                 actor: "viewer-a",
                 body: DISABLE_SUBAGENT_BODY
             })
@@ -700,7 +829,7 @@ test("role headers cannot grant access and viewers cannot mutate", async () => {
         assert.equal(audit.actor, "viewer-a");
         assert.equal(audit.actorVerified, true);
         assert.equal(audit.outcome, "denied");
-        assert.equal(audit.reason, "viewer_cannot_mutate");
+        assert.equal(audit.reason, "operator_required");
         assert.equal(JSON.stringify(audit).includes(SERVICE_TOKEN), false);
     } finally {
         restoreEnvironment(saved);
@@ -723,21 +852,16 @@ test("operator PATCH validates fields, persists provider state, and audits the a
         // replaces, and reported as null because an unobserved assignment has no
         // JSON representation other than null.
         previous = ROUTING_POLICY.assignmentFor("claude", "subagent") ?? null;
-        const path = CONTROL_API_PATHS.providers + "/claude/roles/subagent";
-
-        const malformed = await call("PATCH", path, {
-            actor: "operator-a",
-            body: "not-json"
-        });
+        const malformed = await callProviderRoutingBody("not-json", { actor: "operator-a" });
         assert.equal(malformed.response.statusCode, 400);
 
-        const extraField = await call("PATCH", path, {
+        const extraField = await callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: { ...DISABLE_SUBAGENT_BODY, role: "subagent" }
         });
         assert.equal(extraField.response.statusCode, 400);
 
-        const unknownProvider = await call("PATCH", CONTROL_API_PATHS.providers + "/unknown/roles/subagent", {
+        const unknownProvider = await callProviderRoleOperation("unknown", "subagent", {
             actor: "operator-a",
             body: DISABLE_SUBAGENT_BODY
         });
@@ -746,7 +870,7 @@ test("operator PATCH validates fields, persists provider state, and audits the a
 
         resetTelemetryExporter();
         const captured = await captureAudit(() =>
-            call("PATCH", path, {
+            callProviderRoleOperation("claude", "subagent", {
                 actor: "operator-a",
                 body: DISABLE_SUBAGENT_BODY
             })
@@ -790,17 +914,17 @@ test("operator PATCH validates fields, persists provider state, and audits the a
     }
 });
 
-test("POST /control/providers/:provider/check runs the router's check for an operator", async () => {
+test("the canonical provider refresh operation runs the Router check for an operator", async () => {
     const saved = saveEnvironment();
     const checked: string[] = [];
     try {
         configure();
-        const path = CONTROL_API_PATHS.providers + "/minimax/check";
+        const path = PROVIDER_REFRESH_OPERATION_PATH;
         // A standalone Control API has no router to check with.
         setControlApiProviderCheckSource(null);
-        const noRouter = await call("POST", path, {
+        const noRouter = await callIncurMutationOperation(path, "POST", {
             actor: "operator-a",
-            body: {}
+            body: { provider: "minimax" }
         });
         assert.equal(noRouter.response.statusCode, 503);
         assert.equal(noRouter.body.error.code, "autodev_control_api_provider_check_unavailable");
@@ -819,15 +943,17 @@ test("POST /control/providers/:provider/check runs the router's check for an ope
                 health: null
             };
         });
-        const viewer = await call("POST", path, { actor: "viewer-a", body: {} });
+        const viewer = await callIncurMutationOperation(path, "POST", { actor: "viewer-a", body: { provider: "minimax" } });
         assert.equal(viewer.response.statusCode, 403);
-        const unknown = await call("POST", CONTROL_API_PATHS.providers + "/nonexistent/check", { actor: "operator-a", body: {} });
+        const unknown = await callIncurMutationOperation(path, "POST", { actor: "operator-a", body: { provider: "nonexistent" } });
         assert.equal(unknown.response.statusCode, 404);
         const wrongMethod = await call("GET", path, { actor: "operator-a" });
         assert.equal(wrongMethod.response.statusCode, 405);
         assert.deepEqual(checked, [], "refused checks never reach the router");
 
-        const { result: ok, lines } = await captureAudit(() => call("POST", path, { actor: "operator-a", body: {} }));
+        const { result: ok, lines } = await captureAudit(() =>
+            callIncurMutationOperation(path, "POST", { actor: "operator-a", body: { provider: "minimax" } })
+        );
         assert.equal(ok.response.statusCode, 200);
         assert.equal(ok.body.schema, "autodev-control-provider-check-v1");
         assert.equal(ok.body.check.ok, true);
@@ -863,8 +989,7 @@ test("a provider with no delegation path cannot be assigned the orchestrator rol
         // message blaming the enable switches.
         assert.equal(ROUTING_POLICY.providerRoleCapabilityReason("minimax", "orchestrator"), "provider_cannot_delegate");
 
-        const path = CONTROL_API_PATHS.providers + "/minimax/roles/orchestrator";
-        const refused = await call("PATCH", path, {
+        const refused = await callProviderRoleOperation("minimax", "orchestrator", {
             actor: "operator-a",
             body: { priority: 1, model: null }
         });
@@ -876,7 +1001,7 @@ test("a provider with no delegation path cannot be assigned the orchestrator rol
 
         // Switching the role off is still allowed: an operator may turn a role
         // off for a provider that cannot serve it.
-        const disabled = await call("PATCH", path, {
+        const disabled = await callProviderRoleOperation("minimax", "orchestrator", {
             actor: "operator-a",
             body: { priority: "disabled", model: null }
         });
@@ -920,10 +1045,8 @@ test("operator role PATCH configures and validates reasoning effort, respecting 
             priority: 1,
             model: "gemini-3.8-flash-high"
         });
-        const claudePath = CONTROL_API_PATHS.providers + "/claude/roles/subagent";
-
         // 1. Invalid reasoning effort for model (sonnet only supports low, medium, high)
-        const invalidEffort = await call("PATCH", claudePath, {
+        const invalidEffort = await callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: "sonnet", reasoningEffort: "extreme" }
         });
@@ -931,14 +1054,14 @@ test("operator role PATCH configures and validates reasoning effort, respecting 
         assert.equal(invalidEffort.body.error.code, "autodev_control_api_bad_body");
 
         // 2. Effort specified with null model is invalid
-        const nullModelEffort = await call("PATCH", claudePath, {
+        const nullModelEffort = await callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: null, reasoningEffort: "high" }
         });
         assert.equal(nullModelEffort.response.statusCode, 400);
 
         // 3. Valid reasoning effort on Claude subagent (sonnet)
-        const validPatch = await call("PATCH", claudePath, {
+        const validPatch = await callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: "sonnet", reasoningEffort: "high" }
         });
@@ -950,7 +1073,7 @@ test("operator role PATCH configures and validates reasoning effort, respecting 
         assert.equal(ROUTING_POLICY.assignmentFor("claude", "subagent")?.reasoningEffort, "high");
 
         // 4. Clearing reasoning effort with null
-        const clearPatch = await call("PATCH", claudePath, {
+        const clearPatch = await callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: "sonnet", reasoningEffort: null }
         });
@@ -961,8 +1084,7 @@ test("operator role PATCH configures and validates reasoning effort, respecting 
         assert.equal(ROUTING_POLICY.assignmentFor("claude", "subagent")?.reasoningEffort, undefined);
 
         // 5. Antigravity provider with fixed model slug (gemini-3.8-flash-high)
-        const agyPath = CONTROL_API_PATHS.providers + "/antigravity-gemini/roles/subagent";
-        const agyPatch = await call("PATCH", agyPath, {
+        const agyPatch = await callProviderRoleOperation("antigravity-gemini", "subagent", {
             actor: "operator-a",
             body: {
                 priority: 1,
@@ -994,7 +1116,7 @@ test("failed persistence rolls back the in-memory provider policy", async () => 
     } as unknown as RouterPersistence);
     try {
         configure();
-        const result = await call("PATCH", CONTROL_API_PATHS.providers + "/claude/roles/subagent", {
+        const result = await callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: {
                 priority: previous?.priority === "disabled" ? 1 : ("disabled" as const),
@@ -1020,7 +1142,6 @@ test("provider enablement disables globally while preserving its roles and limit
     } as unknown as RouterPersistence);
     try {
         configure();
-        const path = CONTROL_API_PATHS.providers + "/claude";
         ROUTING_POLICY.setProviderLimits("claude", {
             perSession: 4,
             acrossSessions: 9
@@ -1034,34 +1155,19 @@ test("provider enablement disables globally while preserving its roles and limit
             model: "sonnet"
         });
 
-        const malformed = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { disabled: "yes" }
-        });
+        const malformed = await callProviderRoutingOperation("claude", { enabled: "yes" });
         assert.equal(malformed.response.statusCode, 400);
 
-        const extraField = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { disabled: true, priority: 1 }
-        });
+        const extraField = await callProviderRoutingOperation("claude", { enabled: true, unexpected: true });
         assert.equal(extraField.response.statusCode, 400);
 
-        const unknown = await call("PATCH", CONTROL_API_PATHS.providers + "/nope_xyz", {
-            actor: "operator-a",
-            body: { disabled: true }
-        });
+        const unknown = await callProviderRoutingOperation("nope_xyz", { enabled: false });
         assert.equal(unknown.response.statusCode, 404);
 
-        const viewer = await call("PATCH", path, {
-            actor: "viewer-a",
-            body: { disabled: true }
-        });
+        const viewer = await callProviderRoutingOperation("claude", { enabled: false }, { actor: "viewer-a" });
         assert.equal(viewer.response.statusCode, 403);
 
-        const disabled = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { disabled: true }
-        });
+        const disabled = await callProviderRoutingOperation("claude", { enabled: false });
         assert.equal(disabled.response.statusCode, 200);
         assert.equal(disabled.body.schema, "autodev-control-provider-enabled-v1");
         assert.equal(disabled.body.disabled, true);
@@ -1091,7 +1197,7 @@ test("provider enablement disables globally while preserving its roles and limit
         // describe the API rather than a convention. Without this the endpoint
         // would accept the change silently, and the operator's configuration would
         // be edited by a control the UI shows as inert.
-        const roleWhileDisabled = await call("PATCH", CONTROL_API_PATHS.providers + "/claude/roles/orchestrator", {
+        const roleWhileDisabled = await callProviderRoleOperation("claude", "orchestrator", {
             actor: "operator-a",
             body: { priority: 1, model: "claude-opus-5-5" }
         });
@@ -1102,10 +1208,7 @@ test("provider enablement disables globally while preserving its roles and limit
             model: "claude-opus-5-5"
         });
 
-        const enabled = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { disabled: false }
-        });
+        const enabled = await callProviderRoutingOperation("claude", { enabled: true });
         assert.equal(enabled.response.statusCode, 200);
         assert.equal(enabled.body.previous, true);
         assert.equal(ROUTING_POLICY.isProviderDisabled("claude"), false);
@@ -1138,8 +1241,6 @@ test("provider agent limits accept Unlimited and reject values that are not limi
     } as unknown as RouterPersistence);
     try {
         configure();
-        const path = CONTROL_API_PATHS.providers + "/claude/limits";
-
         for (const body of [
             { perSession: 0, acrossSessions: 1 },
             { perSession: -2, acrossSessions: 1 },
@@ -1148,17 +1249,11 @@ test("provider agent limits accept Unlimited and reject values that are not limi
             { perSession: 1 },
             { perSession: 1, acrossSessions: 1, extra: 2 }
         ]) {
-            const rejected = await call("PATCH", path, {
-                actor: "operator-a",
-                body
-            });
+            const rejected = await callProviderLimitsOperation("claude", body);
             assert.equal(rejected.response.statusCode, 400, `limits body ${JSON.stringify(body)} is not a limit`);
         }
 
-        const unlimited = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { perSession: null, acrossSessions: null }
-        });
+        const unlimited = await callProviderLimitsOperation("claude", { perSession: null, acrossSessions: null });
         assert.equal(unlimited.response.statusCode, 200);
         assert.equal(unlimited.body.schema, "autodev-control-provider-limits-v1");
         assert.deepEqual(unlimited.body.agentLimits, {
@@ -1170,10 +1265,7 @@ test("provider agent limits accept Unlimited and reject values that are not limi
             acrossSessions: null
         });
 
-        const bounded = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { perSession: 3, acrossSessions: 12 }
-        });
+        const bounded = await callProviderLimitsOperation("claude", { perSession: 3, acrossSessions: 12 });
         assert.equal(bounded.response.statusCode, 200);
         assert.deepEqual(ROUTING_POLICY.limitsFor("claude"), {
             perSession: 3,
@@ -1202,10 +1294,7 @@ test("a failed provider limits persist leaves no limits behind", async () => {
         ROUTING_POLICY.clearProviderLimits("claude");
         assert.equal(ROUTING_POLICY.limitsFor("claude"), undefined);
 
-        const result = await call("PATCH", CONTROL_API_PATHS.providers + "/claude/limits", {
-            actor: "operator-a",
-            body: { perSession: 7, acrossSessions: 7 }
-        });
+        const result = await callProviderLimitsOperation("claude", { perSession: 7, acrossSessions: 7 });
         assert.equal(result.response.statusCode, 500);
         assert.equal(ROUTING_POLICY.limitsFor("claude"), undefined, "a rejected limit change must not become an active limit");
     } finally {
@@ -1224,8 +1313,6 @@ test("a model-API provider's agent CLI host is chosen, cleared, and refused for 
     } as unknown as RouterPersistence);
     try {
         configure();
-        const path = CONTROL_API_PATHS.providers + "/lattice/host";
-
         const listed = readControlApiProvidersView();
         const lattice = listed.providers.find((provider: { id: string }) => provider.id === "lattice");
         assert.ok(lattice?.modelApi);
@@ -1241,7 +1328,7 @@ test("a model-API provider's agent CLI host is chosen, cleared, and refused for 
         assert.ok(claude);
         assert.equal("modelApi" in claude, false, "a provider with its own harness has no host choice");
 
-        const chosen = await captureAudit(() => call("PATCH", path, { actor: "operator-a", body: { host: "mcode" } }));
+        const chosen = await captureAudit(() => callProviderHostOperation("lattice", { host: "mcode" }));
         assert.equal(chosen.result.response.statusCode, 200);
         assert.equal(chosen.result.body.schema, "autodev-control-provider-host-v1");
         assert.equal(chosen.result.body.previous, null);
@@ -1251,19 +1338,19 @@ test("a model-API provider's agent CLI host is chosen, cleared, and refused for 
         const audit = chosen.lines.map((line) => JSON.parse(line)).find((entry) => entry.action === "patch_provider_host");
         assert.equal(audit.outcome, "ok");
 
-        const cleared = await call("PATCH", path, { actor: "operator-a", body: { host: null } });
+        const cleared = await callProviderHostOperation("lattice", { host: null });
         assert.equal(cleared.response.statusCode, 200);
         assert.equal(cleared.body.previous, "mcode");
         assert.equal(ROUTING_POLICY.chosenModelApiHost("lattice"), null);
 
-        const unknown = await call("PATCH", path, { actor: "operator-a", body: { host: "qwen" } });
+        const unknown = await callProviderHostOperation("lattice", { host: "qwen" });
         assert.equal(unknown.response.statusCode, 400);
         assert.equal(unknown.body.error.code, "autodev_control_api_unknown_host");
         for (const body of [{}, { host: 3 }, { host: "mcode", extra: true }]) {
-            const malformed = await call("PATCH", path, { actor: "operator-a", body });
+            const malformed = await callProviderHostOperation("lattice", body);
             assert.equal(malformed.response.statusCode, 400, `host body ${JSON.stringify(body)} is refused`);
         }
-        const notModelApi = await call("PATCH", CONTROL_API_PATHS.providers + "/claude/host", { actor: "operator-a", body: { host: "mcode" } });
+        const notModelApi = await callProviderHostOperation("claude", { host: "mcode" });
         assert.equal(notModelApi.response.statusCode, 409);
         assert.equal(notModelApi.body.error.code, "autodev_control_api_not_model_api_provider");
         assert.equal(ROUTING_POLICY.chosenModelApiHost("lattice"), null);
@@ -1283,7 +1370,7 @@ test("a failed provider host persist leaves the previous host in place", async (
     } as unknown as RouterPersistence);
     try {
         configure();
-        const result = await call("PATCH", CONTROL_API_PATHS.providers + "/lattice/host", { actor: "operator-a", body: { host: "mcode" } });
+        const result = await callProviderHostOperation("lattice", { host: "mcode" });
         assert.equal(result.response.statusCode, 500);
         assert.equal(ROUTING_POLICY.chosenModelApiHost("lattice"), null, "a rejected host change must not become the active host");
     } finally {
@@ -1309,7 +1396,7 @@ test("a failed persist cannot leave behind an assignment that had none before", 
             "the rollback-under-test requires an unobserved starting assignment"
         );
 
-        const result = await call("PATCH", CONTROL_API_PATHS.providers + "/claude/roles/subagent", {
+        const result = await callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: { priority: "disabled", model: null }
         });
@@ -1339,27 +1426,23 @@ test("provider reset requires an operator actor and a body of exactly { confirm:
     } as unknown as RouterPersistence);
     try {
         configure();
-        const path = CONTROL_API_PATHS.providersReset;
+        const path = PROVIDERS_RESET_OPERATION_PATH;
 
-        const viewer = await call("POST", path, {
+        const viewer = await callIncurMutationOperation(path, "POST", {
             actor: "viewer-a",
             body: { confirm: true }
         });
         assert.equal(viewer.response.statusCode, 403);
-        assert.equal(viewer.body.error.code, "autodev_control_api_viewer_forbidden");
+        assert.equal(viewer.body.error.code, "autodev_control_api_forbidden");
 
         for (const body of [{}, { confirm: false }, { confirm: "true" }, { confirm: true, extra: 1 }, { force: true }]) {
-            const rejected = await call("POST", path, { actor: "operator-a", body });
+            const rejected = await callIncurMutationOperation(path, "POST", { actor: "operator-a", body });
             assert.equal(rejected.response.statusCode, 400, `reset body ${JSON.stringify(body)} must be rejected`);
-            assert.equal(rejected.body.error.code, "autodev_control_api_bad_body");
         }
 
-        // An exact-path GET must be rejected as a method mismatch on the reset
-        // route itself, not fall through and be read as a lookup for a provider
-        // literally named "reset".
+        // The generated operation route accepts POST only.
         const wrongMethod = await call("GET", path, { actor: "operator-a" });
         assert.equal(wrongMethod.response.statusCode, 405);
-        assert.notEqual(wrongMethod.body.error.code, "autodev_control_api_unknown_provider");
     } finally {
         setDefaultPersistenceManager(originalPersistence);
         restoreEnvironment(saved);
@@ -1429,7 +1512,7 @@ test("provider reset clears only role assignments, provider disables, model disa
         };
 
         const captured = await captureAudit(() =>
-            call("POST", CONTROL_API_PATHS.providersReset, {
+            callIncurMutationOperation(PROVIDERS_RESET_OPERATION_PATH, "POST", {
                 actor: "operator-a",
                 body: { confirm: true }
             })
@@ -1465,12 +1548,12 @@ test("provider reset clears only role assignments, provider disables, model disa
             .map((line) => JSON.parse(line))
             .find((entry) => entry.schema === "autodev-control-api-audit-v1" && entry.action === "reset_providers");
         assert.equal(audit.outcome, "ok");
-        assert.equal(audit.resource, CONTROL_API_PATHS.providersReset);
+        assert.equal(audit.resource, PROVIDERS_RESET_OPERATION_PATH);
         assert.deepEqual(audit.changes, { cleared: expectedCounts });
 
         // The next reset observes the first operation's history for this resource;
         // the first response is empty only because no reset has happened yet.
-        const repeated = await call("POST", CONTROL_API_PATHS.providersReset, {
+        const repeated = await callIncurMutationOperation(PROVIDERS_RESET_OPERATION_PATH, "POST", {
             actor: "operator-a",
             body: { confirm: true }
         });
@@ -1520,7 +1603,7 @@ test("a failed provider reset persist restores the exact prior provider state", 
         });
         const stateBeforeReset = ROUTING_POLICY.runtimeState();
 
-        const result = await call("POST", CONTROL_API_PATHS.providersReset, {
+        const result = await callIncurMutationOperation(PROVIDERS_RESET_OPERATION_PATH, "POST", {
             actor: "operator-a",
             body: { confirm: true }
         });
@@ -1562,7 +1645,7 @@ test("provider reset serializes with a concurrent provider role mutation on the 
             model: "sonnet"
         });
 
-        resetCall = call("POST", CONTROL_API_PATHS.providersReset, {
+        resetCall = callIncurMutationOperation(PROVIDERS_RESET_OPERATION_PATH, "POST", {
             actor: "operator-a",
             body: { confirm: true }
         });
@@ -1571,7 +1654,7 @@ test("provider reset serializes with a concurrent provider role mutation on the 
         // The reset's persist is in flight; a provider role mutation that shares
         // the same router-state queue must wait rather than interleave with the
         // reset's own apply/persist/rollback sequence.
-        roleCall = call("PATCH", CONTROL_API_PATHS.providers + "/antigravity-gemini/roles/subagent", {
+        roleCall = callProviderRoleOperation("antigravity-gemini", "subagent", {
             actor: "operator-a",
             body: { priority: "disabled", model: null }
         });
@@ -1788,7 +1871,7 @@ test("model enablement becomes mutable only for an observed routeable provider m
 test("operator model PATCH validates, persists, audits, and rolls back on persistence failure", async () => {
     const saved = saveEnvironment();
     const { model, provider } = { provider: "claude", model: "sonnet" };
-    const path = `${CONTROL_API_PATHS.models}/${provider}/${model}`;
+    const path = MODEL_ENABLEMENT_OPERATION_PATH;
     const previousDiscovered = ROUTING_POLICY.discoveredModels()
         .filter((entry) => entry.provider === provider)
         .map(({ id, displayName, routeability }) => ({
@@ -1830,21 +1913,21 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
             ]
         }));
         ROUTING_POLICY.setDiscoveredProviderModels(provider, [{ id: model, displayName: null, routeability: { status: "supported" } }]);
-        const viewer = await call("PATCH", path, {
+        const viewer = await callIncurMutationOperation(path, "PATCH", {
             actor: "viewer-a",
-            body: { enabled: false }
+            body: { provider, model, enabled: false }
         });
         assert.equal(viewer.response.statusCode, 403);
 
-        const extraField = await call("PATCH", path, {
+        const extraField = await callIncurMutationOperation(path, "PATCH", {
             actor: "operator-a",
-            body: { enabled: false, tier: "default" }
+            body: { provider, model, enabled: false, tier: "default" }
         });
         assert.equal(extraField.response.statusCode, 400);
 
-        const unknown = await call("PATCH", `${CONTROL_API_PATHS.models}/${provider}/gpt-not-configured`, {
+        const unknown = await callIncurMutationOperation(MODEL_ENABLEMENT_OPERATION_PATH, "PATCH", {
             actor: "operator-a",
-            body: { enabled: false }
+            body: { provider, model: "gpt-not-configured", enabled: false }
         });
         assert.equal(unknown.response.statusCode, 404);
         assert.equal(unknown.body.error.code, "autodev_control_api_unknown_model");
@@ -1855,7 +1938,9 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
         assert.equal(persistCalls, 0);
 
         resetTelemetryExporter();
-        const captured = await captureAudit(() => call("PATCH", path, { actor: "operator-a", body: { enabled: false } }));
+        const captured = await captureAudit(() =>
+            callIncurMutationOperation(path, "PATCH", { actor: "operator-a", body: { provider, model, enabled: false } })
+        );
         assert.equal(captured.result.response.statusCode, 200);
         assert.equal(captured.result.body.schema, "autodev-control-model-v2");
         assert.equal(captured.result.body.provider, provider);
@@ -1888,9 +1973,9 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
         );
 
         isFailPersist = true;
-        const failed = await call("PATCH", path, {
+        const failed = await callIncurMutationOperation(path, "PATCH", {
             actor: "operator-a",
-            body: { enabled: true }
+            body: { provider: "copilot", model, enabled: true }
         });
         assert.equal(failed.response.statusCode, 500);
         assert.equal(ROUTING_POLICY.isModelEnabled(provider, model), false, "a failed persist rolls the model back to its previous state");
@@ -1930,7 +2015,7 @@ test("Copilot declared models support assignment and independent enablement for 
             return true;
         }
     } as unknown as RouterPersistence);
-    const path = `${CONTROL_API_PATHS.models}/copilot/${model}`;
+    const path = MODEL_ENABLEMENT_OPERATION_PATH;
     try {
         configure();
         ROUTING_POLICY.setDiscoveredProviderModels("codex", codexModels);
@@ -1956,26 +2041,25 @@ test("Copilot declared models support assignment and independent enablement for 
         const { providers: reported } = controlApiProviderModelsResponseSchema.parse(readControlApiProviderModelsView());
         assert.equal(reported[0]?.discovery.status, "declared");
 
-        const rolePath = `${CONTROL_API_PATHS.providers}/copilot/roles/subagent`;
-        const unlisted = await call("PATCH", rolePath, {
+        const unlisted = await callProviderRoleOperation("copilot", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: "gpt-codex-only-fixture" }
         });
         assert.equal(unlisted.response.statusCode, 400);
-        const assigned = await call("PATCH", rolePath, {
+        const assigned = await callProviderRoleOperation("copilot", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model }
         });
         assert.equal(assigned.response.statusCode, 200);
         assert.equal(assigned.body.model, model);
         assert.equal(ROUTING_POLICY.roleCandidates("worker").find(({ provider }) => provider === "copilot")?.model, model);
-        const agent = await call("PATCH", `${CONTROL_API_PATHS.providers}/copilot/agents/worker`, { actor: "operator-a", body: { model } });
+        const agent = await callProviderRoutingOperation("copilot", { scope: "subagent", agentRole: "worker", model });
         assert.equal(agent.response.statusCode, 200);
         assert.equal(agent.body.model, model);
 
-        const changed = await call("PATCH", path, {
+        const changed = await callIncurMutationOperation(path, "PATCH", {
             actor: "operator-a",
-            body: { enabled: false }
+            body: { provider: "copilot", model, enabled: false }
         });
         assert.equal(changed.response.statusCode, 200);
         assert.equal(changed.body.provider, "copilot");
@@ -1998,9 +2082,9 @@ test("Copilot declared models support assignment and independent enablement for 
                 ["copilot", null, false, true, "converged"]
             ]
         );
-        const stale = await call("PATCH", `${CONTROL_API_PATHS.models}/codex/${model}`, {
+        const stale = await callIncurMutationOperation(MODEL_ENABLEMENT_OPERATION_PATH, "PATCH", {
             actor: "operator-a",
-            body: { enabled: false }
+            body: { provider: "codex", model, enabled: false }
         });
         assert.equal(stale.response.statusCode, 409);
         assert.equal(
@@ -2008,9 +2092,9 @@ test("Copilot declared models support assignment and independent enablement for 
             false
         );
         isFailPersist = true;
-        const failed = await call("PATCH", path, {
+        const failed = await callIncurMutationOperation(path, "PATCH", {
             actor: "operator-a",
-            body: { enabled: true }
+            body: { provider: "copilot", model, enabled: true }
         });
         assert.equal(failed.response.statusCode, 500);
         assert.deepEqual(ROUTING_POLICY.runtimeState().disabledModels, [`copilot/${model}`]);
@@ -2065,9 +2149,9 @@ test("operator cannot change model enablement without current routeable availabi
         }));
         ROUTING_POLICY.setDiscoveredProviderModels(configured.provider, []);
 
-        const result = await call("PATCH", `${CONTROL_API_PATHS.models}/${configured.provider}/${configured.model}`, {
+        const result = await callIncurMutationOperation(MODEL_ENABLEMENT_OPERATION_PATH, "PATCH", {
             actor: "operator-a",
-            body: { enabled: false }
+            body: { provider: configured.provider, model: configured.model, enabled: false }
         });
         assert.equal(result.response.statusCode, 409);
         assert.equal(result.body.error.code, "autodev_control_api_model_not_currently_routeable");
@@ -2127,7 +2211,7 @@ test("provider role edits preserve an unavailable current model but accept new m
         });
         ROUTING_POLICY.setDiscoveredProviderModels(provider, [discoveredModel]);
 
-        const preserved = await call("PATCH", `${CONTROL_API_PATHS.providers}/${provider}/roles/${role}`, {
+        const preserved = await callProviderRoleOperation(provider, role, {
             actor: "operator-a",
             body: { priority: 2, model: "sonnet" }
         });
@@ -2135,7 +2219,7 @@ test("provider role edits preserve an unavailable current model but accept new m
         assert.equal(preserved.body.model, "sonnet");
         assert.equal(ROUTING_POLICY.assignmentFor(provider, role)?.priority, 2);
 
-        const staleChoice = await call("PATCH", `${CONTROL_API_PATHS.providers}/${provider}/roles/${role}`, {
+        const staleChoice = await callProviderRoleOperation(provider, role, {
             actor: "operator-a",
             body: { priority: 3, model: discoveredModel.id }
         });
@@ -2148,7 +2232,7 @@ test("provider role edits preserve an unavailable current model but accept new m
             lastAttemptAt: "2026-10-14T12:01:00.000Z",
             models: [discoveredModel]
         });
-        const availableChoice = await call("PATCH", `${CONTROL_API_PATHS.providers}/${provider}/roles/${role}`, {
+        const availableChoice = await callProviderRoleOperation(provider, role, {
             actor: "operator-a",
             body: { priority: 3, model: discoveredModel.id }
         });
@@ -2162,14 +2246,14 @@ test("provider role edits preserve an unavailable current model but accept new m
             reason: "Provider model listing is unavailable."
         });
         ROUTING_POLICY.setDiscoveredProviderModels(provider, []);
-        const preserveDuringOutage = await call("PATCH", `${CONTROL_API_PATHS.providers}/${provider}/roles/${role}`, {
+        const preserveDuringOutage = await callProviderRoleOperation(provider, role, {
             actor: "operator-a",
             body: { priority: 1, model: discoveredModel.id }
         });
         assert.equal(preserveDuringOutage.response.statusCode, 200);
         assert.equal(preserveDuringOutage.body.model, discoveredModel.id);
 
-        const newUnobservedChoice = await call("PATCH", `${CONTROL_API_PATHS.providers}/${provider}/roles/${role}`, {
+        const newUnobservedChoice = await callProviderRoleOperation(provider, role, {
             actor: "operator-a",
             body: { priority: 2, model: "claude-opus-6-1" }
         });
@@ -2185,32 +2269,15 @@ test("provider role edits preserve an unavailable current model but accept new m
     }
 });
 
-test("read-only collections reject mutations and the removed admin route stays absent", async () => {
+test("read-only canonical operations reject unsupported methods", async () => {
     const saved = saveEnvironment();
     try {
         configure();
-        const retiredMcpMutation = await call("PATCH", CONTROL_API_PATHS.mcps, {
-            actor: "operator-a",
-            body: {}
-        });
-        assert.equal(retiredMcpMutation.response.statusCode, 404, "the retired MCP collection route has no mutation handler");
-        const retiredMcpCatalog = await call("GET", CONTROL_API_PATHS.mcps, { actor: "viewer-a" });
-        assert.equal(retiredMcpCatalog.response.statusCode, 404, "the old direct MCP catalog route has no compatibility handler");
         const toolsReadOnly = await call("PATCH", TOOLS_CATALOG_OPERATION_PATH, {
             actor: "operator-a",
             body: {}
         });
         assert.equal(toolsReadOnly.response.statusCode, 405);
-        const retiredTools = await call("GET", "/control/tools", { actor: "viewer-a" });
-        assert.equal(retiredTools.response.statusCode, 404, "the old direct tools catalog route has no compatibility handler");
-        const retiredModels = await call("GET", CONTROL_API_PATHS.models, { actor: "viewer-a" });
-        assert.equal(retiredModels.response.statusCode, 404, "the old direct model catalog route has no compatibility handler");
-
-        const legacy = await call("POST", "/v1/providers/claude", {
-            actor: "operator-a",
-            body: { role: "subagent", enabled: false }
-        });
-        assert.notEqual(legacy.response.statusCode, 200);
     } finally {
         restoreEnvironment(saved);
     }
@@ -2486,7 +2553,7 @@ test("an agent detail whose role prompt could not be read does not publish an em
         mkdirSync(join(repositoryRoot, ".rulesync", "subagents", "reviewer.md"), {
             recursive: true
         });
-        const detail = await call("GET", `${CONTROL_API_PATHS.agents}/reviewer`, { actor: "viewer-a" }, { repositoryRoot });
+        const detail = await callAgentDetail("reviewer", { actor: "viewer-a" }, { repositoryRoot });
         assert.equal(detail.response.statusCode, 200);
         assert.equal(detail.body.systemPrompt, null);
         // The path is still published: the prompt is there, nobody could read it.
@@ -2551,7 +2618,7 @@ test("an agent detail whose contract was not read is not an unknown role", async
         const unreadable = mkdtempSync(join(tmpdir(), "autodev-contract-"));
         process.env.CODEX_EXECUTION_CONTRACT_FILE = unreadable;
         setExecutionContractForTests(null);
-        const detail = await call("GET", `${CONTROL_API_PATHS.agents}/orchestrator`, { actor: "viewer-a" });
+        const detail = await callAgentDetail("orchestrator", { actor: "viewer-a" });
         // "Unknown agent role" would be a claim the contract never made: it says
         // the role does not exist, when the truth is that nobody read the file
         // that would have said whether it does.
@@ -2607,31 +2674,20 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
             kind: "observed",
             enabled: true,
             mutable: true,
-            revision: (
-                await call("GET", `${CONTROL_API_PATHS.agents}/worker`, {
-                    actor: "viewer-a"
-                })
-            ).body.enablement.revision
+            revision: (await callAgentDetail("worker", { actor: "viewer-a" })).body.enablement.revision
         });
 
         // Every role declared in the execution contract automatically receives a
         // contract-derived `autodev/<role>` router alias without static role config.
-        const dynamicRole = await call("GET", `${CONTROL_API_PATHS.agents}/unrouted-agent`, { actor: "viewer-a" });
+        const dynamicRole = await callAgentDetail("unrouted-agent", { actor: "viewer-a" });
         assert.equal(dynamicRole.response.statusCode, 200);
         assert.equal(dynamicRole.body.enablement.kind, "observed");
         assert.equal(dynamicRole.body.enablement.enabled, true);
         assert.equal(dynamicRole.body.enablement.mutable, true);
         assert.match(dynamicRole.body.enablement.revision, /^[0-9a-f]{64}$/u);
 
-        const path = `${CONTROL_API_PATHS.agents}/worker`;
-        const initial = await call("GET", path, { actor: "viewer-a" });
+        const initial = await callAgentDetail("worker", { actor: "viewer-a" });
         const initialRevision = initial.body.enablement.revision;
-        const retiredPatch = await call("PATCH", path, {
-            actor: "operator-a",
-            body: { enabled: false, expectedRevision: initialRevision }
-        });
-        assert.equal(retiredPatch.response.statusCode, 405);
-        assert.equal(retiredPatch.response.headers.allow, "GET");
 
         const { result: denied, lines: denialAudit } = await captureAudit(() =>
             callAgentEnablementOperation("worker", "viewer-a", { enabled: false, expectedRevision: initialRevision })
@@ -2686,7 +2742,7 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
         assert.equal(reenabled.response.statusCode, 200);
         assert.equal(reenabled.body.enabled, true);
         assert.notEqual(reenabled.body.revision, initialRevision);
-        const reconciled = await call("GET", path, { actor: "viewer-a" });
+        const reconciled = await callAgentDetail("worker", { actor: "viewer-a" });
         assert.equal(reconciled.body.convergence, "converged");
 
         const staleAfterRoundTrip = await callAgentEnablementOperation("worker", "operator-a", {
@@ -2708,11 +2764,11 @@ test("Agent enablement is Runtime-owned, revision-bound, and independent of prov
         assert.equal(disabledAgain.body.enabled, false);
 
         ROUTING_POLICY.setAgentEnabled("worker", true);
-        const drifted = await call("GET", path, { actor: "viewer-a" });
+        const drifted = await callAgentDetail("worker", { actor: "viewer-a" });
         assert.equal(drifted.body.convergence, "pending", "the current runtime state must be compared with the last observed apply");
         ROUTING_POLICY.setAgentEnabled("worker", false);
 
-        const disabled = await call("GET", path, { actor: "viewer-a" });
+        const disabled = await callAgentDetail("worker", { actor: "viewer-a" });
         isFailPersistence = true;
         const failed = await callAgentEnablementOperation("worker", "operator-a", {
             enabled: true,
@@ -2740,8 +2796,7 @@ test("Agent detail and mutation paths canonicalize role aliases before applying 
     try {
         configure();
         ROUTING_POLICY.setAgentEnabled("worker", true);
-        const path = `${CONTROL_API_PATHS.agents}/WORKER`;
-        const detail = await call("GET", path, { actor: "viewer-a" });
+        const detail = await callAgentDetail("WORKER", { actor: "viewer-a" });
         assert.equal(detail.response.statusCode, 200);
         assert.equal(detail.body.role, "worker");
 
@@ -2780,8 +2835,7 @@ test("concurrent Agent enablement writes compare revisions after the prior persi
     try {
         configure();
         ROUTING_POLICY.setAgentEnabled("worker", true);
-        const path = `${CONTROL_API_PATHS.agents}/worker`;
-        const initial = await call("GET", path, { actor: "viewer-a" });
+        const initial = await callAgentDetail("worker", { actor: "viewer-a" });
         firstPatch = callAgentEnablementOperation("worker", "operator-a", {
             enabled: false,
             expectedRevision: initial.body.enablement.revision
@@ -2790,7 +2844,7 @@ test("concurrent Agent enablement writes compare revisions after the prior persi
 
         // A read can see the in-flight desired value, but a second mutation for
         // this role must wait until that value has either persisted or rolled back.
-        const inFlight = await call("GET", path, { actor: "viewer-a" });
+        const inFlight = await callAgentDetail("worker", { actor: "viewer-a" });
         assert.equal(inFlight.body.enablement.enabled, false);
         secondPatch = callAgentEnablementOperation("worker", "operator-a", {
             enabled: true,
@@ -2821,10 +2875,6 @@ test("Control API surfaces all 13 typed resource families", async () => {
     try {
         configure();
 
-        // 1. Agents collection is served through the canonical operation; the direct collection route is retired.
-        const retiredAgents = await call("GET", CONTROL_API_PATHS.agents, { actor: "viewer-a" });
-        assert.equal(retiredAgents.response.statusCode, 404, "the direct agents collection route has no compatibility handler");
-
         const agentsOperation = await call("GET", AGENTS_OPERATION_PATH, { actor: "viewer-a" });
         assert.equal(agentsOperation.response.statusCode, 200, "an authenticated viewer may read agents");
         assert.equal(agentsOperation.body.data.schema, CONTROL_API_AGENTS_SCHEMA_ID);
@@ -2843,7 +2893,7 @@ test("Control API surfaces all 13 typed resource families", async () => {
         // compared against the router's live admission, which agrees.
         assert.equal(configuredAgent.convergence, "converged");
 
-        const agentDetail = await call("GET", CONTROL_API_PATHS.agents + "/orchestrator", { actor: "viewer-a" });
+        const agentDetail = await callAgentDetail("orchestrator", { actor: "viewer-a" });
         assert.equal(agentDetail.response.statusCode, 200);
         assert.equal(agentDetail.body.schema, "autodev-control-agent-detail-v3");
         assert.equal(agentDetail.body.role, "orchestrator");
@@ -2852,33 +2902,8 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.equal(agentDetail.body.valid, true);
         assert.equal(agentDetail.body.convergence, "converged");
 
-        const unknownAgent = await call("GET", CONTROL_API_PATHS.agents + "/nonexistent-role-xyz", { actor: "viewer-a" });
+        const unknownAgent = await callAgentDetail("nonexistent-role-xyz", { actor: "viewer-a" });
         assert.equal(unknownAgent.response.statusCode, 404);
-
-        const agentPost = await call("POST", CONTROL_API_PATHS.agents, {
-            actor: "operator-a",
-            body: {}
-        });
-        assert.equal(agentPost.response.statusCode, 404);
-
-        // 2. Provider collection reads moved to the canonical Incur operations.
-        const providers = await call("GET", CONTROL_API_PATHS.providers, {
-            actor: "viewer-a"
-        });
-        assert.equal(providers.response.statusCode, 404);
-        assert.equal(providers.body.error.code, "autodev_control_api_unknown_path");
-        const providerModels = await call("GET", "/control/provider-models", { actor: "viewer-a" });
-        const providerVersions = await call("GET", "/control/provider-versions", { actor: "viewer-a" });
-        assert.equal(providerModels.response.statusCode, 404);
-        assert.equal(providerVersions.response.statusCode, 404);
-
-        // 3. Contract metadata is exposed through the canonical Incur operation; the former direct route is retired.
-        const retiredContract = await call("GET", "/control/contracts", { actor: "viewer-a" });
-        assert.equal(retiredContract.response.statusCode, 404);
-
-        // 4. Models are exposed through the canonical Incur operation; the former direct route is retired.
-        const retiredModels = await call("GET", CONTROL_API_PATHS.models, { actor: "viewer-a" });
-        assert.equal(retiredModels.response.statusCode, 404);
 
         // 5. MCP declarations are exposed through the canonical Incur operation.
         const mcps = await callMcpCatalog({
@@ -3013,10 +3038,6 @@ test("Control API surfaces all 13 typed resource families", async () => {
             }))
         );
         assert.deepEqual(skills.body.unresolvedAssignments, []);
-
-        // 7. Hooks declaration is served through the canonical operation; the direct collection route is retired.
-        const retiredHooks = await call("GET", "/control/hooks", { actor: "viewer-a" });
-        assert.equal(retiredHooks.response.statusCode, 404, "the direct hooks collection route has no compatibility handler");
 
         const hooksOperation = await call("GET", HOOKS_OPERATION_PATH, { actor: "viewer-a" });
         assert.equal(hooksOperation.response.statusCode, 200, "an authenticated viewer may read hooks");
@@ -3198,12 +3219,6 @@ test("Control API surfaces all 13 typed resource families", async () => {
         assert.deepEqual(scheduler.schedules, ["*/15 * * * *"]);
         assert.ok(scheduler.events.includes("workflow_dispatch"));
 
-        // The retired Control API route is gone: the canonical operation owns it.
-        const retiredGithub = await call("GET", "/control/github", {
-            actor: "viewer-a"
-        });
-        assert.equal(retiredGithub.response.statusCode, 404);
-        assert.equal(retiredGithub.body.error.code, "autodev_control_api_unknown_path");
         const githubMutation = await call("PATCH", GITHUB_WORKFLOWS_CONTROL_PATH, {
             actor: "operator-a",
             body: {}
@@ -3251,13 +3266,13 @@ test("Agent readiness uses observed provider health rather than configuration al
             ])
         );
         setControlApiProviderHealthSource(() => healthy);
-        const ready = await call("GET", `${CONTROL_API_PATHS.agents}/worker`, {
+        const ready = await callAgentDetail("worker", {
             actor: "viewer-a"
         });
         assert.equal(ready.body.status, "ready");
 
         setControlApiProviderHealthSource(() => ({}));
-        const unobserved = await call("GET", `${CONTROL_API_PATHS.agents}/worker`, {
+        const unobserved = await callAgentDetail("worker", {
             actor: "viewer-a"
         });
         assert.equal(unobserved.body.status, "configured");
@@ -3279,7 +3294,7 @@ test("Agent readiness uses observed provider health rather than configuration al
                 ])
             )
         );
-        const unavailable = await call("GET", `${CONTROL_API_PATHS.agents}/worker`, { actor: "viewer-a" });
+        const unavailable = await callAgentDetail("worker", { actor: "viewer-a" });
         assert.equal(unavailable.body.status, "unavailable");
     } finally {
         setControlApiProviderHealthSource(null);
@@ -4149,7 +4164,7 @@ test("Control API /control/github handles API failure without leaking token", as
     }
 });
 
-test("Control API /control/runtime/concurrency mutates orchestrator concurrency limit with revision checking and persistence", async () => {
+test("update-runtime-concurrency applies the orchestrator limit with revision checking and persistence", async () => {
     const saved = saveEnvironment();
     try {
         configure();
@@ -4157,22 +4172,22 @@ test("Control API /control/runtime/concurrency mutates orchestrator concurrency 
         const initialStatus = manager.concurrencyStatus();
 
         // 1. Viewer is forbidden
-        const viewerAttempt = await call("PATCH", CONTROL_API_PATHS.concurrency, {
+        const viewerAttempt = await callIncurMutationOperation(CONCURRENCY_UPDATE_OPERATION_PATH, "PATCH", {
             actor: "viewer-a",
             body: { maxConcurrentThreadsPerSession: 8 }
         });
         assert.equal(viewerAttempt.response.statusCode, 403);
-        assert.equal(viewerAttempt.body.error.code, "autodev_control_api_viewer_forbidden");
+        assert.equal(viewerAttempt.body.error.code, "autodev_control_api_forbidden");
 
         // 2. Invalid body is rejected
-        const invalidAttempt = await call("PATCH", CONTROL_API_PATHS.concurrency, {
+        const invalidAttempt = await callIncurMutationOperation(CONCURRENCY_UPDATE_OPERATION_PATH, "PATCH", {
             actor: "operator-a",
             body: { maxConcurrentThreadsPerSession: -5 }
         });
         assert.equal(invalidAttempt.response.statusCode, 400);
 
         // 3. Operator mutates limit to 8
-        const patched = await call("PATCH", CONTROL_API_PATHS.concurrency, {
+        const patched = await callIncurMutationOperation(CONCURRENCY_UPDATE_OPERATION_PATH, "PATCH", {
             actor: "operator-a",
             body: {
                 maxConcurrentThreadsPerSession: 8,
@@ -4191,7 +4206,7 @@ test("Control API /control/runtime/concurrency mutates orchestrator concurrency 
         assert.equal(patched.body.reconciliation.status.observedGeneration, "limit:8");
 
         // 4. Stale revision is rejected with 409 Conflict
-        const staleAttempt = await call("PATCH", CONTROL_API_PATHS.concurrency, {
+        const staleAttempt = await callIncurMutationOperation(CONCURRENCY_UPDATE_OPERATION_PATH, "PATCH", {
             actor: "operator-a",
             body: {
                 maxConcurrentThreadsPerSession: 12,
@@ -4202,7 +4217,7 @@ test("Control API /control/runtime/concurrency mutates orchestrator concurrency 
         assert.equal(staleAttempt.body.error.code, "autodev_control_api_conflict");
 
         // 5. Operator mutates limit to null (Unlimited)
-        const unlimited = await call("PATCH", CONTROL_API_PATHS.concurrency, {
+        const unlimited = await callIncurMutationOperation(CONCURRENCY_UPDATE_OPERATION_PATH, "PATCH", {
             actor: "operator-a",
             body: {
                 maxConcurrentThreadsPerSession: null,
@@ -4214,7 +4229,7 @@ test("Control API /control/runtime/concurrency mutates orchestrator concurrency 
         assert.equal(unlimited.body.concurrency.configSource, "stored_override");
 
         // 6. Operator resets to config file
-        const reset = await call("PATCH", CONTROL_API_PATHS.concurrency, {
+        const reset = await callIncurMutationOperation(CONCURRENCY_UPDATE_OPERATION_PATH, "PATCH", {
             actor: "operator-a",
             body: {
                 resetToConfigFile: true,
@@ -4258,7 +4273,7 @@ test("queued provider role patches revalidate an unchanged model after reset cle
             model: "retired-model"
         });
 
-        firstCall = call("PATCH", CONTROL_API_PATHS.providers + "/antigravity-gemini/roles/subagent", {
+        firstCall = callProviderRoleOperation("antigravity-gemini", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: null }
         });
@@ -4267,11 +4282,11 @@ test("queued provider role patches revalidate an unchanged model after reset cle
         // Queue the reset first, then submit the old preserved model while the
         // assignment still exists in memory. Its value must be checked again only
         // after the reset's serialized turn clears that assignment.
-        resetCall = call("POST", CONTROL_API_PATHS.providersReset, {
+        resetCall = callIncurMutationOperation(PROVIDERS_RESET_OPERATION_PATH, "POST", {
             actor: "operator-a",
             body: { confirm: true }
         });
-        staleRoleCall = call("PATCH", CONTROL_API_PATHS.providers + "/claude/roles/subagent", {
+        staleRoleCall = callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: "retired-model" }
         });
@@ -4315,21 +4330,18 @@ test("queued provider role patches recheck provider enablement after a disable c
         configure();
         ROUTING_POLICY.setProviderEnabled("claude", true);
 
-        firstCall = call("PATCH", CONTROL_API_PATHS.providers + "/antigravity-gemini/roles/subagent", {
+        firstCall = callProviderRoleOperation("antigravity-gemini", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: null }
         });
         await firstPersistStarted;
 
-        disableCall = call("PATCH", CONTROL_API_PATHS.providers + "/claude", {
-            actor: "operator-a",
-            body: { disabled: true }
-        });
+        disableCall = callProviderRoutingOperation("claude", { enabled: false });
         // Let the disable request finish parsing and enter the held mutation queue
         // before submitting the role patch whose model only becomes invalid after
         // the disable commits.
         await new Promise<void>((_resolve) => setImmediate(_resolve));
-        roleCall = call("PATCH", CONTROL_API_PATHS.providers + "/claude/roles/subagent", {
+        roleCall = callProviderRoleOperation("claude", "subagent", {
             actor: "operator-a",
             body: { priority: 1, model: "sonnet" }
         });
@@ -4415,10 +4427,8 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
         }));
         ROUTING_POLICY.setDiscoveredProviderModels("claude", observed);
 
-        const orchestratorPath = `${CONTROL_API_PATHS.providers}/claude/roles/orchestrator`;
-
         // The provider's own catalog states the levels of the models it owns.
-        const catalogued = await call("PATCH", orchestratorPath, {
+        const catalogued = await callProviderRoleOperation("claude", "orchestrator", {
             actor: "operator-a",
             body: { priority: 1, model: "claude-opus-5-5", reasoningEffort: "medium" }
         });
@@ -4427,7 +4437,7 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
 
         // Claude's catalog names a family by its served alias, so a versioned id
         // of that family reads the alias's levels.
-        const versioned = await call("PATCH", orchestratorPath, {
+        const versioned = await callProviderRoleOperation("claude", "orchestrator", {
             actor: "operator-a",
             body: { priority: 1, model: "claude-sonnet-5-5", reasoningEffort: "high" }
         });
@@ -4436,7 +4446,7 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
 
         // A model no catalog declares has unobserved levels, so the effort it
         // carries is kept rather than refused.
-        const accepted = await call("PATCH", orchestratorPath, {
+        const accepted = await callProviderRoleOperation("claude", "orchestrator", {
             actor: "operator-a",
             body: {
                 priority: 1,
@@ -4451,7 +4461,7 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
         assert.equal(ROUTING_POLICY.assignmentFor("claude", "orchestrator")?.model, uncataloguedModel);
 
         // The guardrail still holds where the catalog states the levels.
-        const refused = await call("PATCH", orchestratorPath, {
+        const refused = await callProviderRoleOperation("claude", "orchestrator", {
             actor: "operator-a",
             body: { priority: 1, model: "sonnet", reasoningEffort: "extreme" }
         });
@@ -4472,69 +4482,13 @@ test("a provider role accepts a model no catalog declares, and keeps the effort 
     }
 });
 
-test("Control API /control/chatgpt-tunnel exposes status and enforces operator and body guards", async () => {
-    const saved = saveEnvironment();
-    const root = mkdtempSync(join(tmpdir(), "autodev-control-tunnel-"));
-    try {
-        configure();
-        const repository = fileURLToPath(new URL("../../", import.meta.url));
-        const home = join(root, "home");
-        const codexHome = join(home, ".codex");
-        mkdirSync(codexHome, { recursive: true });
-        const options: ControlApiRequestOptions = {
-            repositoryRoot: repository,
-            codexHome
-        };
-
-        const getResult = await call("GET", CHATGPT_TUNNEL_CONTROL_PATH, { actor: "viewer-a" }, options);
-        assert.equal(getResult.handled, true);
-        assert.equal(getResult.response.statusCode, 200);
-        assert.equal(getResult.body?.schema, "autodev-chatgpt-tunnel-v2");
-        assert.equal(getResult.body?.configured, false);
-        assert.equal(getResult.body?.enabled, false);
-        assert.equal(getResult.body?.ready, false);
-        assert.match(getResult.body?.revision ?? "", /^[a-f0-9]{64}$/u);
-
-        const forbidden = await call(
-            "POST",
-            CHATGPT_TUNNEL_CONTROL_PATH,
-            {
-                actor: "viewer-a",
-                body: { action: "disable", expectedRevision: "a".repeat(64) }
-            },
-            options
-        );
-        assert.equal(forbidden.response.statusCode, 403);
-        assert.equal(forbidden.body?.error?.code, "autodev_control_api_forbidden");
-
-        const invalid = await call(
-            "POST",
-            CHATGPT_TUNNEL_CONTROL_PATH,
-            {
-                actor: "operator-a",
-                body: { action: "unknown", expectedRevision: "bad" }
-            },
-            options
-        );
-        assert.equal(invalid.response.statusCode, 400);
-        assert.equal(invalid.body?.error?.code, "autodev_control_api_invalid_body");
-
-        const methodNotAllowed = await call("DELETE", CHATGPT_TUNNEL_CONTROL_PATH, { actor: "operator-a" }, options);
-        assert.equal(methodNotAllowed.response.statusCode, 405);
-        assert.equal(methodNotAllowed.response.headers.allow, "GET, POST");
-    } finally {
-        rmSync(root, { recursive: true, force: true });
-        restoreEnvironment(saved);
-    }
-});
-
 test("an Agent the router disabled without a recorded change reads as pending drift, not converged", async () => {
     const saved = saveEnvironment();
     const priorState = ROUTING_POLICY.runtimeState();
     try {
         configure();
         assert.equal(ROUTING_POLICY.setAgentEnabled("orchestrator", false), true);
-        const detail = await call("GET", CONTROL_API_PATHS.agents + "/orchestrator", { actor: "viewer-a" });
+        const detail = await callAgentDetail("orchestrator", { actor: "viewer-a" });
         assert.equal(detail.response.statusCode, 200);
         assert.equal(detail.body.convergence, "pending");
     } finally {

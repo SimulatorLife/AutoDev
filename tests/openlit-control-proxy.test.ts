@@ -25,8 +25,14 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME } from "@simulatorlife/autodev-core";
+import { PROVIDER_ROUTING_OPERATION_NAME } from "../runtime/src/operations/autodev.ts";
+
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const PATCH2 = join(repositoryRoot, "patches/openlit/02-autodev-pages.patch");
+const OPERATIONS_PROXY_PATH = CONTROL_API_OPERATIONS_PATH.slice("/control/".length);
+const PROVIDERS_OPERATION_PATH = `${OPERATIONS_PROXY_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
+const PROVIDER_ROUTING_OPERATION_PATH = `${OPERATIONS_PROXY_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`;
 
 // State-changing methods requiring Origin validation
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -170,7 +176,7 @@ function controlResponseToFetch(result: { ok: true; status: number; body: unknow
 test("proxy rejects unauthenticated requests with 401", async () => {
     const result = await forwardToControlApi({
         method: "GET",
-        path: "providers",
+        path: PROVIDERS_OPERATION_PATH,
         actor: null
     });
     assert.equal(result.ok, false);
@@ -229,10 +235,13 @@ test("proxy forwards only Authorization and X-AutoDev-Actor, never role or email
         capturedHeaders = (init.headers as Record<string, string>) ?? {};
         return Response.json(
             {
-                schema: "autodev-control-providers-v1",
-                providers: [],
-                disabledOrchestratorProviders: [],
-                disabledSubagentProviders: []
+                ok: true,
+                data: {
+                    schema: "autodev-control-providers-v5",
+                    providers: [],
+                    disabledOrchestratorProviders: [],
+                    disabledSubagentProviders: []
+                }
             },
             { status: 200, headers: { "content-type": "application/json" } }
         );
@@ -240,14 +249,14 @@ test("proxy forwards only Authorization and X-AutoDev-Actor, never role or email
 
     const result = await forwardToControlApi({
         method: "GET",
-        path: "providers",
+        path: PROVIDERS_OPERATION_PATH,
         actor: "user-123",
         token: "secret-token-do-not-leak",
         fetchImpl: mockFetch
     });
 
     assert.equal(result.ok, true);
-    assert.equal(capturedUrl, "http://127.0.0.1:4100/control/providers");
+    assert.equal(capturedUrl, `http://127.0.0.1:4100/control/${PROVIDERS_OPERATION_PATH}`);
     assert.equal(capturedHeaders.Authorization, "Bearer secret-token-do-not-leak");
     assert.equal(capturedHeaders["X-AutoDev-Actor"], "user-123");
     assert.equal(capturedHeaders["X-AutoDev-Role"], undefined);
@@ -278,7 +287,7 @@ test("proxy forwards viewer actor without role claims", async () => {
 
     await forwardToControlApi({
         method: "GET",
-        path: "providers",
+        path: PROVIDERS_OPERATION_PATH,
         actor: "viewer-alice",
         fetchImpl: mockFetch
     });
@@ -297,12 +306,8 @@ test("proxy forwards operator actor without role claims", async () => {
         capturedRole = h["X-AutoDev-Role"];
         return Response.json(
             {
-                schema: "autodev-control-provider-role-v2",
-                provider: "openai",
-                role: "orchestrator",
-                enabled: true,
-                previous: false,
-                actor: "operator-bob"
+                ok: true,
+                data: {}
             },
             { status: 200, headers: { "content-type": "application/json" } }
         );
@@ -310,8 +315,8 @@ test("proxy forwards operator actor without role claims", async () => {
 
     await forwardToControlApi({
         method: "PATCH",
-        path: "providers/openai/roles/orchestrator",
-        body: { enabled: true },
+        path: PROVIDER_ROUTING_OPERATION_PATH,
+        body: { provider: "openai", enabled: true },
         actor: "operator-bob",
         fetchImpl: mockFetch
     });
@@ -324,7 +329,7 @@ test("proxy maps upstream 401, 403, and 502 errors to normalized envelopes", asy
     // Upstream 401
     const result401 = await forwardToControlApi({
         method: "GET",
-        path: "providers",
+        path: PROVIDERS_OPERATION_PATH,
         actor: "viewer-1",
         fetchImpl: async () =>
             Response.json(
@@ -344,8 +349,8 @@ test("proxy maps upstream 401, 403, and 502 errors to normalized envelopes", asy
     // Upstream 403
     const result403 = await forwardToControlApi({
         method: "PATCH",
-        path: "providers/openai/roles/orchestrator",
-        body: { enabled: true },
+        path: PROVIDER_ROUTING_OPERATION_PATH,
+        body: { provider: "openai", enabled: true },
         actor: "viewer-1",
         fetchImpl: async () =>
             Response.json(
@@ -365,7 +370,7 @@ test("proxy maps upstream 401, 403, and 502 errors to normalized envelopes", asy
     // Upstream 502 / network connection error
     const result502 = await forwardToControlApi({
         method: "GET",
-        path: "providers",
+        path: PROVIDERS_OPERATION_PATH,
         actor: "viewer-1",
         fetchImpl: async () => {
             throw new Error("ECONNREFUSED 127.0.0.1:4100");

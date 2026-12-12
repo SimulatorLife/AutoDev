@@ -16,6 +16,7 @@ export const CONTROL_API_CONCURRENCY_SCHEMA_ID = "autodev-control-concurrency-v2
 export const CONTROL_API_ROUTING_SCHEMA_ID = "autodev-control-routing-v1" as const;
 export const CONTROL_API_ROUTING_OPERATION_NAME = "get-routing" as const;
 export const CONTROL_API_RUNTIME_SCHEMA_ID = "autodev-control-runtime-v3" as const;
+export const CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME = "update-runtime-concurrency" as const;
 
 export const routerLifecycleStateSchema = z.enum(["ready", "draining"]);
 
@@ -55,26 +56,24 @@ export const controlApiConcurrencyStatusSchema = z
     .readonly();
 
 /**
-The body an orchestrator concurrency write carries.
+The options for updating the orchestrator concurrency limit.
 
 The limit is explicit Unlimited (`null`) or an integer the Runtime accepts, a
 reset returns the limit to the configuration file, and the revision makes the
 write a compare-and-swap on the stored limit. A body must ask for one of the
 two changes; a body that asks for neither is not a change.
 */
-export const controlApiConcurrencyPatchRequestSchema = z
-    .object({
+export const controlApiConcurrencyUpdateOptionsSchema = z
+    .strictObject({
         maxConcurrentThreadsPerSession: z.number().int().min(0).max(999).nullable().exactOptional(),
         resetToConfigFile: z.boolean().exactOptional(),
         revision: z.number().int().exactOptional()
     })
-    .strict()
     .refine((request) => request.resetToConfigFile === true || request.maxConcurrentThreadsPerSession !== undefined, {
         message: "Body must specify maxConcurrentThreadsPerSession or resetToConfigFile."
-    })
-    .readonly();
+    });
 
-export const controlApiConcurrencyPatchResponseSchema = z
+export const controlApiConcurrencyUpdateResponseSchema = z
     .object({
         schema: z.literal(CONTROL_API_CONCURRENCY_SCHEMA_ID),
         concurrency: controlApiConcurrencyStatusSchema,
@@ -247,8 +246,8 @@ export type ControlApiRoutingResponse = z.infer<typeof controlApiRoutingResponse
 export type ControlApiConcurrencyLimitSource = z.infer<typeof concurrencyLimitSourceSchema>;
 export type ControlApiConcurrencyConfigFileSource = z.infer<typeof concurrencyConfigFileSourceSchema>;
 export type ControlApiConcurrencyStatus = z.infer<typeof controlApiConcurrencyStatusSchema>;
-export type ControlApiConcurrencyPatchRequest = z.infer<typeof controlApiConcurrencyPatchRequestSchema>;
-export type ControlApiConcurrencyPatchResponse = z.infer<typeof controlApiConcurrencyPatchResponseSchema>;
+export type ControlApiConcurrencyUpdateOptions = z.infer<typeof controlApiConcurrencyUpdateOptionsSchema>;
+export type ControlApiConcurrencyUpdateResponse = z.infer<typeof controlApiConcurrencyUpdateResponseSchema>;
 export type ControlApiLiveAgentCounts = z.infer<typeof controlApiLiveAgentCountsSchema>;
 export type ControlApiLiveSessionState = z.infer<typeof controlApiLiveSessionStateSchema>;
 export type ControlApiLiveSessionIdentity = z.infer<typeof controlApiLiveSessionIdentitySchema>;

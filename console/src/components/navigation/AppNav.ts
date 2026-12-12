@@ -1,6 +1,6 @@
 "use client";
 
-import { CANONICAL_NAV_GROUPS, type CanonicalNavGroup, type CanonicalNavGroupId, type CanonicalNavSection } from "@simulatorlife/autodev-core";
+import { CANONICAL_NAV_GROUPS, type CanonicalNavGroup, type CanonicalNavGroupId, type CanonicalNavSection } from "../../lib/navigation.ts";
 import React from "react";
 
 import { canonicalNavPath } from "../../lib/routes.ts";

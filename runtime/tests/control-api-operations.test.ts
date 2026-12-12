@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+    CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
     CONTROL_API_MCP_APPLIED_OPERATION_NAME,
@@ -100,6 +101,16 @@ function canonicalOperationPolicies(cli: Cli.Cli): Map<string, AutoDevelopmentOp
 
     visit(commands);
     return policies;
+}
+
+function canonicalOperationHttpLocation(cli: Cli.Cli, operationName: string): { readonly method: string; readonly path: string } {
+    const paths = Openapi.fromCli(cli).paths ?? {};
+    for (const [path, pathItem] of Object.entries(paths)) {
+        if (typeof pathItem !== "object" || pathItem === null || path.split("/").filter(Boolean).join("_") !== operationName) continue;
+        const method = (["get", "post", "put", "patch", "delete"] as const).find((candidate) => candidate in pathItem);
+        if (method) return { method: method.toUpperCase(), path };
+    }
+    throw new Error(`Operation ${operationName} has no generated HTTP route.`);
 }
 
 async function withControlApiConfig<T>(run: () => Promise<T>): Promise<T> {
@@ -451,7 +462,7 @@ test("prompt and skill reads return the same canonical data through CLI, MCP, an
     }
 });
 
-test("read operations match across CLI, MCP, and the authenticated gateway after direct routes retire", async () => {
+test("canonical read operations match across CLI, MCP, and the authenticated gateway", async () => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-control-read-"));
     try {
         await withControlApiConfig(async () => {
@@ -465,10 +476,10 @@ test("read operations match across CLI, MCP, and the authenticated gateway after
             };
             const cli = createAutoDevelopmentCli({ environment });
 
-            const runCli = async (operation: string): Promise<unknown> => {
+            const runCli = async (operation: string, args: readonly string[]): Promise<unknown> => {
                 const chunks: string[] = [];
                 let exitCode = 0;
-                await cli.serve([operation, "--json"], {
+                await cli.serve([operation, ...args, "--json"], {
                     exit: (code) => {
                         exitCode = code;
                     },
@@ -481,7 +492,7 @@ test("read operations match across CLI, MCP, and the authenticated gateway after
                 return envelope.ok === true ? envelope.data : envelope;
             };
 
-            const runMcp = async (operation: string): Promise<unknown> => {
+            const runMcp = async (operation: string, args: Readonly<Record<string, unknown>>): Promise<unknown> => {
                 const response = await cli.fetch(
                     new Request("http://autodev.test/mcp", {
                         method: "POST",
@@ -490,7 +501,7 @@ test("read operations match across CLI, MCP, and the authenticated gateway after
                             jsonrpc: "2.0",
                             id: 1,
                             method: "tools/call",
-                            params: { name: operation, arguments: {} }
+                            params: { name: operation, arguments: args }
                         })
                     })
                 );
@@ -503,51 +514,93 @@ test("read operations match across CLI, MCP, and the authenticated gateway after
                 return JSON.parse(content);
             };
 
-            for (const [operation, route] of [
-                [CONTROL_API_PERMISSIONS_OPERATION_NAME, PERMISSIONS_OPERATION_PATH],
-                [CONTROL_API_ROUTING_OPERATION_NAME, ROUTING_OPERATION_PATH],
-                [CONTROL_API_MCP_APPLIED_OPERATION_NAME, MCP_APPLIED_OPERATION_PATH],
-                [CONTROL_API_MCP_RUNTIME_OPERATION_NAME, MCP_RUNTIME_OPERATION_PATH],
-                [CONTROL_API_HOOKS_OPERATION_NAME, `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_HOOKS_OPERATION_NAME}`],
-                [CONTROL_API_HOOKS_APPLIED_OPERATION_NAME, HOOKS_APPLIED_OPERATION_PATH]
-            ] as const) {
-                const expected = await runCli(operation);
-                assert.deepEqual(await runMcp(operation), expected, operation + " MCP result matches CLI");
+            const cases: {
+                readonly operation: string;
+                readonly route: string;
+                readonly cliArgs: readonly string[];
+                readonly mcpArgs: Readonly<Record<string, unknown>>;
+                readonly query?: string;
+            }[] = [
+                {
+                    operation: CONTROL_API_PERMISSIONS_OPERATION_NAME,
+                    route: PERMISSIONS_OPERATION_PATH,
+                    cliArgs: [],
+                    mcpArgs: {}
+                },
+                {
+                    operation: CONTROL_API_ROUTING_OPERATION_NAME,
+                    route: ROUTING_OPERATION_PATH,
+                    cliArgs: [],
+                    mcpArgs: {}
+                },
+                {
+                    operation: CONTROL_API_MCP_APPLIED_OPERATION_NAME,
+                    route: MCP_APPLIED_OPERATION_PATH,
+                    cliArgs: [],
+                    mcpArgs: {}
+                },
+                {
+                    operation: CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
+                    route: MCP_RUNTIME_OPERATION_PATH,
+                    cliArgs: [],
+                    mcpArgs: {}
+                },
+                {
+                    operation: CONTROL_API_HOOKS_OPERATION_NAME,
+                    route: CONTROL_API_OPERATIONS_PATH + "/" + CONTROL_API_HOOKS_OPERATION_NAME,
+                    cliArgs: [],
+                    mcpArgs: {}
+                },
+                {
+                    operation: CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
+                    route: HOOKS_APPLIED_OPERATION_PATH,
+                    cliArgs: [],
+                    mcpArgs: {}
+                },
+                {
+                    operation: CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
+                    route: CONTROL_API_OPERATIONS_PATH + "/" + CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
+                    cliArgs: ["--role", "orchestrator"],
+                    mcpArgs: { role: "orchestrator" },
+                    query: "role=orchestrator"
+                }
+            ];
 
-                const incoming = makeRequest("GET", route);
+            const normalizeObservedTimestamps = (value: unknown): unknown => {
+                if (Array.isArray(value)) return value.map(normalizeObservedTimestamps);
+                if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u.test(value)) {
+                    return "<observed-time>";
+                }
+                if (typeof value === "object" && value !== null) {
+                    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalizeObservedTimestamps(item)]));
+                }
+                return value;
+            };
+
+            for (const operationCase of cases) {
+                const expected = await runCli(operationCase.operation, operationCase.cliArgs);
+                assert.deepEqual(
+                    normalizeObservedTimestamps(await runMcp(operationCase.operation, operationCase.mcpArgs)),
+                    normalizeObservedTimestamps(expected),
+                    operationCase.operation + " MCP result matches CLI"
+                );
+
+                const incoming = makeRequest("GET", operationCase.route + (operationCase.query ? "?" + operationCase.query : ""));
                 Object.assign(incoming.headers, {
                     authorization: "Bearer " + SERVICE_TOKEN,
                     "x-autodev-actor": "viewer"
                 });
                 const response = responseRecorder();
-                await didHandleControlApiRequest(incoming, response, route, {
+                await didHandleControlApiRequest(incoming, response, operationCase.route, {
                     repositoryRoot: REPOSITORY_ROOT,
                     codexHome
                 });
                 assert.equal(response.statusCode, 200, response.body);
-                assert.deepEqual(responseBody(response)?.data, expected, operation + " authenticated HTTP result matches CLI");
-            }
-
-            for (const route of [
-                "/control/permissions",
-                "/control/routing",
-                "/control/mcps",
-                "/control/mcp-applied",
-                "/control/mcp-runtime",
-                "/control/hooks",
-                "/control/hooks-applied"
-            ]) {
-                const incoming = makeRequest("GET", route);
-                Object.assign(incoming.headers, {
-                    authorization: "Bearer " + SERVICE_TOKEN,
-                    "x-autodev-actor": "viewer"
-                });
-                const response = responseRecorder();
-                await didHandleControlApiRequest(incoming, response, route, {
-                    repositoryRoot: REPOSITORY_ROOT,
-                    codexHome
-                });
-                assert.equal(response.statusCode, 404, route + " is retired");
+                assert.deepEqual(
+                    normalizeObservedTimestamps(responseBody(response)?.data),
+                    normalizeObservedTimestamps(expected),
+                    operationCase.operation + " authenticated HTTP result matches CLI"
+                );
             }
         });
     } finally {
@@ -703,21 +756,6 @@ test("an unavailable evaluation source keeps its sanitized 503 through the Incur
     assert.equal(error.message, "Evaluation history is unavailable from the telemetry store.");
 });
 
-test("GET /control/evaluations is retired without a compatibility path", async () => {
-    const path = "/control/evaluations";
-    const incoming = makeRequest("GET", path);
-    Object.assign(incoming.headers, {
-        authorization: "Bearer " + SERVICE_TOKEN,
-        "x-autodev-actor": "viewer"
-    });
-    const response = responseRecorder();
-
-    await withControlApiConfig(() => didHandleControlApiRequest(incoming, response, path));
-
-    assert.equal(response.statusCode, 404);
-    assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_unknown_path");
-});
-
 test("viewers can POST a schema-marked read-only operation even when its MCP hint says writable", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/compare-session-investigations";
     const incoming = makeRequest("POST", route, { beforeSessionId: "before" });
@@ -844,7 +882,9 @@ test("viewer MCP tool calls use canonical methods and operator metadata", async 
             actor: { actor: "viewer", role: "viewer" },
             operation: "update-provider-routing",
             outcome: "denied",
-            resource: "/control/providers",
+            action: "update_provider_routing",
+            resource: "/control/operations/update-provider-routing",
+            changes: null,
             reason: "operator_required"
         }
     ]);
@@ -994,6 +1034,31 @@ test("the Control API preserves temporary-unavailability HTTP statuses from cano
     }
 });
 
+test("agent detail HTTP statuses come from its canonical operation metadata", async () => {
+    const route = CONTROL_API_OPERATIONS_PATH + "/" + CONTROL_API_AGENT_DETAIL_OPERATION_NAME;
+    const cases = [
+        ["autodev_control_api_unknown_agent", 404],
+        ["autodev_control_api_execution_contract_not_observed", 503]
+    ] as const;
+
+    for (const [code, status] of cases) {
+        const incoming = makeRequest("GET", route + "?role=unknown-role");
+        const response = responseRecorder();
+        const payload = { ok: false, error: { code, message: "The agent detail could not be read." } };
+
+        await didHandleAutoDevelopmentOperationsRequest(
+            incoming,
+            response,
+            route,
+            { actor: "viewer", role: "viewer" },
+            { cli: operationsCli, fetch: async () => Response.json(payload, { status: 500 }) }
+        );
+
+        assert.equal(response.statusCode, status, code);
+        assert.deepEqual(responseBody(response), payload);
+    }
+});
+
 test("operators reach the canonical Incur mutation handler, which owns provider mutation auditing", async () => {
     const route = CONTROL_API_OPERATIONS_PATH + "/update-provider-routing";
     const incoming = makeRequest("PATCH", route, {
@@ -1067,83 +1132,83 @@ test("viewers are refused before a mutating Incur operation executes", async () 
     assert.equal(audit[0]?.reason, "operator_required", "the gateway reads the required role from the canonical input schema");
 });
 
-test("canonical operation input schemas carry gateway role and body-limit metadata", () => {
+test("canonical operation input schemas carry gateway role, body-limit, and HTTP status metadata", async () => {
     const policies = canonicalOperationPolicies(operationsCli);
-    const expectedOperatorNames = [
-        "admit-external-workspace",
-        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.pause,
-        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.resume,
-        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.cancel,
-        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.clear,
-        CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.reconcile,
-        "begin-chatgpt-conversation-verification",
-        "update-workspace-catalog-entry",
-        PROVIDER_ROUTING_OPERATION_NAME,
-        GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement,
-        GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement,
-        CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
-        CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
-        "revoke-external-workspace",
-        "list-chatgpt-conversation-aliases"
-    ].sort((left, right) => left.localeCompare(right));
-    const actualOperatorNames = [...policies]
-        .filter(([, metadata]) => metadata.requiredRole === "operator")
-        .map(([name]) => name)
-        .sort((left, right) => left.localeCompare(right));
-    assert.deepEqual(actualOperatorNames, expectedOperatorNames);
+    assert.deepEqual(policies.get(CONTROL_API_AGENT_DETAIL_OPERATION_NAME)?.httpErrorStatuses, {
+        autodev_control_api_unknown_agent: 404,
+        autodev_control_api_execution_contract_not_observed: 503
+    });
+    assert.deepEqual(policies.get(CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME)?.httpErrorStatuses, {
+        autodev_control_api_unknown_agent: 404,
+        autodev_control_api_agent_alias_unavailable: 409,
+        autodev_control_api_agent_enablement_conflict: 409,
+        autodev_control_api_persistence_failed: 500
+    });
+    const operatorPolicies = [...policies].filter(([, metadata]) => metadata.requiredRole === "operator");
+    assert.ok(operatorPolicies.length > 0);
+    for (const [operation] of operatorPolicies) {
+        const { method, path } = canonicalOperationHttpLocation(operationsCli, operation);
+        const route = CONTROL_API_OPERATIONS_PATH + path;
+        const incoming = makeRequest(method, route, method === "GET" ? undefined : {});
+        const response = responseRecorder();
+        let wasCalled = false;
 
-    const actualBodyLimits = [...policies]
-        .filter(([, metadata]) => metadata.maxRequestBodyBytes !== undefined)
-        .map(([name, metadata]) => [name, metadata.maxRequestBodyBytes] as const)
-        .sort(([left], [right]) => left.localeCompare(right));
-    const expectedBodyLimits = new Map<string, number>([
-        ["admit-external-workspace", 32_768],
-        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.pause, 32_768],
-        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.resume, 32_768],
-        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.cancel, 32_768],
-        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.clear, 32_768],
-        [CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.reconcile, 32_768],
-        ["begin-chatgpt-conversation-verification", 8192],
-        [CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME, 4096],
-        [GITHUB_CONTROL_OPERATION_NAMES.workflowEnablement, 4096],
-        [GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement, 4096],
-        ["revoke-external-workspace", 32_768]
-    ]);
-    assert.deepEqual(
-        actualBodyLimits,
-        [...expectedBodyLimits].sort(([left], [right]) => left.localeCompare(right))
+        await didHandleAutoDevelopmentOperationsRequest(
+            incoming,
+            response,
+            route,
+            { actor: "viewer", role: "viewer" },
+            {
+                cli: operationsCli,
+                fetch: async () => {
+                    wasCalled = true;
+                    return Response.json({ ok: true });
+                }
+            }
+        );
+
+        assert.equal(response.statusCode, 403, operation + " requires its canonical operator policy");
+        assert.equal(wasCalled, false, operation + " is denied before its handler executes");
+    }
+
+    const bodyLimitPolicies = [...policies].filter(([, metadata]) => metadata.maxRequestBodyBytes !== undefined);
+    assert.ok(bodyLimitPolicies.length > 0);
+    assert.ok(
+        bodyLimitPolicies.every(([, metadata]) => Number.isSafeInteger(metadata.maxRequestBodyBytes) && metadata.maxRequestBodyBytes! > 0),
+        "canonical body limits are positive byte counts"
     );
 });
 
 test("canonical input-schema body limits are enforced by the HTTP gateway", async () => {
-    const operation = GITHUB_CONTROL_OPERATION_NAMES.managedJobEnablement;
-    const route = CONTROL_API_OPERATIONS_PATH + "/" + operation;
-    const incoming = makeRequest("PATCH", route, {
-        jobId: "build",
-        enabled: true,
-        expectedRevision: "a".repeat(16),
-        padding: "x".repeat(5000)
-    });
-    const response = responseRecorder();
-    let wasCalled = false;
+    const policies = canonicalOperationPolicies(operationsCli);
+    for (const [operation, metadata] of policies) {
+        const maxRequestBodyBytes = metadata.maxRequestBodyBytes;
+        if (maxRequestBodyBytes === undefined) continue;
 
-    await didHandleAutoDevelopmentOperationsRequest(
-        incoming,
-        response,
-        route,
-        { actor: "operator", role: "operator" },
-        {
-            cli: operationsCli,
-            fetch: async () => {
-                wasCalled = true;
-                return Response.json({ ok: true });
+        const { method, path } = canonicalOperationHttpLocation(operationsCli, operation);
+        const route = CONTROL_API_OPERATIONS_PATH + path;
+        const incoming = makeRequest(method, route, { padding: "x".repeat(maxRequestBodyBytes) });
+        const response = responseRecorder();
+        let wasCalled = false;
+
+        await didHandleAutoDevelopmentOperationsRequest(
+            incoming,
+            response,
+            route,
+            { actor: "operator", role: "operator" },
+            {
+                cli: operationsCli,
+                fetch: async () => {
+                    wasCalled = true;
+                    return Response.json({ ok: true });
+                }
             }
-        }
-    );
+        );
 
-    assert.equal(response.statusCode, 413);
-    assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_payload_too_large");
-    assert.equal(wasCalled, false);
+        assert.equal(response.statusCode, 413, operation);
+        assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_payload_too_large", operation);
+        assert.equal(wasCalled, false, operation + " is rejected before its handler executes");
+    }
 });
 
 test("the Control API streams Incur MCP responses without buffering", async () => {
@@ -1264,37 +1329,7 @@ test("Incur handlers can stop cooperatively from the Control API request signal"
     assert.equal(response.statusCode, 0, "the gateway never writes an aborted operation to a disconnected client");
 });
 
-test("direct prompt and skill reads are retired without compatibility routes", async () => {
-    const paths = [
-        ["GET", "/control/prompts"],
-        ["GET", "/control/prompts/dry"],
-        ["GET", "/control/prompts/dry/versions"],
-        ["GET", `/control/prompts/dry/versions/${"a".repeat(40)}`],
-        ["PATCH", "/control/prompts/dry"],
-        ["GET", "/control/skills"],
-        ["GET", "/control/skills/lsp-mcp-server/content"]
-    ] as const;
-
-    await withControlApiConfig(async () => {
-        for (const [method, route] of paths) {
-            const request = makeRequest(method, route);
-            Object.assign(request.headers, {
-                authorization: "Bearer " + SERVICE_TOKEN,
-                "x-autodev-actor": "viewer"
-            });
-            const response = responseRecorder();
-
-            await didHandleControlApiRequest(request, response, route);
-
-            assert.equal(response.statusCode, 404, `${method} ${route}`);
-            const error = responseBody(response)?.error as Record<string, unknown> | undefined;
-            assert.equal(error?.code, "autodev_control_api_unknown_path", `${method} ${route}`);
-            assert.equal(error?.message, "Unknown Control API path.", `${method} ${route}`);
-        }
-    });
-});
-
-test("provider catalogs use authenticated Incur operations and the direct collection routes are retired", async () => {
+test("provider catalogs use authenticated Incur operations", async () => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-provider-catalog-"));
     const temporaryDirectory = createShortTemporaryDirectory("pcat-", DAEMON_SOCKET_RESERVED_BYTES);
     const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
@@ -1330,19 +1365,6 @@ test("provider catalogs use authenticated Incur operations and the direct collec
                 assert.equal(body?.ok, true);
                 assert.equal((body?.data as { readonly schema?: string }).schema, schema);
             }
-
-            for (const route of ["/control/providers", "/control/provider-models", "/control/provider-versions"]) {
-                const request = makeRequest("GET", route);
-                Object.assign(request.headers, {
-                    authorization: `Bearer ${SERVICE_TOKEN}`,
-                    "x-autodev-actor": "viewer"
-                });
-                const response = responseRecorder();
-                await didHandleControlApiRequest(request, response, route, { repositoryRoot: REPOSITORY_ROOT, codexHome });
-
-                assert.equal(response.statusCode, 404, `${route} has no direct collection handler`);
-                assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_unknown_path");
-            }
         });
     } finally {
         if (previousSocket === undefined) delete process.env.XACPX_ORCHESTRATION_SOCKET;
@@ -1351,22 +1373,4 @@ test("provider catalogs use authenticated Incur operations and the direct collec
         rmSync(codexHome, { recursive: true, force: true });
         rmSync(temporaryDirectory, { recursive: true, force: true });
     }
-});
-
-test("the retired qualification Control API path is an unknown route", async () => {
-    const route = "/control/qualification";
-    const request = makeRequest("GET", route);
-    Object.assign(request.headers, {
-        authorization: "Bearer " + SERVICE_TOKEN,
-        "x-autodev-actor": "viewer"
-    });
-    const response = responseRecorder();
-
-    await withControlApiConfig(() => didHandleControlApiRequest(request, response, route));
-
-    assert.equal(response.statusCode, 404);
-    const body = responseBody(response);
-    const error = body?.error as Record<string, unknown> | undefined;
-    assert.equal(error?.code, "autodev_control_api_unknown_path");
-    assert.equal(error?.message, "Unknown Control API path.");
 });

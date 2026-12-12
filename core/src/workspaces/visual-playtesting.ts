@@ -1,5 +1,32 @@
-import { hasControlCharacters } from "../shared/control-characters.ts";
+import { z } from "zod";
+
 import { isRecord } from "../shared/object-guards.ts";
+import { isBoundedText } from "../shared/text-guards.ts";
+
+const MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024;
+
+function boundedVisualPlaytestLimit(field: string, minimum: number, maximum: number): z.ZodNumber {
+    return z
+        .number({ error: `Visual playtest limit ${field} is out of range.` })
+        .refine((amount) => Number.isSafeInteger(amount) && amount >= minimum && amount <= maximum, {
+            error: `Visual playtest limit ${field} is out of range.`
+        });
+}
+
+export const workspaceVisualPlaytestLimitsSchema = z.strictObject(
+    {
+        episodeCount: boundedVisualPlaytestLimit("episodeCount", 1, 1000),
+        maxStepsPerEpisode: boundedVisualPlaytestLimit("maxStepsPerEpisode", 1, 10_000),
+        wallTimeMs: boundedVisualPlaytestLimit("wallTimeMs", 1000, 3_600_000),
+        smartRequestsPerEpisode: boundedVisualPlaytestLimit("smartRequestsPerEpisode", 0, 1000),
+        smartTokensPerEpisode: boundedVisualPlaytestLimit("smartTokensPerEpisode", 0, 1_000_000),
+        screenshotCountPerEpisode: boundedVisualPlaytestLimit("screenshotCountPerEpisode", 1, 2000),
+        artifactBytesPerEpisode: boundedVisualPlaytestLimit("artifactBytesPerEpisode", 1024, MAX_ARTIFACT_BYTES)
+    },
+    { error: "Visual playtest limits have an unsupported shape." }
+);
+
+export type WorkspaceVisualPlaytestLimits = Readonly<z.infer<typeof workspaceVisualPlaytestLimitsSchema>>;
 
 /**
 Workspaces-owned approval for one rendered game target.
@@ -17,16 +44,6 @@ export type WorkspaceVisualPlaytestTimingClass = (typeof WORKSPACE_VISUAL_PLAYTE
 export const WORKSPACE_VISUAL_PLAYTEST_ENTRY_REQUIREMENTS = ["none", "consent-or-age-screen", "local-account", "credentialed"] as const;
 
 export type WorkspaceVisualPlaytestEntryRequirement = (typeof WORKSPACE_VISUAL_PLAYTEST_ENTRY_REQUIREMENTS)[number];
-
-export interface WorkspaceVisualPlaytestLimits {
-    readonly episodeCount: number;
-    readonly maxStepsPerEpisode: number;
-    readonly wallTimeMs: number;
-    readonly smartRequestsPerEpisode: number;
-    readonly smartTokensPerEpisode: number;
-    readonly screenshotCountPerEpisode: number;
-    readonly artifactBytesPerEpisode: number;
-}
 
 /**
 How long the game may go without advancing before the episode says so.
@@ -100,17 +117,12 @@ export interface WorkspaceVisualPlaytestTargetApproval {
 }
 
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
-const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+export const WORKSPACE_VISUAL_PLAYTEST_TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const ACTOR_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
-const MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024;
 
 function hasOnlyKeys(value: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
     const allowed = new Set(keys);
     return Object.keys(value).every((key) => allowed.has(key));
-}
-
-function isNonEmptyBounded(value: unknown, maximum: number): value is string {
-    return typeof value === "string" && value.trim().length > 0 && value.length <= maximum && !hasControlCharacters(value);
 }
 
 function isLoopbackHost(hostname: string): boolean {
@@ -179,50 +191,22 @@ function isUniqueEnumList<T extends string>(value: unknown, choices: readonly T[
     );
 }
 
-export function assertWorkspaceVisualPlaytestLimits(value: unknown): asserts value is WorkspaceVisualPlaytestLimits {
-    const keys = [
-        "episodeCount",
-        "maxStepsPerEpisode",
-        "wallTimeMs",
-        "smartRequestsPerEpisode",
-        "smartTokensPerEpisode",
-        "screenshotCountPerEpisode",
-        "artifactBytesPerEpisode"
-    ] as const;
-    if (!isRecord(value) || !hasOnlyKeys(value, keys)) {
-        throw new TypeError("Visual playtest limits have an unsupported shape.");
-    }
-    const bounds = [
-        ["episodeCount", 1, 1000],
-        ["maxStepsPerEpisode", 1, 10_000],
-        ["wallTimeMs", 1000, 3_600_000],
-        ["smartRequestsPerEpisode", 0, 1000],
-        ["smartTokensPerEpisode", 0, 1_000_000],
-        ["screenshotCountPerEpisode", 1, 2000],
-        ["artifactBytesPerEpisode", 1024, MAX_ARTIFACT_BYTES]
-    ] as const;
-    for (const [field, minimum, maximum] of bounds) {
-        const amount = value[field];
-        if (!Number.isSafeInteger(amount) || (amount as number) < minimum || (amount as number) > maximum) {
-            throw new TypeError(`Visual playtest limit ${field} is out of range.`);
-        }
-    }
+function boundedVisualPlaytestProgressLimit(field: string, minimum: number, maximum: number): z.ZodNumber {
+    return z.number().refine((amount) => Number.isSafeInteger(amount) && amount >= minimum && amount <= maximum, {
+        error: `Visual progress policy ${field} is out of range.`
+    });
 }
 
+/** Strict operator-authored no-progress thresholds for a visual target. */
+export const workspaceVisualPlaytestProgressPolicySchema = z.strictObject({
+    maxUnchangedDecisions: boundedVisualPlaytestProgressLimit("maxUnchangedDecisions", 1, 10_000),
+    maxUnchangedMs: boundedVisualPlaytestProgressLimit("maxUnchangedMs", 1, 3_600_000)
+});
+
 function assertVisualPlaytestProgressPolicy(value: unknown): asserts value is WorkspaceVisualPlaytestProgressPolicy {
-    const keys = ["maxUnchangedDecisions", "maxUnchangedMs"] as const;
-    if (!isRecord(value) || !hasOnlyKeys(value, keys)) {
-        throw new TypeError("Visual progress policy has an unsupported shape.");
-    }
-    const bounds = [
-        ["maxUnchangedDecisions", 1, 10_000],
-        ["maxUnchangedMs", 1, 3_600_000]
-    ] as const;
-    for (const [field, minimum, maximum] of bounds) {
-        const amount = value[field];
-        if (!Number.isSafeInteger(amount) || (amount as number) < minimum || (amount as number) > maximum) {
-            throw new TypeError(`Visual progress policy ${field} is out of range.`);
-        }
+    const parsed = workspaceVisualPlaytestProgressPolicySchema.safeParse(value);
+    if (!parsed.success) {
+        throw new TypeError(parsed.error.issues[0]?.message ?? "Visual progress policy has an unsupported shape.");
     }
 }
 
@@ -258,9 +242,9 @@ function assertRevocation(revokedAt: unknown, revokedBy: unknown, reason: unknow
     if (
         typeof revokedAt !== "string" ||
         !Number.isFinite(Date.parse(revokedAt)) ||
-        !isNonEmptyBounded(revokedBy, 128) ||
+        !isBoundedText(revokedBy, 128) ||
         !ACTOR_PATTERN.test(revokedBy) ||
-        !isNonEmptyBounded(reason, 1024)
+        !isBoundedText(reason, 1024)
     ) {
         throw new TypeError("Revoked visual target approvals require bounded actor, time, and reason.");
     }
@@ -301,16 +285,16 @@ export function assertWorkspaceVisualPlaytestTargetApproval(value: unknown): ass
     if (typeof value.workspaceId !== "string" || !WORKSPACE_ID_PATTERN.test(value.workspaceId)) {
         throw new TypeError("Visual target workspace identity is invalid.");
     }
-    if (typeof value.targetId !== "string" || !TARGET_ID_PATTERN.test(value.targetId)) {
+    if (typeof value.targetId !== "string" || !WORKSPACE_VISUAL_PLAYTEST_TARGET_ID_PATTERN.test(value.targetId)) {
         throw new TypeError("Visual target id is invalid.");
     }
     if (!Number.isSafeInteger(value.revision) || (value.revision as number) < 1) {
         throw new TypeError("Visual target revision must be positive.");
     }
-    if (!isNonEmptyBounded(value.approvalId, 128)) {
+    if (!isBoundedText(value.approvalId, 128)) {
         throw new TypeError("Visual target approval id is invalid.");
     }
-    if (!isNonEmptyBounded(value.name, 160)) {
+    if (!isBoundedText(value.name, 160)) {
         throw new TypeError("Visual target name is invalid.");
     }
     if (!isCanonicalEntryUrl(value.entryUrl)) {
@@ -341,7 +325,10 @@ export function assertWorkspaceVisualPlaytestTargetApproval(value: unknown): ass
     if (value.capturePolicy !== "screenshots-only-redact-or-refuse") {
         throw new TypeError("Visual target capture policy is unsupported.");
     }
-    assertWorkspaceVisualPlaytestLimits(value.limits);
+    const parsedLimits = workspaceVisualPlaytestLimitsSchema.safeParse(value.limits);
+    if (!parsedLimits.success) {
+        throw new TypeError(parsedLimits.error.issues[0]?.message ?? "Visual playtest limits have an unsupported shape.");
+    }
     if (value.progressPolicy !== undefined) {
         assertVisualPlaytestProgressPolicy(value.progressPolicy);
     }

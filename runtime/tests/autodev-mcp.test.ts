@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,6 +11,7 @@ import { promisify } from "node:util";
 
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+    CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
@@ -19,6 +21,17 @@ import {
     CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+    PLAYTESTS_BATCH_SCHEMA,
+    PLAYTESTS_COMPARISON_SCHEMA,
+    PLAYTESTS_EPISODE_SCHEMA,
+    PLAYTESTS_MEASUREMENT_VERSION,
+    PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
+    type PlaytestBatch,
+    playtestAssignmentManifestHashInput,
+    recordPlaytestOwnerDecision,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_ITEMS_PAGE_DEFAULT
 } from "@simulatorlife/autodev-core";
@@ -27,6 +40,11 @@ import { Cli, Mcp, Schema, z } from "incur";
 import { getControlApiProviderModelDiscoverySnapshot, setControlApiProviderModelDiscoverySource } from "../src/control-api/model-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
+import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
+import { type PlaytestingRepositoryOps, type PlaytestMcpSession, type PlaytestRunControl } from "../src/playtesting/run-control.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
@@ -105,6 +123,8 @@ function objectResult(result: unknown): Record<string, unknown> {
 
 const OPERATOR_ONLY_CONVERSATION_WORKSPACE_MUTATIONS = [
     "begin-chatgpt-conversation-verification",
+    CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
     "update-workspace-catalog-entry",
     "admit-external-workspace",
     "revoke-external-workspace",
@@ -365,20 +385,58 @@ function comparableJsonSchema(
     return normalized;
 }
 
-function invalidInputCandidate(schemas: readonly OperationZodObject[]): Record<string, unknown> | undefined {
-    const rejects = (input: Record<string, unknown>) => schemas.some((schema) => !schema.safeParse(input).success);
-    const missingRequiredInput: Record<string, unknown> = {};
-    if (rejects(missingRequiredInput)) return missingRequiredInput;
-    const unknownInput = { autodevInvalidOperationParity: true };
-    if (rejects(unknownInput)) return unknownInput;
-    return undefined;
+interface InvalidOperationInput {
+    readonly input: Record<string, unknown>;
+    readonly cliArguments: readonly string[];
 }
 
-function invalidCliArguments(input: Record<string, unknown>): string[] {
-    return Object.entries(input).flatMap(([name, value]) => {
-        const flagName = name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase());
-        return ["--" + flagName, typeof value === "string" ? value : JSON.stringify(value)];
-    });
+function invalidInputCandidate(schemas: readonly OperationZodObject[]): InvalidOperationInput | undefined {
+    const rejects = (input: Record<string, unknown>) => schemas.some((schema) => !schema.safeParse(input).success);
+    const candidates: InvalidOperationInput[] = [
+        { input: {}, cliArguments: [] },
+        {
+            input: { autodevInvalidOperationParity: true },
+            cliArguments: ["--autodev-invalid-operation-parity", "true"]
+        }
+    ];
+
+    for (const schema of schemas) {
+        const jsonSchema = Schema.toJsonSchema(schema, { io: "input" });
+        if (!isRecord(jsonSchema.properties)) continue;
+        for (const [name, property] of Object.entries(jsonSchema.properties)) {
+            if (!isRecord(property)) continue;
+            const values: unknown[] = [];
+            if (Array.isArray(property.enum)) {
+                values.push("__invalid_operation_parity__");
+            } else if (property.type === "string") {
+                if (typeof property.minLength === "number" && property.minLength > 0) values.push("");
+                if (typeof property.maxLength === "number") values.push("x".repeat(property.maxLength + 1));
+                values.push("__invalid_operation_parity__");
+            } else if (property.type === "integer" || property.type === "number") {
+                values.push(-1, 0.5);
+                if (typeof property.minimum === "number") values.push(property.minimum - 1);
+                if (typeof property.maximum === "number") values.push(property.maximum + 1);
+            } else if (property.type === "boolean") {
+                values.push(null);
+            } else if (property.type === "array" || property.type === "object") {
+                values.push(null);
+            } else {
+                values.push(null, "__invalid_operation_parity__", {}, []);
+            }
+
+            for (const value of values) {
+                candidates.push({
+                    input: { [name]: value },
+                    cliArguments: [
+                        "--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()),
+                        typeof value === "string" ? value : (JSON.stringify(value) ?? "undefined")
+                    ]
+                });
+            }
+        }
+    }
+
+    return candidates.find((candidate) => rejects(candidate.input));
 }
 
 function createOperationRequest(path: string, method: string, input: Record<string, unknown>): Request {
@@ -435,7 +493,9 @@ function normalizeOperationObservationTimes(value: unknown): unknown {
     return Object.fromEntries(
         Object.entries(value).map(([key, entry]) => [
             key,
-            key === "lastObservationAt" && typeof entry === "string" ? "<operation observation timestamp>" : normalizeOperationObservationTimes(entry)
+            (key === "lastObservationAt" || key === "observedAt") && typeof entry === "string"
+                ? "<operation observation timestamp>"
+                : normalizeOperationObservationTimes(entry)
         ])
     );
 }
@@ -683,6 +743,8 @@ async function assertCanonicalOperationSurface(cli: ReturnType<typeof createAuto
         "get-chatgpt-conversation-lookup",
         "get-change-attribution",
         "list-workspace-catalog",
+        CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
+        CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
         "update-workspace-catalog-entry",
         "list-chatgpt-conversation-aliases",
         "begin-chatgpt-conversation-verification",
@@ -697,6 +759,14 @@ async function assertCanonicalOperationSurface(cli: ReturnType<typeof createAuto
     assert.equal(listedTools.tools?.find((tool) => tool.name === "begin-chatgpt-conversation-verification")?.annotations?.readOnlyHint, false);
     assert.equal(listedTools.tools?.find((tool) => tool.name === "list-workspace-catalog")?.annotations?.readOnlyHint, true);
     assert.equal(listedTools.tools?.find((tool) => tool.name === "get-qualification-status")?.annotations?.readOnlyHint, true);
+    assert.equal(
+        listedTools.tools?.find((tool) => tool.name === CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME)?.annotations?.readOnlyHint,
+        false
+    );
+    assert.equal(
+        listedTools.tools?.find((tool) => tool.name === CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME)?.annotations?.readOnlyHint,
+        false
+    );
     assert.equal(listedTools.tools?.find((tool) => tool.name === "update-workspace-catalog-entry")?.annotations?.readOnlyHint, false);
 }
 
@@ -1353,6 +1423,1211 @@ test("Incur operations refuse non-orchestrator or non-repository scopes before c
     }
 });
 
+async function withOperationParityGatewayAuthorization<T>(run: () => Promise<T>): Promise<T> {
+    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
+    const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
+    const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    process.env.AUTODEV_CONTROL_API_TOKEN = "operation-parity-test-token";
+    process.env.AUTODEV_CONTROL_VIEWERS = "operation-parity-viewer";
+    process.env.AUTODEV_CONTROL_OPERATORS = "operation-parity-operator";
+    try {
+        return await run();
+    } finally {
+        if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
+        if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
+        else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
+        if (previousOperators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
+        else process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
+    }
+}
+
+test("defaultable read-only handlers execute with parity through CLI, MCP, and the authenticated gateway", async (t) => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-read-operation-parity-"));
+    const temporaryDirectory = createShortTemporaryDirectory("mcat-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
+    const orchestration = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        repositoryRoot: REPOSITORY_ROOT,
+        discoveryOnly: true,
+        manager: createScriptedAcpManager(async () => "unused")
+    });
+    const routerStatusServer = createServer((_request, response) => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ schema: "router-runtime-status-test" }));
+    });
+    await new Promise<void>((resolve) => routerStatusServer.listen(0, "127.0.0.1", resolve));
+    const routerAddress = routerStatusServer.address();
+    assert.ok(routerAddress && typeof routerAddress !== "string");
+    t.after(async () => {
+        await new Promise<void>((resolve, reject) => routerStatusServer.close((error) => (error ? reject(error) : resolve())));
+        await orchestration.close();
+        rmSync(codexHome, { recursive: true, force: true });
+        rmSync(temporaryDirectory, { recursive: true, force: true });
+    });
+
+    const playtestingOptions = {
+        sessionProvider: playtestMcpSessionProvider({
+            workspaceId: "owner/game",
+            role: "root",
+            actor: "operation-parity-operator",
+            taskId: "task-operation-parity",
+            runId: "run-operation-parity",
+            repositoryRoot: null
+        }),
+        playtestRunControl: {
+            getCapabilities: async () => ({
+                workspaceId: "owner/game",
+                workspaceEnabled: true,
+                workspaceCatalog: "valid" as const,
+                approved: false,
+                approvalRevision: null,
+                buildSha: null,
+                gameBuild: null,
+                allowedScenarios: [],
+                approvedPolicies: [],
+                supportedPolicies: [],
+                runnablePolicies: [],
+                unsupportedApprovedPolicies: [],
+                configurationStatus: "not-checked" as const,
+                maxBatchAssignments: 0,
+                runnableAssignments: [],
+                admissibleSeeds: null,
+                policyProfiles: [],
+                limits: null,
+                issueReporting: "disabled" as const,
+                humanStudyAllowed: false,
+                revokedAt: null,
+                runPreflight: "required-at-start" as const,
+                configuredIssueReporting: "disabled" as const
+            }),
+            listActiveRuns: async () => []
+        } as unknown as PlaytestRunControl,
+        playtestRepository: {
+            listEpisodes: async () => ({ rows: [], total: 0, nextCursor: null }),
+            listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
+            getEpisode: async (_workspaceId: string, episodeId: string) => ({ episodeId, outcome: "win", metrics: [] })
+        } as unknown as PlaytestingRepositoryOps
+    };
+    const cli = createAutoDevelopmentCli({
+        operatorActor: "operation-parity-operator",
+        environment: {
+            ...process.env,
+            CODEX_HOME: codexHome,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-read-operation-parity",
+            CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
+            CODEX_MODEL_ROUTER_PORT: String(routerAddress.port),
+            XACPX_ORCHESTRATION_SOCKET: socketPath
+        },
+        diagnostics: async (query) => diagnosticsResult(query),
+        evaluationRepository: { listEvaluations: async () => ({ results: [], total: 0 }) },
+        playtestingOptions
+    });
+    const client = await connectMcp(cli);
+    const openApiResponse = await cli.fetch(new Request("http://autodev.test/openapi.json"));
+    assert.equal(openApiResponse.status, 200);
+    const specification = (await openApiResponse.json()) as {
+        readonly paths?: Record<string, Record<string, unknown>>;
+    };
+    const globalSchema = Cli.toGlobals.get(cli)?.schema;
+    const mappings = canonicalOperationMappings(cli);
+    const executableReadOperations = mappings.filter(
+        (mapping) =>
+            mapping.mcpTool.annotations?.readOnlyHint === true &&
+            operationInputSchemas(mapping, globalSchema).every((schema) => schema.safeParse({}).success)
+    );
+    assert.ok(executableReadOperations.length > 0, "the canonical registry has defaultable read-only operations");
+    const readOperationInputs: Readonly<Record<string, Record<string, unknown>>> = {
+        "playtest.metrics": { episodeId: "episode-operation-parity" }
+    };
+
+    await withOperationParityGatewayAuthorization(async () => {
+        for (const mapping of executableReadOperations) {
+            const input = readOperationInputs[mapping.mcpName] ?? {};
+            const mcpResult = await mcpToolCall(client, mapping.mcpName, input);
+            assert.notEqual(mcpResult?.isError, true, mapping.mcpName + " MCP handler execution succeeds");
+            const expected = normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, objectResult(mcpResult)));
+
+            const cliArguments = Object.entries(input).flatMap(([name, value]) => [
+                "--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()),
+                typeof value === "string" ? value : JSON.stringify(value)
+            ]);
+            const cliOutput = await runIncurCli(cli, [...mapping.cliPath, ...cliArguments, "--json"]);
+            const cliEnvelope = JSON.parse(cliOutput) as { readonly data?: unknown };
+            assert.deepEqual(
+                normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, cliEnvelope.data ?? cliEnvelope)),
+                expected,
+                mapping.mcpName + " CLI executes the same canonical handler result"
+            );
+
+            const pathItem = specification.paths?.[mapping.httpPath];
+            assert.ok(pathItem, mapping.mcpName + " is present in generated OpenAPI");
+            const methods = Object.keys(pathItem).filter((method) => ["delete", "get", "patch", "post"].includes(method));
+            assert.equal(methods.length, 1, mapping.mcpName + " has one generated HTTP method");
+            const method = methods[0]!;
+            assert.ok(["get", "post"].includes(method), mapping.mcpName + " uses a generated read-only HTTP method");
+            const requestPath = CONTROL_API_OPERATIONS_PATH + mapping.httpPath;
+            const isQueryMethod = method === "get" || method === "delete";
+            const query = new URLSearchParams(
+                Object.fromEntries(Object.entries(input).map(([name, value]) => [name, typeof value === "string" ? value : JSON.stringify(value)]))
+            ).toString();
+            const gatewayRequest = makeRequest(
+                method.toUpperCase(),
+                requestPath + (isQueryMethod && query.length > 0 ? "?" + query : ""),
+                isQueryMethod ? undefined : input
+            );
+            Object.assign(gatewayRequest.headers, {
+                authorization: "Bearer operation-parity-test-token",
+                "x-autodev-actor": "operation-parity-operator"
+            });
+            const gatewayResponse = responseRecorder();
+            const handled = await didHandleControlApiRequest(gatewayRequest, gatewayResponse, requestPath, {
+                repositoryRoot: REPOSITORY_ROOT,
+                codexHome,
+                operationsCliFactory: () => cli
+            });
+            assert.equal(handled, true, mapping.mcpName + " is served by the authenticated Control API gateway");
+            assert.equal(gatewayResponse.statusCode, 200, mapping.mcpName + " authenticated HTTP handler execution succeeds");
+            const gatewayResult = responseBody(gatewayResponse);
+            assert.ok(gatewayResult, mapping.mcpName + " gateway returns its JSON result");
+            assert.deepEqual(
+                normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, gatewayResult.data)),
+                expected,
+                mapping.mcpName + " authenticated HTTP returns the same canonical handler result"
+            );
+        }
+    });
+});
+
+test("all required Playtesting handlers execute with parity across CLI, MCP, and authenticated HTTP", async (t) => {
+    const workspaceId = "owner/game";
+    const batchId = "batch-operation-parity";
+    const assignmentId = "visual-assignment-parity";
+    const episodeId = "episode-operation-parity";
+    const fixedTime = "2026-10-17T12:00:00.000Z";
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-playtest-operation-parity-"));
+    const previousCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = codexHome;
+    t.after(() => {
+        if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+        else process.env.CODEX_HOME = previousCodexHome;
+        rmSync(codexHome, { recursive: true, force: true });
+    });
+
+    const visualManifestDraft = {
+        schema: PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
+        mode: "autonomous-visual" as const,
+        batchId,
+        workspaceId,
+        targetId: "visual-parity-target",
+        targetApprovalId: "visual-parity-approval",
+        targetRevision: 1,
+        targetOrigin: "http://127.0.0.1:5173",
+        policyId: "smart-direct" as const,
+        policyVersion: "1",
+        cohortId: null,
+        areasOfFocus: "Inspect race setup choices.",
+        limits: {
+            episodeCount: 1,
+            maxStepsPerEpisode: 1,
+            wallTimeMs: 60_000,
+            smartRequestsPerEpisode: 1,
+            smartTokensPerEpisode: 2000,
+            screenshotCountPerEpisode: 1,
+            artifactBytesPerEpisode: 1024 * 1024
+        },
+        createdAt: fixedTime,
+        assignments: [{ assignmentId, ordinal: 0, maxSteps: 1 }]
+    };
+    const visualManifest = {
+        ...visualManifestDraft,
+        contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(visualManifestDraft)).digest("hex")
+    };
+    const visualBatch = {
+        schema: PLAYTESTS_BATCH_SCHEMA,
+        batchId,
+        revision: 2,
+        workspaceId,
+        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
+        policyIds: ["smart-direct"],
+        cohortIds: [],
+        scenarioIds: [],
+        unobservedAssignments: null,
+        reviewPackets: [],
+        reviewReceipts: [],
+        status: "truncated",
+        cancellationReason: null,
+        failureReason: null,
+        counts: {
+            assigned: 1,
+            started: 1,
+            completed: 0,
+            crashed: 0,
+            infrastructureFailed: 0,
+            cancelled: 0,
+            budgetTruncated: 1,
+            reviewed: 0,
+            eligible: 0
+        },
+        budget: {
+            assignedEpisodes: 1,
+            maxStepsPerEpisode: 1,
+            wallTimeMs: 60_000,
+            critiqueBudget: 0,
+            actualCritiques: 0
+        },
+        startedAt: fixedTime,
+        completedAt: "2026-10-17T12:00:10.000Z",
+        createdAt: fixedTime,
+        provenance: {
+            workspaceId,
+            buildSha: null,
+            measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
+            generatedAt: fixedTime
+        },
+        evaluationIds: [],
+        spanIds: [],
+        executionMode: "autonomous-visual",
+        repository: null,
+        buildSha: null,
+        gameBuild: null,
+        configHash: null,
+        rubricHash: null,
+        actionSchemaHash: null,
+        observationSchemaHash: null,
+        eventSchemaHash: null,
+        protocolVersion: null,
+        assignmentInventory: {
+            status: "frozen-visual",
+            manifest: visualManifest
+        },
+        coverageManifest: null,
+        reviewSelection: {
+            status: "unavailable",
+            reason: "visual-discovery-session-level"
+        }
+    } as unknown as PlaytestBatch;
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jr0sAAAAASUVORK5CYII=", "base64");
+    const artifactsRoot = path.join(codexHome, "playtesting", "artifacts");
+    mkdirSync(artifactsRoot, { recursive: true });
+    const artifacts = new PlaytestArtifactStore({
+        rootDirectory: artifactsRoot,
+        workspaceId
+    });
+    const frameReference = artifacts.writeArtifact({
+        artifactId: "frame-operation-parity",
+        mediaType: "image/png",
+        bytes: png
+    }).reference;
+    const traceReference = artifacts.writeWindow({
+        artifactId: "trace-operation-parity",
+        entries: [
+            {
+                step: 0,
+                phaseId: "race-setup",
+                revisionBefore: 0,
+                revisionAfter: 1,
+                observationVisibility: "visual-only",
+                visibleObservation: {
+                    capturedAt: fixedTime,
+                    viewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
+                    privacyState: "clear",
+                    controls: [
+                        {
+                            controlId: "btn-stage",
+                            role: "button",
+                            name: "Stage 1",
+                            bounds: { x: 20, y: 20, width: 120, height: 40 },
+                            enabled: true,
+                            focused: false
+                        }
+                    ],
+                    warnings: [],
+                    phase: "race-setup",
+                    progress: null
+                },
+                legalActionIds: ["btn-stage"],
+                selectedActionId: "btn-stage",
+                preActionPrediction: {
+                    intention: "Inspect the visible stage choice.",
+                    predictedVisibleEffect: "The stage choice remains visible.",
+                    reasonCode: "explore"
+                },
+                authoritativeOutcome: {
+                    status: "dispatched",
+                    actionKind: "activate-control",
+                    observationId: "observation-operation-parity",
+                    actionDetail: { controlId: "btn-stage" },
+                    dispatchedAt: "2026-10-17T12:00:02.000Z",
+                    receiptAt: "2026-10-17T12:00:02.001Z",
+                    refusalReason: null
+                },
+                events: [],
+                frameRefs: [
+                    {
+                        kind: "frame",
+                        id: frameReference.artifactId,
+                        step: 0,
+                        frameIndex: 0
+                    }
+                ]
+            }
+        ]
+    }).reference;
+    const episode = {
+        schema: PLAYTESTS_EPISODE_SCHEMA,
+        episodeId,
+        revision: 5,
+        batchId,
+        assignmentId,
+        branchLineage: null,
+        executionProvenance: {
+            mode: "autonomous-visual",
+            source: {
+                kind: "URL-only",
+                repository: null,
+                revision: null,
+                revisionConfidence: "not-applicable",
+                checkoutState: "not-applicable",
+                artifactFingerprint: null,
+                targetId: "visual-parity-target",
+                targetOrigin: "http://127.0.0.1:5173"
+            },
+            observationSource: "browser-ui",
+            actionSource: "browser-input",
+            derivedFrom: null
+        },
+        playerDebrief: {
+            schema: "autodev-playtest-player-debrief-v1",
+            status: "unavailable",
+            reason: "player-report-not-authored"
+        },
+        identity: {
+            workspaceId,
+            repository: null,
+            buildSha: null,
+            gameBuild: null,
+            scenarioId: null,
+            configHash: null,
+            seed: null,
+            protocolVersion: null,
+            policyId: "smart-direct",
+            policyVersion: "1",
+            modelId: "autodev/smart",
+            modelRevision: null,
+            observationSchemaHash: "a".repeat(64),
+            actionSchemaHash: "b".repeat(64),
+            eventSchemaHash: "c".repeat(64),
+            runtimeVersion: "runtime-operation-parity",
+            environmentHash: "d".repeat(64),
+            rngAlgorithm: null,
+            rngVersion: null,
+            rngInitialStateHash: null
+        },
+        scenarioFamily: null,
+        policyCohort: null,
+        strategy: "smart-direct-visual",
+        status: "budget-truncated",
+        termination: { reason: "step-limit", step: 1 },
+        outcome: "unknown",
+        outcomeMetrics: {},
+        completionCounts: {
+            assigned: 1,
+            started: 1,
+            completed: 0,
+            crashed: 0,
+            infrastructureFailed: 0,
+            cancelled: 0,
+            budgetTruncated: 1,
+            reviewed: 0,
+            eligible: 0
+        },
+        replayStatus: "unavailable",
+        trace: { kind: "replay-segment", id: traceReference.artifactId },
+        frames: [{ kind: "frame", id: frameReference.artifactId, step: 0, frameIndex: 0 }],
+        stepCount: 1,
+        metrics: [],
+        findingIds: [],
+        assignedAt: fixedTime,
+        startedAt: fixedTime,
+        completedAt: "2026-10-17T12:00:10.000Z",
+        simulationWallMs: 10_000,
+        logicalTicks: null,
+        policyInferenceMs: 1500,
+        nativeDurationMs: null,
+        completeness: "partial",
+        missingReasons: ["budget-truncated"]
+    } as never;
+
+    const comparison = {
+        schema: PLAYTESTS_COMPARISON_SCHEMA,
+        comparisonId: "comparison-operation-parity",
+        version: 1,
+        benchmarkId: "benchmark-operation-parity",
+        experimentId: "experiment-operation-parity",
+        baseline: { id: "benchmark-operation-parity", version: 1 },
+        candidate: { id: "experiment-operation-parity", version: 1 },
+        freezeStatus: "frozen",
+        pairing: {
+            mode: "distribution-matched",
+            pairMap: {},
+            allocationPlanHash: null,
+            rngAlgorithm: null,
+            rngStreamVersion: null,
+            couplingDiagnostics: [],
+            exclusions: []
+        },
+        sourceFindingIds: [],
+        episodeRefs: [],
+        measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
+        metrics: [],
+        decision: "hold-inconclusive",
+        ownerDecisionAt: null,
+        ownerDecisionReason: null,
+        ownerDecisionBy: null,
+        ownerDisposition: null,
+        humanPreference: { answer: "not-collected", interval: null },
+        provenance: { workspaceId, measurementVersion: PLAYTESTS_MEASUREMENT_VERSION, generatedAt: fixedTime },
+        notes: ""
+    } as never;
+
+    let activeOperation = "";
+    let latestDiscoveryReview: unknown = null;
+    const repository = {
+        getEpisode: async () => episode,
+        getBatch: async (_workspaceId: string, requestedBatchId: string) => {
+            if (requestedBatchId === "reference-mix" || requestedBatchId === "candidate-mix") {
+                return { ...visualBatch, batchId: requestedBatchId };
+            }
+            return visualBatch;
+        },
+        getLatestReviewForEpisode: async () => null,
+        getLatestDiscoveryReviewForEpisode: async () => latestDiscoveryReview,
+        insertDiscoveryReview: async (review: unknown) => {
+            latestDiscoveryReview = review;
+        },
+        insertReview: async () => {},
+        getLatestComparison: async () => comparison,
+        listComparisons: async () => ({ rows: [comparison], total: 1, nextCursor: null }),
+        listEpisodes: async () => ({ rows: [episode], total: 1, nextCursor: null }),
+        listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
+        getCrossSessionSynthesisForAnalysis: async () => null,
+        insertCrossSessionSynthesis: async () => {}
+    } as unknown as PlaytestingRepositoryOps;
+
+    const runReceipt = {
+        batchId: "batch-started-operation-parity",
+        assignmentCount: 1,
+        assignmentIds: [assignmentId],
+        sessions: [{ assignmentId, episodeId: "episode-started-operation-parity" }],
+        createdAt: fixedTime,
+        status: "running"
+    };
+    let activeRole = "root";
+    let activeSurface = "";
+    const executionSurfaces = new Map<string, Set<string>>();
+    const markExecution = (): void => {
+        if (!activeOperation || !activeSurface) return;
+        const surfaces = executionSurfaces.get(activeOperation) ?? new Set<string>();
+        surfaces.add(activeSurface);
+        executionSurfaces.set(activeOperation, surfaces);
+    };
+    const sessionProvider = {
+        current: async (): Promise<PlaytestMcpSession> => {
+            markExecution();
+            return {
+                workspaceId,
+                role: activeRole,
+                actor: "operation-parity-operator",
+                taskId: "task-operation-parity",
+                runId: "run-operation-parity",
+                repositoryRoot: REPOSITORY_ROOT,
+                ...(activeRole === "playtest-analyst" && activeOperation === "playtest.submitCrossSessionSynthesis"
+                    ? {
+                          analysisId: "analysis-operation-parity",
+                          selectedEpisodeIds: [episodeId, "episode-operation-parity-second"],
+                          analysisKind: "discovery" as const
+                      }
+                    : activeRole === "playtest-analyst"
+                      ? {
+                            analysisId: "analysis-operation-parity",
+                            selectedEpisodeIds: [episodeId],
+                            analysisKind: "discovery" as const
+                        }
+                      : {})
+            };
+        }
+    };
+    const playtestRunControl = {
+        getCapabilities: async () => ({ workspaceId, workspaceEnabled: true, workspaceCatalog: "valid" }),
+        listActiveRuns: async () => [],
+        startRun: async () => runReceipt,
+        lookupRunByRequest: async (_session: unknown, _workspaceId: string, requestId: string) => ({
+            requestId,
+            state: "accepted",
+            batchId: runReceipt.batchId,
+            assignmentCount: runReceipt.assignmentCount,
+            assignmentIds: runReceipt.assignmentIds,
+            sessions: runReceipt.sessions,
+            createdAt: fixedTime,
+            status: "running"
+        }),
+        waitForRun: async (_session: unknown, _workspaceId: string, requestedBatchId: string) => ({
+            batchId: requestedBatchId,
+            status: "running",
+            cancellationReason: null,
+            result: null,
+            error: null
+        }),
+        cancelRun: async (_session: unknown, _workspaceId: string, requestedBatchId: string) => ({
+            batchId: requestedBatchId,
+            cancellationRequested: true
+        }),
+        recordComparisonDecision: async (
+            session: PlaytestMcpSession,
+            _workspaceId: string,
+            _comparisonId: string,
+            expectedVersion: number,
+            disposition: "promote" | "hold",
+            reason: string
+        ) => {
+            assert.equal(expectedVersion, 1);
+            return recordPlaytestOwnerDecision(comparison as never, {
+                disposition,
+                decidedAt: fixedTime,
+                decidedBy: session.actor,
+                reason
+            });
+        },
+        prepareCrossSessionReview: async (_session: unknown, _workspaceId: string, episodeIds: readonly string[]) => ({
+            packets: [],
+            receipts: episodeIds.map((selectedEpisodeId) => ({
+                episodeId: selectedEpisodeId,
+                batchId,
+                reason: "packet-unavailable",
+                detail: "The parity fixture has no separately approved cross-session packet."
+            })),
+            budget: []
+        })
+    } as unknown as PlaytestRunControl;
+
+    const previousEnvironment = {
+        role: process.env.AUTODEV_AGENT_ROLE,
+        workspace: process.env.AUTODEV_MCP_WORKSPACE,
+        repoRoot: process.env.AUTODEV_INTERNAL_REPO_ROOT,
+        coordinatorSession: process.env.AUTODEV_XACPX_COORDINATOR_SESSION
+    };
+    const environment = {
+        ...process.env,
+        CODEX_HOME: codexHome,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+        AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+        AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-playtest-operation-parity"
+    };
+    const cli = createAutoDevelopmentCli({
+        operatorActor: "operation-parity-operator",
+        environment,
+        diagnostics: async (query) => diagnosticsResult(query),
+        evaluationRepository: { listEvaluations: async () => ({ results: [], total: 0 }) },
+        playtestingOptions: {
+            sessionProvider,
+            playtestRunControl,
+            playtestRepository: repository
+        }
+    });
+    t.after(() => {
+        for (const [name, value] of Object.entries({
+            AUTODEV_AGENT_ROLE: previousEnvironment.role,
+            AUTODEV_MCP_WORKSPACE: previousEnvironment.workspace,
+            AUTODEV_INTERNAL_REPO_ROOT: previousEnvironment.repoRoot,
+            AUTODEV_XACPX_COORDINATOR_SESSION: previousEnvironment.coordinatorSession
+        })) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    });
+
+    const client = await connectMcp(cli);
+    const openApiResponse = await cli.fetch(new Request("http://autodev.test/openapi.json"));
+    assert.equal(openApiResponse.status, 200);
+    const specification = (await openApiResponse.json()) as {
+        readonly paths?: Record<string, Record<string, unknown>>;
+    };
+    const globalSchema = Cli.toGlobals.get(cli)?.schema;
+    const mappings = canonicalOperationMappings(cli);
+    const requiredMappings = mappings.filter(
+        (mapping) =>
+            mapping.mcpName.startsWith("playtest.") &&
+            !operationInputSchemas(mapping, globalSchema).every((schema) => schema.safeParse({}).success)
+    );
+    const requiredNames = requiredMappings.map((mapping) => mapping.mcpName).sort(TOOL_NAME_COLLATOR.compare);
+    assert.deepEqual(requiredNames, [
+        "playtest.branch",
+        "playtest.cancel",
+        "playtest.cohortMixShift",
+        "playtest.compare",
+        "playtest.decideComparison",
+        "playtest.lookupRequest",
+        "playtest.policyValidity",
+        "playtest.prepareCrossSessionReview",
+        "playtest.prepareReview",
+        "playtest.readEpisode",
+        "playtest.readWindow",
+        "playtest.run",
+        "playtest.submitCrossSessionSynthesis",
+        "playtest.submitDiscoveryReview",
+        "playtest.submitReview",
+        "playtest.wait"
+    ].sort(TOOL_NAME_COLLATOR.compare), "the required Playtesting execution set is derived from canonical Incur input schemas");
+
+    activeRole = "playtest-analyst";
+    activeSurface = "fixture";
+    const preparedPacketResult = await mcpToolCall(client, "playtest.prepareReview", { episodeId });
+    assert.notEqual(preparedPacketResult?.isError, true, "the visual fixture prepares a discovery packet");
+    const prepared = objectResult(preparedPacketResult);
+    const preparedPacket = prepared.packet as Record<string, unknown>;
+    const preparedArtifact = prepared.packetArtifact as Record<string, unknown>;
+    assert.equal(typeof preparedPacket.packetId, "string");
+    assert.equal(typeof preparedArtifact.artifactId, "string");
+    assert.equal(typeof preparedArtifact.sha256, "string");
+    activeOperation = "";
+    activeSurface = "";
+
+    const frameEvidence = [
+        {
+            kind: "frame",
+            id: frameReference.artifactId,
+            step: 0,
+            frameIndex: 0
+        }
+    ];
+    const discoverySubmission = {
+        episodeId,
+        packetId: preparedPacket.packetId,
+        packetArtifactId: preparedArtifact.artifactId,
+        packetSha256: preparedArtifact.sha256,
+        chronologicalSummary: "The visible race setup displayed a stage selection that remained on screen.",
+        observations: [
+            {
+                hypothesisId: "observation-operation-parity",
+                status: "hypothesis",
+                text: "The race setup displayed a selectable Stage 1 button.",
+                evidenceRefs: frameEvidence
+            }
+        ],
+        interpretations: [
+            {
+                hypothesisId: "interpretation-operation-parity",
+                status: "not-observed",
+                text: "The selected stage did not visibly advance to the race.",
+                evidenceRefs: frameEvidence
+            }
+        ],
+        alternativeExplanations: [],
+        experiments: []
+    };
+    const reviewSubmission = {
+        episodeId,
+        packetId: preparedPacket.packetId,
+        packetArtifactId: preparedArtifact.artifactId,
+        packetSha256: preparedArtifact.sha256,
+        chronologicalSummary: "This visual session has evidence.",
+        status: "hypothesis",
+        evidenceRefs: frameEvidence,
+        observations: [
+            {
+                text: "The race setup displayed a selectable Stage 1 button.",
+                evidenceRefs: frameEvidence
+            }
+        ],
+        interpretations: [
+            {
+                text: "The selected stage did not visibly advance to the race.",
+                evidenceRefs: frameEvidence
+            }
+        ],
+        dimensionEvidence: [],
+        alternativeExplanations: [],
+        reportCompleteness: {
+            crossSessionContext: {
+                status: "unavailable",
+                reason: "No sibling session was supplied."
+            },
+            alternatives: {
+                status: "none-identified",
+                reason: "No alternative was found in this single-frame packet."
+            },
+            experiments: {
+                status: "none-recommended",
+                reason: "No confirmatory metric was authorized."
+            },
+            followUp: { status: "none", reason: "No further action is needed." }
+        },
+        experiments: [],
+        findings: [],
+        rubricHash: "fabricated"
+    };
+    const operationInputs: Readonly<Record<string, Record<string, unknown>>> = {
+        "playtest.run": {
+            launchRequest: {
+                schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+                mode: "adapter-accelerated",
+                workspaceId,
+                requestId: "operation-parity-run",
+                capabilityRevision: "d".repeat(64),
+                operation: {
+                    kind: "batch",
+                    assignments: [{ scenario: "tutorial", policy: "random", seed: "seed-operation-parity", maxSteps: 1 }]
+                }
+            }
+        },
+        "playtest.branch": {
+            launchRequest: {
+                schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+                mode: "adapter-accelerated",
+                workspaceId,
+                requestId: "operation-parity-branch",
+                capabilityRevision: "d".repeat(64),
+                operation: {
+                    kind: "branch",
+                    parentEpisodeId: episodeId,
+                    branchStep: 0,
+                    alternativeActionId: "btn-stage",
+                    policy: "random",
+                    maxSteps: 1
+                }
+            }
+        },
+        "playtest.lookupRequest": { requestId: "operation-parity-request" },
+        "playtest.wait": { batchId: runReceipt.batchId, waitMs: 0 },
+        "playtest.cancel": { batchId: runReceipt.batchId },
+        "playtest.readEpisode": { episodeId },
+        "playtest.readWindow": { episodeId, artifactId: traceReference.artifactId, fromStep: 0, toStep: 0 },
+        "playtest.compare": { benchmarkId: "benchmark-operation-parity", experimentId: "experiment-operation-parity" },
+        "playtest.decideComparison": {
+            comparisonId: "comparison-operation-parity",
+            expectedVersion: 1,
+            disposition: "hold",
+            reason: "Hold until the independent confirmation cohort is reviewed."
+        },
+        "playtest.prepareReview": { episodeId },
+        "playtest.prepareCrossSessionReview": { episodeIds: [episodeId] },
+        "playtest.submitDiscoveryReview": discoverySubmission,
+        "playtest.submitReview": reviewSubmission,
+        "playtest.submitCrossSessionSynthesis": {
+            summary: "The same warning precedes stopped progress in both packets.",
+            claims: [
+                {
+                    kind: "pattern",
+                    text: "The warning precedes a no-progress action in both packets.",
+                    evidenceRefs: [
+                        {
+                            episodeId,
+                            packetId: "packet-operation-parity-one",
+                            locator: { kind: "event", id: "event-operation-parity-one", step: 0 }
+                        },
+                        {
+                            episodeId: "episode-operation-parity-second",
+                            packetId: "packet-operation-parity-two",
+                            locator: { kind: "event", id: "event-operation-parity-two", step: 0 }
+                        }
+                    ]
+                }
+            ],
+            experiments: []
+        },
+        "playtest.policyValidity": { batchId },
+        "playtest.cohortMixShift": {
+            referenceBatchId: "reference-mix",
+            candidateBatchId: "candidate-mix",
+            metricId: "legal-action-rejection"
+        }
+    };
+    const cliProtocolExceptions: Readonly<Record<string, string>> = {
+        "playtest.run": "The canonical launchRequest is a nested object; Incur native argv supplies an option value as a string.",
+        "playtest.branch": "The canonical branch launchRequest is a nested object; Incur native argv supplies an option value as a string.",
+        "playtest.submitDiscoveryReview": "The canonical review contains arrays of structured evidence claims; native argv supplies each option as a string.",
+        "playtest.submitReview": "The canonical review contains arrays and a structured completeness object; native argv cannot supply these Zod object contracts.",
+        "playtest.submitCrossSessionSynthesis": "The canonical synthesis contains arrays of structured claims and citations; native argv supplies each option as a string."
+    };
+    assert.deepEqual(
+        Object.keys(operationInputs).sort(TOOL_NAME_COLLATOR.compare),
+        requiredNames,
+        "every required canonical Playtesting operation has one execution fixture"
+    );
+    assert.deepEqual(
+        Object.keys(cliProtocolExceptions).sort(TOOL_NAME_COLLATOR.compare),
+        [
+            "playtest.run",
+            "playtest.branch",
+            "playtest.submitDiscoveryReview",
+            "playtest.submitReview",
+            "playtest.submitCrossSessionSynthesis"
+        ].sort(TOOL_NAME_COLLATOR.compare),
+        "native CLI exceptions are explicit and limited to nested object/array input contracts"
+    );
+
+    const expectedExecutionFailures: Readonly<Record<string, string>> = {
+        "playtest.submitReview": "playtest_invalid_request",
+        "playtest.submitCrossSessionSynthesis": "playtest_forbidden",
+        "playtest.cohortMixShift": "playtest_invalid_request"
+    };
+    const cliArgumentsFor = (input: Record<string, unknown>): string[] =>
+        Object.entries(input).flatMap(([name, value]) => {
+            const option = "--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase());
+            if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
+                return value.flatMap((entry) => [option, entry]);
+            }
+            return [option, typeof value === "string" ? value : JSON.stringify(value)];
+        });
+    const errorCodeFrom = (value: unknown): string | null => {
+        const serialized = typeof value === "string" ? value : JSON.stringify(value);
+        return /"(?:code|errorCode)"\s*:\s*"(playtest_[a-z_]+)"/u.exec(serialized)?.[1] ??
+            /(playtest_[a-z_]+)/u.exec(serialized)?.[1] ??
+            null;
+    };
+    const callAuthenticatedHttp = async (mapping: CanonicalOperationMapping, input: Record<string, unknown>) => {
+        const pathItem = specification.paths?.[mapping.httpPath];
+        assert.ok(pathItem, mapping.mcpName + " has a generated OpenAPI operation");
+        const methods = Object.keys(pathItem).filter((method) => ["delete", "get", "patch", "post"].includes(method));
+        assert.equal(methods.length, 1, mapping.mcpName + " has one generated HTTP method");
+        const method = methods[0]!;
+        const isQueryMethod = method === "get" || method === "delete";
+        const query = new URLSearchParams(
+            Object.fromEntries(
+                Object.entries(input).map(([name, value]) => [name, typeof value === "string" ? value : JSON.stringify(value)])
+            )
+        ).toString();
+        const requestPath = CONTROL_API_OPERATIONS_PATH + mapping.httpPath;
+        const requestUrl = requestPath + (isQueryMethod && query.length > 0 ? "?" + query : "");
+        const gatewayRequest = makeRequest(method.toUpperCase(), requestUrl, isQueryMethod ? undefined : input);
+        Object.assign(gatewayRequest.headers, {
+            authorization: "Bearer operation-parity-test-token",
+            "x-autodev-actor": "operation-parity-operator"
+        });
+        const gatewayResponse = responseRecorder();
+        const handled = await didHandleControlApiRequest(gatewayRequest, gatewayResponse, requestPath, {
+            repositoryRoot: REPOSITORY_ROOT,
+            codexHome,
+            operationsCliFactory: () => cli
+        });
+        assert.equal(handled, true, mapping.mcpName + " is served by the authenticated gateway");
+        return { status: gatewayResponse.statusCode, body: responseBody(gatewayResponse) };
+    };
+
+    const deferredReadMappings = new Set(["playtest.readEpisode", "playtest.readWindow"]);
+    const executionOrder = [...requiredMappings].sort(
+        (left, right) => Number(deferredReadMappings.has(left.mcpName)) - Number(deferredReadMappings.has(right.mcpName))
+    );
+    await withOperationParityGatewayAuthorization(async () => {
+        for (const mapping of executionOrder) {
+            const input = operationInputs[mapping.mcpName];
+            assert.ok(input, mapping.mcpName + " has a canonical execution fixture");
+            activeOperation = mapping.mcpName;
+            activeRole =
+                mapping.mcpName === "playtest.prepareReview" ||
+                mapping.mcpName === "playtest.submitDiscoveryReview" ||
+                mapping.mcpName === "playtest.submitReview" ||
+                mapping.mcpName === "playtest.submitCrossSessionSynthesis"
+                    ? "playtest-analyst"
+                    : "root";
+
+            activeSurface = "MCP";
+            const mcpResult = await mcpToolCall(client, mapping.mcpName, input);
+            const expectedFailureCode = expectedExecutionFailures[mapping.mcpName];
+            if (expectedFailureCode) {
+                assert.equal(mcpResult?.isError, true, mapping.mcpName + " reaches its documented domain/authorization refusal");
+                assert.equal(errorCodeFrom(mcpResult), expectedFailureCode, mapping.mcpName + " MCP reports the expected execution error");
+            } else {
+                assert.notEqual(mcpResult?.isError, true, mapping.mcpName + " MCP handler execution succeeds: " + JSON.stringify(mcpResult));
+            }
+            const expected = expectedFailureCode
+                ? null
+                : normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, objectResult(mcpResult)));
+
+            activeSurface = "CLI";
+            const cliResult = await runIncurCliWithExit(cli, [
+                ...mapping.cliPath,
+                ...cliArgumentsFor(input),
+                "--json"
+            ]);
+            const cliExceptionReason = cliProtocolExceptions[mapping.mcpName];
+            if (cliExceptionReason) {
+                assert.notEqual(cliResult.exitCode, null, mapping.mcpName + " has a visible native CLI parser boundary");
+                assert.match(cliResult.output, /expected (object|array), received string/u, mapping.mcpName + " refuses argv strings for canonical structured inputs");
+                assert.ok(cliExceptionReason.trim().length > 0, mapping.mcpName + " exception documents the protocol boundary");
+                assert.equal(executionSurfaces.get(mapping.mcpName)?.has("CLI"), false, mapping.mcpName + " CLI parser stops before handler execution");
+            } else if (expectedFailureCode) {
+                assert.notEqual(cliResult.exitCode, null, mapping.mcpName + " CLI reports its canonical handler refusal");
+                assert.equal(errorCodeFrom(cliResult.output), expectedFailureCode, mapping.mcpName + " CLI reports the same execution error code");
+                assert.equal(executionSurfaces.get(mapping.mcpName)?.has("CLI"), true, mapping.mcpName + " CLI reaches the canonical handler");
+            } else {
+                const cliEnvelope = JSON.parse(cliResult.output) as { readonly data?: unknown };
+                assert.deepEqual(
+                    normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, cliEnvelope.data ?? cliEnvelope)),
+                    expected,
+                    mapping.mcpName + " CLI returns the same canonical handler result"
+                );
+            }
+
+            activeSurface = "HTTP";
+            const httpResult = await callAuthenticatedHttp(mapping, input);
+            if (expectedFailureCode) {
+                assert.ok(httpResult.status >= 400, mapping.mcpName + " authenticated HTTP surfaces its canonical handler refusal");
+                assert.equal(errorCodeFrom(httpResult.body), expectedFailureCode, mapping.mcpName + " authenticated HTTP reports the same execution error code");
+            } else {
+                assert.equal(httpResult.status, 200, mapping.mcpName + " authenticated HTTP handler execution succeeds: " + JSON.stringify(httpResult.body));
+                assert.ok(isRecord(httpResult.body), mapping.mcpName + " gateway returns its JSON result");
+                assert.deepEqual(
+                    normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, httpResult.body.data)),
+                    expected,
+                    mapping.mcpName + " authenticated HTTP returns the same canonical handler result"
+                );
+            }
+            assert.deepEqual(
+                [...(executionSurfaces.get(mapping.mcpName) ?? [])].sort(),
+                cliExceptionReason ? ["HTTP", "MCP"] : ["CLI", "HTTP", "MCP"],
+                mapping.mcpName + " executes on every applicable surface"
+            );
+        }
+    });
+});
+
+test("workspace catalog writes preserve CLI and MCP parity while authenticated DELETE parses generated query input", async (t) => {
+    const temporaryRoots: string[] = [];
+    t.after(() => {
+        for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
+    });
+
+    const createFixture = async () => {
+        const workspaceRoot = mkdtempSync(path.join(tmpdir(), "autodev-workspace-write-parity-"));
+        const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-workspace-write-home-"));
+        temporaryRoots.push(workspaceRoot, codexHome);
+        const cli = createAutoDevelopmentCli({
+            operatorActor: "operation-parity-operator",
+            environment: {
+                ...process.env,
+                CODEX_HOME: codexHome,
+                AUTODEV_AGENT_ROLE: "orchestrator",
+                AUTODEV_MCP_WORKSPACE: workspaceRoot,
+                AUTODEV_INTERNAL_REPO_ROOT: workspaceRoot,
+                AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-workspace-write-parity"
+            }
+        });
+        const client = await connectMcp(cli);
+        const mappings = canonicalOperationMappings(cli);
+        const upsert = mappings.find((mapping) => mapping.mcpName === CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME);
+        const remove = mappings.find((mapping) => mapping.mcpName === CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME);
+        assert.ok(upsert, "the canonical registry includes workspace catalog upsert");
+        assert.ok(remove, "the canonical registry includes workspace catalog removal");
+        return { cli, client, workspaceRoot, codexHome, upsert, remove };
+    };
+
+    const callGateway = async (
+        fixture: Awaited<ReturnType<typeof createFixture>>,
+        mapping: CanonicalOperationMapping,
+        input: Record<string, unknown>,
+        actor: string
+    ) => {
+        const openApiResponse = await fixture.cli.fetch(new Request("http://autodev.test/openapi.json"));
+        assert.equal(openApiResponse.status, 200);
+        const specification = (await openApiResponse.json()) as {
+            readonly paths?: Record<string, Record<string, unknown>>;
+        };
+        const pathItem = specification.paths?.[mapping.httpPath];
+        assert.ok(pathItem, mapping.mcpName + " has a generated OpenAPI operation");
+        const methods = Object.keys(pathItem).filter((method) => ["delete", "get", "patch", "post"].includes(method));
+        assert.equal(methods.length, 1, mapping.mcpName + " has one generated HTTP method");
+        const method = methods[0]!;
+        const operation = pathItem[method];
+        assert.ok(isRecord(operation), mapping.mcpName + " has an OpenAPI operation definition");
+        const isQueryMethod = !isRecord(operation.requestBody);
+        if (mapping.mcpName === CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME) {
+            assert.equal(method, "delete", "workspace catalog removal keeps its generated DELETE method");
+            assert.equal(Object.hasOwn(operation, "requestBody"), false, "DELETE input remains in the generated query string");
+            const parameters = Array.isArray(operation.parameters) ? operation.parameters : [];
+            assert.deepEqual(
+                parameters
+                    .map((parameter) =>
+                        isRecord(parameter) ? String(parameter.name) + ":" + String(parameter.in) : "invalid"
+                    )
+                    .sort(),
+                ["expectedRevision:query", "workspaceId:query"],
+                "OpenAPI declares all removal inputs as DELETE query parameters"
+            );
+        }
+        const query = new URLSearchParams(
+            Object.fromEntries(
+                Object.entries(input).map(([name, value]) => [name, typeof value === "string" ? value : (JSON.stringify(value) ?? "null")])
+            )
+        ).toString();
+        const requestPath = CONTROL_API_OPERATIONS_PATH + mapping.httpPath;
+        const requestUrl = requestPath + (isQueryMethod && query.length > 0 ? "?" + query : "");
+        const gatewayRequest = makeRequest(method.toUpperCase(), requestUrl, isQueryMethod ? undefined : input);
+        Object.assign(gatewayRequest.headers, {
+            authorization: "Bearer operation-parity-test-token",
+            "x-autodev-actor": actor
+        });
+        const gatewayResponse = responseRecorder();
+        const handled = await didHandleControlApiRequest(gatewayRequest, gatewayResponse, requestPath, {
+            repositoryRoot: fixture.workspaceRoot,
+            codexHome: fixture.codexHome,
+            operationsCliFactory: () => fixture.cli
+        });
+        assert.equal(handled, true, mapping.mcpName + " is served by the Control API gateway");
+        return { status: gatewayResponse.statusCode, body: responseBody(gatewayResponse), method, requestUrl };
+    };
+
+    const comparable = (name: string, value: unknown) =>
+        normalizeOperationObservationTimes(comparableOperationResult(name, value));
+
+    const upsertInput = {
+        expectedRevision: null,
+        entry: { id: "owner/parity" }
+    };
+
+    const upsertMcpFixture = await createFixture();
+    const upsertMcpResult = await mcpToolCall(
+        upsertMcpFixture.client,
+        CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+        upsertInput
+    );
+    assert.notEqual(upsertMcpResult?.isError, true, "MCP executes the canonical workspace catalog upsert");
+    const expectedUpsert = comparable(CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, objectResult(upsertMcpResult));
+
+    const upsertHttpFixture = await createFixture();
+    await withOperationParityGatewayAuthorization(async () => {
+        const response = await callGateway(
+            upsertHttpFixture,
+            upsertHttpFixture.upsert,
+            upsertInput,
+            "operation-parity-operator"
+        );
+        assert.equal(response.status, 200, "an authenticated operator can upsert a workspace catalog entry");
+        assert.ok(response.body);
+        assert.deepEqual(
+            comparable(CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, response.body.data),
+            expectedUpsert,
+            "authenticated HTTP returns the same canonical upsert result as MCP"
+        );
+    });
+
+    const upsertCliFixture = await createFixture();
+    const upsertCliResult = await runIncurCliWithExit(upsertCliFixture.cli, [
+        ...upsertCliFixture.upsert.cliPath,
+        "--expected-revision",
+        "null",
+        "--entry",
+        JSON.stringify(upsertInput.entry),
+        "--json"
+    ]);
+    assert.notEqual(upsertCliResult.exitCode, 0, "Incur CLI rejects a nested object option that argv cannot represent");
+    assert.match(upsertCliResult.output, /expected object, received string/u);
+    const executionProtocolExceptions: Readonly<Record<string, string>> = {
+        [CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME]:
+            "Incur's native argv parser supplies the nested entry option as a string, while the canonical Zod contract requires an object."
+    };
+    assert.deepEqual(
+        Object.keys(executionProtocolExceptions),
+        [CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME],
+        "workspace catalog execution exceptions are explicit and limited to the native CLI argv object boundary"
+    );
+    for (const [operation, reason] of Object.entries(executionProtocolExceptions)) {
+        assert.ok(reason.trim().length > 0, operation + " execution exception has a reason");
+        assert.ok(
+            [upsertCliFixture.upsert, upsertCliFixture.remove].some((mapping) => mapping.mcpName === operation),
+            operation + " execution exception names a registered operation"
+        );
+    }
+
+    const upsertViewerFixture = await createFixture();
+    await withOperationParityGatewayAuthorization(async () => {
+        const response = await callGateway(
+            upsertViewerFixture,
+            upsertViewerFixture.upsert,
+            upsertInput,
+            "operation-parity-viewer"
+        );
+        assert.equal(response.status, 403, "the authenticated gateway rejects workspace catalog upsert from a viewer");
+    });
+
+    const removeInputs: Array<{ fixture: Awaited<ReturnType<typeof createFixture>>; expected: unknown }> = [];
+    for (const label of ["cli", "mcp", "http"]) {
+        const fixture = await createFixture();
+        const seed = await mcpToolCall(fixture.client, CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, upsertInput);
+        assert.notEqual(seed?.isError, true, "MCP seeds the workspace catalog through its canonical upsert operation");
+        const seededWorkspace = objectResult(seed);
+        assert.equal(typeof seededWorkspace.revision, "string");
+        const expectedRevision = seededWorkspace.revision as string;
+        const input = { workspaceId: "owner/parity", expectedRevision };
+        let observed: unknown;
+
+        if (label === "cli") {
+            const output = await runIncurCli(fixture.cli, [
+                ...fixture.remove.cliPath,
+                "--workspace-id",
+                input.workspaceId,
+                "--expected-revision",
+                input.expectedRevision,
+                "--json"
+            ]);
+            const envelope = JSON.parse(output) as { readonly data?: unknown };
+            observed = envelope.data ?? envelope;
+        } else if (label === "mcp") {
+            const result = await mcpToolCall(fixture.client, CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME, input);
+            assert.notEqual(result?.isError, true, "MCP executes the canonical workspace catalog removal");
+            observed = objectResult(result);
+        } else {
+            await withOperationParityGatewayAuthorization(async () => {
+                const response = await callGateway(
+                    fixture,
+                    fixture.remove,
+                    input,
+                    "operation-parity-operator"
+                );
+                assert.equal(
+                    response.status,
+                    200,
+                    "an authenticated operator can remove a workspace catalog entry: " +
+                        JSON.stringify({ body: response.body, method: response.method, requestUrl: response.requestUrl })
+                );
+                assert.ok(response.body);
+                observed = response.body.data;
+            });
+        }
+
+        removeInputs.push({
+            fixture,
+            expected: comparable(CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME, observed)
+        });
+    }
+    assert.deepEqual(removeInputs[1]?.expected, removeInputs[0]?.expected, "MCP removal matches CLI execution");
+    assert.deepEqual(removeInputs[2]?.expected, removeInputs[0]?.expected, "authenticated HTTP removal matches CLI execution");
+
+    const removeViewerFixture = await createFixture();
+    const removeSeed = await mcpToolCall(
+        removeViewerFixture.client,
+        CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+        upsertInput
+    );
+    assert.notEqual(removeSeed?.isError, true);
+    const removeSeedResult = objectResult(removeSeed);
+    assert.equal(typeof removeSeedResult.revision, "string");
+    await withOperationParityGatewayAuthorization(async () => {
+        const response = await callGateway(
+            removeViewerFixture,
+            removeViewerFixture.remove,
+            { workspaceId: "owner/parity", expectedRevision: removeSeedResult.revision as string },
+            "operation-parity-viewer"
+        );
+        assert.equal(response.status, 403, "the authenticated gateway rejects workspace catalog removal from a viewer");
+    });
+});
+
 test("all canonical operation schemas and safe validation failures match across CLI, MCP, and OpenAPI", async () => {
     const cli = createAutoDevelopmentCli({
         operatorActor: "schema-parity-operator",
@@ -1410,6 +2685,41 @@ test("all canonical operation schemas and safe validation failures match across 
 
         const inputSchemas = operationInputSchemas(mapping, globalSchema);
         const canonicalInput = operationInputContract(inputSchemas);
+        if (mapping.mcpName === "playtest.readWindow") {
+            const properties: unknown = canonicalInput.properties;
+            assert.ok(isRecord(properties), "playtest.readWindow has a generated input property schema");
+            for (const name of ["fromStep", "toStep"] as const) {
+                const propertySchema: unknown = properties[name];
+                assert.ok(isRecord(propertySchema), "playtest.readWindow " + name + " is in the generated input schema");
+                assert.equal(propertySchema.type, "integer", "playtest.readWindow " + name + " keeps its integer JSON Schema type");
+                assert.equal(propertySchema.minimum, 0, "playtest.readWindow " + name + " keeps its non-negative range");
+                assert.equal(
+                    propertySchema.maximum,
+                    Number.MAX_SAFE_INTEGER,
+                    "playtest.readWindow " + name + " keeps the safe-integer JSON Schema maximum"
+                );
+            }
+            const options = mapping.command.options;
+            assert.ok(isOperationZodObject(options), "playtest.readWindow has a canonical options schema");
+            const requiredWindowInput = {
+                episodeId: "episode-schema-parity",
+                artifactId: "trace-schema-parity",
+                fromStep: "0",
+                toStep: "1"
+            };
+            assert.equal(
+                options.safeParse(requiredWindowInput).success,
+                true,
+                "playtest.readWindow accepts numeric query and argv strings through its canonical Zod schema"
+            );
+            for (const name of ["fromStep", "toStep"] as const) {
+                assert.equal(
+                    options.safeParse({ ...requiredWindowInput, [name]: "" }).success,
+                    false,
+                    "playtest.readWindow rejects an empty " + name + " instead of coercing it to zero"
+                );
+            }
+        }
         assert.deepEqual(
             comparableJsonSchema(mcpTool.inputSchema, mcpTool.inputSchema),
             comparableJsonSchema(canonicalInput, canonicalInput),
@@ -1454,21 +2764,64 @@ test("all canonical operation schemas and safe validation failures match across 
             continue;
         }
 
-        const cliResult = await runIncurCliWithExit(cli, [...mapping.cliPath, ...invalidCliArguments(invalidInput), "--json"]);
+        const cliResult = await runIncurCliWithExit(cli, [...mapping.cliPath, ...invalidInput.cliArguments, "--json"]);
         assert.notEqual(cliResult.exitCode, 0, mapping.mcpName + " rejects invalid CLI input");
         assert.equal(handlerExecutions.length, 0, mapping.mcpName + " CLI validation stops before execution");
 
-        const mcpResult = await mcpToolCall(client, mapping.mcpName, invalidInput);
+        const mcpResult = await mcpToolCall(client, mapping.mcpName, invalidInput.input);
         assert.equal(mcpResult?.isError, true, mapping.mcpName + " rejects invalid MCP input");
         assert.equal(handlerExecutions.length, 0, mapping.mcpName + " MCP validation stops before execution");
 
-        const httpResponse = await cli.fetch(createOperationRequest(mapping.httpPath, method, invalidInput));
+        const httpResponse = await cli.fetch(createOperationRequest(mapping.httpPath, method, invalidInput.input));
         assert.equal(httpResponse.status, 400, mapping.mcpName + " rejects invalid HTTP input");
         assert.equal(handlerExecutions.length, 0, mapping.mcpName + " HTTP validation stops before execution");
         invalidCases += 1;
+
+        if (mapping.mcpName === "playtest.readWindow") {
+            for (const invalidField of ["fromStep", "toStep"] as const) {
+                const blankInput = {
+                    episodeId: "episode-blank-window-step",
+                    artifactId: "trace-blank-window-step",
+                    fromStep: invalidField === "fromStep" ? "" : "0",
+                    toStep: invalidField === "toStep" ? "" : "0"
+                };
+                const cliResult = await runIncurCliWithExit(cli, [
+                    ...mapping.cliPath,
+                    "--episode-id",
+                    blankInput.episodeId,
+                    "--artifact-id",
+                    blankInput.artifactId,
+                    "--from-step",
+                    blankInput.fromStep,
+                    "--to-step",
+                    blankInput.toStep,
+                    "--json"
+                ]);
+                assert.notEqual(cliResult.exitCode, 0, "playtest.readWindow CLI rejects empty " + invalidField);
+                assert.equal(handlerExecutions.length, 0, "playtest.readWindow CLI rejects empty " + invalidField + " before execution");
+
+                const mcpResult = await mcpToolCall(client, mapping.mcpName, blankInput);
+                assert.equal(mcpResult?.isError, true, "playtest.readWindow MCP rejects empty " + invalidField);
+                assert.equal(handlerExecutions.length, 0, "playtest.readWindow MCP rejects empty " + invalidField + " before execution");
+
+                const blankHttpResponse = await cli.fetch(createOperationRequest(mapping.httpPath, method, blankInput));
+                assert.equal(blankHttpResponse.status, 400, "playtest.readWindow HTTP rejects empty " + invalidField);
+                assert.equal(handlerExecutions.length, 0, "playtest.readWindow HTTP rejects empty " + invalidField + " before execution");
+            }
+        }
     }
 
+    const validationSchemaExceptions: Readonly<Record<string, string>> = {};
+    assert.deepEqual(
+        skippedValidation.sort(TOOL_NAME_COLLATOR.compare),
+        Object.keys(validationSchemaExceptions).sort(TOOL_NAME_COLLATOR.compare),
+        "every schema without a representable invalid input has an explicit exception"
+    );
+    for (const [operation, reason] of Object.entries(validationSchemaExceptions)) {
+        assert.ok(reason.trim().length > 0, operation + " schema exception has a reason");
+        assert.ok(mappings.some((mapping) => mapping.mcpName === operation), operation + " schema exception names a registered operation");
+    }
     assert.ok(invalidCases > 0, "invalid-input parity exercises operations with a schema-derived rejection case");
     assert.equal(handlerExecutions.length, 0, "no operation handler or mutation ran during validation checks");
-    assert.equal(invalidCases + skippedValidation.length, mappings.length, "every operation is tested or explicitly classified");
+    assert.equal(invalidCases + skippedValidation.length, mappings.length, "every generated operation has a validation case or explicit schema exception");
 });

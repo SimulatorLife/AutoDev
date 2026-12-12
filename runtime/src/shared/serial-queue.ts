@@ -19,3 +19,32 @@ export function createSerialQueue(): SerialQueue {
     const queue = new PQueue({ concurrency: 1 });
     return Object.assign(<T>(operation: () => Promise<T>): Promise<T> => queue.add(operation) as Promise<T>, { onIdle: () => queue.onIdle() });
 }
+
+/**
+One FIFO queue per key, backed by p-queue's concurrency scheduler.
+
+Operations for one key never overlap. Different keys proceed independently;
+a rejected operation rejects only its own caller and does not block the next
+operation for that key. An idle queue is removed so completed keys do not
+accumulate for the lifetime of the Runtime.
+*/
+type KeyedSerialQueue = {
+    <T>(key: string, operation: () => Promise<T>): Promise<T>;
+};
+
+export function createKeyedSerialQueue(): KeyedSerialQueue {
+    const queues = new Map<string, PQueue>();
+    return <T>(key: string, operation: () => Promise<T>): Promise<T> => {
+        let queue = queues.get(key);
+        if (!queue) {
+            queue = new PQueue({ concurrency: 1 });
+            queues.set(key, queue);
+        }
+
+        const result = queue.add(operation) as Promise<T>;
+        void queue.onIdle().then(() => {
+            if (queue.size === 0 && queue.pending === 0 && queues.get(key) === queue) queues.delete(key);
+        });
+        return result;
+    };
+}

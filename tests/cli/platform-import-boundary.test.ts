@@ -56,11 +56,18 @@ test("nothing outside platform imports a platform implementation file by path", 
     assert.deepEqual(offenders, []);
 });
 
-test("the CLI and the Control API reach the platform through its entry", () => {
+test("Runtime consumers reach the platform through its entry", () => {
     // `hooks/` already consumed the facade (lifecycle, session-start,
-    // subagent-start); the CLI named platform internals relatively, and the
-    // Control API named the materializer that way too.
-    for (const file of ["runtime/src/cli/development.ts", "runtime/src/cli/install.ts", "runtime/src/control-api/request-handler.ts"]) {
+    // subagent-start); these CLI, MCP, operator and Control API modules use the
+    // same public boundary rather than naming platform implementation files.
+    for (const file of [
+        "runtime/src/cli/development.ts",
+        "runtime/src/cli/install.ts",
+        "runtime/src/cli/mcp-gateway-service.ts",
+        "runtime/src/mcp/chatgpt-goal-operator.ts",
+        "runtime/src/operations/autodev.ts",
+        "runtime/src/control-api/request-handler.ts"
+    ]) {
         assert.match(source(file), platformEntry, `${file} must import platform through the entry`);
     }
     // The symbols themselves are still owned by the platform modules that

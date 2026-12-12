@@ -3,7 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CANONICAL_NAVIGATION, compareStrings } from "@simulatorlife/autodev-core";
+import { compareStrings } from "@simulatorlife/autodev-core";
+import { CANONICAL_NAVIGATION } from "../console/src/lib/navigation.ts";
 
 const repositoryRoot = new URL("../", import.meta.url);
 const targetStatePath = new URL("docs/autodev-console-target-state.md", repositoryRoot);
@@ -92,7 +93,7 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
     const target = readFileSync(targetStatePath, "utf8");
     const { presented, treeEntries, groups } = canonicalNavSurface(target);
 
-    // Every canonical nav resource from core/src/navigation.ts must be presented.
+    // Every canonical nav resource from console/src/lib/navigation.ts must be presented.
     assert.deepEqual(
         presented.slice().sort(compareStrings),
         [...CANONICAL_NAVIGATION].slice().sort(compareStrings),

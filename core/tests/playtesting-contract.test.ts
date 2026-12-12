@@ -46,6 +46,8 @@ import {
     controlApiPlaytestingWindowResponseSchema
 } from "../src/control-api/playtesting.ts";
 import { PLAYTESTS_EPISODE_SCHEMA } from "../src/playtesting/types.ts";
+import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrief.ts";
+import { playtestEpisodeSchema } from "../src/playtesting/episode-schema.ts";
 
 test("playtesting preflight contracts validate readiness and visual mode capabilities", () => {
     assert.equal(
@@ -451,39 +453,124 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         true
     );
 
+    const episodeRecord = {
+        schema: PLAYTESTS_EPISODE_SCHEMA,
+        episodeId: "ep-1",
+        revision: 1,
+        batchId: "batch-1",
+        assignmentId: null,
+        branchLineage: null,
+        executionProvenance: {
+            mode: "adapter-accelerated",
+            source: {
+                kind: "repo-checkout",
+                repository: "owner/game",
+                revision: "a".repeat(40),
+                revisionConfidence: "verified",
+                checkoutState: "clean",
+                artifactFingerprint: null,
+                targetId: null,
+                targetOrigin: null,
+                runtimeTarget: "adapter-1"
+            },
+            observationSource: "engine-adapter",
+            actionSource: "engine-policy",
+            derivedFrom: null,
+            provenanceRevision: 2
+        },
+        playerDebrief: {
+            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
+            status: "not-applicable",
+            reason: "non-reflective-policy"
+        },
+        identity: {
+            workspaceId: "owner/game",
+            repository: "owner/game",
+            buildSha: "a".repeat(40),
+            gameBuild: "build-1",
+            scenarioId: "tutorial",
+            configHash: "b".repeat(64),
+            seed: "seed-1",
+            rngInitialStateHash: null,
+            rngAlgorithm: null,
+            rngVersion: null,
+            policyId: "test-policy",
+            policyVersion: "1",
+            modelId: null,
+            modelRevision: null,
+            observationSchemaHash: "c".repeat(64),
+            actionSchemaHash: "d".repeat(64),
+            eventSchemaHash: "e".repeat(64),
+            protocolVersion: 1,
+            runtimeVersion: "runtime-1",
+            environmentHash: "f".repeat(64),
+            runtimePlatform: "fixture"
+        },
+        scenarioFamily: "tutorial",
+        policyCohort: "novice",
+        strategy: "test",
+        status: "completed",
+        termination: { reason: "unknown", step: null },
+        outcome: "unknown",
+        outcomeMetrics: {},
+        completionCounts: {
+            assigned: 1,
+            started: 1,
+            completed: 1,
+            crashed: 0,
+            infrastructureFailed: 0,
+            cancelled: 0,
+            budgetTruncated: 0,
+            reviewed: 0,
+            eligible: 0
+        },
+        replayStatus: "unavailable",
+        trace: null,
+        frames: [],
+        stepCount: 0,
+        metrics: [],
+        findingIds: [],
+        assignedAt: "2025-01-01T00:00:00.000Z",
+        startedAt: "2025-01-01T00:00:01.000Z",
+        completedAt: "2025-01-01T00:00:02.000Z",
+        simulationWallMs: null,
+        logicalTicks: null,
+        policyInferenceMs: null,
+        nativeDurationMs: null,
+        completeness: "unknown",
+        missingReasons: ["unobserved"]
+    };
+    const parsedEpisode = playtestEpisodeSchema.safeParse(episodeRecord);
+    assert.equal(parsedEpisode.success, true, parsedEpisode.success ? undefined : JSON.stringify(parsedEpisode.error.issues));
+    if (parsedEpisode.success) {
+        assert.equal(
+            (parsedEpisode.data.executionProvenance as unknown as Record<string, unknown>).provenanceRevision,
+            2
+        );
+        assert.equal(
+            (parsedEpisode.data.executionProvenance.source as unknown as Record<string, unknown>).runtimeTarget,
+            "adapter-1"
+        );
+        assert.equal((parsedEpisode.data.identity as unknown as Record<string, unknown>).runtimePlatform, "fixture");
+    }
+    assert.equal(
+        playtestEpisodeSchema.safeParse({
+            ...episodeRecord,
+            executionProvenance: {
+                ...episodeRecord.executionProvenance,
+                observationSource: "recorded-trace"
+            }
+        }).success,
+        false
+    );
+
     assert.equal(
         controlApiPlaytestingEpisodeDetailResponseSchema.safeParse({
             schema: CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
             workspaceId: "owner/game",
             resource: "episode",
             readOnly: true,
-            record: {
-                schema: PLAYTESTS_EPISODE_SCHEMA,
-                episodeId: "ep-1",
-                revision: 1,
-                batchId: "batch-1",
-                executionProvenance: {
-                    mode: "adapter-accelerated",
-                    source: {
-                        kind: "repo-checkout",
-                        repository: "owner/game",
-                        revision: "a".repeat(40),
-                        revisionConfidence: "verified",
-                        checkoutState: "clean",
-                        artifactFingerprint: null,
-                        targetId: null,
-                        targetOrigin: null
-                    },
-                    observationSource: "engine-adapter",
-                    actionSource: "engine-policy",
-                    derivedFrom: null
-                },
-                identity: { workspaceId: "owner/game" },
-                termination: { reason: "unknown", step: null },
-                stepCount: 0,
-                metrics: [],
-                frames: []
-            },
+            record: episodeRecord,
             latestReview: null,
             latestDiscoveryReview: null,
             visualAssignment: null

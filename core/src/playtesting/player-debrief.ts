@@ -2,6 +2,7 @@
 Core-owned, versioned player-authored report contracts.
 */
 import { isRecord } from "../shared/object-guards.ts";
+import { isBoundedText } from "../shared/text-guards.ts";
 
 export const PLAYTEST_PLAYER_DEBRIEF_SCHEMA = "autodev-playtest-player-debrief-v1" as const;
 export const PLAYTEST_PLAYER_FOCUS_INTERPRETATION_SCHEMA = "autodev-playtest-focus-interpretation-v1" as const;
@@ -130,18 +131,6 @@ export type PlaytestPlayerDebriefV1 =
 
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
     return Object.keys(value).length === keys.length && Object.keys(value).every((key) => keys.includes(key));
-}
-
-function isBoundedText(value: unknown, maximum: number): value is string {
-    return (
-        typeof value === "string" &&
-        value.trim().length > 0 &&
-        value.length <= maximum &&
-        ![...value].some((character) => {
-            const codePoint = character.codePointAt(0) ?? 0;
-            return codePoint < 32 || codePoint === 127;
-        })
-    );
 }
 
 function assertTextList(value: unknown, label: string): asserts value is readonly string[] {

@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Locator, type Page, test } from "@playwright/test";
+import { CONTROL_API_AGENTS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 const AGENTS_URL = "/agents";
@@ -48,15 +49,17 @@ test.afterEach(async ({ request }) => {
 The enablement the Runtime currently holds for one agent.
 */
 async function readAgentEnablement(request: APIRequestContext): Promise<{ enabled: boolean; revision: string }> {
-    const response = await request.get(`${FIXTURE_BASE_URL}/control/agents`);
+    const response = await request.get(`${FIXTURE_BASE_URL}/control/operations/${CONTROL_API_AGENTS_OPERATION_NAME}`);
     expect(response.ok()).toBe(true);
     const body = (await response.json()) as {
-        agents: {
-            role: string;
-            enablement: { enabled: boolean; revision: string };
-        }[];
+        data: {
+            agents: {
+                role: string;
+                enablement: { enabled: boolean; revision: string };
+            }[];
+        };
     };
-    const agent = body.agents.find((entry) => entry.role === DEFAULT_AGENT_ROLE);
+    const agent = body.data.agents.find((entry) => entry.role === DEFAULT_AGENT_ROLE);
     expect(agent).toBeDefined();
     return {
         enabled: agent?.enablement.enabled ?? false,

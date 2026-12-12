@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
+import { CONTROL_API_MCP_CATALOG_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
+
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -33,6 +35,7 @@ operator needs to see it.
 
 const SERVICE_TOKEN = "s".repeat(64);
 const OPERATOR_ACTOR = "test-operator";
+const MCP_CATALOG_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`;
 
 const CATALOGUE = {
     version: 1,
@@ -149,7 +152,8 @@ function harness(
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {
-                    parsed = JSON.parse(response.body) as Record<string, unknown>;
+                    const envelope = JSON.parse(response.body) as Record<string, unknown>;
+                    parsed = (envelope.data as Record<string, unknown> | undefined) ?? envelope;
                 } catch {
                     parsed = null;
                 }
@@ -184,7 +188,7 @@ function publications(body: Record<string, unknown> | null): readonly CatalogueP
 test("the Commands backend publishes the approval state of each Runtime home", async () => {
     const h = harness({ approvedHomes: ["autodev"] });
     try {
-        const response = await h.call("GET", "/control/mcps");
+        const response = await h.call("GET", MCP_CATALOG_OPERATION_PATH);
         assert.equal(response.status, 200);
         const states = publications(response.body).map((entry) => entry.state);
         // The AutoDev home holds the approved copy, and the checkout proposes the
@@ -223,7 +227,7 @@ test("an installed catalogue that is not the checkout's proposal is pending appr
         )}\n`
     });
     try {
-        const response = await h.call("GET", "/control/mcps");
+        const response = await h.call("GET", MCP_CATALOG_OPERATION_PATH);
         assert.equal(response.status, 200);
         const autoDevelopment = publications(response.body)[0];
         assert.equal(autoDevelopment?.state, "pending");
@@ -239,7 +243,7 @@ test("a proposal that cannot be read is not observed, not pending", async () => 
         proposal: { version: 1, commands: { typecheck: { executable: "pnpm" } } }
     });
     try {
-        const response = await h.call("GET", "/control/mcps");
+        const response = await h.call("GET", MCP_CATALOG_OPERATION_PATH);
         assert.equal(response.status, 200);
         const autoDevelopment = publications(response.body)[0];
         // The proposal is not a valid catalogue, so the two revisions cannot be
@@ -256,7 +260,7 @@ test("a proposal that cannot be read is not observed, not pending", async () => 
 test("a backend with no catalogued commands carries no approval publication", async () => {
     const h = harness({ approvedHomes: ["autodev"] });
     try {
-        const response = await h.call("GET", "/control/mcps");
+        const response = await h.call("GET", MCP_CATALOG_OPERATION_PATH);
         assert.equal(response.status, 200);
         const servers = (response.body?.servers as { name: string; approvedCatalogues?: unknown }[] | undefined) ?? [];
         const other = servers.find((entry) => entry.name !== "commands");

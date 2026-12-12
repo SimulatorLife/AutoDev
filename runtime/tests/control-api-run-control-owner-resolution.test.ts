@@ -3,9 +3,10 @@ import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { PROVIDER_ROLES } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { type ControlApiRequestOptions, didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { PROVIDER_ROUTING_OPERATION_NAME } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -78,9 +79,14 @@ async function dispatch(method: string, pathname: string, options: ControlApiReq
     }
 }
 
-test("a provider-role mutation never resolves the playtesting run-control owner", async () => {
+test("a provider routing operation never resolves the playtesting run-control owner", async () => {
     const counter = ownerReadCounter();
-    await dispatch("PATCH", `/control/providers/claude/roles/${PROVIDER_ROLES[0]}`, counter.options, { priority: 4 });
+    await dispatch(
+        "PATCH",
+        `${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`,
+        counter.options,
+        { provider: "claude", scope: "subagent", priority: 2 }
+    );
     assert.equal(counter.reads(), 0, "only run-control paths may resolve the run owner");
 });
 

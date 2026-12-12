@@ -5,7 +5,7 @@ import {
     CONTROL_API_CONCURRENCY_SCHEMA_ID,
     CONTROL_API_ROUTING_SCHEMA_ID,
     CONTROL_API_RUNTIME_SCHEMA_ID,
-    controlApiConcurrencyPatchResponseSchema,
+    controlApiConcurrencyUpdateResponseSchema,
     controlApiRoutingResponseSchema,
     controlApiRuntimeResponseSchema
 } from "../src/control-api/runtime.ts";
@@ -119,9 +119,9 @@ test("runtime response validates lifecycle, concurrency, liveAgents, and strict 
     );
 });
 
-test("concurrency patch contract validates schema and reconciliation bundle", () => {
+test("concurrency update contract validates schema and reconciliation bundle", () => {
     assert.equal(
-        controlApiConcurrencyPatchResponseSchema.safeParse({
+        controlApiConcurrencyUpdateResponseSchema.safeParse({
             schema: CONTROL_API_CONCURRENCY_SCHEMA_ID,
             concurrency: CONCURRENCY,
             reconciliation: RECONCILIATION
@@ -129,7 +129,7 @@ test("concurrency patch contract validates schema and reconciliation bundle", ()
         true
     );
     assert.equal(
-        controlApiConcurrencyPatchResponseSchema.safeParse({
+        controlApiConcurrencyUpdateResponseSchema.safeParse({
             schema: CONTROL_API_CONCURRENCY_SCHEMA_ID,
             concurrency: { ...CONCURRENCY, configSource: "unknown_source" },
             reconciliation: RECONCILIATION

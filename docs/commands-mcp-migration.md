@@ -221,7 +221,7 @@ launchd services and the live provider surfaces still carry the previous state.
   `command-supervisor`, which `CommandScheduler` reconciles automatically);
   unsettled uncertainty fails closed even if the root has exited. An operator
   can inspect and release a lease with `autodev lease list`,
-  `autodev lease release`, and `GET /control/diagnostics/recovery`. The approved
+  `autodev lease release`, and the `get-recovery-diagnostics` operation. The approved
   catalogue read refuses final-file symlinks, multiple hard links, and
   non-owner/group-or-other-writable files. The parent directory and installed
   Runtime still require an independently protected trust boundary.
@@ -467,7 +467,7 @@ the evidence.
 | Bounded retention | "the task store is bounded by count and by retention"; "the task store's records are private to their scope" |
 | Commit attribution (temporary repository) | "a commit made through the command surface is attributed to the agent" |
 | Execution spans without content | "command execution spans reuse the MCP tracer without double-counting or leaking command content" |
-| Approval state on `/control/mcps` | the four `control-api-commands-approval` tests |
+| Approval state on `get-mcp-catalog` | the four `control-api-commands-approval` tests |
 
 #### Blocked
 
@@ -476,7 +476,7 @@ the evidence.
 | Gateway and provider acceptance (ChatGPT ingress, Codex, Claude, Antigravity, MiniMax Code, Copilot, OpenCLI ChatGPT/Gemini); concrete ChatGPT development scenario | Needs an installed deployment: the installer restarts launchd services and needs the operator's authorization, and the ChatGPT gateway serves no Commands backend until the operator approves a catalogue digest. Not done here by constraint |
 | Native task negotiation through Supergateway, tunnel and real clients; client disconnect/reconnect over the live gateway | Same: requires the installed gateway. The pool and backend behaviour is proven in source tests only |
 | Metrics (counts, latency, active work, denials, cleanup) | Implemented in `runtime/src/mcp/mcp-telemetry.ts` (`autodev.command.executions`, `autodev.command.duration`, `autodev.command.active`, `autodev.command.denials`, `autodev.command.cleanups` plus `autodev.mcp.tool_calls` and `autodev.mcp.tool_call.duration`) with bounded dimensions and in-memory metric reader regression coverage; live collector reachability from the confined backend remains an installed-acceptance check |
-| Installer reconciliation, rollback, health and Console MCP management live | Installed-state evidence; the source surfaces are tested (approval suite, `/control/mcps` publication) |
+| Installer reconciliation, rollback, health and Console MCP management live | Installed-state evidence; the source surfaces are tested (approval suite, `get-mcp-catalog` publication) |
 | Mount escape | Not testable without privileged mount creation; covered only by physical-path canonicalization and the default-deny profile |
 | `sandbox-exec` exec failure after admission | `sandbox-exec` exits 71 when it cannot exec the approved executable, which a command can also exit with, so a failure in the microseconds between `prepareCommand`'s check and the exec is reported as `failed` with exit 71 rather than `startup_failure` |
 | Retention limit shared across sessions | The 32-task bound is per role/workspace scope, not per session, so one session can fill it and make another's submission fail with "retention limit reached" until records expire. Fails closed; fairness needs per-conversation identity the backend does not receive (the pool owns it) |
@@ -523,12 +523,12 @@ the evidence.
   running command yet.
 - **Console and Control API surfaces.** The approval state of the catalogue
   each Runtime home serves is published on the Commands backend's own MCP
-  entry in `/control/mcps` -- `approved`, `pending`, `unavailable` or
+  entry in `get-mcp-catalog` -- `approved`, `pending`, `unavailable` or
   `unknown`, with both digests -- and the Console's MCP detail renders it per
   home. The remaining states are carried by the existing reads: the
-  declaration by `/control/mcps`, the applied projection by
-  `/control/mcp-applied`, and the Runtime's observations by
-  `/control/mcp-runtime`. What is still open is the live evidence: the
+  declaration by `get-mcp-catalog`, the applied projection by
+  `get-mcp-applied`, and the Runtime's observations by
+  `get-mcp-runtime`. What is still open is the live evidence: the
   surfaces exist and are exercised by tests, but no installed deployment has
   published them yet.
 - **Telemetry.** Source-owned execution spans now use the existing
@@ -812,7 +812,7 @@ The installed typecheck reported `inputFreshness: unverified` (`input_changed`, 
 - **Host lane (112 tests, named `[host] ...`).** Nested Seatbelt (a `(deny default)` profile cannot permit `sandbox_apply`, so every test that proves a generated profile confines, or runs a command through the supervisor, is host-bound), setuid `/bin/ps` (macOS refuses to exec a setuid binary inside any Seatbelt profile), the Keychain and the user database, the host's Python, `uv`, Chromium and Xcode toolchain (`/usr/bin/git` and `python3` are `xcrun` stubs; `node-gyp` builds `fs-ext`), the network, and the operator's own checkout files.
 - **Fixture bugs, fixed.** Socket roots made directly under `/tmp` now come from `createShortTemporaryDirectory`, which prefers `TMPDIR`; Router homes use `createRouterIngressTemporaryDirectory`, sized so the ingress and XACPX sockets never fall back to `/tmp`; hermetic environments pass `TMPDIR`; gate files are polled instead of watched (`fs.watch` needs the host's FSEvents service).
 - **Profile gaps, fixed.** The command may read `/dev/zero`, `/dev/fd` and the public TLS configuration under `/private/etc/ssl`; credential-named files inside its own per-execution scratch (a test's fixture home) are not host secrets; and pnpm's request concurrency matches the registry proxy's limit (`REGISTRY_PROXY_MAX_ACTIVE_REQUESTS`), so a confined install no longer gets 503s.
-- **A Runtime bug, fixed.** With `USER` unset and the user database unreachable, `keychainAccount` threw, and the throw took down the whole `/control/providers` view with an empty 500. The account is now `null` in that case and the lookup skips the account-scoped item.
+- **A Runtime bug, fixed.** With `USER` unset and the user database unreachable, `keychainAccount` threw, and the throw took down the whole `get-providers` view with an empty 500. The account is now `null` in that case and the lookup skips the account-scoped item.
 
 Measured 2026-12-04 through the same supervisor path `commands__test` uses: the confined lane passes in every workspace (root 1,269, runtime 1,337, console 1,055, core 491, data 357; 0 failed). Unconfined, `pnpm test` passes with the same counts and `pnpm run test:host` passes all 112 host tests. Live through the reinstalled gateway, `commands__test` returned exit 0 with `inputFreshness: "unchanged"`, verified `workspaceRevision` `3eeadbc2…` and `cleanupVerified: true` (145,166 entries, about 3.5 s per observation, zero cache misses). The run before it also passed but reported `changed`, because another agent edited a file mid-run, which is correct.
 
@@ -871,7 +871,7 @@ Profiles name meaning-based operations. A repository's own installer, deploy or 
 }
 ```
 
-- **Declaration and approval.** Core validates the section: at most 16 scripts, fixed arguments only, and `--approve-command-catalogue` is refused. `hostWriteRoots` and `postSettle` are allowed only with `host_install`. `autodev workspaces scripts <owner/repo> [list|approve|revoke] [--path <checkout>]` shows what is declared, approved or `pending_approval` (with the approved entry beside a changed one), approves exactly the declared set after checking package.json defines each script, or revokes it. Approvals live owner-only under `$CODEX_HOME/workspaces/command-script-approvals`, one per workspace.
+- **Declaration and approval.** Core validates the section: at most 16 scripts, fixed arguments only, and `--approve-command-catalogue` is refused. `hostWriteRoots` and `postSettle` are allowed only with `host_install`. `autodev workspaces scripts <owner/repo> [list] [--path <checkout>]` is the read-only local view of declared, approved and `pending_approval` scripts (with the approved entry beside a changed one). Operators approve or revoke through the canonical Incur operation: `autodev operations manage-workspace-command-scripts --action approve --workspace-id <owner/repo> [--checkout-path <checkout>]` or `autodev operations manage-workspace-command-scripts --action revoke --workspace-id <owner/repo>`. Approval replaces the exact declared set after checking package.json defines each script. Approvals live owner-only under `$CODEX_HOME/workspaces/command-script-approvals`, one per workspace.
 - **Exposure.** Each profile with a script runner (`autodev`/`pnpm-node`: `pnpm run <script> <args>`; `npm-node`: `npm run <script> -- <args>`; `python-uv`: `uv run <script> <args>`) declares it as `run_script`. The runner is never a tool of its own. The broker synthesizes one definition per approved script: the runner's argv, then the script's fixed arguments, with its class and timeout, run exclusively. It registers `run_script` only when the role holds it (the orchestrator, by default) and at least one declared script equals its approval. Before launch, every call checks the current declaration and approval again. A script whose definition changed since admission is refused as pending approval.
 - **`host_install` confinement.** The command runs with the operator's `HOME`, the operator's global Git configuration and the broker's search path appended to its own. Its Seatbelt profile allows writes only to the resolved roots (plus the usual workspace, scratch and cache), host-wide reads and process execution (installs build from Xcode, the system Python and native addons), and network only to the registry proxy. It still denies the `.ssh`, `.aws`, `.gnupg` and `.config/gh` secrets and writes to both approved command catalogues and `$CODEX_HOME/workspaces`. The `.env`/`.codex`/`.autodev` denies are lifted only inside the roots and the workspace, which an installer projects from.
 - **Deferred activation.** The installer's restart would end the broker that supervises it, so an agent-run AutoDev install passes `--materialize-only`. After a `host_install` with `postSettle: "service_restart"` settles successfully with verified cleanup, the broker spawns `runtime/src/platform/install-activation.ts` detached. That waits 5 s so the result is recorded first, then runs the same activation as a full install: gateway reconcile, service restart, gateway/XACPX readiness and the ChatGPT browser-bridge report. Activation logs to `install-activation.log` in the Commands run directory. A failed or cancelled install activates nothing. A materialization whose checkout changed the command catalogue leaves the approved copy untouched, and its output names the digest for the operator to approve.
@@ -1493,7 +1493,7 @@ still needs the deployed services.
   an equivalent in-flight execution without disclosing another subscriber's
   identity or output. Staged gateway preflight constructs the same shared
   scheduler as the serving gateway. The existing private gateway observation
-  ledger, authenticated `/control/mcp-runtime` response and Console MCP view
+  ledger, authenticated `get-mcp-runtime` response and Console MCP view
   now carry scheduler-owned active execution/subscriber, queue, join, attempt
   and in-memory quarantine counts. Stale or stopped observations are
   unavailable, not zero; no new task control plane is introduced. Regression

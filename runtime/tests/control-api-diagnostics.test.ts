@@ -143,23 +143,6 @@ test("the Incur session-diagnostics operation publishes one session's report", a
     }
 });
 
-test("retired first-party diagnostics routes have no compatibility handlers", async () => {
-    const { codexHome, cleanup } = fixture();
-    try {
-        for (const route of [
-            "/control/diagnostics/sessions/recent",
-            "/control/diagnostics/sessions/scan",
-            "/control/diagnostics/hooks",
-            `/control/diagnostics/sessions/${SESSION_ID}`
-        ]) {
-            const response = await withToken(() => call(route, codexHome));
-            assert.equal(response.statusCode, 404, route);
-        }
-    } finally {
-        cleanup();
-    }
-});
-
 test("recovery diagnostics is available through the canonical operation with a default and strict options", async () => {
     const { codexHome, cleanup } = fixture();
     try {

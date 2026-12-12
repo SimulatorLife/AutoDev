@@ -1,5 +1,6 @@
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { isBoundedText } from "../shared/text-guards.ts";
 import type { PlaytestCrossSessionEvidenceReference, PlaytestCrossSessionMetricAggregation, PlaytestCrossSessionSynthesis } from "./artifacts.ts";
 import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "./batch-run.ts";
 import { assertPlaytestCrossSessionMetricAggregation } from "./cross-session-metric-aggregation.ts";
@@ -47,15 +48,7 @@ function isIdentifier(value: unknown): value is string {
 }
 
 function assertText(value: unknown, maxLength: number, label: string): void {
-    if (
-        typeof value !== "string" ||
-        value.trim().length === 0 ||
-        value.length > maxLength ||
-        [...value].some((character) => {
-            const codePoint = character.codePointAt(0) ?? 0;
-            return codePoint < 32 || codePoint === 127;
-        })
-    ) {
+    if (!isBoundedText(value, maxLength)) {
         throw new TypeError(`Cross-session synthesis ${label} is invalid.`);
     }
 }

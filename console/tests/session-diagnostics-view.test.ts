@@ -941,6 +941,35 @@ test("delegated child usage measured only over a browser transport names it inst
     assert.doesNotMatch(markupFor({ ...summary, isBrowserTransportOnly: false }), /Not reported \(browser transport\)/u);
 });
 
+test("delegated task overview and failure tables share task and role links", () => {
+    const base = sessionDiagnosticsReport();
+    const task = {
+        taskId: "task-shared-identity-columns",
+        coordinatorSession: "chatgpt:orchestrator:AutoDev:conversation",
+        groupId: null,
+        role: "schema-validator",
+        agent: null,
+        status: "completed" as const,
+        workspace: "AutoDev",
+        workerSession: "child-validator-0000aaaa",
+        createdAt: "2026-12-08T13:50:00.000Z",
+        updatedAt: "2026-12-08T13:51:00.000Z",
+        goalId: null
+    };
+    const overview = render("overview", undefined, { ...base, delegatedTasks: [task] });
+    const failures = render("failures", undefined, {
+        ...base,
+        delegatedTasks: [{ ...task, status: "failed" as const }]
+    });
+
+    for (const markup of [overview, failures]) {
+        assert.ok(markup.includes('data-column-header="taskId"'));
+        assert.ok(markup.includes('data-column-header="role"'));
+        assert.ok(markup.includes("task-shared-identity-columns"));
+        assert.ok(markup.includes("/agents/schema-validator"));
+    }
+});
+
 test("a delegated task that recorded provenance without a goal reads No goal, not Not observed", () => {
     const base = sessionDiagnosticsReport();
     assert.ok(isSessionDiagnosticsReport(base));

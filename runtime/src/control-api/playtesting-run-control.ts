@@ -8,6 +8,7 @@ import {
     type ControlApiPlaytestingAnalysesResponse,
     type ControlApiPlaytestingCancellationReason,
     type ControlApiPlaytestingCapabilitiesResponse,
+    controlApiPlaytestingCapabilitiesResponseSchema,
     type ControlApiPlaytestingCapabilityReason,
     type ControlApiPlaytestingComparisonDecisionRequest,
     controlApiPlaytestingComparisonDecisionRequestSchema,
@@ -596,7 +597,7 @@ async function startRun(
             sendStartedRunReceipt(response, options, actor, workspaceId, priorReceipt);
             return;
         }
-        const preflight = await capabilitiesForLaunchRequest({
+        const preflight = await projectPlaytestingCapabilities({
             session,
             actor,
             workspaceId,
@@ -959,7 +960,7 @@ function visualTargetsForWorkspace(
     }
 }
 
-async function capabilitiesForLaunchRequest(input: {
+export async function projectPlaytestingCapabilities(input: {
     readonly session: PlaytestMcpSession;
     readonly actor: PlaytestingRunControlActor;
     readonly workspaceId: string;
@@ -970,11 +971,19 @@ async function capabilitiesForLaunchRequest(input: {
         input.runControl.getCapabilities(input.session, input.workspaceId),
         visualTargetsForWorkspace(input.workspaceId, input.options)
     ]);
+    const { capabilityRevision: providedCapabilityRevision, ...baseCapabilities } = runCapabilities;
+    if (providedCapabilityRevision !== undefined) {
+        const existingProjection = controlApiPlaytestingCapabilitiesResponseSchema.safeParse(runCapabilities);
+        if (!existingProjection.success) {
+            throw new PlaytestMcpUnavailableError("The Runtime returned an invalid playtesting capability projection.");
+        }
+        return existingProjection.data;
+    }
     const isOperatorActionsAvailable = input.actor.role === "operator";
     const probes = input.options.visualReadinessProbes;
     const capabilities: Omit<ControlApiPlaytestingCapabilitiesResponse, "capabilityRevision"> = {
         schema: "autodev-control-playtesting-capabilities-v3",
-        ...runCapabilities,
+        ...baseCapabilities,
         operatorActionsAvailable: isOperatorActionsAvailable,
         modeReadiness: {
             "adapter-accelerated": adapterModeReadiness(runCapabilities, isOperatorActionsAvailable),
@@ -1020,7 +1029,7 @@ async function capabilitiesForLaunchRequest(input: {
             })
         )
         .digest("hex");
-    return { ...capabilities, capabilityRevision };
+    return controlApiPlaytestingCapabilitiesResponseSchema.parse({ ...capabilities, capabilityRevision });
 }
 
 async function getCapabilities(
@@ -1036,7 +1045,7 @@ async function getCapabilities(
     const session = sessionFor(request, actor, query.workspaceId, response, options.requireSessionHeader ?? false, options.trustedSessionRole);
     if (!session) return;
     try {
-        const body = await capabilitiesForLaunchRequest({
+        const body = await projectPlaytestingCapabilities({
             session,
             actor,
             workspaceId: query.workspaceId,

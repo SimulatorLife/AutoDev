@@ -6,11 +6,11 @@ import path from "node:path";
 
 import {
     CHATGPT_GOALS_SCHEMA_ID,
-    chatgptGoalsStatusSchema,
+    type ChatgptGoalOperatorView,
     type ChatgptGoalsStatus,
-    type ChatgptGoalOperatorView
+    chatgptGoalsStatusSchema
 } from "@simulatorlife/autodev-core";
-import { readInstalledMcpGatewayConfig, readMcpGatewayState } from "../platform/mcp-gateway-service.ts";
+import { readInstalledMcpGatewayConfig, readMcpGatewayState } from "@simulatorlife/autodev-runtime/platform";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { taskGoalAttribution } from "../shared/execution-context.ts";
@@ -18,6 +18,7 @@ import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { type XacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import { TERMINAL_XACPX_PEER_STATES, TERMINAL_XACPX_TASK_STATES } from "../xacpx/orchestration-contracts.ts";
 import { type BrowserTabEnrollmentView, createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";
+import { hasGoalContinuationWidget } from "./chatgpt-goal-ui.ts";
 import {
     type ChatgptGoalOperatorAction,
     type ChatgptGoalOperatorRecord,
@@ -27,11 +28,10 @@ import {
     goalBindingDigests,
     summarizeGoalProgressEvidence
 } from "./chatgpt-goals.ts";
-import { hasGoalContinuationWidget } from "./chatgpt-goal-ui.ts";
-import { WORKSPACE_CONTROL_SERVER } from "./workspace-control.ts";
 import { inspectCommandWorkspaceActivity } from "./commands-main.ts";
 import { readExternalWorkspaceState } from "./external-workspace-state.ts";
 import { readGatewayGoalCoordinatorCheckpoint } from "./gateway-admission.ts";
+import { WORKSPACE_CONTROL_SERVER } from "./workspace-control.ts";
 
 export interface GatewayOperatorGoal extends ChatgptGoalOperatorRecord {
     readonly delegatedWork: ChatgptGoalOperatorView["delegatedWork"];

@@ -153,16 +153,16 @@ import {
     verifySessionGrant
 } from "./session-grant.ts";
 import {
-    activateEnrolledGoal,
     continuationBridgeOutputSchema,
     createWorkspaceControlServer,
     goalControlCallKind,
     goalControlCorrelationId,
-    type InspectWorkspaceScopeActivity,
     nominatedWorkspacePaths,
     requestContinuationOutputSchema,
+    settleEnrolledGoalRegistration,
     WORKSPACE_CONTROL_SERVER,
     WORKSPACE_CONTROL_TOOLS,
+    type InspectWorkspaceScopeActivity,
     type WorkspaceControl,
     type WorkspaceScopeActivity
 } from "./workspace-control.ts";
@@ -5308,7 +5308,7 @@ export async function startChatgptBackendPool(
                   },
                   inspectActivity: inspectScopeActivity,
                   activateGoal: (enrollment) => {
-                      activateEnrolledGoal(workspaceControl, enrollment, (key, role) => switching.has(externalSwitchKey(key, role)));
+                      settleEnrolledGoalRegistration(workspaceControl, enrollment, (key, role) => switching.has(externalSwitchKey(key, role)));
                   },
                   conversationMetadata: (identity) => ({ [CHATGPT_CONVERSATION_META_KEY]: identity }),
                   record: (event) => {

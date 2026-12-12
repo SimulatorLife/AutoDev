@@ -289,7 +289,13 @@ test("Playtest Control API client forwards typed run operations and host-bound s
             headers,
             body: typeof init?.body === "string" ? init.body : null
         });
-        return jsonResponse(responses.shift());
+        const responseBody = responses.shift();
+        const path = new URL(String(input)).pathname;
+        return jsonResponse(
+            path === "/control/operations/playtesting/capabilities" || path === "/control/operations/playtesting/activeRuns"
+                ? { ok: true, data: responseBody }
+                : responseBody
+        );
     };
     const client = createPlaytestControlApiRunClient({
         baseUrl: "http://127.0.0.1:4101",
@@ -335,7 +341,9 @@ test("Playtest Control API client forwards typed run operations and host-bound s
     });
 
     assert.equal(calls.length, 6);
-    assert.match(calls[0]!.url, /\/control\/playtesting\/capabilities\?workspaceId=fixture%2Fgame/u);
+    assert.equal(calls[0]!.url, "http://127.0.0.1:4101/control/operations/playtesting/capabilities");
+    assert.equal(calls[0]!.method, "POST");
+    assert.deepEqual(JSON.parse(calls[0]!.body!), { workspaceId: WORKSPACE });
     assert.equal(calls[1]!.method, "POST");
     assert.deepEqual(JSON.parse(calls[1]!.body!), launch);
     for (const call of calls) {
@@ -346,7 +354,9 @@ test("Playtest Control API client forwards typed run operations and host-bound s
         assert.equal(new URL(call.url).hostname, "127.0.0.1");
     }
     assert.match(calls[2]!.url, /\/control\/playtesting\/runs\/by-request\?workspaceId=fixture%2Fgame&requestId=client-request-1/u);
-    assert.match(calls[3]!.url, /\/control\/playtesting\/runs\?workspaceId=fixture%2Fgame/u);
+    assert.equal(calls[3]!.url, "http://127.0.0.1:4101/control/operations/playtesting/activeRuns");
+    assert.equal(calls[3]!.method, "POST");
+    assert.deepEqual(JSON.parse(calls[3]!.body!), { workspaceId: WORKSPACE });
     assert.match(calls[4]!.url, /batch-1\?workspaceId=fixture%2Fgame&waitMs=100/u);
     assert.match(calls[5]!.url, /batch-1\/cancel\?workspaceId=fixture%2Fgame/u);
 });

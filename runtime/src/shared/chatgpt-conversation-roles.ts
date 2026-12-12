@@ -12,7 +12,7 @@ platform identity (`_meta["openai/session"]`) to the challenge's role. The
 platform identity is opaque, so nothing here derives a binding from a browser
 conversation ID, a timestamp or a workspace.
 */
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, lstatSync } from "node:fs";
 import path from "node:path";
 
@@ -21,6 +21,7 @@ import { z } from "zod";
 import { mcpGatewayDirectory } from "./local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "./private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "./runtime-directory-lease.ts";
+import { isSha256DigestMatch, sha256Hex } from "./secure-digest.ts";
 
 const CONVERSATION_ROLES_FILE = "conversation-roles.json";
 const CHALLENGE_TTL_MS = 10 * 60_000;
@@ -60,16 +61,6 @@ const EMPTY: RoleStoreData = { version: 1, bindings: [], challenges: [] };
 const LEASE_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
 const MAX_LEASE_ATTEMPTS = 8;
 const LEASE_BACKOFF_MS = 15;
-
-function sha256Hex(value: string): string {
-    return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-function isDigestMatch(expectedHex: string, candidate: string): boolean {
-    const left = Buffer.from(expectedHex, "hex");
-    const right = Buffer.from(sha256Hex(candidate), "hex");
-    return left.length === right.length && timingSafeEqual(left, right);
-}
 
 export interface ChatgptConversationRoleStore {
     /**
@@ -163,7 +154,8 @@ export function createChatgptConversationRoleStore(codexHome: string): ChatgptCo
             return withLock(root, "exclusive", () => {
                 const current = read();
                 const target = current.challenges.find(
-                    (entry) => entry.conversationKey === null && Date.parse(entry.expiresAt) > now && isDigestMatch(entry.challengeDigest, challenge)
+                    (entry) =>
+                        entry.conversationKey === null && Date.parse(entry.expiresAt) > now && isSha256DigestMatch(entry.challengeDigest, challenge)
                 );
                 if (!target) return null;
                 const binding = bindingSchema.parse({ conversationKey, role: target.role, boundAt: new Date(now).toISOString() });

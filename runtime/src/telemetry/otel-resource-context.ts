@@ -14,7 +14,7 @@ role rule are two answers to the same question.
 
 import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 
-import { OTEL_RESOURCE_ATTRIBUTES_ENV, safeAutoDevWorkspaceKey as safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
+import { OTEL_RESOURCE_ATTRIBUTES_ENV, safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
 
 const AUTODEV_WORKSPACE_ATTRIBUTE = "autodev.workspace";
 const AUTODEV_AGENT_ROLE_ATTRIBUTE = "autodev.agent.role";

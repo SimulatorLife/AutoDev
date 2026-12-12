@@ -2,53 +2,65 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-    checkProvider,
-    patchMcpServer,
-    patchModel,
-    patchProviderLimits,
-    updateProviderRouting,
+    type WorkspacePlaytestApprovalApproveSubmission,
+    type WorkspacePlaytestApprovalRevokeSubmission,
     postWorkspacePlaytestApproval,
     postWorkspacePlaytestRevocation,
-    resetProviderSettings
+    refreshProvider,
+    resetProviderSettings,
+    updateModelEnablement,
+    updateProviderHost,
+    updateProviderLimits,
+    updateProviderRouting
 } from "../src/lib/server/control-api.ts";
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",
-    serviceToken: "mutation-validation-test-token"
+    serviceToken: "control-api-mutation-validation-test-token"
 };
 
-function stubFetch(payload: unknown): typeof fetch {
-    return (async () => Response.json(payload)) as typeof fetch;
+type CapturedRequest = {
+    readonly request: Request;
+};
+
+function stubFetch(data: unknown): { readonly fetchImpl: typeof fetch; readonly requests: CapturedRequest[] } {
+    const requests: CapturedRequest[] = [];
+    return {
+        fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const request = new Request(input, init);
+            requests.push({ request });
+            return Response.json({ ok: true, data, meta: { operation: "test" } });
+        }) as typeof fetch,
+        requests
+    };
 }
 
-test("a model mutation confirmation must identify the requested provider", async () => {
-    const result = await patchModel("codex", "gpt-6-luna", false, CONFIG, {
-        fetchImpl: stubFetch({
-            schema: "autodev-control-model-v2",
-            provider: "copilot",
-            model: "gpt-6-luna",
-            enabled: false,
-            previous: true,
-            actor: "autodev-local",
-            reconciliation: {
-                status: {
-                    convergence: "converged",
-                    desiredGeneration: "enabled=false",
-                    observedGeneration: "enabled=false",
-                    lastApplyAt: null,
-                    lastObservationAt: null,
-                    lastError: null,
-                    explanation: "The model is disabled."
-                },
-                history: []
-            }
-        })
+test("model enablement rejects a success payload that omits reconciliation", async () => {
+    const api = stubFetch({
+        schema: "autodev-control-model-v2",
+        provider: "claude",
+        model: "sonnet",
+        enabled: false,
+        previous: true,
+        actor: "autodev-local"
     });
+
+    const result = await updateModelEnablement({ provider: "codex", model: "gpt-6-luna", enabled: false }, CONFIG, {
+        fetchImpl: api.fetchImpl
+    });
+
     assert.equal(result.kind, "invalid-response");
+    assert.equal(api.requests.length, 1);
+    assert.equal(new URL(api.requests[0]!.request.url).pathname, "/control/operations/update-model-enablement");
+    assert.deepEqual(await api.requests[0]!.request.clone().json(), {
+        provider: "codex",
+        model: "gpt-6-luna",
+        enabled: false
+    });
 });
 
-test("Control API mutation fetchers fail closed when Runtime responses drift from Core schemas", async () => {
-    const missingReconciliation = {
+test("provider and workspace mutations reject responses outside their operation contracts", async () => {
+    const api = stubFetch({
         schema: "autodev-control-provider-role-v3",
         provider: "codex",
         role: "orchestrator",
@@ -56,93 +68,71 @@ test("Control API mutation fetchers fail closed when Runtime responses drift fro
         model: "gpt-6",
         previous: null,
         actor: "autodev-local"
+    });
+    const workspaceApi = stubFetch({
+        schema: "autodev-control-workspace-playtest-approval-v1",
+        workspaceId: "SimulatorLife/OtherRepo",
+        workspaceEnabled: true,
+        approval: null
+    });
+    const workspaceId = "SimulatorLife/AutoDev";
+    const approval: WorkspacePlaytestApprovalApproveSubmission = {
+        expectedRevision: null,
+        checkoutRoot: "/tmp/playtest",
+        adapterImageDigest: `ghcr.io/owner/adapter@sha256:${"c".repeat(64)}`,
+        workingDirectory: ".",
+        adapterCommand: ["/usr/bin/node", "adapter.mjs"],
+        allowedScenarios: ["tutorial"],
+        allowedPolicies: ["heuristic"],
+        limits: {
+            cpuCores: 1,
+            memoryBytes: 1024 * 1024 * 1024,
+            processCount: 64,
+            wallTimeMs: 60_000,
+            artifactBytes: 1024 * 1024,
+            workerCount: 1,
+            episodeCount: 1,
+            maxStepsPerEpisode: 10,
+            critiqueCount: 0
+        },
+        retentionDays: 14,
+        issueReporting: "review",
+        humanStudyAllowed: false
+    };
+    const revoke: WorkspacePlaytestApprovalRevokeSubmission = {
+        expectedRevision: 1,
+        approvalId: "approval-stale",
+        reason: "stale"
     };
 
-    const cases = await Promise.all([
-        updateProviderRouting({ provider: "codex", scope: "orchestrator", priority: 1, model: "gpt-6" }, CONFIG, {
-            fetchImpl: stubFetch({ ok: true, data: missingReconciliation })
-        }),
-        updateProviderRouting({ provider: "codex", agentRole: "worker", model: null }, CONFIG, {
-            fetchImpl: stubFetch({
-                ok: true,
-                data: {
-                    schema: "autodev-control-provider-agent-model-v1",
-                    provider: "codex",
-                    role: "worker",
-                    model: null,
-                    previous: null,
-                    actor: "autodev-local"
-                }
-            })
-        }),
-        resetProviderSettings(CONFIG, {
-            fetchImpl: stubFetch({
-                schema: "autodev-control-providers-reset-v1",
-                actor: "autodev-local"
-            })
-        }),
-        patchProviderLimits("claude", { perSession: 2, acrossSessions: null }, CONFIG, {
-            fetchImpl: stubFetch({
-                schema: "autodev-control-provider-limits-v1",
-                provider: "claude",
-                agentLimits: { perSession: 2, acrossSessions: null },
-                previous: null,
-                actor: "autodev-local"
-            })
-        }),
-        updateProviderRouting({ provider: "claude", enabled: false }, CONFIG, {
-            fetchImpl: stubFetch({
-                ok: true,
-                data: {
-                    schema: "autodev-control-provider-enabled-v1",
-                    provider: "claude",
-                    disabled: true,
-                    previous: false,
-                    actor: "autodev-local"
-                }
-            })
-        }),
-        checkProvider("claude", CONFIG, {
-            fetchImpl: stubFetch({
-                schema: "autodev-control-provider-check-v1",
-                provider: "claude"
-            })
-        }),
-        patchModel("claude", "sonnet", false, CONFIG, {
-            fetchImpl: stubFetch({
-                schema: "autodev-control-model-v2",
-                provider: "claude",
-                model: "sonnet",
-                enabled: false,
-                previous: true,
-                actor: "autodev-local"
-            })
-        }),
-        patchMcpServer("github", { expectedRevision: "a".repeat(64), launch: {} }, CONFIG, {
-            fetchImpl: stubFetch({
-                schema: "autodev-control-mcp-server-patch-v2",
-                name: "github"
-            })
-        }),
-        postWorkspacePlaytestApproval("SimulatorLife/AutoDev", { approved: true }, CONFIG, {
-            fetchImpl: stubFetch({
-                schema: "autodev-control-workspace-playtest-approval-v1",
-                workspaceId: "SimulatorLife/OtherRepo",
-                workspaceEnabled: true,
-                approval: null
-            })
-        }),
-        postWorkspacePlaytestRevocation("SimulatorLife/AutoDev", { reason: "stale" }, CONFIG, {
-            fetchImpl: stubFetch({
-                schema: "autodev-control-workspace-playtest-approval-v1",
-                workspaceId: "SimulatorLife/OtherRepo",
-                workspaceEnabled: true,
-                approval: null
-            })
-        })
+    const results = await Promise.all([
+        refreshProvider({ provider: "claude" }, CONFIG, { fetchImpl: api.fetchImpl }),
+        updateProviderLimits({ provider: "codex", perSession: 2, acrossSessions: null }, CONFIG, { fetchImpl: api.fetchImpl }),
+        updateProviderHost({ provider: "codex", host: null }, CONFIG, { fetchImpl: api.fetchImpl }),
+        resetProviderSettings(CONFIG, { fetchImpl: api.fetchImpl }),
+        updateProviderRouting({ provider: "codex", enabled: false }, CONFIG, { fetchImpl: api.fetchImpl }),
+        postWorkspacePlaytestApproval(workspaceId, approval, CONFIG, { fetchImpl: workspaceApi.fetchImpl }),
+        postWorkspacePlaytestRevocation(workspaceId, revoke, CONFIG, { fetchImpl: workspaceApi.fetchImpl })
     ]);
 
-    for (const result of cases) {
-        assert.equal(result.kind, "invalid-response");
-    }
+    assert.deepEqual(
+        results.map((result) => result.kind),
+        ["invalid-response", "invalid-response", "invalid-response", "invalid-response", "invalid-response", "invalid-response", "invalid-response"]
+    );
+    assert.equal(api.requests.length, 5);
+    assert.equal(workspaceApi.requests.length, 2);
+    assert.deepEqual(
+        api.requests.map(({ request }) => new URL(request.url).pathname).sort(),
+        [
+            "/control/operations/refresh-provider",
+            "/control/operations/reset-provider-settings",
+            "/control/operations/update-provider-host",
+            "/control/operations/update-provider-limits",
+            "/control/operations/update-provider-routing"
+        ].sort()
+    );
+    assert.deepEqual(
+        workspaceApi.requests.map(({ request }) => new URL(request.url).pathname).sort(),
+        ["/control/operations/approve-workspace-playtest", "/control/operations/revoke-workspace-playtest"].sort()
+    );
 });

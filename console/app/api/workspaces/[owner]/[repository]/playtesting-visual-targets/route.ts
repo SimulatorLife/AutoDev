@@ -2,7 +2,7 @@
 Server-only mutation route for Workspaces' separate visual target approval.
 */
 import {
-    assertWorkspaceVisualPlaytestLimits,
+    workspaceVisualPlaytestLimitsSchema,
     WORKSPACE_VISUAL_PLAYTEST_ENTRY_REQUIREMENTS,
     WORKSPACE_VISUAL_PLAYTEST_INPUTS,
     WORKSPACE_VISUAL_PLAYTEST_TIMING_CLASSES,
@@ -15,7 +15,8 @@ import { type ControlRefusalReason, withControlFailure, withControlRefusal } fro
 import {
     fetchWorkspaceVisualPlaytestTargets,
     postWorkspaceVisualPlaytestTarget,
-    readControlApiConfig
+    readControlApiConfig,
+    type WorkspaceVisualPlaytestTargetApproveSubmission
 } from "../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../../src/lib/server/mutation-rejection.ts";
@@ -51,18 +52,7 @@ const FORM_KEYS = new Set([
     "maxUnchangedMs"
 ]);
 
-interface TargetSubmission {
-    readonly expectedRevision: number | null;
-    readonly targetId: string;
-    readonly name: string;
-    readonly entryUrl: string;
-    readonly allowedOrigins: readonly string[];
-    readonly inputCapabilities: readonly string[];
-    readonly controlTimingClass: string;
-    readonly entryRequirements: string;
-    readonly limits: WorkspaceVisualPlaytestLimits;
-    readonly progressPolicy: WorkspaceVisualPlaytestProgressPolicy | undefined;
-}
+type TargetSubmission = WorkspaceVisualPlaytestTargetApproveSubmission;
 
 function doesAcceptJson(request: NextRequest): boolean {
     return request.headers.get("accept")?.includes("application/json") === true;
@@ -114,12 +104,8 @@ function parseLimits(form: URLSearchParams): WorkspaceVisualPlaytestLimits | nul
         if (value === null) return null;
         limits[name] = value;
     }
-    try {
-        assertWorkspaceVisualPlaytestLimits(limits);
-        return limits;
-    } catch {
-        return null;
-    }
+    const parsed = workspaceVisualPlaytestLimitsSchema.safeParse(limits);
+    return parsed.success ? parsed.data : null;
 }
 
 /**
@@ -202,11 +188,11 @@ function parseSubmission(form: URLSearchParams, workspaceId: string): TargetSubm
         name,
         entryUrl,
         allowedOrigins,
-        inputCapabilities,
-        controlTimingClass,
-        entryRequirements,
+        inputCapabilities: inputCapabilities as TargetSubmission["inputCapabilities"],
+        controlTimingClass: controlTimingClass as TargetSubmission["controlTimingClass"],
+        entryRequirements: entryRequirements as TargetSubmission["entryRequirements"],
         limits,
-        progressPolicy: progressPolicy.kind === "policy" ? progressPolicy.policy : undefined
+        ...(progressPolicy.kind === "policy" && { progressPolicy: progressPolicy.policy })
     };
 }
 

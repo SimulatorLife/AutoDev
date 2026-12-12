@@ -18,6 +18,7 @@ observations by {kind,id} across packet families.
 */
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { isBoundedText as isText } from "../shared/text-guards.ts";
 import {
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
@@ -44,7 +45,6 @@ import {
     type EvidenceWindowLimits,
     isJson,
     isPlaytestEvidencePacketId,
-    isText,
     packetContentBytes,
     type PlaytestEvidencePacketArtifactView,
     type PlaytestEvidencePacketLocatorView,

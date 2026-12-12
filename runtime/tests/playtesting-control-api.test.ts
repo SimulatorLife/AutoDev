@@ -8,6 +8,8 @@ import { Readable } from "node:stream";
 import test from "node:test";
 
 import {
+    CONTROL_API_OPERATIONS_PATH,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
     type ControlApiPlaytestingHumanValidationResponse,
     type HumanPlaytestStudy,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -1353,12 +1355,6 @@ test("Control API reports missing Data and sandbox services as unavailable witho
     }
 });
 
-test("the superseded Playtesting episode collection route returns not found", async () => {
-    const response = await call(`/control/playtesting/episodes?workspaceId=${encodeURIComponent(WORKSPACE)}`);
-    assert.equal(response.status, 404);
-    assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_unknown_path");
-});
-
 test("Playtesting reads distinguish unknown workspaces, unavailable catalogs, and unavailable source", async () => {
     const unknown = await call("/control/playtesting/findings?workspaceId=other/game", { repository: readRepository() });
     assert.equal(unknown.status, 404);
@@ -1800,17 +1796,13 @@ test("autonomous-visual episode detail fails closed on a mismatched assignment m
     assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_visual_assignment_mismatch");
 });
 
-test("the superseded episode collection path is gone while episode detail remains available", async () => {
-    const collection = await call(`/control/playtesting/episodes?workspaceId=${encodeURIComponent(WORKSPACE)}`);
-    assert.equal(collection.status, 404);
-    assert.equal((collection.body.error as { code: string }).code, "autodev_control_playtesting_unknown_path");
-
+test("an unknown Playtesting episode detail returns not found", async () => {
     const missing = await call(`/control/playtesting/episodes/missing?workspaceId=${encodeURIComponent(WORKSPACE)}`);
     assert.equal(missing.status, 404);
     assert.equal((missing.body.error as { code: string }).code, "autodev_control_playtesting_episode_not_found");
 });
 
-test("Control API authenticates and routes workspace-scoped Playtesting reads", async () => {
+test("Control API authenticates Playtesting run control", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-api-"));
     const workspaceRoot = path.join(root, "repo", "config");
     mkdirSync(workspaceRoot, { recursive: true });
@@ -1836,28 +1828,7 @@ test("Control API authenticates and routes workspace-scoped Playtesting reads", 
         authorization: `Bearer ${token}`,
         "x-autodev-actor": "playtesting-viewer"
     };
-    const uri = `/control/playtesting/episodes?workspaceId=${encodeURIComponent(WORKSPACE)}`;
-    const repository = readRepository({
-        listFindings: async () => ({ rows: [], total: 0, nextCursor: null })
-    });
     try {
-        const response = responseRecorder();
-        await didHandleControlApiRequest(
-            Object.assign(Readable.from([]), {
-                method: "GET",
-                url: uri,
-                headers
-            }) as unknown as IncomingMessage,
-            response as unknown as ServerResponse,
-            "/control/playtesting/episodes",
-            {
-                repositoryRoot: path.join(root, "repo"),
-                playtestingRepository: repository
-            }
-        );
-        assert.equal(response.statusCode, 404);
-        assert.equal((JSON.parse(response.body ?? "{}") as { error?: { code?: string } }).error?.code, "autodev_control_playtesting_unknown_path");
-
         const delegatedRunControl = runControlFixture();
         const viewerRun = responseRecorder();
         const viewerRequest = runRequest(
@@ -1931,25 +1902,6 @@ test("Control API authenticates and routes workspace-scoped Playtesting reads", 
         assert.equal(operatorRun.statusCode, 202);
         assert.equal((JSON.parse(operatorRun.body ?? "{}") as { schema?: string }).schema, "autodev-control-playtesting-run-started-v3");
 
-        const unauthorized = responseRecorder();
-        await didHandleControlApiRequest(
-            Object.assign(Readable.from([]), {
-                method: "GET",
-                url: uri,
-                headers: {
-                    host: "127.0.0.1",
-                    authorization: `Bearer ${token}`,
-                    "x-autodev-actor": "unknown"
-                }
-            }) as unknown as IncomingMessage,
-            unauthorized,
-            "/control/playtesting/episodes",
-            {
-                repositoryRoot: path.join(root, "repo"),
-                playtestingRepository: repository
-            }
-        );
-        assert.equal(unauthorized.statusCode, 403);
     } finally {
         if (environmentBefore.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = environmentBefore.token;
@@ -2284,7 +2236,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         await didHandleControlApiRequest(
             Object.assign(Readable.from([]), {
                 method: "GET",
-                url: "/control/providers",
+                url: `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`,
                 headers: {
                     host: "127.0.0.1",
                     authorization: "Bearer scoped-playtest-secret",
@@ -2292,7 +2244,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
                 }
             }) as unknown as IncomingMessage,
             forbiddenSurface as unknown as ServerResponse,
-            "/control/providers"
+            `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`
         );
         assert.equal(forbiddenSurface.statusCode, 401);
         assert.equal(

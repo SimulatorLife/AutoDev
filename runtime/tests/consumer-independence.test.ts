@@ -126,14 +126,18 @@ test("the GitHub workflow view supports consumer automationRepository while reje
         delete process.env.AUTODEV_GITHUB_REPOSITORY;
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_consumer_test_token";
 
-        upsertWorkspaceCatalogEntry(path.join(autodevHome, "config", "workspaces.json"), {
-            id: "local/notes",
-            baseBranch: "main",
-            enabled: true,
-            agentRoles: null,
-            kind: "local",
-            visibility: "local"
-        });
+        upsertWorkspaceCatalogEntry(
+            path.join(autodevHome, "config", "workspaces.json"),
+            {
+                id: "local/notes",
+                baseBranch: "main",
+                enabled: true,
+                agentRoles: null,
+                kind: "local",
+                visibility: "local"
+            },
+            null
+        );
         updateConsumerConfig({ github: { automationRepository: "acme-org/autodev-ops" } }, { environment: process.env, home: temporary });
 
         let requestedRepository: string | null = null;

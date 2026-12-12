@@ -9,12 +9,18 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
+import { ProviderCooldowns } from "../src/router/cooldown/index.ts";
 import { loadRoutingConfig } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
 import { authorizeManagedTurnReceipt, openManagedTurnReceipt, settleManagedTurnReceipt } from "../src/shared/managed-turn-receipt.ts";
-import { ROUTER_INGRESS_CONTRACT_VERSION, SHARED_ROUTER_STATE_CONTRACT_VERSION } from "../src/shared/router-ingress-client.ts";
+import {
+    ROUTER_INGRESS_CONTRACT_VERSION,
+    SHARED_ROUTER_STATE_CONTRACT_VERSION,
+    SHARED_ROUTER_STATE_RPC_ACTIONS
+} from "../src/shared/router-ingress-client.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
@@ -183,7 +189,7 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "    }",
         "  });",
         "  await sharedClient.connectAndSync();",
-        "  cooldowns.setMutationListener((snap) => sharedClient.notify('update_cooldowns', { cooldowns: snap }));",
+        "  cooldowns.setMutationListener((delta) => sharedClient.notify('update_cooldown_delta', { delta }));",
         "  concurrency.setSharedMutator({",
         "    patchLimit: async ({ storedLimit, resetToConfigFile, expectedRevision }) =>",
         "      await sharedClient.call('set_concurrency_limit', { storedLimit, resetToConfigFile, ...(expectedRevision !== undefined && { expectedRevision }) }),",
@@ -281,6 +287,77 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
     ].join("\n");
 }
 
+test("concurrent worker cooldown changes preserve newer provider failures", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "autodev-cooldown-sync-"));
+    const socketDirectory = createShortTemporaryDirectory("adcs-", DAEMON_SOCKET_RESERVED_BYTES);
+    await chmod(socketDirectory, 0o700);
+    const server = new SharedRouterStateServer({
+        socketPath: path.join(socketDirectory, "shared.sock"),
+        stateFile: () => path.join(root, "codex-router-state.json")
+    });
+    const cooldownsA = new ProviderCooldowns();
+    const cooldownsB = new ProviderCooldowns();
+    let applySyncOnB = true;
+    const clientA = new SharedRouterStateClient({
+        socketPath: server.socketPath,
+        generationId: "cooldown-a",
+        onSync: (snapshot) => cooldownsA.restoreSyncState(snapshot.cooldowns)
+    });
+    const clientB = new SharedRouterStateClient({
+        socketPath: server.socketPath,
+        generationId: "cooldown-b",
+        onSync: (snapshot) => {
+            if (applySyncOnB) cooldownsB.restoreSyncState(snapshot.cooldowns);
+        }
+    });
+
+    try {
+        await server.listen();
+        await Promise.all([clientA.connectAndSync(), clientB.connectAndSync()]);
+        let updateA: Promise<unknown> | null = null;
+        let updateB: Promise<unknown> | null = null;
+        cooldownsA.setMutationListener((delta) => {
+            updateA = clientA.call("update_cooldown_delta", { delta });
+        });
+        cooldownsB.setMutationListener((delta) => {
+            updateB = clientB.call("update_cooldown_delta", { delta });
+        });
+
+        // Keep B on its initial view so its independent update arrives stale,
+        // after A has already published the Lattice 502 cooldown.
+        applySyncOnB = false;
+        cooldownsA.cooldownProvider("lattice", { failureClass: "unavailable" });
+        assert.ok(updateA);
+        await updateA;
+        assert.equal(cooldownsB.isCooling("lattice"), false);
+
+        cooldownsB.cooldownProvider("claude", { failureClass: "unavailable" });
+        assert.ok(updateB);
+        await updateB;
+
+        assert.equal(server.snapshot().cooldowns.cooldowns.lattice?.failureClass, "unavailable");
+        assert.equal(server.snapshot().cooldowns.cooldowns.claude?.failureClass, "unavailable");
+        assert.equal(server.snapshot().cooldowns.failureStreaks.lattice, 1);
+        assert.equal(server.snapshot().cooldowns.failureStreaks.claude, 1);
+
+        // Explicit removals clear only the requested provider while preserving
+        // unrelated cooldown evidence in the authoritative snapshot.
+        cooldownsA.clear("lattice");
+        assert.ok(updateA);
+        await updateA;
+        assert.equal(server.snapshot().cooldowns.cooldowns.lattice, undefined);
+        assert.equal(server.snapshot().cooldowns.cooldowns.claude?.failureClass, "unavailable");
+        assert.equal(server.snapshot().cooldowns.failureStreaks.lattice, undefined);
+        assert.equal(server.snapshot().cooldowns.failureStreaks.claude, 1);
+    } finally {
+        clientA.close();
+        clientB.close();
+        await server.close();
+        await rm(root, { recursive: true, force: true });
+        await rm(socketDirectory, { recursive: true, force: true });
+    }
+});
+
 test("concurrent generations share concurrency limits, cooldowns, state persistence, Control API, and XACPX IPC", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "autodev-shared-state-"));
     const socketDirectory = createShortTemporaryDirectory("adss-", DAEMON_SOCKET_RESERVED_BYTES);
@@ -311,6 +388,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         CODEX_MODEL_ROUTER_PORT: "0",
         AUTODEV_CONTROL_API_LISTEN_HOST: "127.0.0.1",
         AUTODEV_CONTROL_API_LISTEN_PORT: "0",
+        AUTODEV_CONTROL_OPERATORS: "shared-state-test-operator",
         AUTODEV_XACPX_ORCHESTRATION_SOCKET: xacpxSocket,
         AUTODEV_ROUTER_INGRESS_DRAIN_MS: "10000"
     });
@@ -346,19 +424,22 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         const readerA = streamA.body!.getReader();
         assert.match(new TextDecoder().decode((await readerA.read()).value), /gen-a-open/u);
 
-        // Patch concurrency cap = 2 through persistent Control API port (:4101).
-        const patchResponse = await fetch(`${controlBase}/control/runtime/concurrency`, {
+        // Update the concurrency limit through the canonical operation on the
+        // persistent Control API port.
+        const patchResponse = await fetch(`${controlBase}/${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`, {
             method: "PATCH",
-            headers: { "content-type": "application/json" },
+            headers: {
+                authorization: `Bearer ${token}`,
+                "x-autodev-actor": "shared-state-test-operator",
+                "content-type": "application/json"
+            },
             body: JSON.stringify({ maxConcurrentThreadsPerSession: 2, revision: 1 })
         });
         assert.equal(patchResponse.status, 200);
         const patchJson = (await patchResponse.json()) as {
-            revision: number;
-            worker: string;
+            data: { concurrency: { revision: number } };
         };
-        assert.equal(patchJson.worker, "gen-a");
-        assert.equal(patchJson.revision, 2);
+        assert.equal(patchJson.data.concurrency.revision, 2);
 
         // Acquire 1 slot via Generation A.
         const slot1 = (await (await fetch(`${routerBase}/acquire-slot`)).json()) as {
@@ -906,17 +987,20 @@ test("read-only role readiness observes quota cooldown and managed capacity acro
         assert.deepEqual(await turns.release(a, "two"), { ok: true });
 
         const now = Date.now();
-        const cooldown = (until: number) => ({
+        const cooldownDelta = (until: number) => ({
             cooldowns: {
-                codex: { kind: "hard", failureClass: "quota_exhausted", resetsAt: new Date(until).toISOString(), since: now - 60_000, until }
+                upsert: {
+                    codex: { kind: "hard", failureClass: "quota_exhausted", resetsAt: new Date(until).toISOString(), since: now - 60_000, until }
+                },
+                remove: []
             },
-            modelCooldowns: {},
-            failureStreaks: {},
-            probeStreaks: {}
+            modelCooldowns: { upsert: {}, remove: [] },
+            failureStreaks: { upsert: {}, remove: [] },
+            probeStreaks: { upsert: {}, remove: [] }
         });
-        await a.call("update_cooldowns", { cooldowns: cooldown(now + 60_000) });
+        await a.call("update_cooldown_delta", { delta: cooldownDelta(now + 60_000) });
         assert.deepEqual(await readiness("parent"), { ready: false });
-        await a.call("update_cooldowns", { cooldowns: cooldown(now - 1000) });
+        await a.call("update_cooldown_delta", { delta: cooldownDelta(now - 1000) });
         assert.deepEqual(await readiness("parent"), { ready: true });
     } finally {
         turns.close();
@@ -958,14 +1042,14 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
     try {
         await server.listen();
         await Promise.all([a.connectAndSync(), b.connectAndSync()]);
-        // New ingress still accepts the older hello shape for retained workers,
-        // but refuses a worker requiring an unsupported future wire contract.
-        const legacyHello = await a.call("hello", { generationId: "a" });
-        assert.equal((legacyHello as { sharedStateContractVersion: number }).sharedStateContractVersion, SHARED_ROUTER_STATE_CONTRACT_VERSION);
+        // Workers must negotiate the full state contract before changing
+        // identity, and missing capabilities fail closed.
+        await assert.rejects(a.call("hello", { generationId: "a" }), /Versioned shared-state capabilities are required/u);
         await assert.rejects(
             a.call("hello", {
                 generationId: "a",
-                minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1
+                minimumContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION + 1,
+                requiredCapabilities: []
             }),
             /Incompatible Router shared-state contract/u
         );
@@ -975,6 +1059,14 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
                 requiredCapabilities: ["reserve_managed_turn", "nonexistent_future_rpc"]
             }),
             /Incompatible Router shared-state capabilities/u
+        );
+        await assert.rejects(
+            a.call("hello", {
+                generationId: "a",
+                minimumContractVersion: Math.max(1, SHARED_ROUTER_STATE_CONTRACT_VERSION - 1),
+                requiredCapabilities: SHARED_ROUTER_STATE_RPC_ACTIONS.filter((action) => action !== "update_cooldown_delta")
+            }),
+            /worker lacks update_cooldown_delta/u
         );
         await a.call("patch_routing_policy", {
             routingPolicy: {
@@ -1006,20 +1098,23 @@ test("managed turn admission is atomic across generations and owner-scoped", asy
         // A newly published provider exhaustion vetoes an otherwise available slot.
         const now = Date.now();
         const resetsAt = new Date(now + 60_000).toISOString();
-        await loser.call("update_cooldowns", {
-            cooldowns: {
+        await loser.call("update_cooldown_delta", {
+            delta: {
                 cooldowns: {
-                    claude: {
-                        kind: "hard",
-                        failureClass: "quota_exhausted",
-                        resetsAt,
-                        since: now,
-                        until: now + 60_000
-                    }
+                    upsert: {
+                        claude: {
+                            kind: "hard",
+                            failureClass: "quota_exhausted",
+                            resetsAt,
+                            since: now,
+                            until: now + 60_000
+                        }
+                    },
+                    remove: []
                 },
-                modelCooldowns: {},
-                failureStreaks: {},
-                probeStreaks: {}
+                modelCooldowns: { upsert: {}, remove: [] },
+                failureStreaks: { upsert: {}, remove: [] },
+                probeStreaks: { upsert: {}, remove: [] }
             }
         });
         assert.deepEqual(await reserve(loser, "exhausted", "fresh-child"), {

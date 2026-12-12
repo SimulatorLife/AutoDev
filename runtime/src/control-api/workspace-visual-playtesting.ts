@@ -5,10 +5,10 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
-    assertWorkspaceVisualPlaytestLimits,
     assertWorkspaceVisualPlaytestTargetApproval,
     type ControlApiWorkspaceVisualPlaytestTargetsResponse,
     WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
+    workspaceVisualPlaytestLimitsSchema,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
 import { ConfigRepository } from "@simulatorlife/autodev-data";
@@ -205,9 +205,8 @@ async function approveTarget(
         sendTargetError(response, 400, "autodev_workspace_visual_target_invalid_body", "Visual target approval is missing required fields.");
         return;
     }
-    try {
-        assertWorkspaceVisualPlaytestLimits(parsed.body.limits);
-    } catch {
+    const parsedLimits = workspaceVisualPlaytestLimitsSchema.safeParse(parsed.body.limits);
+    if (!parsedLimits.success) {
         report(options, actor, action, route.workspaceId, parsed.body.targetId, "denied", null, "invalid_limits");
         sendTargetError(response, 400, "autodev_workspace_visual_target_invalid_body", "Visual target limits are invalid.");
         return;
@@ -228,7 +227,7 @@ async function approveTarget(
         entryRequirements: parsed.body.entryRequirements,
         sandboxProfile: "transient-browser-profile",
         capturePolicy: "screenshots-only-redact-or-refuse",
-        limits: parsed.body.limits,
+        limits: parsedLimits.data,
         // The no-progress thresholds, when the operator set them. An approval
         // without them is measured against the defaults.
         ...(parsed.body.progressPolicy !== undefined && {

@@ -22,7 +22,7 @@ refreshed provider state is authoritative.
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { isProvidersReturnPath, providersPath } from "../../../../../src/lib/routes.ts";
-import { patchProviderLimits, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
+import { readControlApiConfig, updateProviderLimits } from "../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
 import { mutationFailure, redirectTo, runtimeRejection } from "../../../../../src/lib/server/mutation-rejection.ts";
 
@@ -127,9 +127,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pr
     // The unchanged axis travels with the submission so both are always sent, but
     // the operator's change is the one that moves: an axis they did not touch
     // keeps exactly the value the form carried.
-    const result = await patchProviderLimits(
-        provider,
+    const result = await updateProviderLimits(
         {
+            provider,
             perSession: override.next.perSession === undefined ? perSession.value : override.next.perSession,
             acrossSessions: override.next.acrossSessions === undefined ? acrossSessions.value : override.next.acrossSessions
         },

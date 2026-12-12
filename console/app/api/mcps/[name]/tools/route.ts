@@ -1,15 +1,15 @@
 import { type NextRequest, NextResponse } from "next/server.js";
 
-import { fetchMcpToolInventory, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
+import { mcpToolInventoryOptionsSchema } from "@simulatorlife/autodev-core";
 
-const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+import { fetchMcpToolInventory, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(_request: NextRequest, context: { readonly params: Promise<{ readonly name: string }> }): Promise<NextResponse> {
     const { name } = await context.params;
-    if (!MCP_SERVER_NAME_PATTERN.test(name)) {
+    if (!mcpToolInventoryOptionsSchema.safeParse({ server: name }).success) {
         return NextResponse.json({ error: "invalid_mcp_server" }, { status: 400 });
     }
 

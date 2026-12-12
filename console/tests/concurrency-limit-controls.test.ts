@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { POST } from "../app/api/agents/concurrency/route.ts";
 import { ConcurrencyLimitControl } from "../src/features/agents/ConcurrencyLimitControl.ts";
-import { patchConcurrencyLimit } from "../src/lib/server/control-api.ts";
+import { updateRuntimeConcurrency } from "../src/lib/server/control-api.ts";
 
 /**
 The reconciliation view the Runtime publishes with the write.
@@ -73,6 +73,10 @@ const mockStoredOverrideConcurrency: ControlApiConcurrencyStatus = {
     denials: 1,
     revision: 3
 };
+
+function requestFromFetch(input: RequestInfo | URL, init?: RequestInit): Request {
+    return input instanceof Request ? input : new Request(input, init);
+}
 
 test("ConcurrencyLimitControl renders not-observed when concurrency is undefined", () => {
     const markup = renderToStaticMarkup(
@@ -227,39 +231,43 @@ test("ConcurrencyLimitControl says the config file was not read beside a stored 
     assert.doesNotMatch(markup, /config file: Unlimited/);
 });
 
-test("patchConcurrencyLimit fetcher PATCHes /control/runtime/concurrency", async () => {
-    let captured: { url: string; init: RequestInit } | undefined;
-    const result = await patchConcurrencyLimit(
+test("updateRuntimeConcurrency uses the generated operation path and contract", async () => {
+    let captured: Request | undefined;
+    const result = await updateRuntimeConcurrency(
         { maxConcurrentThreadsPerSession: 12, revision: 2 },
         { baseUrl: "http://runtime.test", serviceToken: "server-secret" },
         {
             fetchImpl: async (input, init) => {
-                captured = { url: String(input), init: init ?? {} };
+                captured = requestFromFetch(input, init);
                 return Response.json({
-                    schema: "autodev-control-concurrency-v2",
-                    concurrency: {
-                        scope: "router-admitted-child-requests",
-                        configSource: "stored_override",
-                        configFileExists: true,
-                        maxConcurrentThreadsPerSession: 8,
-                        effectivePerSessionLimit: 12,
-                        activeSubagentThreads: 0,
-                        activeSessions: 0,
-                        denials: 0,
-                        revision: 3
-                    },
-                    reconciliation: mockReconciliation("converged", "limit:12", "limit:12")
+                    ok: true,
+                    data: {
+                        schema: "autodev-control-concurrency-v2",
+                        concurrency: {
+                            scope: "router-admitted-child-requests",
+                            configSource: "stored_override",
+                            configFileExists: true,
+                            maxConcurrentThreadsPerSession: 8,
+                            effectivePerSessionLimit: 12,
+                            activeSubagentThreads: 0,
+                            activeSessions: 0,
+                            denials: 0,
+                            revision: 3
+                        },
+                        reconciliation: mockReconciliation("converged", "limit:12", "limit:12")
+                    }
                 });
             }
         }
     );
 
     assert.equal(result.kind, "ok");
-    assert.equal(captured?.url, "http://runtime.test/control/runtime/concurrency");
-    assert.equal(captured?.init.method, "PATCH");
-    const headers = new Headers(captured?.init.headers);
-    assert.equal(headers.get("authorization"), "Bearer server-secret");
-    assert.deepEqual(JSON.parse(String(captured?.init.body)), {
+    assert.ok(captured);
+    assert.equal(captured.url, "http://runtime.test/control/operations/update-runtime-concurrency");
+    assert.equal(captured.method, "PATCH");
+    assert.equal(captured.headers.get("authorization"), "Bearer server-secret");
+    assert.equal(captured.headers.get("x-autodev-actor"), "autodev-local");
+    assert.deepEqual(await captured.clone().json(), {
         maxConcurrentThreadsPerSession: 12,
         revision: 2
     });
@@ -288,21 +296,24 @@ test("POST /api/agents/concurrency sets numeric limit and redirects to returnTo"
 
     let requestBody: unknown;
     const fetchMock = mock.method(globalThis, "fetch", (async (_input: RequestInfo | URL, init?: RequestInit) => {
-        requestBody = JSON.parse(String(init?.body));
+        requestBody = await requestFromFetch(_input, init).json();
         return Response.json({
-            schema: "autodev-control-concurrency-v2",
-            concurrency: {
-                scope: "router-admitted-child-requests",
-                configSource: "stored_override",
-                configFileExists: true,
-                maxConcurrentThreadsPerSession: 8,
-                effectivePerSessionLimit: 10,
-                activeSubagentThreads: 0,
-                activeSessions: 0,
-                denials: 0,
-                revision: 2
-            },
-            reconciliation: mockReconciliation("converged", "limit:10", "limit:10")
+            ok: true,
+            data: {
+                schema: "autodev-control-concurrency-v2",
+                concurrency: {
+                    scope: "router-admitted-child-requests",
+                    configSource: "stored_override",
+                    configFileExists: true,
+                    maxConcurrentThreadsPerSession: 8,
+                    effectivePerSessionLimit: 10,
+                    activeSubagentThreads: 0,
+                    activeSessions: 0,
+                    denials: 0,
+                    revision: 2
+                },
+                reconciliation: mockReconciliation("converged", "limit:10", "limit:10")
+            }
         });
     }) as typeof fetch);
 
@@ -345,19 +356,22 @@ test("POST /api/agents/concurrency says the write was not observed rather than c
 
     const fetchMock = mock.method(globalThis, "fetch", (async () => {
         return Response.json({
-            schema: "autodev-control-concurrency-v2",
-            concurrency: {
-                scope: "router-admitted-child-requests",
-                configSource: "stored_override",
-                configFileExists: true,
-                maxConcurrentThreadsPerSession: 8,
-                effectivePerSessionLimit: 8,
-                activeSubagentThreads: 0,
-                activeSessions: 0,
-                denials: 0,
-                revision: 2
-            },
-            reconciliation: mockReconciliation("pending", "limit:10", null)
+            ok: true,
+            data: {
+                schema: "autodev-control-concurrency-v2",
+                concurrency: {
+                    scope: "router-admitted-child-requests",
+                    configSource: "stored_override",
+                    configFileExists: true,
+                    maxConcurrentThreadsPerSession: 8,
+                    effectivePerSessionLimit: 8,
+                    activeSubagentThreads: 0,
+                    activeSessions: 0,
+                    denials: 0,
+                    revision: 2
+                },
+                reconciliation: mockReconciliation("pending", "limit:10", null)
+            }
         });
     }) as typeof fetch);
 
@@ -386,33 +400,34 @@ test("POST /api/agents/concurrency says the write was not observed rather than c
     }
 });
 
-test("a concurrency write without a reconciliation view is not an answer the Console can use", async () => {
-    // The old response published the applied limit alone. Without the view there
-    // is nothing that says the limit is the one that was asked for, so the
-    // Console refuses the response rather than reading the limit as a verdict.
-    const result = await patchConcurrencyLimit(
+test("a concurrency operation response without reconciliation is invalid", async () => {
+    const result = await updateRuntimeConcurrency(
         { maxConcurrentThreadsPerSession: 12 },
         { baseUrl: "http://runtime.test", serviceToken: "server-secret" },
         {
             fetchImpl: async () =>
                 Response.json({
-                    schema: "autodev-control-concurrency-v1",
-                    concurrency: {
-                        scope: "router-admitted-child-requests",
-                        configSource: "stored_override",
-                        configFileExists: true,
-                        maxConcurrentThreadsPerSession: 8,
-                        effectivePerSessionLimit: 12,
-                        activeSubagentThreads: 0,
-                        activeSessions: 0,
-                        denials: 0,
-                        revision: 3
+                    ok: true,
+                    data: {
+                        schema: "autodev-control-concurrency-v2",
+                        concurrency: {
+                            scope: "router-admitted-child-requests",
+                            configSource: "stored_override",
+                            configFileExists: true,
+                            maxConcurrentThreadsPerSession: 8,
+                            effectivePerSessionLimit: 12,
+                            activeSubagentThreads: 0,
+                            activeSessions: 0,
+                            denials: 0,
+                            revision: 3
+                        }
                     }
                 })
         }
     );
 
-    assert.notEqual(result.kind, "ok");
+    assert.equal(result.kind, "invalid-response");
+    assert.equal(result.code, "autodev_control_api_invalid_concurrency_response");
 });
 
 test("POST /api/agents/concurrency handles conflict (409) with refusal=conflicted", async () => {
@@ -460,21 +475,24 @@ test("POST /api/agents/concurrency resets to config file and redirects", async (
 
     let requestBody: unknown;
     const fetchMock = mock.method(globalThis, "fetch", (async (_input: RequestInfo | URL, init?: RequestInit) => {
-        requestBody = JSON.parse(String(init?.body));
+        requestBody = await requestFromFetch(_input, init).json();
         return Response.json({
-            schema: "autodev-control-concurrency-v2",
-            concurrency: {
-                scope: "router-admitted-child-requests",
-                configSource: "config_file",
-                configFileExists: true,
-                maxConcurrentThreadsPerSession: 8,
-                effectivePerSessionLimit: 8,
-                activeSubagentThreads: 0,
-                activeSessions: 0,
-                denials: 0,
-                revision: 4
-            },
-            reconciliation: mockReconciliation("converged", "limit:8", "limit:8")
+            ok: true,
+            data: {
+                schema: "autodev-control-concurrency-v2",
+                concurrency: {
+                    scope: "router-admitted-child-requests",
+                    configSource: "config_file",
+                    configFileExists: true,
+                    maxConcurrentThreadsPerSession: 8,
+                    effectivePerSessionLimit: 8,
+                    activeSubagentThreads: 0,
+                    activeSessions: 0,
+                    denials: 0,
+                    revision: 4
+                },
+                reconciliation: mockReconciliation("converged", "limit:8", "limit:8")
+            }
         });
     }) as typeof fetch);
 

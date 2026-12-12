@@ -1,14 +1,14 @@
 /**
 Server-only revocation route for a Workspaces-owned visual target.
 */
-import type { ControlApiWorkspaceVisualPlaytestTargetsResponse } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { type ControlRefusalReason, withControlFailure, withControlRefusal } from "../../../../../../../../src/lib/control-failure.ts";
 import {
     fetchWorkspaceVisualPlaytestTargets,
     postWorkspaceVisualPlaytestTargetRevocation,
-    readControlApiConfig
+    readControlApiConfig,
+    type WorkspaceVisualPlaytestTargetsResponse
 } from "../../../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../../../../src/lib/server/mutation-rejection.ts";
@@ -89,8 +89,8 @@ export async function POST(
     if (!config) return failed(returnTo, "unavailable", 503);
     const result = await postWorkspaceVisualPlaytestTargetRevocation(
         workspaceId,
-        targetId,
         {
+            targetId,
             expectedRevision: Number(revisionRaw),
             approvalId,
             reason
@@ -104,7 +104,7 @@ export async function POST(
     if (!doesAcceptJson(request)) {
         return redirectTo(withControlRefusal(returnTo, refusal));
     }
-    let currentTargets: ControlApiWorkspaceVisualPlaytestTargetsResponse | undefined;
+    let currentTargets: WorkspaceVisualPlaytestTargetsResponse | undefined;
     if (refusal === "conflicted" || refusal === "forbidden") {
         const current = await fetchWorkspaceVisualPlaytestTargets(workspaceId, config);
         if (current.kind === "ok") currentTargets = current.data;

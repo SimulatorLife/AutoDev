@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { resolveWorkspaceIdentity, type WorkspaceIdentityOptions } from "../shared/resolve-workspace.ts";
-import { safeAutoDevWorkspaceKey as safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
+import { safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
 
 /**
 Return a validated canonical workspace ID, or a bounded repository label.

@@ -16,7 +16,7 @@ lease. They also carry the in-flight automatic dispatch (including its
 settlement token) and any pending goal activation, so a gateway restart
 neither forgets nor repeats a submission or an activation.
 */
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
 
@@ -30,6 +30,7 @@ import {
 import { z } from "zod";
 
 import { privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import type { ChatgptTurnState } from "./chatgpt-browser-turns.ts";
 import {
     BROWSER_ENROLLMENT_CHALLENGE_PATTERN,
@@ -103,15 +104,16 @@ const recoveryTurnSchema = z.strictObject({
 type RecoveryTurn = z.infer<typeof recoveryTurnSchema>;
 
 /**
-A `/goal` request waiting for its conversation's tab to be verified. The
-request was fully validated before the tab was bound; it is replayed exactly,
-with its idempotency key, once the challenge proves the identity.
+A registered goal waiting for its conversation's browser tab to be verified.
+The goal identity is recorded so enrollment can only attach to that goal.
 */
 const activationSchema = z.strictObject({
     conversationKey: z.string().min(1).max(128),
     role: z.string().regex(/^[a-z0-9-]+$/u),
     conversationIdentity: z.string().min(1).max(512),
     input: chatgptGoalSetInputSchema,
+    registeredGoalId: z.string().uuid().optional(),
+    registeredWorkspace: z.string().min(1).max(4096).optional(),
     requestedAt: isoSchema,
     expiresAt: isoSchema,
     state: z.enum(CHATGPT_GOAL_ENROLLMENT_ACTIVATION_STATES),
@@ -152,7 +154,7 @@ export interface HeldGoalEnrollmentResult {
 }
 
 export function browserEnrollmentProofDigest(token: string): string {
-    return createHash("sha256").update(token, "utf8").digest("hex");
+    return sha256Hex(token);
 }
 
 function isRetainedFailure(activation: GoalEnrollmentActivation | null, now: number): boolean {
@@ -187,6 +189,8 @@ function isSameActivationRequest(existing: GoalEnrollmentActivation | null, requ
         existing.conversationKey === request.conversationKey &&
         existing.role === request.role &&
         existing.conversationIdentity === request.conversationIdentity &&
+        existing.registeredGoalId === request.registeredGoalId &&
+        existing.registeredWorkspace === request.registeredWorkspace &&
         JSON.stringify(existing.input) === JSON.stringify(request.input)
     );
 }
@@ -212,13 +216,15 @@ function migrateHeldGoalRequests(file: Record<string, unknown>): Record<string, 
 }
 
 /**
-The authenticated conversation and validated request a `/goal` enrollment holds.
+The authenticated conversation and exact registered goal a browser enrollment associates.
 */
 export interface GoalEnrollmentRequest {
     readonly conversationKey: string;
     readonly role: string;
     readonly conversationIdentity: string;
     readonly input: z.input<typeof chatgptGoalSetInputSchema>;
+    readonly registeredGoalId: string;
+    readonly registeredWorkspace: string;
 }
 
 const enrollmentFields = {
@@ -288,16 +294,6 @@ const versionOneFileSchema = z.strictObject({
     version: z.literal(1),
     enrollments: z.array(versionOneEnrollmentSchema).max(MAX_ENROLLMENTS)
 });
-
-function digest(value: string): string {
-    return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-function isDigestMatch(expected: string, candidate: string): boolean {
-    const left = Buffer.from(expected, "hex");
-    const right = Buffer.from(digest(candidate), "hex");
-    return left.length === right.length && timingSafeEqual(left, right);
-}
 
 function isActivationPending(activation: GoalEnrollmentActivation | null): activation is GoalEnrollmentActivation {
     return activation !== null && (activation.state === "awaiting_turn_end" || activation.state === "challenge_submitted");
@@ -465,11 +461,11 @@ export interface BrowserEnrollmentStore {
         readonly now?: number;
     }): { readonly enrollment: BrowserTabEnrollment; readonly reused: boolean };
     /**
-  The live enrollment carrying this conversation's unsettled `/goal` request.
+  The live browser enrollment associated with this conversation's goal.
   */
     pendingActivationFor(conversationKey: string, role: string): HeldGoalEnrollment | null;
     /**
-  Hold a validated goal without assigning any browser page or issuing a challenge.
+  Associate an already registered goal without assigning a browser page or issuing a challenge.
   */
     holdForGoal(activation: GoalEnrollmentRequest, now?: number): HeldGoalEnrollmentResult;
     pinProofTarget(id: string, proofToken: string, target: BrowserEnrollmentProofTarget, now?: number): BrowserEnrollmentProofTarget | null;
@@ -726,7 +722,7 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 pageId,
                 status: "challenging",
                 createdAt: nowIso,
-                challengeDigest: digest(challenge),
+                challengeDigest: sha256Hex(challenge),
                 challengeExpiresAt: new Date(now + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS).toISOString(),
                 conversationKey: null,
                 role: null,
@@ -784,7 +780,8 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 const state = readStateLocked();
                 const current = state.enrollments;
                 const target = current.find(
-                    (entry) => entry.status === "challenging" && entry.challengeDigest !== null && isDigestMatch(entry.challengeDigest, challenge)
+                    (entry) =>
+                        entry.status === "challenging" && entry.challengeDigest !== null && isSha256DigestMatch(entry.challengeDigest, challenge)
                 );
                 if (!target || target.status !== "challenging") return null;
                 const isRecovery = target.recovery?.state === "re_verifying";
@@ -1153,7 +1150,11 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                                   id: entry.id,
                                   activation: entry.activation,
                                   ...(entry.activation.state === "awaiting_identity" && {
-                                      identityWaitDetail: `${pendingIdentityWaitDetail(entry)} No goal work is authorized yet.`
+                                      identityWaitDetail: `${pendingIdentityWaitDetail(entry)} ${
+                                          entry.activation.registeredGoalId && entry.activation.registeredWorkspace
+                                              ? "The goal is registered and work may proceed; automatic continuation waits for authenticated identity."
+                                              : "No registered goal is associated with this browser request."
+                                      }`
                                   })
                               }
                             : null;
@@ -1177,7 +1178,7 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                 const challenge = randomBytes(24).toString("base64url");
                 const issued: LiveBrowserTabEnrollment = {
                     ...entry,
-                    challengeDigest: digest(challenge),
+                    challengeDigest: sha256Hex(challenge),
                     challengeExpiresAt: new Date(
                         Math.min(now + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS, Date.parse(entry.activation.expiresAt))
                     ).toISOString(),
@@ -1240,7 +1241,7 @@ export function createBrowserEnrollmentStore(directory: string, options: Browser
                     openCliSession: rebind.openCliSession,
                     contextId: rebind.contextId,
                     pageId: rebind.pageId,
-                    challengeDigest: digest(challenge),
+                    challengeDigest: sha256Hex(challenge),
                     challengeExpiresAt: new Date(now + BROWSER_ENROLLMENT_CHALLENGE_TTL_MS).toISOString(),
                     recoveryTurn: rebind.recoveryTurn ? { ...rebind.recoveryTurn, issuedAt: nowIso, confirmedPromptId: null } : null,
                     recoveryPreviousBinding: { openCliSession: entry.openCliSession, contextId: entry.contextId, pageId: entry.pageId },

@@ -126,6 +126,7 @@ import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
+import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "./analyst-process.ts";
 import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult, PLAYTESTS_ARTIFACT_WINDOW_MEDIA_TYPE } from "./artifact-store.ts";
 import { preparePlaytestDiscoveryEvidencePacket } from "./discovery-review.ts";
@@ -158,6 +159,8 @@ import {
     type PlaytestVisualObservationBlockReason
 } from "./visual-browser-driver.ts";
 import { buildVisualCandidateSet, visualCandidateOffer } from "./visual-candidates.ts";
+
+type KeyedSerialQueue = ReturnType<typeof createKeyedSerialQueue>;
 
 export class PlaytestMcpAuthorizationError extends Error {
     constructor(message: string) {
@@ -1560,9 +1563,9 @@ function readStoredRunStatus(
     repository: PlaytestingRepositoryOps,
     workspaceId: string,
     batchId: string,
-    locks: Map<string, Promise<void>>
+    assignmentQueue: KeyedSerialQueue
 ): Promise<PlaytestRunStatus> {
-    return withAssignmentLock(locks, "batch-status\0" + workspaceId + "\0" + batchId, async () => {
+    return assignmentQueue("batch-status\0" + workspaceId + "\0" + batchId, async () => {
         const batch = await repository.getBatch(workspaceId, batchId);
         if (!batch) {
             throw new PlaytestMcpValidationError("No run with that identifier exists in the authorized workspace.");
@@ -1572,19 +1575,6 @@ function readStoredRunStatus(
         }
         return recoverPersistedRunStatus(repository, batch);
     });
-}
-
-export async function withAssignmentLock<Result>(locks: Map<string, Promise<void>>, key: string, operation: () => Promise<Result>): Promise<Result> {
-    const previous = locks.get(key) ?? Promise.resolve();
-    const { promise: current, resolve: release } = Promise.withResolvers<void>();
-    locks.set(key, current);
-    await previous;
-    try {
-        return await operation();
-    } finally {
-        release();
-        if (locks.get(key) === current) locks.delete(key);
-    }
 }
 
 function markRunPersisting(run: ActivePlaytestRun): void {
@@ -1698,7 +1688,7 @@ async function startReceiptForPersistedBatch(input: {
     readonly workspaceId: string;
     readonly batch: PlaytestBatch;
     readonly activeRun: ActivePlaytestRun | undefined;
-    readonly locks: Map<string, Promise<void>>;
+    readonly assignmentQueue: KeyedSerialQueue;
 }): Promise<PlaytestRunStartReceipt> {
     const assignmentIds = batchAssignmentIds(input.batch);
     const sessions = sessionReferencesForBatch(input.batch);
@@ -1711,7 +1701,7 @@ async function startReceiptForPersistedBatch(input: {
     }
     const status = input.activeRun
         ? activeRunStatus(input.activeRun)
-        : await readStoredRunStatus(input.repository, input.workspaceId, input.batch.batchId, input.locks);
+        : await readStoredRunStatus(input.repository, input.workspaceId, input.batch.batchId, input.assignmentQueue);
     return {
         batchId: input.batch.batchId,
         assignmentCount: input.batch.budget.assignedEpisodes,
@@ -1734,7 +1724,7 @@ async function priorLaunchReceiptForRequest(input: {
     readonly repository: PlaytestingRepositoryOps;
     readonly intentRepository: PlaytestLaunchIntentRepository;
     readonly activeRuns: Map<string, ActivePlaytestRun>;
-    readonly assignmentLocks: Map<string, Promise<void>>;
+    readonly assignmentQueue: KeyedSerialQueue;
     readonly targetWorkspaceId: string;
     readonly session: PlaytestMcpSession;
     readonly parsed: PlaytestLaunchRequest;
@@ -1769,7 +1759,7 @@ async function priorLaunchReceiptForRequest(input: {
         workspaceId: input.targetWorkspaceId,
         batch: priorBatch,
         activeRun: input.activeRuns.get(priorBatch.batchId),
-        locks: input.assignmentLocks
+        assignmentQueue: input.assignmentQueue
     });
 }
 
@@ -2251,7 +2241,7 @@ interface ExecuteBatchInput {
     readonly launchSandbox: (prepared: PreparedPlaytestSandbox, options?: PlaytestSandboxLaunchOptions) => Promise<PlaytestSandboxHandle>;
     readonly runEpisode: (options: PlaytestEpisodeRunOptions) => Promise<PlaytestEpisodeRunResult>;
     readonly activeRuns: Map<string, ActivePlaytestRun>;
-    readonly assignmentLocks: Map<string, Promise<void>>;
+    readonly assignmentQueue: KeyedSerialQueue;
     readonly onRegistered: OnRunRegistered;
 }
 
@@ -2921,9 +2911,7 @@ function prepareReviewPackets(input: {
 }
 
 async function executeApprovedBatch(input: ExecuteBatchInput) {
-    const context = await withAssignmentLock(input.assignmentLocks, input.workspaceId + "\0" + input.prepared.build.buildSha, () =>
-        registerApprovedBatch(input)
-    );
+    const context = await input.assignmentQueue(input.workspaceId + "\0" + input.prepared.build.buildSha, () => registerApprovedBatch(input));
     const { activeRun } = context;
     const concurrency = context.activeRun.reservedWorkers;
     const outcomes: PlaytestRunAssignmentOutcome[] = [];
@@ -3209,7 +3197,7 @@ interface ExecuteVisualBatchInput {
     readonly visualTargetRepository: WorkspaceVisualPlaytestTargetRepository;
     readonly readWorkspaceCatalog: () => WorkspaceCatalogRead;
     readonly activeRuns: Map<string, ActivePlaytestRun>;
-    readonly assignmentLocks: Map<string, Promise<void>>;
+    readonly assignmentQueue: KeyedSerialQueue;
     readonly openVisualDriver: PlaytestVisualDriverOpener;
     readonly createVisualPolicy: PlaytestVisualPolicyFactory;
     readonly onRegistered: OnRunRegistered;
@@ -5004,7 +4992,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
     const analystReviewRuns = new Map<string, PlaytestAnalystReviewRun>();
     const activeAnalystRuns = new Map<string, ActiveAnalystReviewRun>();
     const completedRuns = new Map<string, { readonly workspaceId: string; readonly status: PlaytestRunStatus }>();
-    const assignmentLocks = new Map<string, Promise<void>>();
+    const assignmentQueue = createKeyedSerialQueue();
     const finishRun = (batchId: string, terminal: PlaytestRunStatus, workspaceId: string): void => {
         const active = activeRuns.get(batchId);
         completedRuns.set(batchId, { workspaceId, status: terminal });
@@ -5170,7 +5158,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
             const authorizedWorkspaceId = authorizeWorkspace(workspaceId, session);
             assertComparisonDecisionIdentity(expectedVersion, comparisonId);
             const repository = requiredRunRepository(playtestRepository);
-            return withAssignmentLock(assignmentLocks, "comparison-owner-decision\0" + authorizedWorkspaceId + "\0" + comparisonId, async () => {
+            return assignmentQueue("comparison-owner-decision\0" + authorizedWorkspaceId + "\0" + comparisonId, async () => {
                 const current = await repository.getLatestComparison(authorizedWorkspaceId, comparisonId);
                 if (!current || current.comparisonId !== comparisonId || current.provenance.workspaceId !== authorizedWorkspaceId) {
                     throw new PlaytestMcpValidationError("The comparison does not exist in the authorized workspace.");
@@ -5326,12 +5314,12 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                       : 1;
             const lockKey = "launch-intent\0" + targetWorkspaceId + "\0" + session.actor + "\0" + parsed.requestId;
 
-            return withAssignmentLock(assignmentLocks, lockKey, async () => {
+            return assignmentQueue(lockKey, async () => {
                 const priorReceipt = await priorLaunchReceiptForRequest({
                     repository,
                     intentRepository,
                     activeRuns,
-                    assignmentLocks,
+                    assignmentQueue,
                     targetWorkspaceId,
                     session,
                     parsed
@@ -5359,7 +5347,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                             workspaceId: targetWorkspaceId,
                             batch: alreadyPersisted,
                             activeRun: activeRuns.get(alreadyPersisted.batchId),
-                            locks: assignmentLocks
+                            assignmentQueue
                         });
                     }
 
@@ -5376,7 +5364,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                             visualTargetRepository,
                             readWorkspaceCatalog,
                             activeRuns,
-                            assignmentLocks,
+                            assignmentQueue,
                             openVisualDriver: options.openVisualDriver ?? ((driverOptions) => PlaytestVisualBrowserDriver.open(driverOptions)),
                             createVisualPolicy,
                             onRegistered
@@ -5420,7 +5408,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                         workspaceId: targetWorkspaceId,
                         batch: alreadyPersisted,
                         activeRun: activeRuns.get(alreadyPersisted.batchId),
-                        locks: assignmentLocks
+                        assignmentQueue
                     });
                 }
 
@@ -5441,7 +5429,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                         launchSandbox: launchSandboxHandler ?? launchPlaytestSandbox,
                         runEpisode: runEpisodeHandler,
                         activeRuns,
-                        assignmentLocks,
+                        assignmentQueue,
                         onRegistered
                     })
                 );
@@ -5526,7 +5514,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 workspaceId: authorizedWorkspaceId,
                 batch,
                 activeRun: activeRuns.get(batch.batchId),
-                locks: assignmentLocks
+                assignmentQueue
             });
             return {
                 requestId,
@@ -5545,7 +5533,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                     );
                     const interrupted = page.rows.filter((batch) => !activeRuns.has(batch.batchId));
                     await mapConcurrentOrdered(interrupted, 4, (batch) =>
-                        readStoredRunStatus(playtestRepository, authorizedWorkspaceId, batch.batchId, assignmentLocks)
+                        readStoredRunStatus(playtestRepository, authorizedWorkspaceId, batch.batchId, assignmentQueue)
                     );
                     const nextCursor = page.nextCursor ?? undefined;
                     if (!nextCursor) return;
@@ -5606,7 +5594,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 if (!repository) {
                     throw new PlaytestMcpUnavailableError("Playtest Data storage is unavailable for persisted run status.");
                 }
-                return readStoredRunStatus(repository, authorizedWorkspaceId, batchId, assignmentLocks);
+                return readStoredRunStatus(repository, authorizedWorkspaceId, batchId, assignmentQueue);
             }
             if (active && waitMs > 0) {
                 await didSettleWithin(active.completion, waitMs);
@@ -5644,7 +5632,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 throw new PlaytestMcpValidationError(`Analyst dispatch requires 1-${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct sessions.`);
             }
             const isRequireFindings = request?.requireFindings === true;
-            return withAssignmentLock(assignmentLocks, "analyst-review-dispatch", async () => {
+            return assignmentQueue("analyst-review-dispatch", async () => {
                 if (!launchAnalystProcess) {
                     throw new PlaytestMcpUnavailableError("Runtime analyst dispatch is not configured.");
                 }

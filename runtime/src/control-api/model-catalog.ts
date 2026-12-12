@@ -3,6 +3,8 @@ import path from "node:path";
 
 import {
     buildReconciliationView,
+    CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_OPERATIONS_PATH,
     isSelectableProviderModelDiscovery,
     type ControlApiModelsResponse,
     type ControlApiProviderModelsResponse,
@@ -29,7 +31,8 @@ interface CachedModelCatalog {
 
 const MODEL_CATALOG_CACHE = new Map<string, CachedModelCatalog>();
 const MODEL_CATALOG_COLLATOR = new Intl.Collator();
-export const CONTROL_API_MODELS_RESOURCE_PATH = "/control/models";
+export const MODEL_ENABLEMENT_AUDIT_ACTION = "patch_model";
+export const MODEL_ENABLEMENT_AUDIT_RESOURCE = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME}`;
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
 
 let providerModelDiscoverySource: (() => ControlApiProviderModelsResponse) | null = null;
@@ -186,11 +189,11 @@ function modelCatalogDisplayNames(repositoryRoot: string): Map<string, string> {
 }
 
 export function modelResource(provider: string, model: string): string {
-    return `${CONTROL_API_MODELS_RESOURCE_PATH}/${providerModelKey(provider, model)}`;
+    return `${MODEL_ENABLEMENT_AUDIT_RESOURCE}/${providerModelKey(provider, model)}`;
 }
 
 export function modelAuditEnvelopes(resource: string): readonly Record<string, unknown>[] {
-    return getOperationHistory(resource).filter((entry) => entry.resource === resource && entry.action === "patch_model");
+    return getOperationHistory(resource).filter((entry) => entry.resource === resource && entry.action === MODEL_ENABLEMENT_AUDIT_ACTION);
 }
 
 function modelConvergence(resource: string, isEnabled: boolean): ControlApiModelsResponse["models"][number]["enablement"]["convergence"] {

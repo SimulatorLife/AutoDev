@@ -3,9 +3,11 @@ import type { IncomingMessage } from "node:http";
 import { Readable } from "node:stream";
 import test from "node:test";
 
+import { CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { CONCURRENCY_UPDATE_AUDIT_RESOURCE } from "../src/control-api/concurrency-mutations.ts";
+import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { ConcurrencyManager, setDefaultConcurrencyManager } from "../src/router/concurrency/index.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
@@ -21,7 +23,7 @@ publishes are the limit that was asked for and the limit that is enforced.
 
 const SERVICE_TOKEN = "concurrency-reconciliation-secret-token-0123456789";
 const OPERATOR_ACTOR = "concurrency-operator";
-const CONCURRENCY_PATH = "/control/runtime/concurrency";
+const CONCURRENCY_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`;
 const CONFIG_FILE_LIMIT = 8;
 
 interface ReconciliationStatus {
@@ -42,7 +44,7 @@ interface ReconciliationBundle {
     }[];
 }
 
-interface ConcurrencyPatchResponse {
+interface ConcurrencyUpdateResponse {
     readonly schema: string;
     readonly reconciliation: ReconciliationBundle;
 }
@@ -61,7 +63,8 @@ function request(method: string, url: string, body?: Record<string, unknown>): I
     }) as IncomingMessage;
 }
 
-function harness(): {
+function harness(persistNow: () => Promise<boolean> = async () => true): {
+    readonly manager: ConcurrencyManager;
     readonly restore: () => void;
     readonly call: (
         method: string,
@@ -74,15 +77,9 @@ function harness(): {
     process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
     process.env.AUTODEV_CONTROL_OPERATORS = OPERATOR_ACTOR;
 
-    // The limit is persisted to the router's state file. The test exercises what
-    // the runtime reports, not where it stores it, so the persistence is
-    // replaced with a manager that reports success: the mutation then lands in
-    // the live limit exactly as it does in production.
-    const originalPersistence = setDefaultPersistenceManager({
-        async persistNow() {
-            return true;
-        }
-    } as unknown as RouterPersistence);
+    // Persistence is injected so the test can exercise both successful
+    // writes and rollback after a storage failure without touching disk.
+    const originalPersistence = setDefaultPersistenceManager({ persistNow } as unknown as RouterPersistence);
 
     // A manager of the test's own, so the config file's limit is the one the
     // test states and no other test's write is in force.
@@ -103,6 +100,7 @@ function harness(): {
     };
 
     return {
+        manager,
         restore: () => {
             setDefaultConcurrencyManager(null);
             setDefaultPersistenceManager(originalPersistence);
@@ -128,10 +126,10 @@ function harness(): {
 async function patchLimit(
     call: (method: string, pathname: string, body?: Record<string, unknown>) => Promise<{ status: number; body: Record<string, unknown> | null }>,
     body: Record<string, unknown>
-): Promise<ConcurrencyPatchResponse> {
-    const applied = await call("PATCH", CONCURRENCY_PATH, body);
+): Promise<ConcurrencyUpdateResponse> {
+    const applied = await call("PATCH", CONCURRENCY_OPERATION_PATH, body);
     assert.equal(applied.status, 200);
-    return applied.body as unknown as ConcurrencyPatchResponse;
+    return applied.body?.data as unknown as ConcurrencyUpdateResponse;
 }
 
 test("the concurrency write publishes the limit it is enforcing", async () => {
@@ -175,7 +173,7 @@ test("the next concurrency write carries the previous one as its history", async
 
         assert.equal(second.reconciliation.history.length, 1);
         assert.equal(second.reconciliation.history[0]?.action, "patch_runtime_concurrency");
-        assert.equal(second.reconciliation.history[0]?.resource, CONCURRENCY_PATH);
+        assert.equal(second.reconciliation.history[0]?.resource, CONCURRENCY_UPDATE_AUDIT_RESOURCE);
         assert.equal(second.reconciliation.history[0]?.outcome, "ok");
     } finally {
         h.restore();
@@ -221,7 +219,7 @@ test("a refused concurrency write is not an apply", async () => {
     resetOperationHistoryForTests();
     const h = harness();
     try {
-        const denied = await h.call("PATCH", CONCURRENCY_PATH, {
+        const denied = await h.call("PATCH", CONCURRENCY_OPERATION_PATH, {
             maxConcurrentThreadsPerSession: 12
         });
         assert.equal(denied.status, 200);
@@ -230,7 +228,7 @@ test("a refused concurrency write is not an apply", async () => {
         const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
         process.env.AUTODEV_CONTROL_OPERATORS = "";
         try {
-            const refused = await h.call("PATCH", CONCURRENCY_PATH, {
+            const refused = await h.call("PATCH", CONCURRENCY_OPERATION_PATH, {
                 maxConcurrentThreadsPerSession: 4
             });
             assert.equal(refused.status, 403);
@@ -242,6 +240,32 @@ test("a refused concurrency write is not an apply", async () => {
                 process.env.AUTODEV_CONTROL_OPERATORS = previousOperators;
             }
         }
+    } finally {
+        h.restore();
+    }
+});
+
+test("a persistence failure restores the file-backed concurrency limit", async () => {
+    resetOperationHistoryForTests();
+    const h = harness(async () => {
+        throw new Error("disk failure");
+    });
+    try {
+        const before = h.manager.concurrencyStatus();
+        const failed = await h.call("PATCH", CONCURRENCY_OPERATION_PATH, {
+            maxConcurrentThreadsPerSession: 12
+        });
+        assert.equal(failed.status, 500);
+        assert.equal((failed.body?.error as { code?: string } | undefined)?.code, "autodev_control_api_persistence_failed");
+
+        const after = h.manager.concurrencyStatus();
+        assert.equal(after.configSource, before.configSource);
+        assert.equal(after.effectivePerSessionLimit, before.effectivePerSessionLimit);
+
+        const audit = getOperationHistory(CONCURRENCY_UPDATE_AUDIT_RESOURCE);
+        assert.equal(audit.length, 1);
+        assert.equal(audit[0]?.outcome, "error");
+        assert.equal(audit[0]?.reason, "persistence_failed");
     } finally {
         h.restore();
     }

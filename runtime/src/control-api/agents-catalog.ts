@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import {
     buildReconciliationView,
+    CONTROL_API_AGENT_DETAIL_SCHEMA_ID,
     CONTROL_API_AGENTS_SCHEMA_ID,
+    controlApiAgentDetailResponseSchema,
     controlApiAgentsResponseSchema,
+    type ControlApiAgentDetailResponse,
     type ControlApiAgentRecord,
     type ControlApiAgentsResponse,
     providerHealthReadiness
@@ -15,7 +18,8 @@ import { findLatestAuditFor, historyForResource } from "./operation-audit.ts";
 import { controlApiProviderHealth } from "./provider-health.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";
-import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { parseRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { defaultCodexHomeForReconciliation, promptReconciliationView, rolePromptProjection } from "./prompt-catalog.ts";
 
 export const EXECUTION_CONTRACT_SOURCE = "execution-contract" as const;
 
@@ -143,46 +147,11 @@ export function agentConvergence(role: string, hasPrompt: boolean): ControlApiAg
 export function readAgentsCatalog(repositoryRoot: string): ControlApiAgentsResponse {
     const roles = getDefaultExecutionContract().roles ?? {};
     const names = Object.keys(roles).sort(AGENTS_COLLATOR.compare);
-    const agents = names.map(
-        (
-            role
-        ): ControlApiAgentRecord & {
-            readonly hasPrompt: boolean;
-        } => {
-            const raw = roles[role] as Record<string, unknown> | undefined;
-            const isOrchestrator = role === "orchestrator";
-            // Normalize a hand-edited kind to the contract's two supported values.
-            const declaredKind = raw?.kind;
-            const kind: ControlApiAgentRecord["kind"] =
-                declaredKind === "orchestrator" || declaredKind === "leaf" ? declaredKind : isOrchestrator ? "orchestrator" : "leaf";
-            const isReadOnly = raw?.readOnly === true;
-            const mcps = Array.isArray(raw?.mcp) ? raw.mcp : [];
-            const skills = Array.isArray(raw?.skills) ? raw.skills : [];
-            const roleType = isOrchestrator ? "orchestrator" : "subagent";
-            const allowedProviders = ROUTING_POLICY.providerIds().filter((provider) => ROUTING_POLICY.canProviderServeRole(provider, roleType));
-            const promptPath = path.join(repositoryRoot, SUBAGENTS_SOURCE, `${role}.md`);
-            const hasPrompt = existsSync(promptPath);
-            const status = agentStatus(role, hasPrompt, allowedProviders);
-            const convergence = agentConvergence(role, hasPrompt);
-            const valid = hasPrompt && allowedProviders.length > 0;
-            return {
-                id: role,
-                role,
-                kind,
-                readOnly: isReadOnly,
-                configured: true,
-                valid,
-                status,
-                convergence,
-                enablement: agentEnablementView(role),
-                primaryModel: isOrchestrator ? "autodev/orchestrator" : "autodev/subagent",
-                allowedProviders,
-                hasPrompt: existsSync(promptPath),
-                mcps,
-                skills
-            };
-        }
-    );
+    const agents = names.map((role) => {
+        const raw = roles[role] as Record<string, unknown> | undefined;
+        const hasPrompt = existsSync(path.join(repositoryRoot, SUBAGENTS_SOURCE, role + ".md"));
+        return { ...agentRecordView(role, raw, hasPrompt), hasPrompt };
+    });
     const contractObserved = isExecutionContractObserved();
     return controlApiAgentsResponseSchema.parse({
         schema: CONTROL_API_AGENTS_SCHEMA_ID,
@@ -192,4 +161,91 @@ export function readAgentsCatalog(repositoryRoot: string): ControlApiAgentsRespo
         totalAgents: contractObserved ? agents.length : null,
         agents
     });
+}
+
+function agentRecordView(role: string, raw: Record<string, unknown> | undefined, hasPrompt: boolean): ControlApiAgentRecord {
+    const isOrchestrator = role === "orchestrator";
+    // Normalize a hand-edited kind to the contract's two supported values.
+    const declaredKind = raw?.kind;
+    const kind: ControlApiAgentRecord["kind"] =
+        declaredKind === "orchestrator" || declaredKind === "leaf" ? declaredKind : isOrchestrator ? "orchestrator" : "leaf";
+    const roleType = isOrchestrator ? "orchestrator" : "subagent";
+    const allowedProviders = ROUTING_POLICY.providerIds().filter((provider) => ROUTING_POLICY.canProviderServeRole(provider, roleType));
+    return {
+        id: role,
+        role,
+        kind,
+        readOnly: raw?.readOnly === true,
+        configured: true,
+        valid: hasPrompt && allowedProviders.length > 0,
+        status: agentStatus(role, hasPrompt, allowedProviders),
+        convergence: agentConvergence(role, hasPrompt),
+        enablement: agentEnablementView(role),
+        primaryModel: isOrchestrator ? "autodev/orchestrator" : "autodev/subagent",
+        allowedProviders,
+        mcps: Array.isArray(raw?.mcp) ? raw.mcp : [],
+        skills: Array.isArray(raw?.skills) ? raw.skills : []
+    };
+}
+
+interface RolePromptRead {
+    readonly present: boolean;
+    readonly content: string | null;
+    readonly revision: string | null;
+}
+
+function readRolePrompt(role: string, promptPath: string): RolePromptRead {
+    if (!existsSync(promptPath)) return { present: false, content: "", revision: null };
+    let isRegularFile = false;
+    try {
+        isRegularFile = statSync(promptPath).isFile();
+    } catch {
+        // A path that could not be inspected is not a readable prompt.
+    }
+    if (!isRegularFile) return { present: true, content: null, revision: null };
+    try {
+        const content = parseRuleSyncSubagent(role, readFileSync(promptPath, "utf8")).prompt;
+        return { present: true, content, revision: createHash("sha256").update(content, "utf8").digest("hex") };
+    } catch {
+        return { present: true, content: null, revision: null };
+    }
+}
+
+export type AgentDetailReadResult =
+    | { readonly status: "found"; readonly detail: ControlApiAgentDetailResponse }
+    | { readonly status: "unknown" }
+    | { readonly status: "unreadable"; readonly code: string; readonly message: string };
+
+export function readAgentDetail(role: string, repositoryRoot: string, environment: NodeJS.ProcessEnv = process.env): AgentDetailReadResult {
+    const roles = getDefaultExecutionContract().roles ?? {};
+    const raw = roles[role] as Record<string, unknown> | undefined;
+    if (!raw) {
+        if (!isExecutionContractObserved()) {
+            return {
+                status: "unreadable",
+                code: "autodev_control_api_execution_contract_not_observed",
+                message: "The execution contract was not read, so the agent roles are not known."
+            };
+        }
+        return { status: "unknown" };
+    }
+
+    const promptPath = path.join(repositoryRoot, SUBAGENTS_SOURCE, role + ".md");
+    const rolePrompt = readRolePrompt(role, promptPath);
+    const record = agentRecordView(role, raw, rolePrompt.present);
+    return {
+        status: "found",
+        detail: controlApiAgentDetailResponseSchema.parse({
+            ...record,
+            schema: CONTROL_API_AGENT_DETAIL_SCHEMA_ID,
+            promptPath: rolePrompt.present ? SUBAGENTS_SOURCE + "/" + role + ".md" : null,
+            systemPrompt: rolePrompt.content,
+            reconciliation: promptReconciliationView({
+                name: role,
+                projectedPath: rolePromptProjection(role, defaultCodexHomeForReconciliation(environment)),
+                expectedRevision: rolePrompt.revision,
+                canonicalBody: rolePrompt.content
+            })
+        })
+    };
 }

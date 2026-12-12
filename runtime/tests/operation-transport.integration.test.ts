@@ -274,6 +274,101 @@ test("didHandleControlApiRequest authenticates before injecting a test Incur str
     assert.deepEqual(cleanup[2], { destroyed: true, writableEnded: false }, "the gateway destroys the disconnected response");
 });
 
+test("the authenticated HTTP gateway streams each Incur record and closes after completion", { timeout: 10_000 }, async (t) => {
+    const restoreEnvironment = setControlApiEnvironment();
+    const allowSecondChunk = Promise.withResolvers<void>();
+    let hasStreamFinished = false;
+    const cli = Cli.create("operations").command("finite-stream", {
+        description: "Stream two records and finish.",
+        options: z.object({}).strict(),
+        output: z.object({ sequence: z.number().int().nonnegative() }).strict(),
+        mcp: { annotations: { readOnlyHint: false } },
+        run: async function* () {
+            yield { sequence: 0 };
+            await allowSecondChunk.promise;
+            yield { sequence: 1 };
+            hasStreamFinished = true;
+        }
+    });
+
+    let server: LoopbackServer;
+    try {
+        server = await startLoopbackServer((request, response, pathname) =>
+            didHandleControlApiRequest(request, response, pathname, {
+                repositoryRoot: REPOSITORY_ROOT,
+                operationsCliFactory: () => cli
+            })
+        );
+    } catch (error) {
+        allowSecondChunk.resolve();
+        restoreEnvironment();
+        throw error;
+    }
+
+    t.after(async () => {
+        allowSecondChunk.resolve();
+        try {
+            await server.close(true);
+        } finally {
+            restoreEnvironment();
+        }
+    });
+
+    const response = await fetch(server.url + CONTROL_API_OPERATIONS_PATH + "/finite-stream", {
+        method: "POST",
+        headers: {
+            authorization: "Bearer " + SERVICE_TOKEN,
+            "x-autodev-actor": OPERATOR,
+            "content-type": "application/json"
+        },
+        body: "{}"
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/x-ndjson");
+    const reader = response.body?.getReader();
+    assert.ok(reader, "the gateway exposes the operation as a readable network stream");
+
+    let buffered = "";
+    const decoder = new TextDecoder();
+    const readRecord = async (): Promise<{ readonly type?: unknown; readonly data?: unknown; readonly ok?: unknown } | null> => {
+        while (true) {
+            const newline = buffered.indexOf("\n");
+            if (newline !== -1) {
+                const line = buffered.slice(0, newline).trim();
+                buffered = buffered.slice(newline + 1);
+                if (line.length === 0) continue;
+                return JSON.parse(line) as { readonly type?: unknown; readonly data?: unknown; readonly ok?: unknown };
+            }
+
+            const next = await reader.read();
+            if (next.done) {
+                buffered += decoder.decode();
+                if (buffered.trim().length === 0) return null;
+                const finalLine = buffered.trim();
+                buffered = "";
+                return JSON.parse(finalLine) as { readonly type?: unknown; readonly data?: unknown; readonly ok?: unknown };
+            }
+            buffered += decoder.decode(next.value, { stream: true });
+        }
+    };
+
+    const first = await readRecord();
+    assert.equal(first?.type, "chunk");
+    assert.deepEqual(first?.data, { sequence: 0 });
+    assert.equal(hasStreamFinished, false, "the first record arrives while the operation is still producing its response");
+
+    allowSecondChunk.resolve();
+    const second = await readRecord();
+    assert.equal(second?.type, "chunk");
+    assert.deepEqual(second?.data, { sequence: 1 });
+
+    const terminal = await readRecord();
+    assert.equal(terminal?.type, "done");
+    assert.equal(terminal?.ok, true);
+    assert.equal(await readRecord(), null, "the response reaches EOF after its terminal record");
+    assert.equal(hasStreamFinished, true);
+});
+
 test("the production Incur MCP stdio entrypoint serves the canonical Runtime status operation", async (t) => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-operation-stdio-"));
     const codexHome = path.join(home, ".codex");

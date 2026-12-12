@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
-import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 import type { RecordGitCommitOptions } from "../telemetry/git-change-metrics.ts";
 import {
@@ -32,7 +32,7 @@ interface WorkspaceContext {
 }
 
 function workspaceContext(workspaceKey: string | null, repositoryRoot: string | null): WorkspaceContext | null {
-    const key = safeAutoDevWorkspaceKey(workspaceKey);
+    const key = safeAutoDevelopmentWorkspaceKey(workspaceKey);
     if (!key || !isDirectory(repositoryRoot)) return null;
     return { key, repositoryRoot: path.resolve(repositoryRoot) };
 }

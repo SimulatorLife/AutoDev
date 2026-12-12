@@ -1,9 +1,8 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { type AcpPinRecord, extractCoordinatorThreadId, parseAcpPinLedger, type SessionThreadTrace } from "@simulatorlife/autodev-core";
 
-const MAX_PIN_LEDGER_BYTES = 1024 * 1024;
+import { readPrivateDiagnosticJson } from "./private-json.ts";
 
 function acpPinsFile(codexHome: string): string {
     return path.join(codexHome, "run", "acp-pins.json");
@@ -14,30 +13,11 @@ Read the private Runtime/ACP pin ledger under `$CODEX_HOME/run/acp-pins.json`.
 Refuses symlinks or unreadable/malformed files cleanly (returning an empty list).
 */
 export function readAcpPinLedger(codexHome: string): readonly AcpPinRecord[] {
-    const file = acpPinsFile(codexHome);
     try {
-        const directoryStat = lstatSync(path.dirname(file));
-        if (!directoryStat.isDirectory() || (directoryStat.mode & 0o077) !== 0) return [];
-    } catch {
-        return [];
-    }
-    let descriptor: number;
-    try {
-        descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch {
-        return [];
-    }
-    try {
-        const stat = fstatSync(descriptor);
-        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.size > MAX_PIN_LEDGER_BYTES) {
-            return [];
-        }
-        const parsed = parseAcpPinLedger(JSON.parse(readFileSync(descriptor, "utf8")));
+        const parsed = parseAcpPinLedger(readPrivateDiagnosticJson(acpPinsFile(codexHome)));
         return parsed?.pins ?? [];
     } catch {
         return [];
-    } finally {
-        closeSync(descriptor);
     }
 }
 

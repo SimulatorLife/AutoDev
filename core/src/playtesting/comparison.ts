@@ -11,6 +11,7 @@ plain typed value. A caller that cannot produce a valid interval reports
 invents one.
 */
 
+import { isBoundedText } from "../shared/text-guards.ts";
 import { assessPlaytestMetricCompatibility, assessPlaytestPairing, type PlaytestPairingEvidence } from "./compatibility.ts";
 import { isPlaytestFindingId } from "./finding-identity.ts";
 import {
@@ -459,15 +460,7 @@ export function assertPlaytestComparisonOwnerDecision(comparison: PlaytestCompar
 }
 
 function assertDecisionText(value: unknown, maximumLength: number, label: string): asserts value is string {
-    if (
-        typeof value !== "string" ||
-        value.trim().length === 0 ||
-        value.length > maximumLength ||
-        [...value].some((character) => {
-            const point = character.codePointAt(0) ?? 0;
-            return point < 32 || point === 127;
-        })
-    ) {
+    if (!isBoundedText(value, maximumLength)) {
         throw new TypeError(`Owner decision requires a bounded non-empty ${label}.`);
     }
 }

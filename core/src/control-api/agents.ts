@@ -5,6 +5,7 @@ import { controlApiRevisionSchema, convergenceStatusSchema, reconciliationViewSc
 
 export const CONTROL_API_AGENTS_SCHEMA_ID = "autodev-control-agents-v2" as const;
 export const CONTROL_API_AGENTS_OPERATION_NAME = "get-agents" as const;
+export const CONTROL_API_AGENT_DETAIL_OPERATION_NAME = "get-agent-detail" as const;
 export const CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME = "update-agent-enablement" as const;
 export const CONTROL_API_AGENT_DETAIL_SCHEMA_ID = "autodev-control-agent-detail-v3" as const;
 export const CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID = "autodev-control-agent-enablement-v1" as const;
@@ -82,6 +83,16 @@ export const controlApiAgentDetailResponseSchema = z
     })
     .readonly();
 
+export const controlApiAgentDetailOptionsSchema = z
+    .object({
+        role: z
+            .string()
+            .regex(/^[A-Za-z0-9._-]{1,128}$/u)
+            .describe("Configured AutoDev agent role.")
+            .transform((role) => role.toLowerCase())
+    })
+    .strict();
+
 /**
 The body an agent enablement write carries.
 
@@ -120,6 +131,7 @@ export const controlApiAgentEnablementPatchResponseSchema = z
 export type ControlApiAgentRecord = z.infer<typeof controlApiAgentRecordSchema>;
 export type ControlApiAgentsResponse = z.infer<typeof controlApiAgentsResponseSchema>;
 export type ControlApiAgentDetailResponse = z.infer<typeof controlApiAgentDetailResponseSchema>;
+export type ControlApiAgentDetailOptions = z.infer<typeof controlApiAgentDetailOptionsSchema>;
 export type ControlApiAgentEnablementPatchRequest = z.infer<typeof controlApiAgentEnablementPatchRequestSchema>;
 export type ControlApiAgentEnablementUpdateOptions = z.infer<typeof controlApiAgentEnablementUpdateOptionsSchema>;
 export type ControlApiAgentEnablementPatchResponse = z.infer<typeof controlApiAgentEnablementPatchResponseSchema>;

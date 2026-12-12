@@ -1,38 +1,28 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import {
-    ConfigRepository,
-    ensureWorkspaceCatalogFile,
     loadEffectiveConsumerConfig,
     readRepositoryWorkspaceId,
-    removeWorkspaceCatalogEntry,
-    upsertWorkspaceCatalogEntry,
     type WorkspaceCatalogEntry,
-    type WorkspaceCatalogKind,
-    type WorkspaceCatalogVisibility,
-    writableWorkspaceCatalogFilePath
+    type WorkspaceCatalogKind
 } from "@simulatorlife/autodev-data";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
-import { detectWorkspaceCommandProfile } from "../mcp/commands-main.ts";
+import { resolveWorkspaceCatalogEntryDefaults } from "../operations/workspace-catalog.ts";
 import { unsupportedChoice } from "./command-choice.ts";
-import { dispatchWorkspaceScriptsCommand } from "./workspace-scripts.ts";
+import { printWorkspaceScriptsCommand } from "./workspace-scripts.ts";
 
-export const WORKSPACE_SUBCOMMANDS = ["discover", "add", "remove", "scripts"] as const;
+export const WORKSPACE_SUBCOMMANDS = ["discover", "scripts"] as const;
 
 const DEFAULT_SCAN_SUBDIRS = ["Desktop", "Developer", "Documents", "Projects", "Code", "GitHub", "src", "workspace", "Workspace"] as const;
 const IGNORED_DIRECTORY_NAMES = new Set(["node_modules", "dist", "build", ".next", "target", ".git", "vendor", "Library"]);
-const REMOTE_HEAD_PREFIX = /^refs\/remotes\/origin\//u;
 const COLLATOR = new Intl.Collator();
-const VALID_VISIBILITIES = new Set<string>(["public", "private", "local"]);
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
 
 function takeOptionValue(arguments_: readonly string[], index: number, flag: string): string {
@@ -41,47 +31,6 @@ function takeOptionValue(arguments_: readonly string[], index: number, flag: str
         throw new ConfigError(`Missing value for ${flag}`);
     }
     return value;
-}
-
-function detectBaseBranch(directory: string): string {
-    const remoteHead = runCommandSync("git", ["-C", directory, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], {
-        stdio: ["ignore", "pipe", "ignore"]
-    });
-    if (remoteHead.status === 0 && remoteHead.stdout) {
-        const reference = String(remoteHead.stdout).trim();
-        const branch = reference.replace(REMOTE_HEAD_PREFIX, "");
-        if (branch) return branch;
-    }
-    const currentBranch = runCommandSync("git", ["-C", directory, "rev-parse", "--abbrev-ref", "HEAD"], {
-        stdio: ["ignore", "pipe", "ignore"]
-    });
-    if (currentBranch.status === 0 && currentBranch.stdout) {
-        const branch = String(currentBranch.stdout).trim();
-        if (branch && branch !== "HEAD") return branch;
-    }
-    return "main";
-}
-
-function detectProfiles(directory: string): { readonly commandProfile: string; readonly validationProfile: string } {
-    const commandsPath = path.join(repositoryRoot, "config", "commands.json");
-    if (existsSync(commandsPath)) {
-        try {
-            const catalogue = parseCommandCatalogueText(readFileSync(commandsPath, "utf8"));
-            const commandProfile = detectWorkspaceCommandProfile(directory, catalogue) ?? "none";
-            return {
-                commandProfile,
-                validationProfile: commandProfile === "autodev" ? "pnpm-monorepo" : commandProfile
-            };
-        } catch {
-            // Fall through to simple heuristics.
-        }
-    }
-    if (existsSync(path.join(directory, "pnpm-lock.yaml"))) return { commandProfile: "pnpm-node", validationProfile: "pnpm-node" };
-    if (existsSync(path.join(directory, "package.json"))) return { commandProfile: "npm-node", validationProfile: "npm-node" };
-    if (existsSync(path.join(directory, "pyproject.toml"))) return { commandProfile: "python-uv", validationProfile: "python-uv" };
-    if (existsSync(path.join(directory, "Cargo.toml"))) return { commandProfile: "rust-cargo", validationProfile: "rust-cargo" };
-    if (existsSync(path.join(directory, "go.mod"))) return { commandProfile: "go", validationProfile: "go" };
-    return { commandProfile: "none", validationProfile: "none" };
 }
 
 function isGitOrProjectDirectory(directory: string): boolean {
@@ -122,28 +71,24 @@ function slugFromDirectoryName(name: string): string {
 
 interface DiscoverOptions {
     readonly customRoots: string[];
-    readonly isRegister: boolean;
     readonly isAsJson: boolean;
 }
 
 function parseDiscoverOptions(arguments_: readonly string[]): DiscoverOptions {
     const customRoots: string[] = [];
-    let isRegister = false;
     let isAsJson = false;
     for (let index = 0; index < arguments_.length; index += 1) {
         const token = arguments_[index]!;
         if (token === "--root") {
             customRoots.push(path.resolve(takeOptionValue(arguments_, index, token)));
             index += 1;
-        } else if (token === "--register") {
-            isRegister = true;
         } else if (token === "--json") {
             isAsJson = true;
         } else {
             throw new ConfigError(`Unknown workspaces discover option: ${token}`);
         }
     }
-    return { customRoots, isRegister, isAsJson };
+    return { customRoots, isAsJson };
 }
 
 function buildDiscoveredWorkspaceEntry(directory: string, seenIds: Set<string>): WorkspaceCatalogEntry {
@@ -154,22 +99,18 @@ function buildDiscoveredWorkspaceEntry(directory: string, seenIds: Set<string>):
         id = `local/${slugFromDirectoryName(path.basename(directory))}-${Buffer.from(directory).toString("hex").slice(0, 6)}`;
     }
     seenIds.add(id);
-    const profiles = detectProfiles(directory);
-    return {
+    return resolveWorkspaceCatalogEntryDefaults(repositoryRoot, {
         id,
-        baseBranch: detectBaseBranch(directory),
         enabled: true,
         agentRoles: null,
         kind,
         localPath: directory,
-        commandProfile: profiles.commandProfile,
-        validationProfile: profiles.validationProfile,
         ...(kind === "local" && { visibility: "local" as const })
-    };
+    });
 }
 
 function discoverWorkspaces(arguments_: readonly string[]): number {
-    const { customRoots, isRegister, isAsJson } = parseDiscoverOptions(arguments_);
+    const { customRoots, isAsJson } = parseDiscoverOptions(arguments_);
     const consumer = loadEffectiveConsumerConfig();
     const home = process.env.HOME?.trim() || homedir();
     const scanRoots =
@@ -194,130 +135,15 @@ function discoverWorkspaces(arguments_: readonly string[]): number {
         discovered.push(buildDiscoveredWorkspaceEntry(directory, seenIds));
     }
 
-    if (isRegister) {
-        const target = writableWorkspaceCatalogFilePath();
-        ensureWorkspaceCatalogFile(target);
-        for (const entry of discovered) {
-            upsertWorkspaceCatalogEntry(target, entry);
-        }
-    }
-
     if (isAsJson) {
-        writeLine(JSON.stringify({ registered: isRegister, scanRoots, workspaces: discovered }, null, 2));
+        writeLine(JSON.stringify({ scanRoots, workspaces: discovered }, null, 2));
         return 0;
     }
-    writeLine(`Discovered ${discovered.length} workspace(s)${isRegister ? " and registered them" : ""}:`);
+    writeLine(`Discovered ${discovered.length} workspace(s):`);
     for (const entry of discovered) {
         writeLine(`  ${entry.id} (${entry.kind}, branch=${entry.baseBranch}, profile=${entry.commandProfile}) -> ${entry.localPath}`);
     }
     return 0;
-}
-
-interface AddWorkspaceOptions {
-    kind?: WorkspaceCatalogKind;
-    baseBranch?: string;
-    isEnabled: boolean;
-    localPath?: string;
-    commandProfile?: string;
-    validationProfile?: string;
-    visibility?: WorkspaceCatalogVisibility;
-    agentRoles: readonly string[] | null;
-}
-
-function applyAddWorkspaceOption(arguments_: readonly string[], index: number, options: AddWorkspaceOptions): number {
-    const token = arguments_[index]!;
-    if (token === "--disabled") {
-        options.isEnabled = false;
-        return index;
-    }
-    const value = takeOptionValue(arguments_, index, token);
-    switch (token) {
-        case "--kind": {
-            if (value !== "github" && value !== "local") throw new ConfigError(`Invalid workspace kind: ${value}`);
-            options.kind = value;
-            return index + 1;
-        }
-        case "--base-branch": {
-            options.baseBranch = value;
-            return index + 1;
-        }
-        case "--local-path": {
-            options.localPath = path.resolve(value);
-            return index + 1;
-        }
-        case "--command-profile": {
-            options.commandProfile = value;
-            return index + 1;
-        }
-        case "--validation-profile": {
-            options.validationProfile = value;
-            return index + 1;
-        }
-        case "--visibility": {
-            if (!VALID_VISIBILITIES.has(value)) throw new ConfigError(`Invalid workspace visibility: ${value}`);
-            options.visibility = value as WorkspaceCatalogVisibility;
-            return index + 1;
-        }
-        case "--roles": {
-            options.agentRoles =
-                value === "null"
-                    ? null
-                    : value
-                          .split(",")
-                          .map((role) => role.trim())
-                          .filter(Boolean);
-            return index + 1;
-        }
-        default: {
-            throw new ConfigError(`Unknown workspaces add option: ${token}`);
-        }
-    }
-}
-
-function addWorkspace(arguments_: readonly string[]): number {
-    const rawId = arguments_[0];
-    if (!rawId || rawId.startsWith("--")) {
-        throw new ConfigError(
-            "Usage: autodev workspaces add <owner/repo|local/slug> [--base-branch <branch>] [--disabled] [--kind github|local] [--local-path <abs-path>] [--command-profile <profile>] [--validation-profile <profile>] [--visibility public|private|local]"
-        );
-    }
-    const options: AddWorkspaceOptions = { isEnabled: true, agentRoles: null };
-    for (let index = 1; index < arguments_.length; index += 1) {
-        index = applyAddWorkspaceOption(arguments_, index, options);
-    }
-
-    const id = options.kind === "local" && !rawId.includes("/") ? `local/${rawId}` : rawId;
-    const effectiveKind = options.kind ?? (id.startsWith("local/") ? "local" : "github");
-    const inferredBranch = options.baseBranch ?? (options.localPath ? detectBaseBranch(options.localPath) : "main");
-    const detected = options.localPath ? detectProfiles(options.localPath) : undefined;
-    const resolvedCommandProfile = options.commandProfile ?? detected?.commandProfile;
-    const resolvedValidationProfile = options.validationProfile ?? detected?.validationProfile;
-    const resolvedVisibility = options.visibility ?? (effectiveKind === "local" ? "local" : undefined);
-    const entry: WorkspaceCatalogEntry = {
-        id,
-        baseBranch: inferredBranch,
-        enabled: options.isEnabled,
-        agentRoles: options.agentRoles,
-        kind: effectiveKind,
-        ...(options.localPath && { localPath: options.localPath }),
-        ...(resolvedCommandProfile && { commandProfile: resolvedCommandProfile }),
-        ...(resolvedValidationProfile && { validationProfile: resolvedValidationProfile }),
-        ...(resolvedVisibility && { visibility: resolvedVisibility })
-    };
-    const result = upsertWorkspaceCatalogEntry(writableWorkspaceCatalogFilePath(), entry);
-    writeLine(`${result.created ? "Registered" : "Updated"} workspace ${result.workspace.id} in ${result.path}`);
-    return 0;
-}
-
-function removeWorkspace(arguments_: readonly string[]): number {
-    const [workspaceId, ...extra] = arguments_;
-    if (!workspaceId || extra.length > 0) {
-        throw new ConfigError("Usage: autodev workspaces remove <owner/repo|local/slug>");
-    }
-    const catalogPath = new ConfigRepository(repositoryRoot).workspaceCatalogPath();
-    const result = removeWorkspaceCatalogEntry(catalogPath, workspaceId);
-    writeLine(result.removed ? `Removed workspace ${workspaceId} from ${result.path}` : `Workspace ${workspaceId} not found in ${result.path}`);
-    return result.removed ? 0 : 1;
 }
 
 export function dispatchWorkspacesCommand(subcommand: string, arguments_: readonly string[] = []): number {
@@ -325,14 +151,8 @@ export function dispatchWorkspacesCommand(subcommand: string, arguments_: readon
         case "discover": {
             return discoverWorkspaces(arguments_);
         }
-        case "add": {
-            return addWorkspace(arguments_);
-        }
-        case "remove": {
-            return removeWorkspace(arguments_);
-        }
         case "scripts": {
-            return dispatchWorkspaceScriptsCommand(arguments_);
+            return printWorkspaceScriptsCommand(arguments_);
         }
         default: {
             throw unsupportedChoice("workspaces subcommand", subcommand, WORKSPACE_SUBCOMMANDS);

@@ -212,11 +212,10 @@ from `GET /control/github`, `PATCH /control/github/workflows/{workflowId}` and
 `update-github-managed-job-enablement` operations. The workflow and managed
 job identities travel in the operation body, the Console reads the generated
 operation paths, and the direct routes are removed.
-v55: `GET /control/mcp-tool-inventory/{server}` lists native MCP `tools/list`
-metadata per configured role through the installed role-scoped gateway,
-separate from the canonical grant catalog and observed call telemetry. The
-Core schema bounds metadata and reports complete, partial or unavailable
-coverage; the Console fetches the inventory when its MCP Tools tab opens.
+v55: the strict Core response contract for MCP tool-inventory metadata
+bounds native MCP `tools/list` results by configured role, separate from the
+canonical grant catalog and observed call telemetry. The Console presents
+complete, partial or unavailable inventory coverage in its MCP Tools tab.
 v56: Control API contract metadata moves from `GET /control/contracts` to the
 canonical Incur `get-control-api-contract` operation. The direct route and
 its duplicate path declaration are removed. The startup compatibility probe
@@ -255,12 +254,25 @@ v63: the MCP Runtime observation and applied-state reads move from
 Incur `get-mcp-runtime` and `get-mcp-applied` operations. Their direct routes
 are removed, and the Console uses the generated operation paths while keeping
 live gateway evidence separate from declared and applied MCP configuration.
+v64: provider reset, provider agent limits, model-API host selection, and live
+provider checks move to canonical Incur operations. The Console uses the
+generated operation paths, the direct mutation routes are removed, and the
+Router keeps its serialized persistence, rollback, reconciliation, and live
+probe lifecycle behavior.
+v65: the orchestrator concurrency update moves from a direct Control API route
+to the canonical Incur `update-runtime-concurrency` operation. The Console
+uses its generated path and retains operator authorization, revision
+compare-and-swap, persisted rollback, enforcement reconciliation, and audit.
+v66: MCP tool inventory moves to canonical Incur `get-mcp-tool-inventory`,
+which delegates native role-scoped `tools/list` discovery to the installed
+gateway. The Console uses generated operation types behind its same-origin
+`/api/mcps/{name}/tools` boundary.
 */
 export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
 
 export const CONTROL_API_CONTRACT = {
     schema: "autodev-control-api-contract-v1",
-    version: 64
+    version: 66
 } as const;
 
 export const controlApiContractResponseSchema = z

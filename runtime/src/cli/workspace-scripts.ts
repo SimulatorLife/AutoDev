@@ -1,78 +1,20 @@
 /**
-`autodev workspaces scripts <owner/repo> [list|approve|revoke] [--path <checkout>]`
+`autodev workspaces scripts <owner/repo> [list] [--path <checkout>]`
 
-The operator's side of `run_script`: review the scripts a workspace's tracked
-`autodev.jsonc` declares, and approve or revoke exactly those entries. An
-approval is stored by Workspaces outside the repository and covers each entry
-field for field, so any later change to the declaration is pending again.
+Read the scripts declared by the checkout's tracked `autodev.jsonc` and compare
+them with the operator's current approval. Approvals are managed through the
+canonical workspace command scripts operation.
 */
-import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import {
-    WORKSPACE_CONFIG_FILE,
-    type WorkspaceCommandsSection,
-    type WorkspaceScriptEntry,
-    workspaceScriptStatuses
-} from "@simulatorlife/autodev-core";
-import { ConfigRepository, readRepositoryWorkspaceId, readWorkspaceConfig } from "@simulatorlife/autodev-data";
-import { WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
+import type { WorkspaceScriptEntry } from "@simulatorlife/autodev-core";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-export const WORKSPACE_SCRIPTS_ACTIONS = ["list", "approve", "revoke"] as const;
-const USAGE = `Usage: autodev workspaces scripts <owner/repo> [${WORKSPACE_SCRIPTS_ACTIONS.join("|")}] [--path <checkout>]`;
+import { readWorkspaceCommandScriptStatuses, WorkspaceCommandScriptsError } from "../operations/workspace-command-scripts.ts";
 
-export interface WorkspaceScriptsDependencies {
-    readonly approvals: WorkspaceCommandScriptsApprovalRepository;
-    readonly catalogLocalPath: (workspaceId: string) => string | null;
-    readonly cwd: () => string;
-    readonly now: () => Date;
-}
-
-function defaultDependencies(): WorkspaceScriptsDependencies {
-    return {
-        approvals: new WorkspaceCommandScriptsApprovalRepository(),
-        catalogLocalPath(workspaceId) {
-            const read = new ConfigRepository(path.resolve(resolveRuntimeSourceRoot(import.meta.dirname))).readWorkspaceCatalog();
-            if (read.status !== "valid") return null;
-            return read.workspaces.find((entry) => entry.id === workspaceId)?.localPath ?? null;
-        },
-        cwd: () => process.cwd(),
-        now: () => new Date()
-    };
-}
-
-/**
-The checkout to read: `--path`, the catalogue's local path, or the current
-directory when it is a clone of the workspace.
-*/
-function resolveCheckout(workspaceId: string, explicitPath: string | undefined, dependencies: WorkspaceScriptsDependencies): string {
-    if (explicitPath) return realpathSync(explicitPath);
-    const cataloged = dependencies.catalogLocalPath(workspaceId);
-    if (cataloged) return realpathSync(cataloged);
-    const cwd = dependencies.cwd();
-    if (readRepositoryWorkspaceId(cwd, [workspaceId]) === workspaceId) return realpathSync(cwd);
-    throw new ConfigError(`No local checkout is known for ${workspaceId}; pass --path <checkout>.`);
-}
-
-function readDeclaration(checkout: string): WorkspaceCommandsSection | null {
-    const read = readWorkspaceConfig(checkout);
-    if (read.status === "invalid") throw new ConfigError(`${path.join(checkout, WORKSPACE_CONFIG_FILE)}: ${read.message}`);
-    return read.status === "valid" ? read.config.commands : null;
-}
-
-/**
-Script names the checkout's own manifest defines, or null when it has no
-manifest the CLI can read (only package.json is checked).
-*/
-function manifestScripts(checkout: string): ReadonlySet<string> | null {
-    const manifest = path.join(checkout, "package.json");
-    if (!existsSync(manifest)) return null;
-    const parsed = JSON.parse(readFileSync(manifest, "utf8")) as { scripts?: Record<string, unknown> };
-    return new Set(Object.keys(parsed.scripts ?? {}));
-}
+const USAGE = "Usage: autodev workspaces scripts <owner/repo> [list] [--path <checkout>]";
 
 function describeEntry(entry: WorkspaceScriptEntry): string {
     return [
@@ -84,52 +26,38 @@ function describeEntry(entry: WorkspaceScriptEntry): string {
     ].join(" ");
 }
 
-function parseArguments(arguments_: readonly string[]): { workspaceId: string; action: string; explicitPath?: string } {
+function parseArguments(arguments_: readonly string[]): { readonly workspaceId: string; readonly checkoutPath?: string } {
     const [workspaceId, ...rest] = arguments_;
     if (!workspaceId || workspaceId.startsWith("--")) throw new ConfigError(USAGE);
-    let action = "list";
-    let explicitPath: string | undefined;
+    let checkoutPath: string | undefined;
     for (let index = 0; index < rest.length; index += 1) {
         const argument = rest[index]!;
+        if (argument === "list") continue;
         if (argument === "--path") {
-            explicitPath = rest[index + 1];
-            if (!explicitPath) throw new ConfigError(USAGE);
+            checkoutPath = rest[index + 1];
+            if (!checkoutPath) throw new ConfigError(USAGE);
             index += 1;
-        } else if ((WORKSPACE_SCRIPTS_ACTIONS as readonly string[]).includes(argument)) {
-            action = argument;
-        } else {
-            throw new ConfigError(USAGE);
+            continue;
         }
+        throw new ConfigError(USAGE);
     }
-    return { workspaceId, action, ...(explicitPath && { explicitPath }) };
+    return { workspaceId, ...(checkoutPath !== undefined && { checkoutPath }) };
 }
 
-export function dispatchWorkspaceScriptsCommand(
-    arguments_: readonly string[],
-    dependencies: WorkspaceScriptsDependencies = defaultDependencies()
-): number {
-    const { workspaceId, action, explicitPath } = parseArguments(arguments_);
-    if (action === "revoke") {
-        const removed = dependencies.approvals.revoke(workspaceId);
-        writeLine(removed ? `Revoked the command script approval of ${workspaceId}.` : `${workspaceId} had no command script approval.`);
-        return 0;
+export function printWorkspaceScriptsCommand(arguments_: readonly string[]): number {
+    const { workspaceId, checkoutPath } = parseArguments(arguments_);
+    let statuses;
+    try {
+        statuses = readWorkspaceCommandScriptStatuses(path.resolve(resolveRuntimeSourceRoot(import.meta.dirname)), process.env, {
+            workspaceId,
+            ...(checkoutPath !== undefined && { checkoutPath })
+        });
+    } catch (error) {
+        if (error instanceof WorkspaceCommandScriptsError) throw new ConfigError(error.message);
+        throw error;
     }
-    const checkout = resolveCheckout(workspaceId, explicitPath, dependencies);
-    const declared = readDeclaration(checkout);
-    if (action === "approve") {
-        if (!declared || Object.keys(declared.scripts).length === 0) {
-            throw new ConfigError(`${path.join(checkout, WORKSPACE_CONFIG_FILE)} declares no commands.scripts to approve.`);
-        }
-        const known = manifestScripts(checkout);
-        const missing = known ? Object.keys(declared.scripts).filter((name) => !known.has(name)) : [];
-        if (missing.length > 0) throw new ConfigError(`package.json defines no script named ${missing.join(", ")}.`);
-        dependencies.approvals.approve(workspaceId, declared.scripts, dependencies.now().toISOString());
-        for (const [name, entry] of Object.entries(declared.scripts)) writeLine(`approved ${name}: ${describeEntry(entry)}`);
-        return 0;
-    }
-    const statuses = workspaceScriptStatuses(declared, dependencies.approvals.read(workspaceId));
     if (statuses.length === 0) {
-        writeLine(`${path.join(checkout, WORKSPACE_CONFIG_FILE)} declares no commands.scripts.`);
+        writeLine(`${workspaceId} declares no commands.scripts.`);
         return 0;
     }
     for (const status of statuses) {

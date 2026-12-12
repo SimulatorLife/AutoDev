@@ -8,7 +8,6 @@ against one contract without re-spelled local type guards.
 import { z } from "zod";
 
 import {
-    assertPlaytestHighlightClips,
     type HumanPlaytestStudy,
     type PlaytestBatch,
     type PlaytestBatchCancellationReason,
@@ -22,10 +21,9 @@ import {
 } from "../playtesting/artifacts.ts";
 import { assertPlaytestCoverageManifest } from "../playtesting/coverage.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
-import { assertPlaytestExecutionProvenance } from "../playtesting/execution-provenance.ts";
+import { playtestEpisodeSchema } from "../playtesting/episode-schema.ts";
 import type { PlaytestHumanPreferenceCounts, PlaytestPreferenceSensitivityDecision } from "../playtesting/human-preference.ts";
 import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
-import { assertPlaytestNumericResults } from "../playtesting/metric-evaluation.ts";
 import { playtestEvidenceLocatorSchema } from "../playtesting/protocol.ts";
 import type { PlaytestArtifactReference } from "../playtesting/protocol-types.ts";
 import {
@@ -44,7 +42,6 @@ import {
     PLAYTESTS_EPISODE_SCHEMA_V4,
     PLAYTESTS_EPISODE_SCHEMA_V5,
     PLAYTESTS_EPISODE_SCHEMA_V6,
-    PLAYTESTS_EPISODE_TERMINATION_REASONS,
     PLAYTESTS_SESSION_REVIEW_SCHEMA,
     type PlaytestSessionReference
 } from "../playtesting/types.ts";
@@ -1110,28 +1107,8 @@ function isValidBatchRecord(value: Record<string, unknown>, workspaceId: string)
 }
 
 function isValidEpisodeRecord(value: Record<string, unknown>, workspaceId: string): boolean {
-    const episode = value as unknown as PlaytestEpisode;
-    try {
-        assertPlaytestExecutionProvenance(episode.executionProvenance);
-        assertPlaytestNumericResults(episode.metrics);
-        if (episode.highlightClips !== undefined) {
-            assertPlaytestHighlightClips(episode.highlightClips);
-        }
-    } catch {
-        return false;
-    }
-    const termination = episode.termination;
-    return (
-        episode.identity?.workspaceId === workspaceId &&
-        isNonEmptyString(episode.episodeId) &&
-        isNonEmptyString(episode.batchId) &&
-        isCount(episode.revision) &&
-        isCount(episode.stepCount) &&
-        Array.isArray(episode.frames) &&
-        isRecord(termination) &&
-        (PLAYTESTS_EPISODE_TERMINATION_REASONS as readonly unknown[]).includes(termination.reason) &&
-        (termination.step === null || isCount(termination.step))
-    );
+    const episode = playtestEpisodeSchema.safeParse(value);
+    return episode.success && episode.data.identity.workspaceId === workspaceId;
 }
 
 function isValidPlaytestRecord<R extends ControlApiPlaytestingResource>(
@@ -1274,7 +1251,6 @@ export const controlApiPlaytestingVisualAssignmentSchema = z
 
 export type ControlApiPlaytestingVisualAssignment = z.infer<typeof controlApiPlaytestingVisualAssignmentSchema>;
 
-const playtestEpisodeCustomSchema = z.custom<PlaytestEpisode>(isRecord);
 const nullableLatestReviewSchema = z.custom<PlaytestSessionReview | null>((value) => value === null || sessionReviewSchema.safeParse(value).success);
 const nullableLatestDiscoveryReviewSchema = z.custom<PlaytestDiscoverySessionReview | null>((value) => {
     if (value === null) return true;
@@ -1292,7 +1268,7 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
         workspaceId: workspaceIdSchema,
         resource: z.literal("episode"),
         readOnly: z.literal(true),
-        record: playtestEpisodeCustomSchema,
+        record: playtestEpisodeSchema,
         latestReview: nullableLatestReviewSchema,
         latestDiscoveryReview: nullableLatestDiscoveryReviewSchema,
         visualAssignment: controlApiPlaytestingVisualAssignmentSchema.nullable()

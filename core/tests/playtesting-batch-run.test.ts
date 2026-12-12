@@ -115,6 +115,9 @@ test("batch assignment validation rejects duplicates, malformed and oversized in
         /Duplicate playtest assignment content/
     );
     assert.throws(() => assertPlaytestBatchAssignments([assignment({ maxSteps: 0 })]), /malformed/);
+    assert.throws(() => assertPlaytestBatchAssignments([{ ...assignment(), cohort: null }]), /malformed/u);
+    assert.doesNotThrow(() => assertPlaytestBatchAssignments([{ ...assignment(), cohort: null }], true));
+    assert.throws(() => assertPlaytestBatchAssignments([{ ...assignment(), unexpected: true }]), /malformed/u);
     // Repeated seed text across policies/scenarios is a legitimate paired design.
     assert.doesNotThrow(() =>
         assertPlaytestBatchAssignments([
@@ -149,6 +152,16 @@ test("assignment manifest binds a canonical content hash over the frozen invento
             ...frozen,
             contentHash: "not-a-digest"
         })
+    );
+    assert.throws(() => assertPlaytestAssignmentManifest({ ...frozen, unexpected: true }), /Adapter assignment manifest is malformed/u);
+    assert.throws(() => assertPlaytestAssignmentManifest({ ...frozen, approvalRevision: 1.5 }), /Adapter assignment manifest is malformed/u);
+    assert.throws(
+        () =>
+            assertPlaytestAssignmentManifest({
+                ...frozen,
+                assignments: frozen.assignments.map((value) => ({ ...value, unexpected: true }))
+            }),
+        /A playtest batch assignment is malformed/u
     );
 });
 
@@ -589,6 +602,11 @@ test("visual assignment manifests preserve URL-only identity without adapter fie
         contentHash: createHash("sha256").update(playtestAssignmentManifestHashInput(base)).digest("hex")
     };
     assert.doesNotThrow(() => assertPlaytestAssignmentManifest(frozen));
+    assert.throws(() => assertPlaytestAssignmentManifest({ ...frozen, unexpected: true }), /Visual assignment manifest is malformed/u);
+    assert.throws(
+        () => assertPlaytestAssignmentManifest({ ...frozen, limits: { ...limits, unexpected: true } }),
+        /Visual assignment manifest limits are malformed/u
+    );
 
     assert.throws(
         () =>

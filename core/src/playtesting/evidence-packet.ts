@@ -5,6 +5,7 @@ Deterministic selection and validation for bounded confirmatory analyst evidence
 import { isCount, isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import { compareStrings } from "../shared/sorting.ts";
+import { isBoundedText as isText } from "../shared/text-guards.ts";
 import {
     type PlaytestAdapterEpisode,
     type PlaytestCoverageManifest,
@@ -34,7 +35,6 @@ import {
     buildBoundedEvidenceWindows,
     hasMandatoryEventEvidenceValue,
     isPlaytestEvidencePacketId,
-    isText,
     MAX_EVIDENCE_PACKET_BYTES,
     MAX_EVIDENCE_PACKET_STEPS,
     MAX_EVIDENCE_PACKET_WINDOWS,

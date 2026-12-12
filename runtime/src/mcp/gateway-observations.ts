@@ -34,7 +34,7 @@ import {
     safeAutoDevelopmentSessionId
 } from "@simulatorlife/autodev-core";
 import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
-import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { z } from "zod";
 
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
@@ -89,7 +89,7 @@ export function gatewayInvocation(invocation: GatewayInvocation): GatewayInvocat
         server: invocation.server,
         tool: invocation.tool,
         role: safeAutoDevelopmentAgentRole(invocation.role) ?? null,
-        workspace: safeAutoDevWorkspaceKey(invocation.workspace) ?? null,
+        workspace: safeAutoDevelopmentWorkspaceKey(invocation.workspace) ?? null,
         sessionId: safeAutoDevelopmentSessionId(invocation.sessionId) ?? null
     };
 }

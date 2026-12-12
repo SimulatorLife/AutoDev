@@ -10,11 +10,16 @@ The approval authorizes a checkout, not one commit: every batch runs the
 checkout's latest committed build, resolved by the Runtime at batch start
 and recorded as that batch's {@link WorkspacePlaytestBuild}.
 */
+import { z } from "zod";
+
 import { hasControlCharacters } from "../shared/control-characters.ts";
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 
 export const WORKSPACE_PLAYTEST_APPROVAL_SCHEMA = "autodev-workspace-playtest-approval-v2" as const;
+
+const MAX_MEMORY_BYTES = 64 * 1024 * 1024 * 1024;
+const MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024;
 
 export interface WorkspacePlaytestLimits {
     readonly cpuCores: number;
@@ -27,6 +32,27 @@ export interface WorkspacePlaytestLimits {
     readonly maxStepsPerEpisode: number;
     readonly critiqueCount: number;
 }
+
+function boundedPlaytestLimit(field: string, minimum: number, maximum: number): z.ZodNumber {
+    return z.number().refine((amount) => Number.isSafeInteger(amount) && amount >= minimum && amount <= maximum, {
+        error: "Playtest resource limit " + field + " is out of range."
+    });
+}
+
+/** Strict resource budget accepted in a Workspaces-owned adapter approval. */
+export const workspacePlaytestLimitsSchema = z.strictObject({
+    cpuCores: z.number().refine((amount) => Number.isFinite(amount) && amount > 0 && amount <= 16, {
+        error: "Playtest resource limit cpuCores is out of range."
+    }),
+    memoryBytes: boundedPlaytestLimit("memoryBytes", 64 * 1024 * 1024, MAX_MEMORY_BYTES),
+    processCount: boundedPlaytestLimit("processCount", 1, 1024),
+    wallTimeMs: boundedPlaytestLimit("wallTimeMs", 1000, 3_600_000),
+    artifactBytes: boundedPlaytestLimit("artifactBytes", 1024, MAX_ARTIFACT_BYTES),
+    workerCount: boundedPlaytestLimit("workerCount", 1, 32),
+    episodeCount: boundedPlaytestLimit("episodeCount", 1, 1_000_000),
+    maxStepsPerEpisode: boundedPlaytestLimit("maxStepsPerEpisode", 1, 100_000),
+    critiqueCount: boundedPlaytestLimit("critiqueCount", 0, 1000)
+});
 export interface WorkspacePlaytestApproval {
     readonly schema: typeof WORKSPACE_PLAYTEST_APPROVAL_SCHEMA;
     readonly workspaceId: string;
@@ -70,9 +96,6 @@ const IMAGE_DIGEST_MARKER = "@sha256:";
 const WORKSPACE_PATH_SEPARATOR_PATTERN = /[\\/]/u;
 const ABSOLUTE_PATH_PATTERN = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/u;
 const DRIVE_PATH_PREFIX_PATTERN = /^[A-Za-z]:/u;
-const MAX_MEMORY_BYTES = 64 * 1024 * 1024 * 1024;
-const MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024;
-
 function assertWorkingDirectory(directory: unknown): void {
     if (
         typeof directory !== "string" ||
@@ -140,40 +163,9 @@ export function isWorkspacePlaytestImageDigest(value: unknown): value is string 
 }
 
 function assertLimits(value: unknown): asserts value is WorkspacePlaytestLimits {
-    if (
-        !isRecord(value) ||
-        !hasOnlyKeys(value, [
-            "cpuCores",
-            "memoryBytes",
-            "processCount",
-            "wallTimeMs",
-            "artifactBytes",
-            "workerCount",
-            "episodeCount",
-            "maxStepsPerEpisode",
-            "critiqueCount"
-        ])
-    ) {
-        throw new TypeError("Playtest resource limits must match the workspace schema.");
-    }
-    const bounds = [
-        ["memoryBytes", 64 * 1024 * 1024, MAX_MEMORY_BYTES],
-        ["processCount", 1, 1024],
-        ["wallTimeMs", 1000, 3_600_000],
-        ["artifactBytes", 1024, MAX_ARTIFACT_BYTES],
-        ["workerCount", 1, 32],
-        ["episodeCount", 1, 1_000_000],
-        ["maxStepsPerEpisode", 1, 100_000],
-        ["critiqueCount", 0, 1000]
-    ] as const;
-    for (const [field, minimum, maximum] of bounds) {
-        const count = value[field];
-        if (!Number.isSafeInteger(count) || (count as number) < minimum || (count as number) > maximum) {
-            throw new TypeError("Playtest resource limit " + field + " is out of range.");
-        }
-    }
-    if (typeof value.cpuCores !== "number" || !Number.isFinite(value.cpuCores) || value.cpuCores <= 0 || value.cpuCores > 16) {
-        throw new TypeError("Playtest resource limit cpuCores is out of range.");
+    const parsed = workspacePlaytestLimitsSchema.safeParse(value);
+    if (!parsed.success) {
+        throw new TypeError(parsed.error.issues[0]?.message ?? "Playtest resource limits must match the workspace schema.");
     }
 }
 

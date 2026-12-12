@@ -1025,6 +1025,32 @@ function roleCell(role: string | null | undefined): React.ReactNode {
     return role ? React.createElement(EntityLink, { href: agentDetailHref(role) }, role) : NOT_OBSERVED_VALUE;
 }
 
+/**
+The task and role identity columns are the same in both delegated-task tables.
+*/
+const DELEGATED_TASK_IDENTITY_COLUMNS: DataTableProperties<SessionDelegatedTaskEvidence>["columns"] = [
+    {
+        id: "taskId",
+        header: "Task",
+        cell: ({ row: { original: task } }) =>
+            React.createElement(
+                NavigationLink,
+                {
+                    href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`,
+                    className: ACTION_LINK_CLASS
+                },
+                task.taskId
+            ),
+        meta: { weight: 180, align: "tokens" }
+    },
+    {
+        id: "role",
+        header: "Role",
+        cell: ({ row: { original: task } }) => roleCell(task.role),
+        meta: { weight: 100, align: "tokens" }
+    }
+];
+
 function workspaceCell(workspace: string | null | undefined): React.ReactNode {
     if (!workspace) return NOT_OBSERVED_VALUE;
     const href = isWorkspaceId(workspace) ? workspacePath(workspace) : undefined;
@@ -1221,9 +1247,8 @@ function renderChildUsagePanel(childUsage: SessionChildUsageSummary | null | und
     const cacheSubtitle = childUsage.cacheReadInputTokens === null ? "Cache reads not observed" : `${tokens(childUsage.cacheReadInputTokens)} cached`;
     const totalSubtitle = totalTokens === null ? NOT_OBSERVED_VALUE : `${tokens(totalTokens)} total`;
     // A browser transport reports no tokens or cost, so their absence is a fact of the transport.
-    const unreported = <T,>(value: T): T | string => (childUsage.isBrowserTransportOnly ? BROWSER_TRANSPORT_UNREPORTED_LABEL : value);
-    const costValue =
-        childUsage.estimatedCostUsd === null ? unreported(NOT_OBSERVED_VALUE) : COST_FORMATTER.format(childUsage.estimatedCostUsd);
+    const unreported = <T>(value: T): T | string => (childUsage.isBrowserTransportOnly ? BROWSER_TRANSPORT_UNREPORTED_LABEL : value);
+    const costValue = childUsage.estimatedCostUsd === null ? unreported(NOT_OBSERVED_VALUE) : COST_FORMATTER.format(childUsage.estimatedCostUsd);
     const requestsCard = React.createElement(StatCard, {
         title: "Child model requests",
         value: count(childUsage.modelRequests),
@@ -1335,26 +1360,7 @@ function renderOverview(
                   React.createElement<DataTableProperties<SessionDelegatedTaskEvidence>>(DataTable, {
                       data: delegatedTasks,
                       columns: [
-                          {
-                              id: "taskId",
-                              header: "Task",
-                              cell: ({ row: { original: task } }) =>
-                                  React.createElement(
-                                      NavigationLink,
-                                      {
-                                          href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`,
-                                          className: ACTION_LINK_CLASS
-                                      },
-                                      task.taskId
-                                  ),
-                              meta: { weight: 180, align: "tokens" }
-                          },
-                          {
-                              id: "role",
-                              header: "Role",
-                              cell: ({ row: { original: task } }) => roleCell(task.role),
-                              meta: { weight: 100, align: "tokens" }
-                          },
+                          ...DELEGATED_TASK_IDENTITY_COLUMNS,
                           {
                               id: "status",
                               header: "Status",
@@ -2500,26 +2506,7 @@ function renderFailures(report: SessionDiagnosticsReport, spans: UsageSessionEvi
                   React.createElement<DataTableProperties<SessionDelegatedTaskEvidence>>(DataTable, {
                       data: failedTasks,
                       columns: [
-                          {
-                              id: "taskId",
-                              header: "Task",
-                              cell: ({ row: { original: task } }) =>
-                                  React.createElement(
-                                      NavigationLink,
-                                      {
-                                          href: `/usage?${new URLSearchParams({ taskId: task.taskId })}`,
-                                          className: ACTION_LINK_CLASS
-                                      },
-                                      task.taskId
-                                  ),
-                              meta: { weight: 180, align: "tokens" }
-                          },
-                          {
-                              id: "role",
-                              header: "Role",
-                              cell: ({ row: { original: task } }) => roleCell(task.role),
-                              meta: { weight: 100, align: "tokens" }
-                          },
+                          ...DELEGATED_TASK_IDENTITY_COLUMNS,
                           {
                               id: "status",
                               header: "Status",

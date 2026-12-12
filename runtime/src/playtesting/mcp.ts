@@ -61,8 +61,14 @@ import {
 import { Cli, z } from "incur";
 
 import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
+import {
+    projectPlaytestingCapabilities,
+    type PlaytestingRunControlActor,
+    type PlaytestingRunControlApiOptions
+} from "../control-api/playtesting-run-control.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
+import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
 import { standardizePlaytestCohorts } from "./cohort-standardization-run.ts";
 import { preparePlaytestSandbox } from "./docker-sandbox.ts";
@@ -115,8 +121,7 @@ import {
     requiredRunRepository,
     REVIEWER_ROLE,
     RUN_STATUS_READER_ROLES,
-    RUNTIME_VERSION,
-    withAssignmentLock
+    RUNTIME_VERSION
 } from "./run-control.ts";
 
 function preparedAnalystPacketCacheKey(session: PlaytestMcpSession, workspaceId: string, episodeId: string): string | null {
@@ -180,6 +185,9 @@ export interface PlaytestMcpOptions extends PlaytestRunControlOptions {
     use the workspace-bound repository and do not call run control.
     */
     readonly playtestRunControl: PlaytestRunControl | null;
+    readonly capabilityVisualTargetRepository?: Pick<NonNullable<PlaytestRunControlOptions["visualTargetRepository"]>, "list">;
+    readonly capabilityActor?: PlaytestingRunControlActor;
+    readonly visualReadinessProbes?: PlaytestingRunControlApiOptions["visualReadinessProbes"];
 }
 
 function requirePlaytestRunControl(control: PlaytestRunControl | null): PlaytestRunControl {
@@ -458,48 +466,18 @@ function unionStringSet(a: readonly string[], b: readonly string[]): readonly st
 /**
 Per-(workspace, fingerprint) in-process serialization point for finding
 writes. The MCP server reads the latest revision and persists the
-resulting append inside the SAME critical section keyed by
-`workspaceId::fingerprint`, so two concurrent submitReview calls that
-resolve to the same identity can never both observe the same "latest
-version" and race to insert a colliding revision. ClickHouse does NOT
-enforce cross-process uniqueness of `(workspace_id, fingerprint,
-version)` -- a distributed Runtime would still need a coordinating
-store (e.g. a lease table or a single-writer queue) to guarantee it;
-this in-process map only guarantees ordering within one Runtime
-process. Completed chains are removed from the map once settled so it
-never grows unbounded across the process lifetime.
+resulting append inside the same keyed queue, so concurrent submitReview
+calls for one identity cannot race to insert a colliding revision. ClickHouse
+does not enforce cross-process uniqueness of `(workspace_id, fingerprint,
+version)`; a distributed Runtime would still need a coordinating store. The
+shared queue removes an idle key queue after its work settles.
 */
-const findingAppendLocks = new Map<string, Promise<unknown>>();
-const batchReviewLocks = new Map<string, Promise<unknown>>();
-const crossSessionSynthesisLocks = new Map<string, Promise<void>>();
-
-function serializeByKey<T>(locks: Map<string, Promise<unknown>>, key: string, operation: () => Promise<T>): Promise<T> {
-    const previous = locks.get(key) ?? Promise.resolve();
-    const settled = (async () => {
-        try {
-            await previous;
-        } catch {
-            // A failed operation must not prevent the next queued operation.
-        }
-        return operation();
-    })();
-    const tracked = (async () => {
-        try {
-            await settled;
-        } catch {
-            // The caller observes the rejection from settled; the queue stays reusable.
-        }
-    })();
-    locks.set(key, tracked);
-    void (async () => {
-        await tracked;
-        if (locks.get(key) === tracked) locks.delete(key);
-    })();
-    return settled;
-}
+const findingAppendQueue = createKeyedSerialQueue();
+const batchReviewQueue = createKeyedSerialQueue();
+const crossSessionSynthesisQueue = createKeyedSerialQueue();
 
 function serializeBatchReview<T>(workspaceId: string, batchId: string, operation: () => Promise<T>): Promise<T> {
-    return serializeByKey(batchReviewLocks, JSON.stringify([workspaceId, batchId]), operation);
+    return batchReviewQueue(JSON.stringify([workspaceId, batchId]), operation);
 }
 
 type PlaytestReviewReceiptInput = Omit<PlaytestReviewReceipt, "status">;
@@ -583,7 +561,7 @@ async function persistBatchReviewReceipt(
 }
 
 function serializeFindingAppend<T>(workspaceId: string, fingerprint: string, operation: () => Promise<T>): Promise<T> {
-    return serializeByKey(findingAppendLocks, JSON.stringify([workspaceId, fingerprint]), operation);
+    return findingAppendQueue(JSON.stringify([workspaceId, fingerprint]), operation);
 }
 function selectWindowRange(input: {
     readonly result: PlaytestArtifactWindowReadResult;
@@ -1163,9 +1141,21 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);
                 const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
-                const capabilities = await requirePlaytestRunControl(playtestRunControl).getCapabilities(session, targetWorkspaceId);
-                const typedOutput: z.output<typeof playtestCapabilitiesOutputSchema> = capabilities;
-                return typedOutput;
+                const visualTargetRepository = options.capabilityVisualTargetRepository ?? options.visualTargetRepository;
+                const capabilityResponse = await projectPlaytestingCapabilities({
+                    session,
+                    actor: options.capabilityActor ?? {
+                        actor: session.actor,
+                        role: session.role === "operator" ? "operator" : "viewer"
+                    },
+                    workspaceId: targetWorkspaceId,
+                    options: {
+                        ...(visualTargetRepository !== undefined && { visualTargetRepository }),
+                        ...(options.visualReadinessProbes !== undefined && { visualReadinessProbes: options.visualReadinessProbes })
+                    },
+                    runControl: requirePlaytestRunControl(playtestRunControl)
+                });
+                return playtestCapabilitiesOutputSchema.parse(capabilityResponse);
             })
     });
 
@@ -1352,13 +1342,18 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     });
 
     // 5. playtest.readWindow
+    const playtestStepIndexSchema = z.preprocess(
+        (value) =>
+            typeof value === "number" || (typeof value === "string" && value.trim().length > 0) ? value : Number.NaN,
+        z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
+    );
     cli.command("readWindow", {
         description: "Read a bounded step window from an episode artifact, filtered to the requested step range.",
         options: z.object({
             episodeId: z.string().min(1).max(256),
             artifactId: z.string().min(1).max(256),
-            fromStep: z.number().int().min(0),
-            toStep: z.number().int().min(0),
+            fromStep: playtestStepIndexSchema,
+            toStep: playtestStepIndexSchema,
             maxBytes: z.number().int().min(1).max(10_000_000).optional(),
             workspaceId: z.string().min(1).max(256).optional()
         }),
@@ -2192,7 +2187,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 }
                 const repository = requiredRunRepository(playtestRepository);
                 const lockKey = JSON.stringify([workspaceId, analysisId]);
-                return withAssignmentLock(crossSessionSynthesisLocks, lockKey, async () => {
+                return crossSessionSynthesisQueue(lockKey, async () => {
                     const existing = await repository.getCrossSessionSynthesisForAnalysis(workspaceId, analysisId);
                     if (existing) return existing;
 

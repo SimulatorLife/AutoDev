@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { z } from "zod";
+
 import {
     CHATGPT_TUNNEL_SCHEMA_ID,
     chatgptTunnelMutationSchema,
@@ -12,8 +14,12 @@ import {
     controlApiMcpAppliedResponseSchema,
     controlApiMcpRuntimeResponseSchema,
     controlApiMcpServerPatchRequestSchema,
-    controlApiMcpsResponseSchema
+    controlApiMcpsResponseSchema,
+    mcpApprovedCatalogueSchema,
+    mcpServerTransportSchema,
+    mcpTargetOverrideSchema
 } from "../src/control-api/mcps.ts";
+import type { McpServerApprovedCatalogue, McpServerTransport, McpTargetOverride } from "../src/mcps/types.ts";
 
 const RECONCILIATION = {
     status: {
@@ -27,6 +33,18 @@ const RECONCILIATION = {
     },
     history: []
 };
+
+type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+
+const MCP_RESOURCE_SCHEMA_TYPE_PARITY: [
+    AreMutuallyAssignable<McpServerTransport, z.infer<typeof mcpServerTransportSchema>>,
+    AreMutuallyAssignable<McpTargetOverride, z.infer<typeof mcpTargetOverrideSchema>>,
+    AreMutuallyAssignable<McpServerApprovedCatalogue, z.infer<typeof mcpApprovedCatalogueSchema>>
+] = [true, true, true];
+
+test("MCP resource types exactly match their canonical Control API schemas", () => {
+    assert.deepEqual(MCP_RESOURCE_SCHEMA_TYPE_PARITY, [true, true, true]);
+});
 
 test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full contracts", () => {
     assert.equal(
@@ -297,6 +315,11 @@ test("mcps, mcp-runtime, mcp-applied, and chatgpt-tunnel schemas enforce full co
             runtimeKey: "runtime-key"
         }).success,
         true
+    );
+    assert.equal(chatgptTunnelMutationSchema.safeParse({ action: "rotate", expectedRevision: tunnelRevision }).success, false);
+    assert.equal(
+        chatgptTunnelMutationSchema.safeParse({ action: "disable", expectedRevision: tunnelRevision, runtimeKey: undefined }).success,
+        false
     );
     assert.equal(chatgptTunnelMutationSchema.safeParse({ action: "disable", expectedRevision: "invalid" }).success, false);
     assert.equal(

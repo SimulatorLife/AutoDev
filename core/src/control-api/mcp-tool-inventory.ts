@@ -1,6 +1,12 @@
 import { z } from "zod";
 
 export const CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID = "autodev-control-mcp-tool-inventory-v1" as const;
+export const CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME = "get-mcp-tool-inventory" as const;
+
+export const mcpToolInventoryOptionsSchema = z.strictObject({
+    server: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u).describe("Canonical MCP server name.")
+});
+export type McpToolInventoryOptions = z.infer<typeof mcpToolInventoryOptionsSchema>;
 
 export const MCP_TOOL_INVENTORY_MAX_ROLES = 64;
 export const MCP_TOOL_INVENTORY_MAX_TOOLS_PER_ROLE = 256;

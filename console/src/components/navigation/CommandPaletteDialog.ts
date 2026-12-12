@@ -1,7 +1,7 @@
 "use client";
 
 import * as Ariakit from "@ariakit/react";
-import { CANONICAL_NAV_GROUPS, type CanonicalNavSection, canonicalSectionPurpose } from "@simulatorlife/autodev-core";
+import { CANONICAL_NAV_GROUPS, type CanonicalNavSection, canonicalSectionPurpose } from "../../lib/navigation.ts";
 import React from "react";
 
 import { canonicalNavPath } from "../../lib/routes.ts";

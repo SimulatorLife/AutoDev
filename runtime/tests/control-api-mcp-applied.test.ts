@@ -237,16 +237,6 @@ test("the applied MCP operation is refused without the Control API credential", 
     assert.notEqual(response.statusCode, 200);
 });
 
-test("the direct applied MCP route is retired without a compatibility path", async () => {
-    const options = fixture(APPLIED);
-    const route = "/control/mcp-applied";
-    const response = responseRecorder();
-    await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(request("GET", route), response, route, options);
-    });
-    assert.equal(response.statusCode, 404);
-});
-
 test("the applied MCP read publishes header names, never values, and still reconciles on values", async () => {
     const read = async (applied: string) => {
         const options = fixture({

@@ -11,6 +11,7 @@ module implements.
 export * from "./adapter-binding.ts";
 export * from "./analysis-cost.ts";
 export * from "./artifacts.ts";
+export * from "./episode-schema.ts";
 export * from "./batch-run.ts";
 export * from "./benchmark.ts";
 export * from "./branching.ts";

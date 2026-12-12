@@ -37,7 +37,7 @@ Resource identity: the producer's own `service.name` and `service.version`
 are layered on top of the env-detected resource (`OTEL_RESOURCE_ATTRIBUTES`,
 `OTEL_SERVICE_NAME`) so the producer is identifiable regardless of the
 operator-set `OTEL_SERVICE_NAME`. Validated AutoDev context is only
-attached after `safeAutoDevWorkspaceKey` / `safeAutoDevelopmentAgentRole`
+attached after `safeAutoDevelopmentWorkspaceKey` / `safeAutoDevelopmentAgentRole`
 accept the value, so the same privacy contract holds for inherited
 attributes.
 
@@ -104,7 +104,7 @@ import {
     readOtlpTraceEndpoint,
     resolveOtlpSignalEndpoint
 } from "@simulatorlife/autodev-runtime/telemetry/otlp-config";
-import { safeAutoDevWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
+import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 import { buildOtlpSpanProcessors, registerTracerProvider } from "@simulatorlife/autodev-runtime/telemetry/tracer-provider";
 
 import type { CommandSchedulingEvent } from "./command-scheduler.ts";
@@ -333,7 +333,7 @@ function declaredProducer(): McpTelemetryProducer | null {
 Build the resource the producer attaches to its spans: an explicit producer
 `service.name` and `service.version`, merged with the env-detected
 attributes (`OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME`). AutoDev
-context is validated through `safeAutoDevWorkspaceKey` /
+context is validated through `safeAutoDevelopmentWorkspaceKey` /
 `safeAutoDevelopmentAgentRole` before it can become telemetry; missing or
 unsafe values are dropped.
 
@@ -356,7 +356,7 @@ function buildResource(producer: McpTelemetryProducer): Resource {
     // OTEL_SERVICE_NAME=autodev-router cannot mislabel these spans.
     merged[ATTR_SERVICE_NAME] = producer.serviceName;
     merged[ATTR_SERVICE_VERSION] = INSTRUMENTATION_VERSION;
-    const workspace = safeAutoDevWorkspaceKey(
+    const workspace = safeAutoDevelopmentWorkspaceKey(
         commandExecutionContextState.value ? commandExecutionContextState.value.workspace : merged[ATTR_AUTODEV_WORKSPACE]
     );
     if (workspace) merged[ATTR_AUTODEV_WORKSPACE] = workspace;
@@ -658,7 +658,7 @@ function correlationAttributes(correlation: McpToolCallCorrelation | undefined):
     if (toolName) attributes["autodev.mcp.tool.name"] = toolName;
     const role = safeAutoDevelopmentAgentRole(correlation?.role);
     if (role) attributes[ATTR_AUTODEV_AGENT_ROLE] = role;
-    const workspace = safeAutoDevWorkspaceKey(correlation?.workspace);
+    const workspace = safeAutoDevelopmentWorkspaceKey(correlation?.workspace);
     if (workspace) attributes[ATTR_AUTODEV_WORKSPACE] = workspace;
     const sessionId = safeAutoDevelopmentSessionId(correlation?.sessionId);
     if (sessionId) attributes[ATTR_AUTODEV_SESSION_ID] = sessionId;
@@ -1064,8 +1064,8 @@ export async function recordCommandExecutionSpan(
                     ...(safeAutoDevelopmentAgentRole(executionContext.role) && {
                         [ATTR_AUTODEV_AGENT_ROLE]: safeAutoDevelopmentAgentRole(executionContext.role)!
                     }),
-                    ...(safeAutoDevWorkspaceKey(executionContext.workspace) && {
-                        [ATTR_AUTODEV_WORKSPACE]: safeAutoDevWorkspaceKey(executionContext.workspace)!
+                    ...(safeAutoDevelopmentWorkspaceKey(executionContext.workspace) && {
+                        [ATTR_AUTODEV_WORKSPACE]: safeAutoDevelopmentWorkspaceKey(executionContext.workspace)!
                     })
                 }
             },

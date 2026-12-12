@@ -6,6 +6,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PERMISSIONS_OPERATION_NAME } from "@simulatorlife/autodev-core";
+
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { errorCode, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
@@ -36,7 +38,7 @@ const POLICY_SOURCE = `{
 }
 `;
 
-const PERMISSIONS_PATH = "/control/permissions";
+const PERMISSIONS_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PERMISSIONS_OPERATION_NAME}`;
 
 interface Fixture {
     readonly repositoryRoot: string;
@@ -114,10 +116,12 @@ async function call(
     await withControlApiCredential(async () => {
         await didHandleControlApiRequest(request(method, PERMISSIONS_PATH, body, actor, token), response, PERMISSIONS_PATH, options);
     });
+    const envelope = responseBody(response) as Record<string, unknown> | null;
+    const responseData = (envelope?.data as Record<string, unknown> | undefined) ?? envelope;
     return {
         statusCode: response.statusCode,
         headers: response.headers,
-        body: responseBody(response) as Record<string, unknown> | null
+        body: responseData
     };
 }
 

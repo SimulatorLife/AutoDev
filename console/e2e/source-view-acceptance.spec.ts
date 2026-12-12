@@ -8,26 +8,27 @@ switching is a presentation action that writes nothing.
 */
 
 import { type APIRequestContext, expect, test } from "@playwright/test";
+import { CONTROL_API_HOOKS_OPERATION_NAME, CONTROL_API_PERMISSIONS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
 const FIXTURE_BASE_URL = `http://127.0.0.1:${process.env.AUTODEV_PLAYTEST_FIXTURE_PORT ?? "4311"}`;
 
 const cases = [
     {
         path: "/hooks",
-        resource: "/control/hooks",
+        operation: CONTROL_API_HOOKS_OPERATION_NAME,
         // A comment the source holds and a serialization of it would not.
         sourceMarker: "// The hook every target inherits.",
         renderedMarker: "preToolUse"
     },
     {
         path: "/hooks/preToolUse",
-        resource: "/control/hooks",
+        operation: CONTROL_API_HOOKS_OPERATION_NAME,
         sourceMarker: "// The hook every target inherits.",
         renderedMarker: "Declared for"
     },
     {
         path: "/permissions",
-        resource: "/control/permissions",
+        operation: CONTROL_API_PERMISSIONS_OPERATION_NAME,
         sourceMarker: "// The portable policy the session runs under.",
         renderedMarker: "on-request"
     }
@@ -39,11 +40,11 @@ The revision the service publishes for a resource.
 It is the revision the page shows, so the two views of the declaration are
 known to describe the same bytes rather than merely the same file.
 */
-async function publishedRevision(request: APIRequestContext, resource: string): Promise<string> {
-    const response = await request.get(`${FIXTURE_BASE_URL}${resource}`);
+async function publishedRevision(request: APIRequestContext, operation: string): Promise<string> {
+    const response = await request.get(`${FIXTURE_BASE_URL}/control/operations/${operation}`);
     expect(response.ok()).toBe(true);
-    const body = (await response.json()) as { readonly revision: string };
-    return body.revision;
+    const body = (await response.json()) as { readonly data: { readonly revision: string } };
+    return body.data.revision;
 }
 
 for (const item of cases) {
@@ -62,7 +63,7 @@ for (const item of cases) {
         await page.goto(item.path);
 
         // The revision the page names is the revision of the source it shows.
-        const revision = await publishedRevision(request, item.resource);
+        const revision = await publishedRevision(request, item.operation);
         await expect(
             item.path === "/hooks/preToolUse" ? page.getByText(revision, { exact: true }) : page.getByText(`revision ${revision.slice(0, 12)}`)
         ).toBeVisible();

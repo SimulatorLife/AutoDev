@@ -26,6 +26,10 @@ export interface WorkspaceVisualTargetUnavailable {
     readonly message: string;
 }
 
+export type ConsoleWorkspaceVisualPlaytestTargetApproval = Omit<WorkspaceVisualPlaytestTargetApproval, "progressPolicy"> & {
+    readonly progressPolicy?: WorkspaceVisualPlaytestTargetApproval["progressPolicy"] | undefined;
+};
+
 const DEFAULT_LIMITS = {
     episodeCount: 1,
     maxStepsPerEpisode: 80,
@@ -61,8 +65,11 @@ a form. A target that carries no thresholds is never cut short for not
 advancing, and the reader is told that rather than shown a number that
 would never be reached.
 */
-function noProgressLimitLabel(target: WorkspaceVisualPlaytestTargetApproval): string {
-    const effective = playtestVisualProgressPolicy(target);
+function noProgressLimitLabel(target: ConsoleWorkspaceVisualPlaytestTargetApproval): string {
+    const { progressPolicy, ...approval } = target;
+    const effective = playtestVisualProgressPolicy(
+        progressPolicy === undefined ? approval : { ...approval, progressPolicy }
+    );
     if (effective === null) {
         return "Not set: the run ends on its own budgets";
     }
@@ -118,7 +125,7 @@ function TargetCardHeading({
     target,
     isActive
 }: {
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly target: ConsoleWorkspaceVisualPlaytestTargetApproval;
     readonly isActive: boolean;
 }): React.JSX.Element {
     return React.createElement(
@@ -142,7 +149,7 @@ function TargetRevocationFields({
     target,
     pendingTargetId
 }: {
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly target: ConsoleWorkspaceVisualPlaytestTargetApproval;
     readonly pendingTargetId: string | null;
 }): React.JSX.Element {
     return React.createElement(
@@ -178,9 +185,9 @@ function TargetRevocationForm({
     pendingTargetId,
     onRevoke
 }: {
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly target: ConsoleWorkspaceVisualPlaytestTargetApproval;
     readonly pendingTargetId: string | null;
-    readonly onRevoke: (target: WorkspaceVisualPlaytestTargetApproval, reason: string) => void;
+    readonly onRevoke: (target: ConsoleWorkspaceVisualPlaytestTargetApproval, reason: string) => void;
 }): React.JSX.Element {
     return React.createElement(
         "form",
@@ -202,9 +209,9 @@ function TargetRevocationControl({
     pendingTargetId,
     onRevoke
 }: {
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly target: ConsoleWorkspaceVisualPlaytestTargetApproval;
     readonly pendingTargetId: string | null;
-    readonly onRevoke: (target: WorkspaceVisualPlaytestTargetApproval, reason: string) => void;
+    readonly onRevoke: (target: ConsoleWorkspaceVisualPlaytestTargetApproval, reason: string) => void;
 }): React.JSX.Element {
     return React.createElement(
         "div",
@@ -227,10 +234,10 @@ function TargetApprovalStatus({
     pendingTargetId,
     onRevoke
 }: {
-    readonly target: WorkspaceVisualPlaytestTargetApproval;
+    readonly target: ConsoleWorkspaceVisualPlaytestTargetApproval;
     readonly isActive: boolean;
     readonly pendingTargetId: string | null;
-    readonly onRevoke: (target: WorkspaceVisualPlaytestTargetApproval, reason: string) => void;
+    readonly onRevoke: (target: ConsoleWorkspaceVisualPlaytestTargetApproval, reason: string) => void;
 }): React.JSX.Element {
     if (isActive) return React.createElement(TargetRevocationControl, { target, pendingTargetId, onRevoke });
     return React.createElement(
@@ -241,8 +248,8 @@ function TargetApprovalStatus({
 }
 
 function targetCard(
-    target: WorkspaceVisualPlaytestTargetApproval,
-    onRevoke: (target: WorkspaceVisualPlaytestTargetApproval, reason: string) => void,
+    target: ConsoleWorkspaceVisualPlaytestTargetApproval,
+    onRevoke: (target: ConsoleWorkspaceVisualPlaytestTargetApproval, reason: string) => void,
     pendingTargetId: string | null
 ): React.JSX.Element {
     const isActive = target.revokedAt === null;
@@ -286,10 +293,10 @@ function targetCard(
 interface VisualTargetApprovalFormProperties {
     readonly workspaceId: string;
     readonly workspaceEnabled: boolean;
-    readonly targets: readonly WorkspaceVisualPlaytestTargetApproval[] | null;
+    readonly targets: readonly ConsoleWorkspaceVisualPlaytestTargetApproval[] | null;
     readonly name: string;
     readonly targetId: string;
-    readonly currentTarget: WorkspaceVisualPlaytestTargetApproval | null;
+    readonly currentTarget: ConsoleWorkspaceVisualPlaytestTargetApproval | null;
     readonly expectedRevision: string;
     readonly canApproveTarget: boolean;
     readonly pending: boolean;
@@ -457,7 +464,7 @@ function TargetApprovalFeedback({
 }: {
     readonly failure: string | null;
     readonly announcement: string;
-    readonly currentTarget: WorkspaceVisualPlaytestTargetApproval | null;
+    readonly currentTarget: ConsoleWorkspaceVisualPlaytestTargetApproval | null;
     readonly workspaceEnabled: boolean;
 }): React.JSX.Element {
     return React.createElement(
@@ -560,7 +567,7 @@ export function WorkspaceVisualPlaytestTargetManager({
 }: {
     readonly workspaceId: string;
     readonly workspaceEnabled: boolean;
-    readonly initialTargets: readonly WorkspaceVisualPlaytestTargetApproval[] | null;
+    readonly initialTargets: readonly ConsoleWorkspaceVisualPlaytestTargetApproval[] | null;
     readonly unavailable?: WorkspaceVisualTargetUnavailable | undefined;
 }): React.JSX.Element {
     const [targets, setTargets] = useState(initialTargets);
@@ -581,7 +588,7 @@ export function WorkspaceVisualPlaytestTargetManager({
         readonly body: URLSearchParams;
         readonly invalidMessage: string;
         readonly unreachableMessage: string;
-        readonly onSuccess: (saved: { readonly targets: readonly WorkspaceVisualPlaytestTargetApproval[] }) => void;
+        readonly onSuccess: (saved: { readonly targets: readonly ConsoleWorkspaceVisualPlaytestTargetApproval[] }) => void;
     }): Promise<void> {
         try {
             const response = await fetch(options.url, {
@@ -649,7 +656,7 @@ export function WorkspaceVisualPlaytestTargetManager({
         }
     }
 
-    async function revokeTarget(target: WorkspaceVisualPlaytestTargetApproval, reason: string): Promise<void> {
+    async function revokeTarget(target: ConsoleWorkspaceVisualPlaytestTargetApproval, reason: string): Promise<void> {
         if (!workspaceEnabled || pendingTargetId !== null) return;
         setPendingTargetId(target.targetId);
         setFailure(null);

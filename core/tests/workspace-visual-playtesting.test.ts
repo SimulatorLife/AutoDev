@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
+    workspaceVisualPlaytestLimitsSchema,
     WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
     type WorkspaceVisualPlaytestTargetApproval
 } from "../src/workspaces/visual-playtesting.ts";
@@ -39,6 +40,16 @@ function target(overrides: Partial<WorkspaceVisualPlaytestTargetApproval> = {}):
         ...overrides
     };
 }
+
+test("visual playtest limits schema rejects unknown fields and unsafe values", () => {
+    const limits = target().limits;
+    assert.deepEqual(workspaceVisualPlaytestLimitsSchema.parse(limits), limits);
+    assert.throws(() => workspaceVisualPlaytestLimitsSchema.parse({ ...limits, unexpected: true }), /unsupported shape/u);
+    assert.throws(
+        () => workspaceVisualPlaytestLimitsSchema.parse({ ...limits, episodeCount: Number.MAX_SAFE_INTEGER + 1 }),
+        /episodeCount is out of range/u
+    );
+});
 
 test("visual target approval pins exact origins, bounded input, and per-episode quotas", () => {
     assertWorkspaceVisualPlaytestTargetApproval(target());
@@ -88,7 +99,7 @@ test("visual target approval requires exact origin allowlists and known capabili
     );
     assert.throws(
         () => assertWorkspaceVisualPlaytestTargetApproval(target({ limits: { ...target().limits, wallTimeMs: 0 } })),
-        /wallTimeMs is out of range/u
+        (error: unknown) => error instanceof TypeError && /wallTimeMs is out of range/u.test(error.message)
     );
     assert.throws(
         () =>

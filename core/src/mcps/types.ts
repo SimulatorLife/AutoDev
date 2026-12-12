@@ -6,6 +6,9 @@ import type {
     externalWorkspaceAdmissionsStatusSchema,
     externalWorkspaceBindingViewSchema,
     externalWorkspaceRevocationInputSchema,
+    mcpApprovedCatalogueSchema,
+    mcpServerTransportSchema,
+    mcpTargetOverrideSchema,
     pendingExternalWorkspaceRequestSchema
 } from "../control-api/mcps.ts";
 import type { RuleSyncValidationIssue } from "../validation/types.ts";
@@ -38,14 +41,9 @@ export interface McpPrompt {
     readonly description?: string;
 }
 
-export type McpServerTransport = "stdio" | "http" | "unknown";
+export type McpServerTransport = z.infer<typeof mcpServerTransportSchema>;
 
-export interface McpTargetOverride {
-    readonly target: string;
-    readonly enabled: boolean;
-    readonly defaultToolsApprovalMode?: string;
-    readonly enabledTools?: readonly string[];
-}
+export type McpTargetOverride = z.infer<typeof mcpTargetOverrideSchema>;
 
 /**
 Safe desired-state summary of one canonical RuleSync MCP declaration.
@@ -81,31 +79,7 @@ The states are four because the two reads are independent. An installed copy
 with no proposal to compare it against is not pending approval; it is
 approved by nobody and known to be running.
 */
-export interface McpServerApprovedCatalogue {
-    /**
-  The Runtime home whose approved copy this is.
-  */
-    readonly home: string;
-    /**
-  `approved`: the installed copy is the checkout's proposal.
-  `pending`: it is a different revision than the checkout's proposal.
-  `unavailable`: no approved copy is installed, so the backend serves none.
-  `unknown`: the proposal could not be read, so the two cannot be compared.
-  */
-    readonly state: "approved" | "pending" | "unavailable" | "unknown";
-    /**
-  The digest of the approved copy, or null when none is installed.
-  */
-    readonly approvedDigest: string | null;
-    /**
-  The digest the checkout proposes, or null when it could not be read.
-  */
-    readonly proposedDigest: string | null;
-    /**
-  Where the approved copy lives.
-  */
-    readonly approvedPath: string;
-}
+export type McpServerApprovedCatalogue = z.infer<typeof mcpApprovedCatalogueSchema>;
 
 /**
 Combined canonical declaration and generated role-exposure projection.
@@ -184,13 +158,6 @@ Tool grants by MCP server, as the shared gateway publishes them.
 */
 export type McpGatewayGrants = Record<string, string[]>;
 
-/**
-Secret-free operator view of the optional ChatGPT tunnel ingress.
-
-Tunnel facts only: the gateway's role surfaces, workspace and grants are
-published once, on the MCP catalog's `gateway`.
-*/
-export const CHATGPT_TUNNEL_CONTROL_PATH = "/control/chatgpt-tunnel";
 /**
 Operator-controlled external conversation workspace admissions for the shared
 MCP gateway. Never carries signed session grants or raw platform session IDs.

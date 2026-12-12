@@ -7,7 +7,7 @@ index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b
 -  if (req.method === 'GET') for (const [key, value] of url.searchParams) inputOptions[key] = value
 -  else {
 +  let inputOptions: Record<string, unknown> = Object.create(null)
-+  if (req.method === 'GET') {
++  if (req.method === 'GET' || req.method === 'DELETE') {
 +    for (const [key, value] of url.searchParams) {
 +      const previous = inputOptions[key]
 +      if (previous === undefined) inputOptions[key] = value
@@ -18,7 +18,7 @@ index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b
      try {
 @@ -2560,7 +2566,22 @@
    const { command, path, rest } = resolved
-+  if (req.method === 'GET') {
++  if (req.method === 'GET' || req.method === 'DELETE') {
 +    const optionsSchema = options.globals
 +      ? z.object({ ...command.options?.shape, ...options.globals.schema.shape })
 +      : command.options
@@ -267,7 +267,7 @@ index 88b0d102b99a87db69f74d7b8cbe6224dd87bec1..18c374403880996f2d61e601188dd136
 +        const params = callArgs[0];
 +        const extra = callArgs[1];
 diff --git a/dist/Cli.js b/dist/Cli.js
-index 4d6e56ccdac24cccb70980b3cd01ab19edce2280..da51ef8bec73bb7c56bb0dfb4a1ceeac3e4a88e9 100644
+index 4d6e56ccdac24cccb70980b3cd01ab19edce2280..0bd94060382f31db06997c24e9c74ddf1d3261cc 100644
 --- a/dist/Cli.js
 +++ b/dist/Cli.js
 @@ -1778,6 +1778,14 @@
@@ -277,7 +277,7 @@ index 4d6e56ccdac24cccb70980b3cd01ab19edce2280..da51ef8bec73bb7c56bb0dfb4a1ceeac
 -            inputOptions[key] = value;
 -    else {
 +    let inputOptions = Object.create(null);
-+    if (req.method === 'GET') {
++    if (req.method === 'GET' || req.method === 'DELETE') {
 +        for (const [key, value] of url.searchParams) {
 +            const previous = inputOptions[key];
 +            if (previous === undefined)
@@ -292,7 +292,7 @@ index 4d6e56ccdac24cccb70980b3cd01ab19edce2280..da51ef8bec73bb7c56bb0dfb4a1ceeac
          try {
 @@ -1832,7 +1840,22 @@
      const { command, path, rest } = resolved;
-+    if (req.method === 'GET') {
++    if (req.method === 'GET' || req.method === 'DELETE') {
 +        const optionsSchema = options.globals
 +            ? z.object({ ...command.options?.shape, ...options.globals.schema.shape })
 +            : command.options;
@@ -469,7 +469,18 @@ index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d
 diff --git a/src/Parser.ts b/src/Parser.ts
 --- a/src/Parser.ts
 +++ b/src/Parser.ts
-@@ -384,14 +384,35 @@
+@@ -281,7 +281,9 @@
+ /** Checks if an option's inner type is boolean. */
+ function isBooleanOption(name: string, schema: z.ZodObject<any> | undefined): boolean {
+   if (!schema) return false
+   const field = schema.shape[name]
+   if (!field) return false
+-  return unwrap(field).constructor.name === 'ZodBoolean'
++  const inner = unwrap(field)
++  const def = inner.def as any
++  return inner.constructor.name === 'ZodBoolean' || (def.type === 'literal' && Array.from(def.values).includes(true))
+ }
+@@ -384,14 +386,35 @@
  function coerce(value: unknown, name: string, schema: z.ZodObject<any>): unknown {
    const field = schema.shape[name]
    if (!field) return value
@@ -509,7 +520,20 @@ diff --git a/src/Parser.ts b/src/Parser.ts
 diff --git a/dist/Parser.js b/dist/Parser.js
 --- a/dist/Parser.js
 +++ b/dist/Parser.js
-@@ -337,14 +337,38 @@
+@@ -237,9 +237,11 @@
+ /** Checks if an option's inner type is boolean. */
+ function isBooleanOption(name, schema) {
+     if (!schema)
+         return false;
+     const field = schema.shape[name];
+     if (!field)
+         return false;
+-    return unwrap(field).constructor.name === 'ZodBoolean';
++    const inner = unwrap(field);
++    const def = inner.def;
++    return inner.constructor.name === 'ZodBoolean' || (def.type === 'literal' && Array.from(def.values).includes(true));
+ }
+@@ -337,14 +339,38 @@
  function coerce(value, name, schema) {
      const field = schema.shape[name];
      if (!field)
