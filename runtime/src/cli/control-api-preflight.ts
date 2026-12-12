@@ -5,6 +5,8 @@ import {
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
     controlApiContractResponseSchema,
     controlApiEvaluationsResponseSchema,
     controlApiPlaytestingCapabilitiesPreflightSchema,
@@ -145,7 +147,7 @@ type ControlApiProbe = (pathAndQuery: string) => Promise<ControlApiProbeResponse
 async function verifyProviderModelDiscovery(request: ControlApiProbe, expectedProviders: ReadonlySet<string>): Promise<void> {
     let result: ControlApiProbeResponse;
     try {
-        result = await request("/control/provider-models");
+        result = await request(`${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`);
     } catch {
         throw unavailableError("the provider-model discovery endpoint did not respond");
     }
@@ -155,7 +157,7 @@ async function verifyProviderModelDiscovery(request: ControlApiProbe, expectedPr
     if (result.response.status >= 500) {
         throw unavailableError(`the provider-model discovery endpoint returned HTTP ${result.response.status}`);
     }
-    if (!result.response.ok || !isControlApiProviderModelsResponse(result.body, expectedProviders)) {
+    if (!result.response.ok || !isControlApiProviderModelsResponse(isRecord(result.body) ? result.body.data : undefined, expectedProviders)) {
         throw startupError("the provider-model discovery response contract is missing");
     }
 }
@@ -251,7 +253,7 @@ async function verifyControlApiCompatibilityOnce(
 
     let providers: Awaited<ReturnType<typeof request>>;
     try {
-        providers = await request("/control/providers");
+        providers = await request(`${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`);
     } catch {
         throw unavailableError("the Providers endpoint did not respond");
     }
@@ -261,7 +263,7 @@ async function verifyControlApiCompatibilityOnce(
     if (providers.response.status >= 500) {
         throw unavailableError(`the Providers endpoint returned HTTP ${providers.response.status}`);
     }
-    const parsedProviders = controlApiProvidersResponseSchema.safeParse(providers.body);
+    const parsedProviders = controlApiProvidersResponseSchema.safeParse(isRecord(providers.body) ? providers.body.data : undefined);
     if (!providers.response.ok || !parsedProviders.success) {
         throw startupError("the current Providers v5 response contract is missing");
     }

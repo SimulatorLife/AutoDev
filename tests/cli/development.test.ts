@@ -12,6 +12,8 @@ import {
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
@@ -163,21 +165,24 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
                 version: CONTROL_API_CONTRACT.version
             }
         }),
-        Response.json(providersResponseBody("copilot")),
+        Response.json({ ok: true, data: providersResponseBody("copilot") }),
         Response.json({
-            schema: "autodev-control-provider-model-discovery-v2",
-            source: "runtime-provider-discovery",
-            providers: [
-                {
-                    provider: "copilot",
-                    discovery: {
-                        status: "unavailable",
-                        source: null,
-                        lastAttemptAt: null,
-                        reason: "No model listing is configured."
+            ok: true,
+            data: {
+                schema: "autodev-control-provider-model-discovery-v2",
+                source: "runtime-provider-discovery",
+                providers: [
+                    {
+                        provider: "copilot",
+                        discovery: {
+                            status: "unavailable",
+                            source: null,
+                            lastAttemptAt: null,
+                            reason: "No model listing is configured."
+                        }
                     }
-                }
-            ]
+                ]
+            }
         }),
         Response.json({
             schema: "autodev-control-playtesting-capabilities-v3",
@@ -238,8 +243,8 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
 
     assert.equal(requests.length, 6);
     assert.equal(requests[0]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`);
-    assert.equal(requests[1]?.url, "http://127.0.0.1:4101/control/providers");
-    assert.match(requests[2]?.url ?? "", /\/control\/provider-models$/u);
+    assert.equal(requests[1]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`);
+    assert.equal(requests[2]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`);
     assert.match(requests[3]?.url ?? "", /\/control\/playtesting\/capabilities\?/u);
     assert.equal(requests[5]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`);
     assert.equal(requests[0]?.headers.get("authorization"), "Bearer never-log-this");
@@ -251,11 +256,11 @@ test("dev Control API probe rejects a Runtime without the current contract hands
     const fetchImpl: typeof fetch = async (input) => {
         const url = String(input);
         requests.push(url);
-        if (url.endsWith("/control/contracts")) {
+        if (url.endsWith(`${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`)) {
             return Response.json({ error: { code: "autodev_control_api_unknown_path" } }, { status: 404 });
         }
-        if (url.endsWith("/control/providers")) {
-            return Response.json(providersResponseBody("copilot"));
+        if (url.endsWith(`${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`)) {
+            return Response.json({ ok: true, data: providersResponseBody("copilot") });
         }
         return Response.json({
             schema: "autodev-control-playtesting-capabilities-v2",
@@ -298,7 +303,7 @@ test("dev Control API probe rejects a Runtime without the current contract hands
             return true;
         }
     );
-    assert.deepEqual(requests, ["http://127.0.0.1:4101/control/contracts"]);
+    assert.deepEqual(requests, [`http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`]);
 });
 
 test("dev Control API probe names a missing contract endpoint without exposing credentials", async () => {
@@ -320,8 +325,8 @@ test("dev Control API probe rejects an older published compatibility revision", 
     await assert.rejects(
         verifyControlApiCompatibility({ baseUrl: "http://127.0.0.1:4101", serviceToken: "probe-token" }, async () =>
             Response.json({
-                schema: CONTROL_API_CONTRACT.schema,
-                version: CONTROL_API_CONTRACT.version - 1
+                ok: true,
+                data: { schema: CONTROL_API_CONTRACT.schema, version: CONTROL_API_CONTRACT.version - 1 }
             })
         ),
         (error: Error) => {
@@ -338,15 +343,15 @@ test("dev Control API probe rejects an incomplete Providers v5 response", async 
         requestCount += 1;
         return Response.json(
             requestCount === 1
-                ? {
-                      schema: CONTROL_API_CONTRACT.schema,
-                      version: CONTROL_API_CONTRACT.version
-                  }
+                ? { ok: true, data: CONTROL_API_CONTRACT }
                 : {
-                      // A provider row without the fields the v5 contract requires.
-                      schema: "autodev-control-providers-v5",
-                      quotaAxi: null,
-                      providers: [{ id: "codex" }]
+                      ok: true,
+                      data: {
+                          // A provider row without the fields the v5 contract requires.
+                          schema: "autodev-control-providers-v5",
+                          quotaAxi: null,
+                          providers: [{ id: "codex" }]
+                      }
                   }
         );
     };
@@ -367,13 +372,10 @@ test("dev Control API probe blocks a Runtime missing model-discovery states", as
     const fetchImpl: typeof fetch = async () => {
         requestCount += 1;
         if (requestCount === 1) {
-            return Response.json({
-                schema: CONTROL_API_CONTRACT.schema,
-                version: CONTROL_API_CONTRACT.version
-            });
+            return Response.json({ ok: true, data: CONTROL_API_CONTRACT });
         }
         if (requestCount === 2) {
-            return Response.json(providersResponseBody("copilot"));
+            return Response.json({ ok: true, data: providersResponseBody("copilot") });
         }
         return Response.json({ error: { code: "autodev_control_api_unknown_path" } }, { status: 404 });
     };
@@ -419,25 +421,25 @@ test("dev OpenLIT Usage config resolves the server credential and URL", () => {
 
 test("dev Control API probe rejects a Runtime that does not register Playtesting", async () => {
     const responses = [
+        Response.json({ ok: true, data: CONTROL_API_CONTRACT }),
+        Response.json({ ok: true, data: providersResponseBody("copilot") }),
         Response.json({
-            schema: CONTROL_API_CONTRACT.schema,
-            version: CONTROL_API_CONTRACT.version
-        }),
-        Response.json(providersResponseBody("copilot")),
-        Response.json({
-            schema: "autodev-control-provider-model-discovery-v2",
-            source: "runtime-provider-discovery",
-            providers: [
-                {
-                    provider: "copilot",
-                    discovery: {
-                        status: "unavailable",
-                        source: null,
-                        lastAttemptAt: null,
-                        reason: "No model listing is configured."
+            ok: true,
+            data: {
+                schema: "autodev-control-provider-model-discovery-v2",
+                source: "runtime-provider-discovery",
+                providers: [
+                    {
+                        provider: "copilot",
+                        discovery: {
+                            status: "unavailable",
+                            source: null,
+                            lastAttemptAt: null,
+                            reason: "No model listing is configured."
+                        }
                     }
-                }
-            ]
+                ]
+            }
         }),
         Response.json({ error: { code: "autodev_control_api_unknown_path" } }, { status: 404 })
     ];

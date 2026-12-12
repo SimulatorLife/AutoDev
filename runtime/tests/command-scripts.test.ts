@@ -105,7 +105,7 @@ test("a fixed argument cannot reference an option the runner does not declare, a
 test("only scripts the workspace declares and the operator approved exactly become commands", () => {
     const declared = entries({ build: { description: "Build" }, lint: { description: "Lint" } });
     const sources = {
-        readConfig: () => ({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts: declared } }),
+        readConfig: () => ({ schema: WORKSPACE_CONFIG_SCHEMA, commands: { scripts: declared }, playtest: null }),
         readApproval: () => ({
             schema: "autodev-workspace-command-scripts-approval-v1" as const,
             workspaceId: "owner/repo",

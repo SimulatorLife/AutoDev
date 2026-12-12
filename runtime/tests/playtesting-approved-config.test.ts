@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
     defaultPlaytestRegistryDefaults,
@@ -16,6 +15,7 @@ import {
 
 import { ApprovedPlaytestConfigError, loadApprovedPlaytestDefinition } from "../src/playtesting/approved-config.ts";
 import { playtestManifestHash } from "../src/playtesting/hash-chain.ts";
+import { PLAYTEST_FIXTURE_ROOT, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
 
 const OBSERVATION_SCHEMA = {
     type: "object",
@@ -69,9 +69,6 @@ const CONFIG = {
         wallTimeMinutes: 5
     },
     analysis: {
-        rubric: "playtest.rubric.json",
-        observationContract: "playtest.observation.json",
-        benchmark: null,
         critic: "auto",
         maxReviewedSessions: 5,
         reviewSelection: {
@@ -88,8 +85,7 @@ const CONFIG = {
     reporting: { githubIssues: "disabled" }
 } as const;
 
-const RUBRIC =
-    JSON.stringify({
+const RUBRIC = {
         schemaVersion: 2,
         workspaceId: "owner/fixture",
         audience: "synthetic-fixture-only",
@@ -129,9 +125,8 @@ const RUBRIC =
             }
         ],
         dimensionRubrics: []
-    }) + "\n";
-const OBSERVATION =
-    JSON.stringify({
+};
+const OBSERVATION = {
         schemaVersion: 1,
         schemaHash: playtestManifestHash(OBSERVATION_SCHEMA),
         mode: "headless",
@@ -148,7 +143,7 @@ const OBSERVATION =
         ],
         uiEquivalence: "unverified",
         conformanceFixtureHash: null
-    }) + "\n";
+};
 
 function digest(bytes: Uint8Array | string): string {
     return createHash("sha256").update(bytes).digest("hex");
@@ -196,57 +191,61 @@ function load(approved: WorkspacePlaytestApproval) {
     return loadApprovedPlaytestDefinition(approved, approved.checkoutRoot);
 }
 
-const SAMPLE_FIXTURE_ROOT = fileURLToPath(new URL("fixtures/playtesting/", import.meta.url));
+type WorkspaceDocument = { schema: string; [section: string]: unknown; playtest: Record<string, any> };
+
+function workspaceDocument(): WorkspaceDocument {
+    return {
+        schema: "autodev-workspace-config-v1",
+        playtest: {
+            config: structuredClone(CONFIG),
+            binding: structuredClone(ADAPTER_BINDING),
+            observation: structuredClone(OBSERVATION),
+            rubric: structuredClone(RUBRIC)
+        }
+    };
+}
+
+function writeWorkspace(root: string, document: WorkspaceDocument, prefix = ""): void {
+    writeFileSync(path.join(root, "autodev.jsonc"), prefix + JSON.stringify(document, null, 2) + "\n");
+}
 
 /**
-A target game checks its integration into `.autodev/` inside the checkout.
+A target game's checkout: `autodev.jsonc` at the root, adapter code in its own tree.
 */
-function autodev(root: string): string {
-    return path.join(root, ".autodev");
+function setup(edit: (document: WorkspaceDocument) => void = () => {}): { readonly root: string; readonly cleanup: () => void } {
+    const temporaryRoot = realpathSync(tmpdir());
+    const root = mkdtempSync(path.join(temporaryRoot, "approved-playtest-config-"));
+    const document = workspaceDocument();
+    edit(document);
+    writeWorkspace(root, document);
+    writeFileSync(path.join(root, "node-fixture-game.mjs"), "export function createFixtureGame() { return {}; }\n");
+    return {
+        root,
+        cleanup: () => rmSync(root, { recursive: true, force: true })
+    };
 }
 
-function integration_file(root: string, name: string): string {
-    return path.join(root, ".autodev", name);
-}
-
-function setupSampleBenchmark(): {
+function setupSampleBenchmark(edit?: Parameters<typeof writeFixtureWorkspaceConfig>[1]): {
     readonly root: string;
     readonly cleanup: () => void;
-    readonly configBytes: Buffer;
 } {
     const temporaryRoot = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(temporaryRoot, "approved-playtest-benchmark-"));
-    mkdirSync(autodev(root));
-    for (const filename of [
-        "playtest.config.json",
-        "playtest.binding.json",
-        "node-fixture-game.mjs",
-        "playtest.observation.json",
-        "playtest.rubric.json",
-        "playtest.benchmark.json"
-    ]) {
-        copyFileSync(path.join(SAMPLE_FIXTURE_ROOT, filename), integration_file(root, filename));
-    }
+    writeFixtureWorkspaceConfig(root, edit);
+    copyFileSync(path.join(PLAYTEST_FIXTURE_ROOT, "node-fixture-game.mjs"), path.join(root, "node-fixture-game.mjs"));
     return {
         root,
-        configBytes: readFileSync(integration_file(root, "playtest.config.json")),
         cleanup: () => rmSync(root, { recursive: true, force: true })
     };
 }
 
-function setup(): { readonly root: string; readonly cleanup: () => void } {
-    const temporaryRoot = realpathSync(tmpdir());
-    const root = mkdtempSync(path.join(temporaryRoot, "approved-playtest-config-"));
-    mkdirSync(autodev(root));
-    writeFileSync(integration_file(root, "playtest.config.json"), JSON.stringify(CONFIG) + "\n");
-    writeFileSync(integration_file(root, "playtest.observation.json"), OBSERVATION);
-    writeFileSync(integration_file(root, "playtest.rubric.json"), RUBRIC);
-    writeFileSync(integration_file(root, "playtest.binding.json"), JSON.stringify(ADAPTER_BINDING) + "\n");
-    writeFileSync(integration_file(root, "node-fixture-game.mjs"), "export function createFixtureGame() { return {}; }\n");
-    return {
-        root,
-        cleanup: () => rmSync(root, { recursive: true, force: true })
-    };
+function sampleApproval(root: string): WorkspacePlaytestApproval {
+    return approval(root, {
+        adapterCommand: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND],
+        allowedScenarios: ["tutorial"],
+        allowedPolicies: ["random"],
+        limits: { ...approval(root).limits, critiqueCount: 0 }
+    });
 }
 
 function expectCategory(run: () => unknown, category: ApprovedPlaytestConfigError["category"]): void {
@@ -257,20 +256,18 @@ function expectCategory(run: () => unknown, category: ApprovedPlaytestConfigErro
     });
 }
 
-function rewriteBenchmark(root: string, changes: Record<string, unknown>): void {
-    const benchmarkPath = integration_file(root, "playtest.benchmark.json");
-    const previous = JSON.parse(readFileSync(benchmarkPath, "utf8")) as Record<string, unknown>;
-    const updated = { ...previous, ...changes };
+function rehashBenchmark(benchmark: Record<string, unknown>, changes: Record<string, unknown>): Record<string, unknown> {
+    const updated = { ...benchmark, ...changes };
     delete updated.contentHash;
-    const contentHash = digest(playtestBenchmarkHashInput(updated as never));
-    writeFileSync(benchmarkPath, JSON.stringify({ ...updated, contentHash }) + "\n");
+    return { ...updated, contentHash: digest(playtestBenchmarkHashInput(updated as never)) };
 }
 
-test("approved config verifies exact raw-byte digest and bound settings without executing", () => {
+test("approved config derives configHash from the canonical playtest.config section without executing", () => {
     const fixture = setup();
     try {
         const result = load(approval(fixture.root));
-        assert.equal(result.configHash, digest(JSON.stringify(CONFIG) + "\n"));
+        assert.equal(result.configHash, playtestManifestHash(CONFIG));
+        assert.equal(result.rubricHash, playtestManifestHash(RUBRIC));
         assert.deepEqual(result.configuration.adapter.command, PLAYTESTS_GENERIC_ADAPTER_COMMAND);
         assert.deepEqual(result.configuration.scenarios, ["tutorial", "edge"]);
     } finally {
@@ -278,15 +275,30 @@ test("approved config verifies exact raw-byte digest and bound settings without 
     }
 });
 
-test("approved runtime refuses handwritten protocol commands even when exactly approved", () => {
+test("comments, formatting and the commands section never change a batch's configHash", () => {
     const fixture = setup();
     try {
-        const legacyConfig = {
-            ...CONFIG,
-            adapter: { transport: "stdio-jsonl", command: ["node", "adapter.mjs"] }
-        };
-        const configBytes = JSON.stringify(legacyConfig) + "\n";
-        writeFileSync(integration_file(fixture.root, "playtest.config.json"), configBytes);
+        const before = load(approval(fixture.root));
+        const document = workspaceDocument();
+        document.commands = { scripts: { test: { description: "Run the tests" } } };
+        writeWorkspace(fixture.root, document, "// Operator notes: a comment above everything.\n");
+        const after = load(approval(fixture.root));
+        assert.equal(after.configHash, before.configHash);
+        assert.equal(after.rubricHash, before.rubricHash);
+
+        document.playtest.config.budget = { ...CONFIG.budget, episodes: 11 };
+        writeWorkspace(fixture.root, document);
+        assert.notEqual(load(approval(fixture.root)).configHash, before.configHash);
+    } finally {
+        fixture.cleanup();
+    }
+});
+
+test("approved runtime refuses handwritten protocol commands even when exactly approved", () => {
+    const fixture = setup((document) => {
+        document.playtest.config.adapter = { transport: "stdio-jsonl", command: ["node", "adapter.mjs"] };
+    });
+    try {
         expectCategory(() => load(approval(fixture.root, { adapterCommand: ["node", "adapter.mjs"] })), "command-mismatch");
     } finally {
         fixture.cleanup();
@@ -294,31 +306,50 @@ test("approved runtime refuses handwritten protocol commands even when exactly a
 });
 
 test("approved runtime verifies the observation contract against the binding schema", () => {
+    const fixture = setup((document) => {
+        document.playtest.binding.schemas.observation = { ...OBSERVATION_SCHEMA, properties: { room: { type: "number" } } };
+    });
+    try {
+        expectCategory(() => load(approval(fixture.root)), "manifest-invalid");
+    } finally {
+        fixture.cleanup();
+    }
+});
+
+test("approved runtime binds conformanceFixtureHash to the playtest.conformance section", () => {
+    const fixture = setup((document) => {
+        document.playtest.conformance = { fixtureId: "ui-checkpoints-v1", checkpoints: [] };
+    });
+    try {
+        expectCategory(() => load(approval(fixture.root)), "manifest-invalid");
+        const document = workspaceDocument();
+        document.playtest.conformance = { fixtureId: "ui-checkpoints-v1", checkpoints: [] };
+        document.playtest.observation.conformanceFixtureHash = playtestManifestHash(document.playtest.conformance);
+        writeWorkspace(fixture.root, document);
+        assert.equal(load(approval(fixture.root)).observationContract.conformanceFixtureHash, playtestManifestHash(document.playtest.conformance));
+    } finally {
+        fixture.cleanup();
+    }
+});
+
+test("approved runtime refuses a commit without autodev.jsonc or without a playtest section", () => {
     const fixture = setup();
     try {
-        const binding = JSON.parse(readFileSync(integration_file(fixture.root, "playtest.binding.json"), "utf8")) as typeof ADAPTER_BINDING;
-        const changed = {
-            ...binding,
-            schemas: {
-                ...binding.schemas,
-                observation: {
-                    ...binding.schemas.observation,
-                    properties: { room: { type: "number" } }
-                }
-            }
-        };
-        writeFileSync(integration_file(fixture.root, "playtest.binding.json"), JSON.stringify(changed) + "\n");
-        expectCategory(() => load(approval(fixture.root)), "target-file-invalid");
+        writeFileSync(path.join(fixture.root, "autodev.jsonc"), JSON.stringify({ schema: "autodev-workspace-config-v1" }) + "\n");
+        expectCategory(() => load(approval(fixture.root)), "config-unavailable");
+        unlinkSync(path.join(fixture.root, "autodev.jsonc"));
+        expectCategory(() => load(approval(fixture.root)), "config-unavailable");
     } finally {
         fixture.cleanup();
     }
 });
 
 test("approved runtime refuses an absent adapter binding before Docker setup", () => {
-    const fixture = setup();
+    const fixture = setup((document) => {
+        delete document.playtest.binding;
+    });
     try {
-        unlinkSync(integration_file(fixture.root, "playtest.binding.json"));
-        expectCategory(() => load(approval(fixture.root)), "target-file-unavailable");
+        expectCategory(() => load(approval(fixture.root)), "config-invalid");
     } finally {
         fixture.cleanup();
     }
@@ -327,14 +358,7 @@ test("approved runtime refuses an absent adapter binding before Docker setup", (
 test("approved target bundle loads its rubric registry and content-hashed benchmark", () => {
     const fixture = setupSampleBenchmark();
     try {
-        const result = load(
-            approval(fixture.root, {
-                adapterCommand: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND],
-                allowedScenarios: ["tutorial"],
-                allowedPolicies: ["random"],
-                limits: { ...approval(fixture.root).limits, critiqueCount: 0 }
-            })
-        );
+        const result = load(sampleApproval(fixture.root));
         assert.equal(result.benchmark?.benchmarkId, "benchmark-synthetic-fixture-v1");
         assert.equal(result.benchmark?.workspaceId, "owner/fixture");
         assert.equal(result.benchmarkHash, result.benchmark?.contentHash);
@@ -349,74 +373,38 @@ test("approved target bundle loads its rubric registry and content-hashed benchm
 });
 
 test("approved target bundle refuses a stale benchmark content hash", () => {
-    const fixture = setupSampleBenchmark();
+    const fixture = setupSampleBenchmark((config) => {
+        config.playtest.benchmark.contentHash = "f".repeat(64);
+    });
     try {
-        const benchmarkPath = integration_file(fixture.root, "playtest.benchmark.json");
-        const benchmark = JSON.parse(readFileSync(benchmarkPath, "utf8")) as {
-            contentHash: string;
-            [key: string]: unknown;
-        };
-        writeFileSync(benchmarkPath, JSON.stringify({ ...benchmark, contentHash: "f".repeat(64) }) + "\n");
-        expectCategory(
-            () =>
-                load(
-                    approval(fixture.root, {
-                        adapterCommand: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND],
-                        allowedScenarios: ["tutorial"],
-                        allowedPolicies: ["random"],
-                        limits: { ...approval(fixture.root).limits, critiqueCount: 0 }
-                    })
-                ),
-            "target-file-invalid"
-        );
+        expectCategory(() => load(sampleApproval(fixture.root)), "manifest-invalid");
     } finally {
         fixture.cleanup();
     }
 });
 
 test("approved target bundle rejects a well-hashed benchmark for another workspace", () => {
-    const fixture = setupSampleBenchmark();
+    const fixture = setupSampleBenchmark((config) => {
+        config.playtest.benchmark = rehashBenchmark(config.playtest.benchmark, { workspaceId: "other/workspace" });
+    });
     try {
-        rewriteBenchmark(fixture.root, { workspaceId: "other/workspace" });
-        expectCategory(
-            () =>
-                load(
-                    approval(fixture.root, {
-                        adapterCommand: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND],
-                        allowedScenarios: ["tutorial"],
-                        allowedPolicies: ["random"],
-                        limits: { ...approval(fixture.root).limits, critiqueCount: 0 }
-                    })
-                ),
-            "benchmark-mismatch"
-        );
+        expectCategory(() => load(sampleApproval(fixture.root)), "benchmark-mismatch");
     } finally {
         fixture.cleanup();
     }
 });
 
-test("approved config derives its hash from each commit's own bytes", () => {
-    const fixture = setup();
-    try {
-        const nextBytes = JSON.stringify(CONFIG, null, 2) + "\n";
-        writeFileSync(integration_file(fixture.root, "playtest.config.json"), nextBytes);
-        assert.equal(load(approval(fixture.root)).configHash, digest(nextBytes));
-    } finally {
-        fixture.cleanup();
-    }
-});
-
-test("approved config refuses symlink files and symlink checkout roots", () => {
+test("approved config refuses a symlinked autodev.jsonc and symlink checkout roots", () => {
     const fixture = setup();
     const temporaryRoot = realpathSync(tmpdir());
     const outside = mkdtempSync(path.join(temporaryRoot, "outside-playtest-config-"));
-    const outsideFile = path.join(outside, "playtest.config.json");
-    writeFileSync(outsideFile, JSON.stringify(CONFIG) + "\n");
+    const outsideFile = path.join(outside, "autodev.jsonc");
+    writeWorkspace(outside, workspaceDocument());
     const rootLink = `${fixture.root}-link`;
     try {
-        rmSync(integration_file(fixture.root, "playtest.config.json"));
-        symlinkSync(outsideFile, integration_file(fixture.root, "playtest.config.json"));
-        expectCategory(() => load(approval(fixture.root)), "config-unavailable");
+        rmSync(path.join(fixture.root, "autodev.jsonc"));
+        symlinkSync(outsideFile, path.join(fixture.root, "autodev.jsonc"));
+        expectCategory(() => load(approval(fixture.root)), "config-invalid");
         symlinkSync(fixture.root, rootLink, "dir");
         expectCategory(() => load(approval(rootLink)), "checkout-unavailable");
     } finally {
@@ -430,53 +418,15 @@ test("approved config rejects command, scenario, policy and budget drift", () =>
     const fixture = setup();
     try {
         const base = approval(fixture.root);
-        expectCategory(
-            () =>
-                load({
-                    ...base,
-                    adapterCommand: ["node", "other.mjs"]
-                }),
-            "command-mismatch"
-        );
-        expectCategory(
-            () =>
-                load({
-                    ...base,
-                    allowedScenarios: ["missing"]
-                }),
-            "scenario-mismatch"
-        );
-        expectCategory(
-            () =>
-                load({
-                    ...base,
-                    allowedPolicies: ["missing"]
-                }),
-            "policy-mismatch"
-        );
-        expectCategory(
-            () =>
-                load({
-                    ...base,
-                    limits: { ...base.limits, workerCount: 3 }
-                }),
-            "budget-mismatch"
-        );
-        expectCategory(
-            () =>
-                load({
-                    ...base,
-                    limits: { ...base.limits, wallTimeMs: 5 * 60_000 + 1 }
-                }),
-            "budget-mismatch"
-        );
+        expectCategory(() => load({ ...base, adapterCommand: ["node", "other.mjs"] }), "command-mismatch");
+        expectCategory(() => load({ ...base, allowedScenarios: ["missing"] }), "scenario-mismatch");
+        expectCategory(() => load({ ...base, allowedPolicies: ["missing"] }), "policy-mismatch");
+        expectCategory(() => load({ ...base, limits: { ...base.limits, workerCount: 3 } }), "budget-mismatch");
+        expectCategory(() => load({ ...base, limits: { ...base.limits, wallTimeMs: 5 * 60_000 + 1 } }), "budget-mismatch");
         expectCategory(() => {
-            const overBudgetConfig =
-                JSON.stringify({
-                    ...CONFIG,
-                    analysis: { ...CONFIG.analysis, maxReviewedSessions: 6 }
-                }) + "\n";
-            writeFileSync(integration_file(fixture.root, "playtest.config.json"), overBudgetConfig);
+            const document = workspaceDocument();
+            document.playtest.config.analysis = { ...CONFIG.analysis, maxReviewedSessions: 6 };
+            writeWorkspace(fixture.root, document);
             return load(approval(fixture.root));
         }, "budget-mismatch");
     } finally {
@@ -484,28 +434,24 @@ test("approved config rejects command, scenario, policy and budget drift", () =>
     }
 });
 
-test("approved config fails closed on invalid UTF-8, malformed schema and revoked approval", () => {
+test("approved config fails closed on invalid UTF-8, malformed sections, an invalid rubric and revoked approval", () => {
     const fixture = setup();
     try {
-        writeFileSync(integration_file(fixture.root, "playtest.config.json"), Buffer.from([0xff, 0xfe]));
+        writeFileSync(path.join(fixture.root, "autodev.jsonc"), Buffer.from([0xff, 0xfe]));
         expectCategory(() => load(approval(fixture.root)), "config-invalid");
-        writeFileSync(integration_file(fixture.root, "playtest.config.json"), JSON.stringify({ ...CONFIG, extra: true }) + "\n");
+        const extra = workspaceDocument();
+        extra.playtest.config = { ...CONFIG, extra: true };
+        writeWorkspace(fixture.root, extra);
         expectCategory(() => load(approval(fixture.root)), "config-invalid");
-        writeFileSync(integration_file(fixture.root, "playtest.config.json"), JSON.stringify(CONFIG) + "\n");
-        writeFileSync(integration_file(fixture.root, "playtest.observation.json"), "{}\n");
-        expectCategory(() => load(approval(fixture.root)), "target-file-invalid");
-        writeFileSync(integration_file(fixture.root, "playtest.observation.json"), OBSERVATION);
-        const linkedObservation = `${fixture.root}-observation-link`;
-        symlinkSync(integration_file(fixture.root, "playtest.observation.json"), linkedObservation);
-        rmSync(integration_file(fixture.root, "playtest.observation.json"));
-        symlinkSync(linkedObservation, integration_file(fixture.root, "playtest.observation.json"));
-        expectCategory(() => load(approval(fixture.root)), "target-file-unavailable");
-        unlinkSync(integration_file(fixture.root, "playtest.observation.json"));
-        unlinkSync(linkedObservation);
-        writeFileSync(integration_file(fixture.root, "playtest.observation.json"), OBSERVATION);
-        rmSync(integration_file(fixture.root, "playtest.rubric.json"));
-        expectCategory(() => load(approval(fixture.root)), "target-file-unavailable");
-        writeFileSync(integration_file(fixture.root, "playtest.rubric.json"), RUBRIC);
+        const emptyObservation = workspaceDocument();
+        emptyObservation.playtest.observation = {};
+        writeWorkspace(fixture.root, emptyObservation);
+        expectCategory(() => load(approval(fixture.root)), "config-invalid");
+        const foreignRubric = workspaceDocument();
+        foreignRubric.playtest.rubric = { ...RUBRIC, workspaceId: "other/workspace" };
+        writeWorkspace(fixture.root, foreignRubric);
+        expectCategory(() => load(approval(fixture.root)), "manifest-invalid");
+        writeWorkspace(fixture.root, workspaceDocument());
         expectCategory(
             () =>
                 load(
@@ -525,10 +471,8 @@ test("approved config fails closed on invalid UTF-8, malformed schema and revoke
 test("approved config bounds bytes before parsing", () => {
     const fixture = setup();
     try {
-        writeFileSync(integration_file(fixture.root, "playtest.config.json"), Buffer.alloc(1024 * 1024 + 1));
-        const info = lstatSync(integration_file(fixture.root, "playtest.config.json"));
-        assert.equal(info.size, 1024 * 1024 + 1);
-        expectCategory(() => load(approval(fixture.root)), "config-too-large");
+        writeFileSync(path.join(fixture.root, "autodev.jsonc"), Buffer.alloc(1024 * 1024 + 1));
+        expectCategory(() => load(approval(fixture.root)), "config-invalid");
     } finally {
         fixture.cleanup();
     }

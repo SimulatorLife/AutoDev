@@ -2494,7 +2494,7 @@ test("workspace approval binds a local checkout (not a commit), immutable image,
     );
 });
 
-test("playtest.config.json validates a bounded target-owned adapter and analysis manifest", () => {
+test("the playtest.config section validates a bounded target-owned adapter and analysis plan", () => {
     const config = {
         schemaVersion: 1,
         adapter: {
@@ -2512,9 +2512,6 @@ test("playtest.config.json validates a bounded target-owned adapter and analysis
             wallTimeMinutes: 60
         },
         analysis: {
-            rubric: "playtest.rubric.json",
-            observationContract: "playtest.observation.json",
-            benchmark: "playtest.benchmark.json",
             critic: "auto",
             maxReviewedSessions: 40,
             reviewSelection: {
@@ -2589,14 +2586,6 @@ test("playtest.config.json validates a bounded target-owned adapter and analysis
         () =>
             assertPlaytestGameConfig({
                 ...config,
-                analysis: { ...config.analysis, rubric: "../outside.json" }
-            }),
-        /workspace-relative/u
-    );
-    assert.throws(
-        () =>
-            assertPlaytestGameConfig({
-                ...config,
                 budget: { ...config.budget, workers: 33 }
             }),
         /budget.workers/u
@@ -2609,33 +2598,4 @@ test("playtest.config.json validates a bounded target-owned adapter and analysis
             }),
         /scenarioFamilies/u
     );
-    assert.throws(
-        () =>
-            assertPlaytestGameConfig({
-                ...config,
-                analysis: { ...config.analysis, observationContract: "../outside.json" }
-            }),
-        /analysis.observationContract.*workspace-relative/u
-    );
-    assert.throws(
-        () =>
-            assertPlaytestGameConfig({
-                ...config,
-                analysis: {
-                    ...config.analysis,
-                    observationContract: "C:outside.json"
-                }
-            }),
-        /analysis.observationContract.*workspace-relative/u
-    );
-    for (const invalidPath of [".", " playtest.observation.json", "x\0y", "x".repeat(1025)]) {
-        assert.throws(
-            () =>
-                assertPlaytestGameConfig({
-                    ...config,
-                    analysis: { ...config.analysis, observationContract: invalidPath }
-                }),
-            /analysis.observationContract.*workspace-relative/u
-        );
-    }
 });

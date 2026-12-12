@@ -1,47 +1,19 @@
 /**
 Workspaces-owned, owner-only local persistence for exact playtest approvals.
+
+One current approval revision per canonical workspace, kept in a
+`PrivateWorkspaceRecordStore` outside every repository, so a workspace agent
+that edits its checkout cannot approve its own playtests.
 */
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { assertWorkspacePlaytestApproval, WORKSPACE_PLAYTEST_APPROVAL_SCHEMA, type WorkspacePlaytestApproval } from "@simulatorlife/autodev-core";
+import { assertWorkspacePlaytestApproval, type WorkspacePlaytestApproval } from "@simulatorlife/autodev-core";
 
-import { atomicWriteSync } from "../files/atomic-write.ts";
-import { isPathWithin } from "../files/path-containment.ts";
+import { assertCanonicalWorkspaceId, PrivateWorkspaceRecordStore, PrivateWorkspaceRecordStoreError } from "./private-workspace-record-store.ts";
 
-const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
-const OWNER_DIRECTORY_MODE = 0o700;
-const OWNER_FILE_MODE = 0o600;
-const APPROVAL_SCHEMA_V1 = "autodev-workspace-playtest-approval-v1";
-/**
-v1 pinned one commit; v2 authorizes the checkout's latest committed build.
-*/
-const V1_PINNED_BUILD_FIELDS = ["buildSha", "gameBuild", "playtestConfigHash"] as const;
-
-/**
-One-way migration of a stored v1 approval: the pinned commit, game build
-and config hash are dropped because v2 resolves them per batch. Everything
-the operator authorized (checkout, image, command, grants, limits) is kept.
-*/
-function migrateStoredApproval(value: unknown): {
-    readonly value: unknown;
-    readonly migrated: boolean;
-} {
-    if (typeof value !== "object" || value === null || Array.isArray(value) || (value as { schema?: unknown }).schema !== APPROVAL_SCHEMA_V1) {
-        return { value, migrated: false };
-    }
-    const next: Record<string, unknown> = {
-        ...(value as Record<string, unknown>),
-        schema: WORKSPACE_PLAYTEST_APPROVAL_SCHEMA
-    };
-    for (const field of V1_PINNED_BUILD_FIELDS) delete next[field];
-    return { value: next, migrated: true };
-}
-
-export function defaultWorkspacePlaytestApprovalRoot(): string {
-    const codexHome = process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
+export function defaultWorkspacePlaytestApprovalRoot(environment: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+    const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
     return path.join(codexHome, "workspaces", "playtesting-approvals");
 }
 
@@ -57,123 +29,35 @@ export class WorkspacePlaytestApprovalConflictError extends Error {
     }
 }
 
-export class WorkspacePlaytestApprovalStoreError extends Error {
-    constructor(message: string, cause?: unknown) {
-        super(message, cause === undefined ? {} : { cause });
-        this.name = "WorkspacePlaytestApprovalStoreError";
-    }
-}
-
-function assertWorkspaceId(workspaceId: string): void {
-    if (!WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        throw new TypeError("Workspace id must be a canonical owner/repository key.");
-    }
-}
-
-function workspaceKey(workspaceId: string): string {
-    return createHash("sha256").update(workspaceId).digest("hex");
-}
-
-function ensurePrivateDirectory(directory: string, root: string): void {
-    if (!isPathWithin(root, directory)) {
-        throw new WorkspacePlaytestApprovalStoreError("Approval directory escaped its local Workspaces root.");
-    }
-    if (!existsSync(directory)) {
-        mkdirSync(directory, { recursive: true, mode: OWNER_DIRECTORY_MODE });
-        chmodSync(directory, OWNER_DIRECTORY_MODE);
-    }
-    const info = lstatSync(directory);
-    if (!info.isDirectory() || info.isSymbolicLink()) {
-        throw new WorkspacePlaytestApprovalStoreError("Workspace approval directories must be real directories, not symlinks.");
-    }
-    const canonical = realpathSync(directory);
-    if (!isPathWithin(root, canonical)) {
-        throw new WorkspacePlaytestApprovalStoreError("Workspace approval directory resolves outside its local root.");
-    }
-    chmodSync(directory, OWNER_DIRECTORY_MODE);
-}
-
-/**
-The repository persists one current approval revision per canonical
-workspace. The file is not checked into the game repository, and its ID is a
-one-way digest so repository names never become filesystem path segments.
-*/
 export class WorkspacePlaytestApprovalRepository {
-    private readonly root: string;
+    private readonly store: PrivateWorkspaceRecordStore;
 
     constructor(rootDirectory: string = defaultWorkspacePlaytestApprovalRoot()) {
-        const absolute = path.resolve(rootDirectory);
-        if (!existsSync(absolute)) {
-            mkdirSync(absolute, { recursive: true, mode: OWNER_DIRECTORY_MODE });
-            chmodSync(absolute, OWNER_DIRECTORY_MODE);
-        }
-        const stat = lstatSync(absolute);
-        if (!stat.isDirectory() || stat.isSymbolicLink()) {
-            throw new WorkspacePlaytestApprovalStoreError("Workspace approval root must be a real local directory.");
-        }
-        this.root = realpathSync(absolute);
-        if (this.root !== absolute) {
-            throw new WorkspacePlaytestApprovalStoreError("Workspace approval root must not resolve through a symlink.");
-        }
-        chmodSync(this.root, OWNER_DIRECTORY_MODE);
-    }
-
-    private workspaceDirectory(workspaceId: string, shouldCreate: boolean): string | null {
-        const directory = path.join(this.root, workspaceKey(workspaceId));
-        if (!shouldCreate && !existsSync(directory)) return null;
-        ensurePrivateDirectory(directory, this.root);
-        return directory;
+        this.store = new PrivateWorkspaceRecordStore(rootDirectory, "approval.json");
     }
 
     private write(approval: WorkspacePlaytestApproval): void {
-        const directory = this.workspaceDirectory(approval.workspaceId, true)!;
-        const destination = path.join(directory, "approval.json");
-        try {
-            atomicWriteSync(destination, JSON.stringify(approval) + "\n", {
-                mode: OWNER_FILE_MODE
-            });
-        } catch (error) {
-            throw new WorkspacePlaytestApprovalStoreError("Workspace approval could not be written atomically.", error);
-        }
+        this.store.write(approval.workspaceId, JSON.stringify(approval) + "\n");
     }
 
     rootDirectory(): string {
-        return this.root;
+        return this.store.rootDirectory();
     }
 
     read(workspaceId: string): WorkspacePlaytestApproval | null {
-        assertWorkspaceId(workspaceId);
-        const directory = this.workspaceDirectory(workspaceId, false);
-        if (directory === null) return null;
-        const file = path.join(directory, "approval.json");
-        let info: ReturnType<typeof lstatSync>;
+        const text = this.store.read(workspaceId);
+        if (text === null) return null;
+        let value: unknown;
         try {
-            info = lstatSync(file);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-            throw new WorkspacePlaytestApprovalStoreError("Workspace approval record could not be inspected.", error);
-        }
-        if (!info.isFile() || info.isSymbolicLink()) {
-            throw new WorkspacePlaytestApprovalStoreError("Workspace approval record must be a regular non-symlink file.");
-        }
-        const canonical = realpathSync(file);
-        if (!isPathWithin(directory, canonical)) {
-            throw new WorkspacePlaytestApprovalStoreError("Workspace approval record resolves outside its workspace directory.");
-        }
-        try {
-            const stored = migrateStoredApproval(JSON.parse(readFileSync(canonical, "utf8")) as unknown);
-            const value = stored.value;
+            value = JSON.parse(text) as unknown;
             assertWorkspacePlaytestApproval(value);
-            if (value.workspaceId !== workspaceId) {
-                throw new TypeError("Approval workspace identity does not match its store key.");
-            }
-            if (stored.migrated) this.write(value);
-            chmodSync(canonical, OWNER_FILE_MODE);
-            return value;
         } catch (error) {
-            if (error instanceof WorkspacePlaytestApprovalStoreError) throw error;
-            throw new WorkspacePlaytestApprovalStoreError("Workspace approval record is invalid or unreadable.", error);
+            throw new PrivateWorkspaceRecordStoreError("Workspace approval record is invalid or unreadable.", error);
         }
+        if (value.workspaceId !== workspaceId) {
+            throw new PrivateWorkspaceRecordStoreError("Workspace approval does not match its workspace.");
+        }
+        return value;
     }
 
     approve(approval: WorkspacePlaytestApproval, expectedRevision: number | null): WorkspacePlaytestApproval {
@@ -203,7 +87,7 @@ export class WorkspacePlaytestApprovalRepository {
         revokedBy: string,
         revocationReason: string
     ): WorkspacePlaytestApproval {
-        assertWorkspaceId(workspaceId);
+        assertCanonicalWorkspaceId(workspaceId);
         const current = this.read(workspaceId);
         if (current === null || current.approvalId !== approvalId) {
             throw new WorkspacePlaytestApprovalConflictError(expectedRevision, null);

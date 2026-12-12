@@ -3,7 +3,7 @@ A complete episode through the real adapter entrypoint.
 
 The other generic-adapter tests inject a game object directly. That proves
 dispatch, but it skips everything a game actually depends on: the binding is
-read from the integration directory, the entry module is imported by URL, and
+read from the checkout's `autodev.jsonc`, the entry module is imported by URL, and
 the protocol is served by AutoDev's process rather than a test harness.
 
 Here a real game module is written to disk, `main()` is invoked exactly as
@@ -21,18 +21,17 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 
 import {
+    type PlaytestJsonSchema,
     type PlaytestObservationContract,
     PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES,
     PLAYTESTS_ADAPTER_BINDING_SCHEMA,
-    PLAYTESTS_GENERIC_ADAPTER_COMMAND,
-    PLAYTESTS_INTEGRATION_DIR
+    PLAYTESTS_GENERIC_ADAPTER_COMMAND
 } from "@simulatorlife/autodev-core";
 
 import { PlaytestAdapterClient } from "../src/playtesting/adapter-client.ts";
 import { buildDockerRunArguments, type PreparedPlaytestSandbox } from "../src/playtesting/docker-sandbox.ts";
 import {
     createEntryLoader,
-    integrationDirectoryFrom,
     PLAYTESTS_ADAPTER_CHECKOUT_ROOT,
     PLAYTESTS_ADAPTER_CHECKOUT_ROOT_ENV
 } from "../src/playtesting/generic-adapter-main.ts";
@@ -188,11 +187,43 @@ function observationContract(): PlaytestObservationContract {
 }
 
 /**
-A checkout holding exactly what a game checks in: the integration directory
-plus the entry module its binding names.
+Write a game's `autodev.jsonc`: a valid `playtest` section around its binding.
+*/
+function writeWorkspaceConfig(root: string, binding: Record<string, unknown>): void {
+    const config = {
+        schemaVersion: 1,
+        adapter: { transport: "stdio-jsonl", command: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND] },
+        modes: ["headless"],
+        scenarios: ["default"],
+        scenarioFamilies: { default: "general" },
+        policies: ["random"],
+        budget: { episodes: 1, maxStepsPerEpisode: 10, workers: 1, wallTimeMinutes: 1 },
+        analysis: {
+            critic: "auto",
+            maxReviewedSessions: 0,
+            reviewSelection: { surveillanceSessions: 0, discoverySessions: 0, discoverySignal: null },
+            visualCapture: "off",
+            counterfactuals: "off",
+            understandingProbes: "off",
+            learningCohorts: "off",
+            humanCalibration: "off"
+        },
+        reporting: { githubIssues: "disabled" }
+    };
+    const observation = withObservationSchemaHash(
+        { ...observationContract(), schemaHash: undefined } as never,
+        (binding.schemas as { observation: PlaytestJsonSchema }).observation
+    );
+    const playtest = { config, binding, observation, rubric: { schemaVersion: 2, metricDefinitions: [] } };
+    writeFileSync(path.join(root, "autodev.jsonc"), `${JSON.stringify({ schema: "autodev-workspace-config-v1", playtest }, null, 2)}\n`);
+}
+
+/**
+A checkout holding exactly what a game checks in: `autodev.jsonc` plus the
+entry module its binding names, in the game's own tree.
 
 `workingDirectory` is the game's own subdirectory, which is the case that
-breaks a working-directory-relative integration lookup.
+breaks a working-directory-relative config lookup.
 */
 function checkout(): {
     readonly root: string;
@@ -200,55 +231,29 @@ function checkout(): {
 } {
     const realTemporary = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(realTemporary, "autodev-playtest-episode-"));
-    const integration = path.join(root, PLAYTESTS_INTEGRATION_DIR);
-    mkdirSync(integration, { recursive: true });
     mkdirSync(path.join(root, "game"), { recursive: true });
     writeFileSync(path.join(root, "package.json"), JSON.stringify({ private: true, type: "module" }), "utf8");
-    writeFileSync(path.join(integration, "adapter.js"), GAME_MODULE);
-    writeFileSync(path.join(integration, "playtest.observation.json"), `${JSON.stringify(observationContract(), null, 2)}\n`);
-    writeFileSync(
-        path.join(integration, "playtest.config.json"),
-        `${JSON.stringify(
-            {
-                schemaVersion: 1,
-                adapter: {
-                    transport: "stdio-jsonl",
-                    command: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND]
-                },
-                modes: ["headless"],
-                scenarios: ["default"]
-            },
-            null,
-            2
-        )}\n`
-    );
-    writeFileSync(
-        path.join(integration, "playtest.binding.json"),
-        `${JSON.stringify(
-            {
-                schema: PLAYTESTS_ADAPTER_BINDING_SCHEMA,
-                schemaVersion: 1,
-                tier: "declarative",
-                entry: "adapter.js",
-                factory: "createGame",
-                schemas: {
-                    observation: GAME_OBSERVATION_SCHEMA,
-                    action: { type: "object", properties: { actionId: {} } },
-                    event: { type: "object", properties: { eventId: {} } }
-                },
-                bindings: {
-                    reset: { export: "reset" },
-                    observe: { export: "observe" },
-                    legalActions: { export: "legalActions" },
-                    step: { export: "step" },
-                    captureEvents: { export: "captureEvents" },
-                    outcome: { export: "outcome" }
-                }
-            },
-            null,
-            2
-        )}\n`
-    );
+    writeFileSync(path.join(root, "game", "adapter.js"), GAME_MODULE);
+    writeWorkspaceConfig(root, {
+        schema: PLAYTESTS_ADAPTER_BINDING_SCHEMA,
+        schemaVersion: 1,
+        tier: "declarative",
+        entry: "game/adapter.js",
+        factory: "createGame",
+        schemas: {
+            observation: GAME_OBSERVATION_SCHEMA,
+            action: { type: "object", properties: { actionId: {} } },
+            event: { type: "object", properties: { eventId: {} } }
+        },
+        bindings: {
+            reset: { export: "reset" },
+            observe: { export: "observe" },
+            legalActions: { export: "legalActions" },
+            step: { export: "step" },
+            captureEvents: { export: "captureEvents" },
+            outcome: { export: "outcome" }
+        }
+    });
     return {
         root: realpathSync(root),
         cleanup: () => rmSync(root, { recursive: true, force: true })
@@ -257,13 +262,13 @@ function checkout(): {
 
 test("a declarative game runs a full episode through the real adapter entrypoint", async () => {
     const fixture = checkout();
-    const child = spawn(process.execPath, ["--experimental-strip-types", ADAPTER_ENTRYPOINT, "--integration-dir", PLAYTESTS_INTEGRATION_DIR], {
+    const child = spawn(process.execPath, ["--experimental-strip-types", ADAPTER_ENTRYPOINT], {
         cwd: path.join(fixture.root, "game"),
         stdio: ["pipe", "pipe", "pipe"],
         env: {
             ...process.env,
             // The sandbox mounts the approved checkout at this path; the adapter
-            // resolves its integration directory against it rather than against cwd.
+            // reads autodev.jsonc there rather than relative to cwd.
             [PLAYTESTS_ADAPTER_CHECKOUT_ROOT_ENV]: fixture.root,
             AUTODEV_PLAYTEST_ENGINE_BUILD: "fixture-engine-v1"
         }
@@ -343,7 +348,7 @@ test("a declarative game runs a full episode through the real adapter entrypoint
 
 test("an unbound method is refused by name over the real transport", async () => {
     const fixture = checkout();
-    const child = spawn(process.execPath, ["--experimental-strip-types", ADAPTER_ENTRYPOINT, "--integration-dir", PLAYTESTS_INTEGRATION_DIR], {
+    const child = spawn(process.execPath, ["--experimental-strip-types", ADAPTER_ENTRYPOINT], {
         cwd: path.join(fixture.root, "game"),
         stdio: ["pipe", "pipe", "pipe"],
         env: {
@@ -401,13 +406,6 @@ test("the mount the sandbox builds is the path the adapter resolves against", as
             mounted?.includes(`target=${PLAYTESTS_ADAPTER_CHECKOUT_ROOT},readonly`),
             `the checkout must be mounted where the adapter looks: ${String(mounted)}`
         );
-        assert.equal(
-            integrationDirectoryFrom(["--integration-dir", PLAYTESTS_INTEGRATION_DIR]),
-            `${PLAYTESTS_ADAPTER_CHECKOUT_ROOT}/${PLAYTESTS_INTEGRATION_DIR}`
-        );
-        // The integration directory is checkout-root relative, never working
-        // directory relative: the game's own directory is not where it keeps this.
-        assert.equal(integrationDirectoryFrom([], "/some/other/game/dir"), `/some/other/game/dir/${PLAYTESTS_INTEGRATION_DIR}`);
     });
 });
 
@@ -416,7 +414,7 @@ Acceptance: a second, mechanically different game joins by configuration.
 
 This game is deliberately unlike the first one in every dimension the runtime
 could have accidentally special-cased: its code lives in its own source tree
-rather than beside the binding, it is CommonJS rather than ESM, its factory
+rather than at the root, it is CommonJS rather than ESM, its factory
 returns a nested namespace reached by a dotted binding path, its episode runs
 a different shape of state, and it declares a named seeded RNG version plus two optional
 methods the first game did not. AutoDev's infrastructure is unchanged.
@@ -485,61 +483,34 @@ exports.makeGame = function makeGame() {
 test("a second, mechanically different game joins by configuration alone", async () => {
     const realTemporary = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(realTemporary, "autodev-playtest-second-game-"));
-    const integration = path.join(root, PLAYTESTS_INTEGRATION_DIR);
-    // The game's code lives in its own source tree, not beside the binding.
+    // The game's code lives in its own source tree.
     mkdirSync(path.join(root, "src", "engine"), { recursive: true });
-    mkdirSync(integration, { recursive: true });
     writeFileSync(path.join(root, "src", "engine", "second-game.cjs"), SECOND_GAME_MODULE);
-    writeFileSync(path.join(integration, "playtest.observation.json"), `${JSON.stringify(observationContract(), null, 2)}\n`);
-    writeFileSync(
-        path.join(integration, "playtest.config.json"),
-        `${JSON.stringify(
-            {
-                schemaVersion: 1,
-                adapter: {
-                    transport: "stdio-jsonl",
-                    command: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND]
-                },
-                modes: ["headless"],
-                scenarios: ["default"]
-            },
-            null,
-            2
-        )}\n`
-    );
-    writeFileSync(
-        path.join(integration, "playtest.binding.json"),
-        `${JSON.stringify(
-            {
-                schema: PLAYTESTS_ADAPTER_BINDING_SCHEMA,
-                schemaVersion: 1,
-                tier: "declarative",
-                // Reaches out of the integration directory into the game's own tree.
-                entry: "../src/engine/second-game.cjs",
-                factory: "makeGame",
-                schemas: {
-                    observation: { type: "object", properties: { room: {}, turn: {} } },
-                    action: { type: "object", properties: { actionId: {} } },
-                    event: { type: "object", properties: {} }
-                },
-                // Dotted paths into a returned namespace and two optional methods the
-                // first game did not bind.
-                rngVersion: "xoshiro128ss@1",
-                bindings: {
-                    reset: { export: "api", path: "reset" },
-                    observe: { export: "api", path: "observe" },
-                    legalActions: { export: "api", path: "legalActions" },
-                    step: { export: "api", path: "step" },
-                    outcome: { export: "api", path: "outcome" },
-                    fork: { export: "api", path: "fork" }
-                }
-            },
-            null,
-            2
-        )}\n`
-    );
+    writeWorkspaceConfig(root, {
+        schema: PLAYTESTS_ADAPTER_BINDING_SCHEMA,
+        schemaVersion: 1,
+        tier: "declarative",
+        entry: "src/engine/second-game.cjs",
+        factory: "makeGame",
+        schemas: {
+            observation: { type: "object", properties: { room: {}, turn: {} } },
+            action: { type: "object", properties: { actionId: {} } },
+            event: { type: "object", properties: {} }
+        },
+        // Dotted paths into a returned namespace and two optional methods the
+        // first game did not bind.
+        rngVersion: "xoshiro128ss@1",
+        bindings: {
+            reset: { export: "api", path: "reset" },
+            observe: { export: "api", path: "observe" },
+            legalActions: { export: "api", path: "legalActions" },
+            step: { export: "api", path: "step" },
+            outcome: { export: "api", path: "outcome" },
+            fork: { export: "api", path: "fork" }
+        }
+    });
 
-    const child = spawn(process.execPath, ["--experimental-strip-types", ADAPTER_ENTRYPOINT, "--integration-dir", PLAYTESTS_INTEGRATION_DIR], {
+    const child = spawn(process.execPath, ["--experimental-strip-types", ADAPTER_ENTRYPOINT], {
         cwd: root,
         stdio: ["pipe", "pipe", "pipe"],
         env: {
@@ -603,7 +574,7 @@ test("a second, mechanically different game joins by configuration alone", async
 });
 
 test("an entry module outside the approved checkout is still refused", () => {
-    const loader = createEntryLoader("/workspace/.autodev", "/workspace") as (input: { entry: string; factory: string }) => Promise<unknown>;
+    const loader = createEntryLoader("/workspace") as (input: { entry: string; factory: string }) => Promise<unknown>;
     // The containment boundary is the read-only checkout mount, so widening the
     // entry to the game's own source tree must not have widened it past the
     // checkout itself.
@@ -611,7 +582,7 @@ test("an entry module outside the approved checkout is still refused", () => {
 });
 
 test("an entry module that resolves to the checkout's own parent is refused", () => {
-    const loader = createEntryLoader("/workspace/.autodev", "/workspace") as (input: { entry: string; factory: string }) => Promise<unknown>;
+    const loader = createEntryLoader("/workspace") as (input: { entry: string; factory: string }) => Promise<unknown>;
     // One level above the checkout is not inside it. This name resolves to the
     // checkout's parent, which is not a path that walks out of the checkout the
     // way "../../etc/passwd" does, so a check that only looks for a ".."

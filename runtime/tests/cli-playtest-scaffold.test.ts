@@ -13,15 +13,24 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-    dispatchPlaytestCommand,
-    PLAYTESTS_BINDING_FILE,
-    PLAYTESTS_CONFIG_FILE,
-    PLAYTESTS_OBSERVATION_FILE,
-    PLAYTESTS_RUBRIC_FILE
-} from "../src/cli/playtest.ts";
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+
+import { dispatchPlaytestCommand } from "../src/cli/playtest.ts";
 import { runPlaytestConformance } from "../src/cli/playtest-conformance.ts";
 import { PLAYTESTS_SCAFFOLD_BODY_COUNT, scaffoldAdapterModule, scaffoldBinding } from "../src/cli/playtest-scaffold.ts";
+
+/**
+Where the operator asks for the generated module: the game's own source tree.
+*/
+const MODULE = "src/playtest/adapter.js";
+
+function playtestSection(root: string): Record<string, Record<string, any>> {
+    return parseJsoncObject(readFileSync(path.join(root, "autodev.jsonc"), "utf8")).playtest as Record<string, Record<string, any>>;
+}
+
+function scaffold(root: string, ...extra: string[]): number | Promise<number> {
+    return dispatchPlaytestCommand("init", ["--scaffold", MODULE, ...extra, "--checkout-root", root]);
+}
 
 function checkout(): {
     readonly root: string;
@@ -38,12 +47,23 @@ function checkout(): {
 test("a scaffold is onboarded by one command, not three", () => {
     const fixture = checkout();
     try {
-        assert.equal(dispatchPlaytestCommand("init", ["--scaffold", "--checkout-root", fixture.root]), 0);
-        // Every manifest the rest of the pipeline reads, so a game does not have to
+        assert.equal(scaffold(fixture.root), 0);
+        // Every section the rest of the pipeline reads, so a game does not have to
         // discover that it also needed a plain `init`.
-        for (const name of [PLAYTESTS_CONFIG_FILE, PLAYTESTS_OBSERVATION_FILE, PLAYTESTS_RUBRIC_FILE, PLAYTESTS_BINDING_FILE, "adapter.js"]) {
-            assert.ok(existsSync(path.join(fixture.root, ".autodev", name)), `${name} must exist after --scaffold`);
-        }
+        assert.deepEqual(Object.keys(playtestSection(fixture.root)).sort(), ["binding", "config", "observation", "rubric"]);
+        assert.ok(existsSync(path.join(fixture.root, MODULE)), "the module is written where the operator named it");
+        assert.equal(playtestSection(fixture.root).binding!.entry, MODULE);
+    } finally {
+        fixture.cleanup();
+    }
+});
+
+test("--scaffold writes code only to a path the operator passes, inside the checkout", () => {
+    const fixture = checkout();
+    try {
+        assert.equal(dispatchPlaytestCommand("init", ["--scaffold", "--checkout-root", fixture.root]), 1);
+        assert.equal(dispatchPlaytestCommand("init", ["--scaffold", "../outside.js", "--checkout-root", fixture.root]), 1);
+        assert.equal(existsSync(path.join(fixture.root, "autodev.jsonc")), false);
     } finally {
         fixture.cleanup();
     }
@@ -52,12 +72,8 @@ test("a scaffold is onboarded by one command, not three", () => {
 test("the scaffold declares the tier that says AutoDev wrote the bodies", () => {
     const fixture = checkout();
     try {
-        dispatchPlaytestCommand("init", ["--scaffold", "--checkout-root", fixture.root]);
-        const binding = JSON.parse(readFileSync(path.join(fixture.root, ".autodev", PLAYTESTS_BINDING_FILE), "utf8")) as {
-            tier: string;
-            factory: string;
-            bindings: Record<string, unknown>;
-        };
+        scaffold(fixture.root);
+        const binding = playtestSection(fixture.root).binding!;
         // A reviewer reading this can tell the bodies were generated rather than
         // declared. Claiming `declarative` here would be a lie about provenance.
         assert.equal(binding.tier, "generated-scaffold");
@@ -71,7 +87,7 @@ test("the scaffold declares the tier that says AutoDev wrote the bodies", () => 
 test("every generated body throws rather than returning a plausible empty result", async () => {
     const fixture = checkout();
     try {
-        dispatchPlaytestCommand("init", ["--scaffold", "--checkout-root", fixture.root]);
+        scaffold(fixture.root);
         const report = await runPlaytestConformance(fixture.root);
         assert.equal(report.ok, false);
         // The first unimplemented body is named, with the file to edit.
@@ -88,13 +104,13 @@ test("every generated body throws rather than returning a plausible empty result
 test("a scaffold does not overwrite a game already implementing", () => {
     const fixture = checkout();
     try {
-        dispatchPlaytestCommand("init", ["--scaffold", "--checkout-root", fixture.root]);
-        const modulePath = path.join(fixture.root, ".autodev", "adapter.js");
+        scaffold(fixture.root);
+        const modulePath = path.join(fixture.root, MODULE);
         writeEditedWork(modulePath);
         const before = readFileSync(modulePath, "utf8");
 
         // A second --scaffold must not replace work in progress with fresh stubs.
-        assert.equal(dispatchPlaytestCommand("init", ["--scaffold", "--checkout-root", fixture.root]), 1);
+        assert.equal(scaffold(fixture.root), 1);
         assert.equal(readFileSync(modulePath, "utf8"), before);
     } finally {
         fixture.cleanup();
@@ -104,10 +120,9 @@ test("a scaffold does not overwrite a game already implementing", () => {
 test("--factory names the export the binding looks for", () => {
     const fixture = checkout();
     try {
-        dispatchPlaytestCommand("init", ["--scaffold", "--factory", "makeGame", "--checkout-root", fixture.root]);
-        const binding = JSON.parse(readFileSync(path.join(fixture.root, ".autodev", PLAYTESTS_BINDING_FILE), "utf8")) as { factory: string };
-        assert.equal(binding.factory, "makeGame");
-        const module = readFileSync(path.join(fixture.root, ".autodev", "adapter.js"), "utf8");
+        scaffold(fixture.root, "--factory", "makeGame");
+        assert.equal(playtestSection(fixture.root).binding!.factory, "makeGame");
+        const module = readFileSync(path.join(fixture.root, MODULE), "utf8");
         assert.match(module, /export function makeGame\(\)/u);
     } finally {
         fixture.cleanup();
@@ -117,9 +132,8 @@ test("--factory names the export the binding looks for", () => {
 test("a factory name that is not an identifier falls back rather than writing broken code", () => {
     const fixture = checkout();
     try {
-        dispatchPlaytestCommand("init", ["--scaffold", "--factory", "not an identifier", "--checkout-root", fixture.root]);
-        const binding = JSON.parse(readFileSync(path.join(fixture.root, ".autodev", PLAYTESTS_BINDING_FILE), "utf8")) as { factory: string };
-        assert.equal(binding.factory, "createGame");
+        scaffold(fixture.root, "--factory", "not an identifier");
+        assert.equal(playtestSection(fixture.root).binding!.factory, "createGame");
     } finally {
         fixture.cleanup();
     }
@@ -131,15 +145,12 @@ test("the generated module and binding agree on the factory", () => {
     // it would only be discovered as a first-batch timeout.
     const module = scaffoldAdapterModule({
         factory: "makeGame",
-        fileName: "adapter.js"
+        fileName: MODULE
     });
-    const binding = JSON.parse(scaffoldBinding({ factory: "makeGame", fileName: "adapter.js" })) as {
-        factory: string;
-        entry: string;
-        bindings: Record<string, { export: string }>;
-    };
+    const binding = scaffoldBinding({ factory: "makeGame", entry: MODULE });
+    assert.equal(binding.entry, MODULE);
     assert.match(module, new RegExp(String.raw`export function ${binding.factory}\(\)`, "u"));
-    for (const reference of Object.values(binding.bindings)) {
+    for (const reference of Object.values(binding.bindings).filter((entry) => entry !== undefined)) {
         assert.match(module, new RegExp(String.raw`\b${reference.export}\(`, "u"));
     }
 });

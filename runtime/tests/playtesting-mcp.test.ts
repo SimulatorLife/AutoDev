@@ -346,9 +346,6 @@ function fixturePreparedSandbox(approval: WorkspacePlaytestApproval): PreparedPl
                 wallTimeMinutes: 60
             },
             analysis: {
-                rubric: "playtest.rubric.json",
-                observationContract: "playtest.observation.json",
-                benchmark: null,
                 critic: "auto",
                 maxReviewedSessions: 5,
                 reviewSelection: {

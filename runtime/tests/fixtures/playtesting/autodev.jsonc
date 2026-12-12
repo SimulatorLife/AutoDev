@@ -1,0 +1,266 @@
+// Synthetic Playtesting fixture workspace: one inline playtest section.
+{
+  "schema": "autodev-workspace-config-v1",
+  "playtest": {
+    "config": {
+      "schemaVersion": 1,
+      "adapter": {
+        "transport": "stdio-jsonl",
+        "command": [
+          "/opt/autodev/playtest-adapter/main.js"
+        ]
+      },
+      "modes": [
+        "headless"
+      ],
+      "scenarios": [
+        "tutorial"
+      ],
+      "scenarioFamilies": {
+        "tutorial": "onboarding"
+      },
+      "policies": [
+        "random"
+      ],
+      "budget": {
+        "episodes": 1000,
+        "maxStepsPerEpisode": 20,
+        "workers": 1,
+        "wallTimeMinutes": 1
+      },
+      "analysis": {
+        "critic": "fixture-only-no-model",
+        "maxReviewedSessions": 0,
+        "reviewSelection": {
+          "surveillanceSessions": 0,
+          "discoverySessions": 0,
+          "discoverySignal": null
+        },
+        "visualCapture": "off",
+        "counterfactuals": "off",
+        "understandingProbes": "off",
+        "learningCohorts": "off",
+        "humanCalibration": "off"
+      },
+      "reporting": {
+        "githubIssues": "disabled"
+      }
+    },
+    "binding": {
+      "schema": "autodev-playtest-adapter-binding-v1",
+      "schemaVersion": 1,
+      "tier": "declarative",
+      "entry": "node-fixture-game.mjs",
+      "factory": "createFixtureGame",
+      "schemas": {
+        "observation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "room": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "room"
+          ]
+        },
+        "action": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "actionId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "actionId"
+          ]
+        },
+        "event": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      },
+      "bindings": {
+        "reset": {
+          "export": "reset"
+        },
+        "observe": {
+          "export": "observe"
+        },
+        "legalActions": {
+          "export": "legalActions"
+        },
+        "step": {
+          "export": "step"
+        },
+        "outcome": {
+          "export": "outcome"
+        },
+        "captureEvents": {
+          "export": "captureEvents"
+        }
+      }
+    },
+    "observation": {
+      "schemaVersion": 1,
+      "schemaHash": "a4654f7fae58dc28d1f5ad541efe42768acbd851755ddcfe5594a64cfd3da012",
+      "mode": "headless",
+      "cohort": "synthetic-fixture-only",
+      "visibilityMode": "structured",
+      "fields": [
+        {
+          "fieldPath": "room",
+          "unit": null,
+          "displayRounding": null,
+          "revelationTiming": "before-action",
+          "playerRuleRef": "fixture/room-is-visible"
+        }
+      ],
+      "uiEquivalence": "unverified",
+      "conformanceFixtureHash": null
+    },
+    "rubric": {
+      "schemaVersion": 2,
+      "workspaceId": "owner/fixture",
+      "audience": "synthetic-fixture-only",
+      "registryVersion": "synthetic-fixture-registry-v2",
+      "eventSchemaHash": "83b222c141d0ac9cf15696947e3cdcfeecf54fb985c94ca96b411e0e8e44f65e",
+      "defaults": {
+        "audience": "synthetic-fixture-only",
+        "scenarioEligibility": [
+          "tutorial"
+        ],
+        "analysisUnit": "episode",
+        "aggregationWindow": "whole-episode",
+        "aggregation": "ratio-of-sums-within-scenario",
+        "modality": "headless",
+        "minExposure": 1,
+        "minIndependentUnits": 1,
+        "precisionPlanRef": "fixture-descriptive-only",
+        "missingPolicy": "null-with-reason-and-missing-count",
+        "provenance": [
+          "episodeId",
+          "eventId",
+          "buildSha",
+          "evaluatorHash"
+        ],
+        "humanConstruct": null,
+        "meaningfulMargin": null,
+        "guardrailMargin": null,
+        "severityRule": "descriptive-until-verified",
+        "priorityClass": "investigate"
+      },
+      "metricDefinitions": [
+        {
+          "metricId": "legal-action-rejection",
+          "version": 1,
+          "mechanicKey": "action-execution",
+          "aggregationWindow": "phase",
+          "exposurePredicate": "fresh-legal-request-v1",
+          "eventFields": [
+            "action.offeredIds",
+            "action.expectedRevision",
+            "action.currentRevision",
+            "action.executedId",
+            "action.rejected"
+          ],
+          "evaluatorRef": "fixture/legal-action-rejection-v1",
+          "evaluatorHash": "1111111111111111111111111111111111111111111111111111111111111111",
+          "numerator": "fresh advertised legal requests rejected by engine",
+          "denominator": "all fresh advertised legal requests",
+          "unit": "proportion",
+          "polarity": "lower",
+          "targetBand": [
+            0,
+            0
+          ],
+          "notObservable": [
+            "missing-action-or-revision-events"
+          ]
+        }
+      ],
+      "coverageRequirements": [
+        {
+          "coverageMetricId": "legal-action-rejection",
+          "mechanicKey": "action-execution",
+          "phaseId": "tutorial",
+          "scenarioFamily": "onboarding",
+          "cohort": "exploratory",
+          "policy": "random",
+          "modality": "headless",
+          "requiredOpportunities": 10,
+          "requiredIndependentUnits": 1,
+          "unsupportedReason": null
+        }
+      ],
+      "dimensionRubrics": []
+    },
+    "benchmark": {
+      "benchmarkId": "benchmark-synthetic-fixture-v1",
+      "version": 1,
+      "workspaceId": "owner/fixture",
+      "referenceBuildSha": "50e03efb53715bcb988582e91a210b4d7087e2eb",
+      "scenarioInventory": [
+        {
+          "scenarioId": "tutorial",
+          "family": "onboarding",
+          "weight": 1
+        }
+      ],
+      "seedInventory": [
+        {
+          "seed": "fixture-discovery",
+          "purpose": "discovery"
+        },
+        {
+          "seed": "fixture-confirmation",
+          "purpose": "confirmation"
+        },
+        {
+          "seed": "fixture-regression",
+          "purpose": "regression"
+        }
+      ],
+      "policyVersions": {
+        "random": "hmac-sha256-v1"
+      },
+      "competenceReportRefs": [],
+      "memoryResetRules": "One isolated episode; no shared learning memory.",
+      "engineEnvironmentHash": "8d43aa9ad70bbdbd74c58fad4fcf6b53c08de87e7637b13e476fb22d0bb716a8",
+      "actionSchemaHash": "22e4a3b73cfe95d3a70172d637aed29574eef4488dfb94c8e30aa075acfa5b40",
+      "observationSchemaHash": "a4654f7fae58dc28d1f5ad541efe42768acbd851755ddcfe5594a64cfd3da012",
+      "eventSchemaHash": "83b222c141d0ac9cf15696947e3cdcfeecf54fb985c94ca96b411e0e8e44f65e",
+      "metricRegistryHash": "28c7751d3316d94fccb7f9a2ea05bbb0f7ce2be6292be599499f15a847c9de03",
+      "rubricHash": "28c7751d3316d94fccb7f9a2ea05bbb0f7ce2be6292be599499f15a847c9de03",
+      "captureMode": "headless",
+      "measurementVersion": "playtesting-measurement-v2",
+      "primaryMetricIds": [
+        "legal-action-rejection"
+      ],
+      "guardrailMetricIds": [],
+      "practicalMargins": {
+        "legal-action-rejection": 0.02
+      },
+      "independentUnit": "episode",
+      "precisionPlanRef": "fixture-descriptive-only",
+      "missingnessBound": 0.1,
+      "refreshPolicy": "manual-operator-review-only",
+      "createdAt": "2026-10-10T00:00:00.000Z",
+      "createdBy": "synthetic-fixture-only",
+      "cohortWeights": {
+        "onboarding": 1
+      },
+      "contentHash": "52b48d78e20031ea42cb1013fc4a0f16be5f2ca35f4529d9a78b1e29da0c2ac8"
+    }
+  }
+}

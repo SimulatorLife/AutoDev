@@ -2,8 +2,8 @@
 `playtest.issueDrafts`, driven through the real MCP server.
 
 This deliberately crosses every boundary between a game's declaration and the
-operator's decision: the checked-in `playtest.config.json` on disk, its
-SHA-256 against the approval, the approval repository, the capabilities view
+operator's decision: the committed `autodev.jsonc` `playtest.config` section,
+its digest against the approval, the approval repository, the capabilities view
 that resolves both gates, and the registered tool handler itself. A unit test
 that injected the gates would prove the Core builder -- already covered in
 `core/tests/playtesting-issue-drafts.test.ts` -- and would pass even if the
@@ -15,11 +15,10 @@ genuinely unavailable here; a file on disk is not.
 */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
     buildPlaytestFindingIdentity,
@@ -32,45 +31,31 @@ import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
-import { commitFixtureCheckout, isolatedPlaytestPreparer } from "./support/playtest-checkout.ts";
+import { commitFixtureCheckout, isolatedPlaytestPreparer, readFixturePlaytestSection, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
 
 // Must match the sample fixture's bound rubric workspace; the loader checks it.
 const WORKSPACE_ID = "owner/fixture";
-const SAMPLE_FIXTURE_ROOT = fileURLToPath(new URL("fixtures/playtesting/", import.meta.url));
 
 /**
-A real checkout whose `.autodev/playtest.config.json` declares
+A real checkout whose `autodev.jsonc` `playtest.config` section declares
 `reporting.githubIssues`. The config is rewritten and committed rather than
 substituted, so the Runtime reads the declared authority from the exact
 committed build it would run, which is what makes this a boundary test.
 */
 function setupCheckout(githubIssues: "disabled" | "review"): {
     readonly root: string;
-    readonly configBytes: Buffer;
     readonly configuration: PlaytestGameConfig;
     readonly cleanup: () => void;
 } {
     const temporaryBase = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(temporaryBase, "playtest-issue-drafts-"));
-    mkdirSync(path.join(root, ".autodev"));
-    for (const filename of [
-        "playtest.binding.json",
-        "playtest.config.json",
-        "playtest.observation.json",
-        "playtest.rubric.json",
-        "playtest.benchmark.json"
-    ]) {
-        copyFileSync(path.join(SAMPLE_FIXTURE_ROOT, filename), path.join(root, ".autodev", filename));
-    }
-    const configPath = path.join(root, ".autodev", "playtest.config.json");
-    const config = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
-    const config_ = { ...config, reporting: { githubIssues } };
-    writeFileSync(configPath, JSON.stringify(config_) + "\n");
+    writeFixtureWorkspaceConfig(root, (config) => {
+        config.playtest.config.reporting = { githubIssues };
+    });
     commitFixtureCheckout(root);
     return {
         root,
-        configBytes: readFileSync(configPath),
-        configuration: config_ as unknown as PlaytestGameConfig,
+        configuration: { ...readFixturePlaytestSection().config, reporting: { githubIssues } },
         cleanup: () => rmSync(root, { recursive: true, force: true })
     };
 }
@@ -78,7 +63,6 @@ function setupCheckout(githubIssues: "disabled" | "review"): {
 function approval(
     checkout: {
         root: string;
-        configBytes: Buffer;
         configuration: PlaytestGameConfig;
     },
     overrides: Partial<WorkspacePlaytestApproval> = {}
@@ -344,7 +328,7 @@ test("an unreadable checkout config fails closed rather than claiming authority"
         const approved = approval(checkout);
         // The latest commit drops the config: the approval is still "review",
         // but nothing in the build that would run declares review.
-        rmSync(path.join(checkout.root, ".autodev", "playtest.config.json"));
+        rmSync(path.join(checkout.root, "autodev.jsonc"));
         commitFixtureCheckout(checkout.root);
         api = await harness(approved, [finding({ findingId: "finding-verified" })]);
 

@@ -5,6 +5,8 @@ import {
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
@@ -17,6 +19,8 @@ const config = {
 };
 const contractOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
 const evaluationsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
+const providersOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
+const providerModelsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`;
 
 function controlApiFixture(overrides: Readonly<Record<string, Response>> = {}): { readonly fetch: typeof fetch; readonly paths: string[] } {
     const paths: string[] = [];
@@ -27,17 +31,23 @@ function controlApiFixture(overrides: Readonly<Record<string, Response>> = {}): 
                 version: CONTROL_API_CONTRACT.version
             }
         }),
-        "/control/providers": Response.json({
-            schema: "autodev-control-providers-v5",
-            orchestratorTier: "balanced",
-            quotaAxi: null,
-            tiers: [],
-            providers: []
+        [providersOperationPath]: Response.json({
+            ok: true,
+            data: {
+                schema: "autodev-control-providers-v5",
+                orchestratorTier: "balanced",
+                quotaAxi: null,
+                tiers: [],
+                providers: []
+            }
         }),
-        "/control/provider-models": Response.json({
-            schema: "autodev-control-provider-model-discovery-v2",
-            source: "runtime-provider-discovery",
-            providers: []
+        [providerModelsOperationPath]: Response.json({
+            ok: true,
+            data: {
+                schema: "autodev-control-provider-model-discovery-v2",
+                source: "runtime-provider-discovery",
+                providers: []
+            }
         }),
         "/control/playtesting/capabilities": Response.json(
             {
@@ -85,8 +95,8 @@ test("Console compatibility requires and probes the typed Playtesting readiness 
     await verifyControlApiCompatibility(config, fixture.fetch);
     assert.deepEqual(fixture.paths, [
         contractOperationPath,
-        "/control/providers",
-        "/control/provider-models",
+        providersOperationPath,
+        providerModelsOperationPath,
         "/control/playtesting/capabilities",
         "/control/playtesting/readiness",
         evaluationsOperationPath
@@ -101,6 +111,24 @@ test("compatibility preflight requires the Incur operation data envelope", async
         })
     });
     await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /contract revision is missing or stale/u);
+});
+
+test("provider operations require the Incur response envelope", async () => {
+    for (const [operationPath, body, expectedError] of [
+        [
+            providersOperationPath,
+            { schema: "autodev-control-providers-v5", orchestratorTier: "balanced", quotaAxi: null, tiers: [], providers: [] },
+            /current Providers v5 response contract is missing/u
+        ],
+        [
+            providerModelsOperationPath,
+            { schema: "autodev-control-provider-model-discovery-v2", source: "runtime-provider-discovery", providers: [] },
+            /provider-model discovery response contract is missing/u
+        ]
+    ] as const) {
+        const fixture = controlApiFixture({ [operationPath]: Response.json(body) });
+        await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), expectedError);
+    }
 });
 
 test("an unknown Playtesting readiness path refuses Console startup", async () => {
@@ -142,8 +170,8 @@ test("startup wait retries transient Control API connection refusal until the ro
     assert.equal(delays.length, 2);
     assert.deepEqual(fixture.paths, [
         contractOperationPath,
-        "/control/providers",
-        "/control/provider-models",
+        providersOperationPath,
+        providerModelsOperationPath,
         "/control/playtesting/capabilities",
         "/control/playtesting/readiness",
         evaluationsOperationPath

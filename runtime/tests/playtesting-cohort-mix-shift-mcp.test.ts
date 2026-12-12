@@ -16,11 +16,10 @@ all, and the assertion below would fail rather than quietly passing against a
 weight this test supplied.
 */
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
     type PlaytestBatch,
@@ -37,7 +36,7 @@ import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
-import { commitFixtureCheckout, isolatedPlaytestPreparer } from "./support/playtest-checkout.ts";
+import { commitFixtureCheckout, isolatedPlaytestPreparer, readFixturePlaytestSection, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
 
 const WORKSPACE_ID = "owner/fixture";
 const REFERENCE_BATCH_ID = "batch-mix-reference";
@@ -46,43 +45,29 @@ const REFERENCE_SHA = "1".repeat(40);
 const CANDIDATE_SHA = "2".repeat(40);
 const CREATED_AT = "2026-10-12T00:00:00.000Z";
 /**
-The only cohort `playtest.benchmark.json` declares a weight for.
+The only cohort the fixture `playtest.benchmark` section declares a weight for.
 */
 const WEIGHTED_COHORT = "onboarding";
 const METRIC_ID = "legal-action-rejection";
-const SAMPLE_FIXTURE_ROOT = fileURLToPath(new URL("fixtures/playtesting/", import.meta.url));
 
 function setupCheckout(): {
     readonly root: string;
-    readonly configBytes: Buffer;
     readonly configuration: PlaytestGameConfig;
     readonly cleanup: () => void;
 } {
     const resolvedTemporaryDirectory = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(resolvedTemporaryDirectory, "playtest-mix-shift-"));
-    mkdirSync(path.join(root, ".autodev"));
-    for (const filename of [
-        "playtest.binding.json",
-        "playtest.config.json",
-        "playtest.observation.json",
-        "playtest.rubric.json",
-        "playtest.benchmark.json"
-    ]) {
-        copyFileSync(path.join(SAMPLE_FIXTURE_ROOT, filename), path.join(root, ".autodev", filename));
-    }
+    writeFixtureWorkspaceConfig(root);
     commitFixtureCheckout(root);
-    const configPath = path.join(root, ".autodev", "playtest.config.json");
     return {
         root,
-        configBytes: readFileSync(configPath),
-        configuration: JSON.parse(readFileSync(configPath, "utf8")) as PlaytestGameConfig,
+        configuration: readFixturePlaytestSection().config,
         cleanup: () => rmSync(root, { recursive: true, force: true })
     };
 }
 
 function approval(checkout: {
     readonly root: string;
-    readonly configBytes: Buffer;
     readonly configuration: PlaytestGameConfig;
 }): WorkspacePlaytestApproval {
     const budget = checkout.configuration.budget;

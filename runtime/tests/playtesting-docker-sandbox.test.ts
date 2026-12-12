@@ -125,9 +125,8 @@ function fixtureRubric(): string {
     );
 }
 
-function configFor(): string {
-    return (
-        JSON.stringify({
+function configFor(): Record<string, unknown> {
+    return {
             schemaVersion: 1,
             adapter: {
                 transport: "stdio-jsonl",
@@ -144,9 +143,6 @@ function configFor(): string {
                 wallTimeMinutes: 1
             },
             analysis: {
-                rubric: "playtest.rubric.json",
-                observationContract: "playtest.observation.json",
-                benchmark: null,
                 critic: "auto",
                 maxReviewedSessions: 0,
                 reviewSelection: {
@@ -161,9 +157,10 @@ function configFor(): string {
                 humanCalibration: "off"
             },
             reporting: { githubIssues: "disabled" }
-        }) + "\n"
-    );
+    };
 }
+
+const ADAPTER_MODULE = "src/playtest-adapter.mjs";
 
 function repository(): {
     readonly root: string;
@@ -171,11 +168,28 @@ function repository(): {
 } {
     const temporaryDirectory = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(temporaryDirectory, "autodev-playtest-repo-"));
-    mkdirSync(path.join(root, ".autodev"));
-    writeFileSync(path.join(root, ".autodev", "playtest.config.json"), configFor());
-    writeFileSync(
-        path.join(root, ".autodev", "playtest.observation.json"),
-        JSON.stringify({
+    const playtest = {
+        config: configFor(),
+        binding: {
+            schema: PLAYTESTS_ADAPTER_BINDING_SCHEMA,
+            schemaVersion: 1,
+            tier: "declarative",
+            entry: ADAPTER_MODULE,
+            factory: "createGame",
+            schemas: {
+                observation: OBSERVATION_SCHEMA,
+                action: ACTION_SCHEMA,
+                event: EVENT_SCHEMA
+            },
+            bindings: {
+                reset: { export: "reset" },
+                observe: { export: "observe" },
+                legalActions: { export: "legalActions" },
+                step: { export: "step" },
+                outcome: { export: "outcome" }
+            }
+        },
+        observation: {
             schemaVersion: 1,
             schemaHash: playtestManifestHash(OBSERVATION_SCHEMA),
             mode: "headless",
@@ -192,47 +206,14 @@ function repository(): {
             ],
             uiEquivalence: "unverified",
             conformanceFixtureHash: null
-        }) + "\n"
-    );
-    writeFileSync(
-        path.join(root, ".autodev", "playtest.binding.json"),
-        JSON.stringify(
-            {
-                schema: PLAYTESTS_ADAPTER_BINDING_SCHEMA,
-                schemaVersion: 1,
-                tier: "declarative",
-                entry: "node-fixture-game.mjs",
-                factory: "createGame",
-                schemas: {
-                    observation: OBSERVATION_SCHEMA,
-                    action: ACTION_SCHEMA,
-                    event: EVENT_SCHEMA
-                },
-                bindings: {
-                    reset: { export: "reset" },
-                    observe: { export: "observe" },
-                    legalActions: { export: "legalActions" },
-                    step: { export: "step" },
-                    outcome: { export: "outcome" }
-                }
-            },
-            null,
-            2
-        ) + "\n"
-    );
-    writeFileSync(path.join(root, ".autodev", "node-fixture-game.mjs"), "export function createGame() { return {}; }\n");
-    writeFileSync(path.join(root, ".autodev", "playtest.rubric.json"), fixtureRubric());
+        },
+        rubric: JSON.parse(fixtureRubric()) as unknown
+    };
+    writeFileSync(path.join(root, "autodev.jsonc"), `// Fixture game.\n${JSON.stringify({ schema: "autodev-workspace-config-v1", playtest }, null, 2)}\n`);
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, ADAPTER_MODULE), "export function createGame() { return {}; }\n");
     execFileSync("git", ["init", "--quiet", root]);
-    execFileSync("git", [
-        "-C",
-        root,
-        "add",
-        ".autodev/playtest.config.json",
-        ".autodev/playtest.binding.json",
-        ".autodev/node-fixture-game.mjs",
-        ".autodev/playtest.observation.json",
-        ".autodev/playtest.rubric.json"
-    ]);
+    execFileSync("git", ["-C", root, "add", "autodev.jsonc", ADAPTER_MODULE]);
     execFileSync("git", ["-C", root, "-c", "user.email=test@example.invalid", "-c", "user.name=Playtest test", "commit", "--quiet", "-m", "fixture"]);
     return {
         root: realpathSync(root),
@@ -322,13 +303,13 @@ test("sandbox snapshots the checkout's latest commit with its own config hash", 
         assert.deepEqual(prepared.build, {
             buildSha: sha,
             gameBuild: sha,
-            configHash: createHash("sha256").update(configFor()).digest("hex")
+            configHash: playtestManifestHash(configFor())
         });
         assert.ok(prepared.checkoutRoot.startsWith(SNAPSHOT_ROOT + path.sep));
         assert.equal(path.basename(prepared.checkoutRoot), sha);
         assert.equal(prepared.workingDirectory, prepared.checkoutRoot);
         assert.deepEqual(prepared.command, PLAYTESTS_GENERIC_ADAPTER_COMMAND);
-        assert.equal(readFileSync(path.join(prepared.checkoutRoot, ".autodev", "playtest.config.json"), "utf8"), configFor());
+        assert.equal(readFileSync(path.join(prepared.checkoutRoot, "autodev.jsonc"), "utf8"), readFileSync(path.join(fixture.root, "autodev.jsonc"), "utf8"));
     } finally {
         fixture.cleanup();
     }
@@ -349,7 +330,7 @@ test("snapshot owner directories are private and the mounted build stays readabl
         assert.equal(lstatSync(workspaceDirectory).mode & 0o777, 0o700);
         // The Docker sandbox runs as uid 65532 and mounts this directory read-only.
         assert.equal(lstatSync(prepared.checkoutRoot).mode & 0o777, 0o755);
-        assert.ok(readFileSync(path.join(prepared.checkoutRoot, ".autodev", "playtest.config.json"), "utf8").length > 0);
+        assert.ok(readFileSync(path.join(prepared.checkoutRoot, "autodev.jsonc"), "utf8").length > 0);
 
         symlinkSync(snapshotRoot, snapshotLink, "dir");
         assert.throws(
@@ -374,7 +355,7 @@ test("uncommitted, untracked, and ignored files never reach the build snapshot",
         writeFileSync(path.join(fixture.root, ".env"), "API_SECRET=no\n");
         writeFileSync(path.join(fixture.root, "untracked.txt"), "no\n");
         writeFileSync(
-            path.join(fixture.root, ".autodev", "node-fixture-game.mjs"),
+            path.join(fixture.root, ADAPTER_MODULE),
             "export function createGame() { throw new Error('in progress'); }\n"
         );
         const prepared = prepare(approval(fixture.root));
@@ -382,7 +363,7 @@ test("uncommitted, untracked, and ignored files never reach the build snapshot",
         assert.equal(existsSync(path.join(prepared.checkoutRoot, ".env")), false);
         assert.equal(existsSync(path.join(prepared.checkoutRoot, "untracked.txt")), false);
         assert.equal(
-            readFileSync(path.join(prepared.checkoutRoot, ".autodev", "node-fixture-game.mjs"), "utf8"),
+            readFileSync(path.join(prepared.checkoutRoot, ADAPTER_MODULE), "utf8"),
             "export function createGame() { return {}; }\n"
         );
         // The operator's own index and working tree are untouched.
@@ -390,7 +371,7 @@ test("uncommitted, untracked, and ignored files never reach the build snapshot",
             execFileSync("git", ["-C", fixture.root, "status", "--porcelain"], {
                 encoding: "utf8"
             }),
-            " M .autodev/node-fixture-game.mjs\n?? untracked.txt\n"
+            ` M ${ADAPTER_MODULE}\n?? untracked.txt\n`
         );
     } finally {
         fixture.cleanup();
@@ -419,13 +400,12 @@ test("each batch follows the newest commit without re-approval and prunes stale 
     }
 });
 
-test("a commit that does not track .autodev/ is refused before any sandbox", () => {
+test("a commit that does not track autodev.jsonc is refused before any sandbox", () => {
     const fixture = repository();
     try {
-        execFileSync("git", ["-C", fixture.root, "rm", "--cached", "-r", "-q", ".autodev"]);
-        writeFileSync(path.join(fixture.root, ".gitignore"), ".autodev/\n");
-        commitAll(fixture.root, "ignore autodev");
-        assert.throws(() => prepare(approval(fixture.root)), /playtest\.config\.json/u);
+        execFileSync("git", ["-C", fixture.root, "rm", "-q", "autodev.jsonc"]);
+        commitAll(fixture.root, "drop the workspace config");
+        assert.throws(() => prepare(approval(fixture.root)), /does not track autodev\.jsonc/u);
     } finally {
         fixture.cleanup();
     }
@@ -600,7 +580,7 @@ test("adversarial: docker unavailable and remote sockets fail closed", async () 
     try {
         const prepared = prepare(approval(fixture.root));
         assert.throws(() => assertLocalDockerAvailable("/no/such/socket.sock"), PlaytestSandboxUnavailableError);
-        const nonSocket = path.join(fixture.root, ".autodev", "node-fixture-game.mjs");
+        const nonSocket = path.join(fixture.root, ADAPTER_MODULE);
         assert.throws(() => assertLocalDockerAvailable(nonSocket), PlaytestSandboxUnavailableError);
         await assert.rejects(async () => {
             await launchPlaytestSandbox(prepared, {

@@ -19,11 +19,10 @@ test rather than a restatement of the derivation's own unit test.
 */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
     buildPlaytestCoverageManifestDraft,
@@ -47,51 +46,38 @@ import { loadApprovedPlaytestDefinition } from "../src/playtesting/approved-conf
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
-import { commitFixtureCheckout, isolatedPlaytestPreparer } from "./support/playtest-checkout.ts";
+import { commitFixtureCheckout, isolatedPlaytestPreparer, PLAYTEST_FIXTURE_ROOT, readFixturePlaytestSection, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
 
 const WORKSPACE_ID = "owner/fixture";
 const BATCH_ID = "batch-policy-validity-seam";
 const BUILD_SHA = "a".repeat(40);
 const CREATED_AT = "2026-10-12T00:00:00.000Z";
-const SAMPLE_FIXTURE_ROOT = fileURLToPath(new URL("fixtures/playtesting/", import.meta.url));
 
 function digest(bytes: Uint8Array | string): string {
     return createHash("sha256").update(bytes).digest("hex");
 }
 
 /**
-A real checkout whose config is the fixture's, byte for byte.
+A real checkout whose `autodev.jsonc` is the fixture's.
 */
 function setupCheckout(): {
     readonly root: string;
-    readonly configBytes: Buffer;
     readonly configuration: PlaytestGameConfig;
     readonly cleanup: () => void;
 } {
     const temporaryDirectory = path.join(realpathSync(tmpdir()), "playtest-policy-validity-");
     const root = mkdtempSync(temporaryDirectory);
-    mkdirSync(path.join(root, ".autodev"));
-    for (const filename of [
-        "playtest.config.json",
-        "playtest.binding.json",
-        "node-fixture-game.mjs",
-        "playtest.observation.json",
-        "playtest.rubric.json",
-        "playtest.benchmark.json"
-    ]) {
-        copyFileSync(path.join(SAMPLE_FIXTURE_ROOT, filename), path.join(root, ".autodev", filename));
-    }
+    writeFixtureWorkspaceConfig(root);
+    copyFileSync(path.join(PLAYTEST_FIXTURE_ROOT, "node-fixture-game.mjs"), path.join(root, "node-fixture-game.mjs"));
     commitFixtureCheckout(root);
-    const configPath = path.join(root, ".autodev", "playtest.config.json");
     return {
         root,
-        configBytes: readFileSync(configPath),
-        configuration: JSON.parse(readFileSync(configPath, "utf8")) as PlaytestGameConfig,
+        configuration: readFixturePlaytestSection().config,
         cleanup: () => rmSync(root, { recursive: true, force: true })
     };
 }
 
-function approval(checkout: { root: string; configBytes: Buffer; configuration: PlaytestGameConfig }): WorkspacePlaytestApproval {
+function approval(checkout: { root: string; configuration: PlaytestGameConfig }): WorkspacePlaytestApproval {
     const budget = checkout.configuration.budget;
     return {
         schema: "autodev-workspace-playtest-approval-v2",

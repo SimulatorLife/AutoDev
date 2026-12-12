@@ -7,11 +7,8 @@ import test from "node:test";
 
 import type { WorkspacePlaytestApproval } from "@simulatorlife/autodev-core";
 
-import {
-    WorkspacePlaytestApprovalConflictError,
-    WorkspacePlaytestApprovalRepository,
-    WorkspacePlaytestApprovalStoreError
-} from "../../src/workspaces/playtesting-approval-repository.ts";
+import { WorkspacePlaytestApprovalConflictError, WorkspacePlaytestApprovalRepository } from "../../src/workspaces/playtesting-approval-repository.ts";
+import { PrivateWorkspaceRecordStoreError } from "../../src/workspaces/private-workspace-record-store.ts";
 
 function temporaryRoot(): {
     readonly path: string;
@@ -115,14 +112,10 @@ test("Workspaces approval repository keeps approvals local, private, versioned, 
     }
 });
 
-test("Workspaces approval repository rejects symlink roots and symlinked records", () => {
+test("Workspaces approval repository rejects symlinked records", () => {
     const root = temporaryRoot();
     const outside = temporaryRoot();
     try {
-        const link = path.join(root.path, "linked-root");
-        symlinkSync(outside.path, link);
-        assert.throws(() => new WorkspacePlaytestApprovalRepository(link), WorkspacePlaytestApprovalStoreError);
-
         const repository = new WorkspacePlaytestApprovalRepository(root.path);
         repository.approve(approval(), null);
         const key = createHash("sha256").update("owner/game").digest("hex");
@@ -130,7 +123,7 @@ test("Workspaces approval repository rejects symlink roots and symlinked records
         const recordPath = path.join(recordDirectory, "approval.json");
         rmSync(recordPath);
         symlinkSync(path.join(outside.path, "secret.json"), recordPath);
-        assert.throws(() => repository.read("owner/game"), WorkspacePlaytestApprovalStoreError);
+        assert.throws(() => repository.read("owner/game"), PrivateWorkspaceRecordStoreError);
     } finally {
         root.cleanup();
         outside.cleanup();
@@ -145,7 +138,7 @@ test("Workspaces approval repository fails closed on malformed JSON and invalid 
         const key = createHash("sha256").update("owner/game").digest("hex");
         const recordPath = path.join(root.path, key, "approval.json");
         writeFileSync(recordPath, "{bad", "utf8");
-        assert.throws(() => repository.read("owner/game"), WorkspacePlaytestApprovalStoreError);
+        assert.throws(() => repository.read("owner/game"), PrivateWorkspaceRecordStoreError);
 
         writeFileSync(recordPath, JSON.stringify(approval()), "utf8");
         assert.throws(
@@ -157,30 +150,18 @@ test("Workspaces approval repository fails closed on malformed JSON and invalid 
     }
 });
 
-test("Workspaces approval repository migrates a stored per-commit v1 approval to track the latest commit", () => {
+test("Workspaces approval repository stores its record owner-only and refuses one keyed to another workspace", () => {
     const root = temporaryRoot();
     try {
         const repository = new WorkspacePlaytestApprovalRepository(root.path);
         const current = repository.approve(approval(), null);
         const key = createHash("sha256").update("owner/game").digest("hex");
         const recordPath = path.join(root.path, key, "approval.json");
-        writeFileSync(
-            recordPath,
-            JSON.stringify({
-                ...current,
-                schema: "autodev-workspace-playtest-approval-v1",
-                buildSha: "a".repeat(40),
-                gameBuild: "game-build-1",
-                playtestConfigHash: "b".repeat(64)
-            }),
-            "utf8"
-        );
-
-        const migrated = repository.read("owner/game");
-        assert.deepEqual(migrated, current);
-        // The migration is one-way and durable: the stored record is rewritten.
         assert.deepEqual(JSON.parse(readFileSync(recordPath, "utf8")), current);
         assert.equal(lstatSync(recordPath).mode & 0o777, 0o600);
+
+        writeFileSync(recordPath, JSON.stringify({ ...current, workspaceId: "owner/other" }), "utf8");
+        assert.throws(() => repository.read("owner/game"), PrivateWorkspaceRecordStoreError);
     } finally {
         root.cleanup();
     }

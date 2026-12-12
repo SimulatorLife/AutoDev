@@ -1,20 +1,23 @@
 /**
 `autodev playtest conformance` against real game checkouts.
 
-Each case builds an integration directory the way a game would, then proves
+Each case builds a `playtest` section the way a game would, then proves
 the conformance report distinguishes a game that runs from one that cannot.
 The assertions are on the report rather than on console text, because the
 report is what an onboarding gate would branch on.
 */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import { PLAYTESTS_ADAPTER_BINDING_SCHEMA } from "@simulatorlife/autodev-core";
 
-import { checkPlaytestIntegration, initPlaytestIntegration, PLAYTESTS_BINDING_FILE } from "../src/cli/playtest.ts";
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { editWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
+
+import { checkPlaytestIntegration, initPlaytestIntegration } from "../src/cli/playtest.ts";
 import { formatConformanceReport, runPlaytestConformance } from "../src/cli/playtest-conformance.ts";
 
 /**
@@ -71,6 +74,8 @@ export function createGame() {
 }
 `;
 
+const ENTRY = "src/adapter.js";
+
 function checkout(entryModule: string | null): {
     readonly root: string;
     readonly cleanup: () => void;
@@ -78,8 +83,11 @@ function checkout(entryModule: string | null): {
     const temporaryBase = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(temporaryBase, "autodev-playtest-conformance-"));
     assert.equal(initPlaytestIntegration(root), 0);
+    // The game's adapter lives in its own source tree, named by the binding.
+    setBinding(root, { entry: ENTRY });
     if (entryModule !== null) {
-        writeFileSync(path.join(root, ".autodev", "adapter.js"), entryModule, "utf8");
+        mkdirSync(path.join(root, "src"), { recursive: true });
+        writeFileSync(path.join(root, ENTRY), entryModule, "utf8");
     }
     return {
         root: realpathSync(root),
@@ -88,9 +96,9 @@ function checkout(entryModule: string | null): {
 }
 
 function setBinding(root: string, overrides: Record<string, unknown>): void {
-    const file = path.join(root, ".autodev", PLAYTESTS_BINDING_FILE);
-    const binding = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    writeFileSync(file, `${JSON.stringify({ ...binding, ...overrides }, null, 2)}\n`, "utf8");
+    const document = parseJsoncObject(readFileSync(path.join(root, "autodev.jsonc"), "utf8"));
+    const binding = (document.playtest as Record<string, Record<string, unknown>>).binding;
+    editWorkspaceConfig(root, [{ path: ["playtest", "binding"], value: { ...binding, ...overrides } }]);
 }
 
 test("a game whose declarations actually run passes conformance", async () => {
@@ -222,13 +230,13 @@ test("an entry that resolves to the checkout's own parent is refused", async () 
     }
 });
 
-test("a checkout with no integration directory says so", async () => {
+test("a checkout with no autodev.jsonc says so", async () => {
     const temporaryBase = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(temporaryBase, "autodev-playtest-empty-"));
     try {
         const report = await runPlaytestConformance(realpathSync(root));
         assert.equal(report.ok, false);
-        assert.equal(report.failures[0]?.stage, "integration-directory");
+        assert.equal(report.failures[0]?.stage, "workspace-config");
         assert.match(formatConformanceReport(report), /playtest init/u);
     } finally {
         rmSync(root, { recursive: true, force: true });
@@ -249,7 +257,7 @@ test("a binding that declares an invalid RNG version is caught here too", async 
     }
 });
 
-test("the binding schema is still required, so a renamed file is reported", async () => {
+test("an invalid binding is reported before the game entry is loaded", async () => {
     const fixture = checkout(WORKING_GAME);
     try {
         setBinding(fixture.root, {
@@ -258,7 +266,7 @@ test("the binding schema is still required, so a renamed file is reported", asyn
         });
         const report = await runPlaytestConformance(fixture.root);
         assert.equal(report.ok, false);
-        assert.equal(report.failures[0]?.stage, "entry");
+        assert.equal(report.failures[0]?.stage, "binding");
     } finally {
         fixture.cleanup();
     }

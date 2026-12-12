@@ -5,6 +5,8 @@ import {
     approvedWorkspaceScripts,
     parseWorkspaceCommandScriptsApproval,
     parseWorkspaceConfig,
+    PLAYTESTS_ADAPTER_BINDING_SCHEMA,
+    PLAYTESTS_GENERIC_ADAPTER_COMMAND,
     serializeWorkspaceCommandScriptsApproval,
     WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA,
     WORKSPACE_CONFIG_SCHEMA,
@@ -24,7 +26,7 @@ function config(scripts: Record<string, unknown>) {
 }
 
 test("a workspace config needs its schema and refuses unknown sections", () => {
-    assert.deepEqual(parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA }), { schema: WORKSPACE_CONFIG_SCHEMA, commands: null });
+    assert.deepEqual(parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA }), { schema: WORKSPACE_CONFIG_SCHEMA, commands: null, playtest: null });
     assert.throws(() => parseWorkspaceConfig({ commands: {} }), /must declare "schema"/u);
     assert.throws(() => parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, comands: {} }), /unknown section: comands/u);
 });
@@ -79,4 +81,79 @@ test("only exactly approved entries are exposed; any difference is pending appro
     const widened = config({ "install:autodev": { ...install, hostWriteRoots: [".autodev", ".codex", ".ssh"] } }).commands;
     assert.deepEqual(approvedWorkspaceScripts(widened, approval), {});
     assert.deepEqual(approvedWorkspaceScripts(declared, null), {});
+});
+
+function playtestSection(): Record<string, unknown> {
+    return {
+        config: {
+            schemaVersion: 1,
+            adapter: { transport: "stdio-jsonl", command: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND] },
+            modes: ["headless"],
+            scenarios: ["default"],
+            scenarioFamilies: { default: "general" },
+            policies: ["random"],
+            budget: { episodes: 1, maxStepsPerEpisode: 10, workers: 1, wallTimeMinutes: 1 },
+            analysis: {
+                critic: "auto",
+                maxReviewedSessions: 0,
+                reviewSelection: { surveillanceSessions: 0, discoverySessions: 0, discoverySignal: null },
+                visualCapture: "off",
+                counterfactuals: "off",
+                understandingProbes: "off",
+                learningCohorts: "off",
+                humanCalibration: "off"
+            },
+            reporting: { githubIssues: "disabled" }
+        },
+        binding: {
+            schema: PLAYTESTS_ADAPTER_BINDING_SCHEMA,
+            schemaVersion: 1,
+            tier: "declarative",
+            entry: "src/adapter.js",
+            factory: "createGame",
+            schemas: { observation: { type: "object" }, action: { type: "object" }, event: { type: "object" } },
+            bindings: {
+                reset: { export: "reset" },
+                observe: { export: "observe" },
+                legalActions: { export: "legalActions" },
+                step: { export: "step" },
+                outcome: { export: "outcome" }
+            }
+        },
+        observation: {
+            schemaVersion: 1,
+            schemaHash: "a".repeat(64),
+            mode: "headless",
+            cohort: "default",
+            visibilityMode: "structured",
+            fields: [{ fieldPath: "room", unit: null, displayRounding: null, revelationTiming: "before-action", playerRuleRef: "rules/room" }],
+            uiEquivalence: "unverified",
+            conformanceFixtureHash: null
+        },
+        rubric: { schemaVersion: 2, metricDefinitions: [] }
+    };
+}
+
+test("the playtest section holds every hand-authored manifest inline, each validated by its owner", () => {
+    const parsed = parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, playtest: playtestSection() });
+    assert.equal(parsed.commands, null);
+    assert.equal(parsed.playtest?.binding.entry, "src/adapter.js");
+    assert.equal(parsed.playtest?.benchmark, null);
+    assert.equal(parsed.playtest?.conformance, null);
+
+    const withFixture = parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, playtest: { ...playtestSection(), conformance: { fixtureId: "ui-v1" } } });
+    assert.deepEqual(withFixture.playtest?.conformance, { fixtureId: "ui-v1" });
+});
+
+test("the playtest section refuses unknown or missing entries and names the failing sub-section", () => {
+    const parse = (playtest: Record<string, unknown>) => parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, playtest });
+    assert.throws(() => parse({ ...playtestSection(), extra: {} }), /unknown entry: extra/u);
+    const { rubric: _rubric, ...withoutRubric } = playtestSection();
+    assert.throws(() => parse(withoutRubric), /must declare rubric/u);
+    const binding = playtestSection().binding as Record<string, unknown>;
+    assert.throws(() => parse({ ...playtestSection(), binding: { ...binding, bindings: {} } }), /^TypeError: playtest\.binding: .*reset binding/u);
+    const config = playtestSection().config as Record<string, unknown>;
+    assert.throws(() => parse({ ...playtestSection(), config: { ...config, schemaVersion: 2 } }), /playtest\.config: Playtest schemaVersion must be 1/u);
+    assert.throws(() => parse({ ...playtestSection(), rubric: { schemaVersion: 1 } }), /playtest\.rubric: /u);
+    assert.throws(() => parse({ ...playtestSection(), conformance: [] }), /playtest\.conformance: /u);
 });

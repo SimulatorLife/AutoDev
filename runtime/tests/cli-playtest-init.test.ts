@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,23 +11,11 @@ import {
     PLAYTESTS_REGISTRY_SCHEMA
 } from "@simulatorlife/autodev-core";
 
-import {
-    checkPlaytestIntegration,
-    dispatchPlaytestCommand,
-    initPlaytestIntegration,
-    PLAYTESTS_BINDING_FILE,
-    PLAYTESTS_CONFIG_FILE,
-    PLAYTESTS_OBSERVATION_FILE,
-    PLAYTESTS_RUBRIC_FILE,
-    writePlaytestHashes
-} from "../src/cli/playtest.ts";
-import {
-    doesObservationSchemaHashMatch,
-    observationSchemaHash,
-    playtestBenchmarkContentHash,
-    playtestFileHash,
-    playtestManifestHash
-} from "../src/playtesting/hash-chain.ts";
+import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
+import { editWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
+
+import { checkPlaytestIntegration, dispatchPlaytestCommand, initPlaytestIntegration, writePlaytestHashes } from "../src/cli/playtest.ts";
+import { doesObservationSchemaHashMatch, observationSchemaHash, playtestBenchmarkContentHash, playtestManifestHash } from "../src/playtesting/hash-chain.ts";
 
 /**
 The temporary roots this file created, removed when the file's tests end.
@@ -50,8 +38,15 @@ function checkout(): {
     return { root };
 }
 
-function read(root: string, name: string): Record<string, unknown> {
-    return JSON.parse(readFileSync(path.join(root, ".autodev", name), "utf8")) as Record<string, unknown>;
+type Subsection = "config" | "binding" | "observation" | "rubric" | "benchmark" | "conformance";
+
+function read(root: string, subsection: Subsection): Record<string, unknown> {
+    const document = parseJsoncObject(readFileSync(path.join(root, "autodev.jsonc"), "utf8"));
+    return (document.playtest as Record<string, Record<string, unknown>>)[subsection]!;
+}
+
+function write(root: string, subsection: Subsection, value: unknown): void {
+    editWorkspaceConfig(root, [{ path: ["playtest", subsection], value }]);
 }
 
 /**
@@ -61,7 +56,7 @@ Derived from the scaffold rather than restated, so these tests cannot drift
 out of sync with what `init` actually writes.
 */
 function completeBinding(root: string): Record<string, unknown> {
-    const binding = read(root, PLAYTESTS_BINDING_FILE);
+    const binding = read(root, "binding");
     binding.bindings = {
         ...(binding.bindings as Record<string, unknown>),
         invariants: { export: "invariants" },
@@ -76,7 +71,7 @@ function completeBinding(root: string): Record<string, unknown> {
 }
 
 function writeBinding(root: string, binding: Record<string, unknown>): void {
-    writeFileSync(path.join(root, ".autodev", PLAYTESTS_BINDING_FILE), `${JSON.stringify(binding, null, 2)}\n`, "utf8");
+    write(root, "binding", binding);
 }
 
 function nonEmptyRegistry(): PlaytestMetricRegistryInput {
@@ -121,24 +116,53 @@ function nonEmptyRegistry(): PlaytestMetricRegistryInput {
     };
 }
 
-test("init lays out one recognizable integration directory", () => {
+test("init writes one inline playtest section into autodev.jsonc", () => {
     const { root } = checkout();
     assert.equal(initPlaytestIntegration(root), 0);
-    const config = read(root, PLAYTESTS_CONFIG_FILE);
-    // Every manifest is named relative to the config's own directory, so the
-    // integration stays self-contained.
-    const analysis = config.analysis as Record<string, unknown>;
-    assert.equal(analysis.rubric, PLAYTESTS_RUBRIC_FILE);
-    assert.equal(analysis.observationContract, PLAYTESTS_OBSERVATION_FILE);
+    const document = parseJsoncObject(readFileSync(path.join(root, "autodev.jsonc"), "utf8"));
+    assert.equal(document.schema, "autodev-workspace-config-v1");
+    assert.deepEqual(Object.keys(document.playtest as object).sort(), ["binding", "config", "observation", "rubric"]);
+    // init writes no adapter code; nothing but the config file appears.
+    assert.deepEqual(readdirSync(root), ["autodev.jsonc"]);
     // A second init is not destructive.
+    write(root, "config", { ...read(root, "config"), scenarios: ["edited"] });
     assert.equal(initPlaytestIntegration(root), 0);
+    assert.deepEqual(read(root, "config").scenarios, ["edited"]);
+});
+
+test("init preserves comments, other sections and existing playtest entries", () => {
+    const { root } = checkout();
+    const original = [
+        "// Operator notes for this workspace.",
+        "{",
+        '  "schema": "autodev-workspace-config-v1",',
+        "  // The run_script allowlist.",
+        '  "commands": { "scripts": { "test": { "description": "Run the tests" } } }',
+        "}",
+        ""
+    ].join("\n");
+    writeFileSync(path.join(root, "autodev.jsonc"), original, "utf8");
+    assert.equal(initPlaytestIntegration(root), 0);
+    const text = readFileSync(path.join(root, "autodev.jsonc"), "utf8");
+    assert.match(text, /^\/\/ Operator notes for this workspace\./u);
+    assert.match(text, /\/\/ The run_script allowlist\./u);
+    const document = parseJsoncObject(text);
+    assert.deepEqual(document.commands, { scripts: { test: { description: "Run the tests" } } });
+    assert.equal(checkPlaytestIntegration(root).problems.filter((problem) => problem.severity === "error").length, 0);
+});
+
+test("init refuses an autodev.jsonc that does not parse rather than overwriting it", () => {
+    const { root } = checkout();
+    writeFileSync(path.join(root, "autodev.jsonc"), "{ not jsonc", "utf8");
+    assert.equal(initPlaytestIntegration(root), 1);
+    assert.equal(readFileSync(path.join(root, "autodev.jsonc"), "utf8"), "{ not jsonc");
 });
 
 test("init writes a digest the checker accepts", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    const contract = read(root, PLAYTESTS_OBSERVATION_FILE);
-    const binding = read(root, PLAYTESTS_BINDING_FILE);
+    const contract = read(root, "observation");
+    const binding = read(root, "binding");
     const observationSchema = (binding.schemas as Record<string, unknown>).observation as Record<string, unknown>;
     assert.equal(contract.schemaHash, observationSchemaHash(observationSchema));
     assert.ok(doesObservationSchemaHashMatch(contract as never, observationSchema));
@@ -151,7 +175,7 @@ test("scaffolding invents no measurement intent", () => {
     // An empty rubric is reported as empty. A generated placeholder registry
     // would be indistinguishable from one the game chose, and would quietly
     // become the game's own stated intent.
-    const rubric = read(root, PLAYTESTS_RUBRIC_FILE);
+    const rubric = read(root, "rubric");
     assert.equal(rubric.schemaVersion, 2);
     assert.deepEqual(rubric.metricDefinitions, []);
     assert.equal("metrics" in rubric, false);
@@ -165,9 +189,9 @@ test("scaffolding invents no measurement intent", () => {
 test("an empty metricDefinitions array does not hide a malformed registry envelope", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    const rubric = read(root, PLAYTESTS_RUBRIC_FILE);
+    const rubric = read(root, "rubric");
     rubric.unexpected = true;
-    writeFileSync(path.join(root, ".autodev", PLAYTESTS_RUBRIC_FILE), `${JSON.stringify(rubric, null, 2)}\n`, "utf8");
+    write(root, "rubric", rubric);
 
     const problems = checkPlaytestIntegration(root).problems;
     assert.ok(problems.some((problem) => problem.code === "invalid-rubric"));
@@ -180,7 +204,7 @@ test("a non-empty Core v2 registry is not reported as an empty rubric", () => {
     const input = nonEmptyRegistry();
     const expanded = expandPlaytestRegistry(input);
     assert.equal(expanded.schema, PLAYTESTS_REGISTRY_SCHEMA);
-    writeFileSync(path.join(root, ".autodev", PLAYTESTS_RUBRIC_FILE), `${JSON.stringify(input, null, 2)}\n`, "utf8");
+    write(root, "rubric", input);
 
     assert.deepEqual(
         checkPlaytestIntegration(root).problems.filter((problem) => problem.code === "empty-rubric"),
@@ -191,40 +215,46 @@ test("a non-empty Core v2 registry is not reported as an empty rubric", () => {
 test("a non-v2 rubric is rejected", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    writeFileSync(path.join(root, ".autodev", PLAYTESTS_RUBRIC_FILE), `${JSON.stringify({ schemaVersion: 1, metrics: [] })}\n`, "utf8");
+    write(root, "rubric", { schemaVersion: 1, metrics: [] });
     assert.ok(checkPlaytestIntegration(root).problems.some((problem) => problem.code === "invalid-rubric"));
 });
 
 test("check detects observation schema drift against its declared binding", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    const binding = read(root, PLAYTESTS_BINDING_FILE);
+    const binding = read(root, "binding");
     const schemas = binding.schemas as Record<string, Record<string, unknown>>;
     schemas.observation = {
         ...schemas.observation,
         additionalProperties: false
     };
-    writeFileSync(path.join(root, ".autodev", PLAYTESTS_BINDING_FILE), `${JSON.stringify(binding, null, 2)}\n`, "utf8");
+    write(root, "binding", binding);
     const report = checkPlaytestIntegration(root);
     const mismatch = report.problems.find((problem) => problem.code === "hash-mismatch");
     assert.ok(mismatch, "schema drift without regeneration must be detected");
     assert.match(mismatch!.message, /--write-hashes/u);
-    assert.match(mismatch!.file, /\.autodev\/playtest\.observation\.json/u);
+    assert.equal(mismatch!.section, "playtest.observation");
 
     // AutoDev regenerates the schema link from the binding it also verifies.
     assert.equal(writePlaytestHashes(root).problems.filter((problem) => problem.severity === "error").length, 0);
-    const regenerated = read(root, PLAYTESTS_OBSERVATION_FILE);
+    const regenerated = read(root, "observation");
     assert.equal(regenerated.schemaHash, observationSchemaHash(schemas.observation));
 });
 
-test("check names missing files instead of reporting a generic failure", () => {
+test("check names missing sections instead of reporting a generic failure", () => {
     const { root } = checkout();
-    const report = checkPlaytestIntegration(root);
-    const missing = report.problems.filter((problem) => problem.code === "missing-file" && problem.severity === "error");
-    assert.equal(missing.length, 4);
-    assert.ok(
-        missing.every((problem) => problem.file.startsWith(".autodev/")),
-        "every missing path must be checkout-relative and openable"
+    const absent = checkPlaytestIntegration(root).problems;
+    assert.deepEqual(
+        absent.map((problem) => [problem.code, problem.section]),
+        [["missing-section", "playtest"]]
+    );
+    assert.match(absent[0]!.message, /playtest init/u);
+
+    writeFileSync(path.join(root, "autodev.jsonc"), JSON.stringify({ schema: "autodev-workspace-config-v1", playtest: {} }), "utf8");
+    const missing = checkPlaytestIntegration(root).problems.filter((problem) => problem.code === "missing-section" && problem.severity === "error");
+    assert.deepEqual(
+        missing.map((problem) => problem.section),
+        ["playtest.config", "playtest.binding", "playtest.observation", "playtest.rubric"]
     );
     assert.ok(missing.every((problem) => /playtest init/u.test(problem.message)));
 });
@@ -257,41 +287,15 @@ test("dispatch rejects an unknown subcommand and reports exit codes", () => {
 test("the benchmark's derived digests are checked, not trusted", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    const rubricFile = path.join(root, ".autodev", PLAYTESTS_RUBRIC_FILE);
-    writeFileSync(
-        rubricFile,
-        `${JSON.stringify(
-            {
-                ...nonEmptyRegistry()
-            },
-            null,
-            2
-        )}\n`,
-        "utf8"
-    );
-    const benchmarkFile = path.join(root, ".autodev", "playtest.benchmark.json");
-    writeFileSync(
-        benchmarkFile,
-        `${JSON.stringify(
-            {
-                schemaVersion: 1,
-                benchmarkId: "fixture",
-                // Digests the game wrote once and never revisited.
-                rubricHash: "0".repeat(64),
-                metricRegistryHash: "0".repeat(64),
-                observationSchemaHash: "0".repeat(64)
-            },
-            null,
-            2
-        )}\n`,
-        "utf8"
-    );
-    const configFile = path.join(root, ".autodev", PLAYTESTS_CONFIG_FILE);
-    const config = read(root, PLAYTESTS_CONFIG_FILE) as {
-        analysis: Record<string, unknown>;
-    };
-    config.analysis.benchmark = "playtest.benchmark.json";
-    writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    write(root, "rubric", nonEmptyRegistry());
+    write(root, "benchmark", {
+        schemaVersion: 1,
+        benchmarkId: "fixture",
+        // Digests the game wrote once and never revisited.
+        rubricHash: "0".repeat(64),
+        metricRegistryHash: "0".repeat(64),
+        observationSchemaHash: "0".repeat(64)
+    });
 
     const stale = checkPlaytestIntegration(root);
     const mismatches = stale.problems.filter((problem) => problem.code === "hash-mismatch");
@@ -303,65 +307,64 @@ test("the benchmark's derived digests are checked, not trusted", () => {
         "every stale digest must say how to regenerate it"
     );
 
-    assert.equal(writePlaytestHashes(root).problems.filter((problem) => problem.severity === "error").length, 0);
-    const regenerated = readFileSync(benchmarkFile, "utf8");
-    assert.doesNotMatch(regenerated, /"0{64}"/u);
-    const rubricDigest = playtestFileHash(readFileSync(rubricFile, "utf8"));
-    assert.ok(regenerated.includes(rubricDigest));
+    // Every derived digest is regenerated. This stub benchmark still lacks the
+    // fields a real one declares, which the whole-file validation reports.
+    const regenerated = writePlaytestHashes(root).problems.filter((problem) => problem.severity === "error");
+    assert.deepEqual(
+        regenerated.map((problem) => problem.code),
+        ["invalid-workspace-config"]
+    );
+    assert.match(regenerated[0]!.message, /Benchmark/u);
+    const written = read(root, "benchmark") as Record<string, string>;
+    assert.doesNotMatch(JSON.stringify(written), /"0{64}"/u);
+    // The rubric digest is the canonical JSON of the rubric section.
+    assert.equal(written.rubricHash, playtestManifestHash(read(root, "rubric")));
     // The rubric and metric registry are the same registry, so they share a digest.
-    const written = JSON.parse(regenerated) as Record<string, string>;
     assert.equal(written.rubricHash, written.metricRegistryHash);
-    assert.equal(written.observationSchemaHash, read(root, PLAYTESTS_OBSERVATION_FILE).schemaHash);
-    const binding = read(root, PLAYTESTS_BINDING_FILE);
+    assert.equal(written.observationSchemaHash, read(root, "observation").schemaHash);
+    const binding = read(root, "binding");
     const schemas = binding.schemas as Record<string, Record<string, unknown>>;
     assert.equal(written.actionSchemaHash, playtestManifestHash(schemas.action));
     assert.equal(written.eventSchemaHash, playtestManifestHash(schemas.event));
     assert.equal(written.contentHash, playtestBenchmarkContentHash(written as never));
 });
 
-test("benchmark paths beginning with dots remain valid inside the integration directory", () => {
+test("the observation's conformanceFixtureHash is derived from the playtest.conformance section", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    const benchmarkFile = path.join(root, ".autodev", "..benchmark.json");
-    writeFileSync(
-        benchmarkFile,
-        `${JSON.stringify({
-            schemaVersion: 1,
-            benchmarkId: "fixture",
-            rubricHash: "0".repeat(64)
-        })}\n`,
-        "utf8"
-    );
-    const configFile = path.join(root, ".autodev", PLAYTESTS_CONFIG_FILE);
-    const config = read(root, PLAYTESTS_CONFIG_FILE) as {
-        analysis: Record<string, unknown>;
-    };
-    config.analysis.benchmark = "..benchmark.json";
-    writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    const fixture = { fixtureId: "ui-checkpoints-v1", checkpoints: [{ id: "board", fieldPaths: ["room"] }] };
+    write(root, "conformance", fixture);
+    const stale = checkPlaytestIntegration(root).problems.find((problem) => problem.code === "hash-mismatch");
+    assert.equal(stale?.section, "playtest.observation");
+    assert.match(stale!.message, /conformanceFixtureHash/u);
 
-    assert.ok(
-        checkPlaytestIntegration(root).problems.some((problem) => problem.code === "hash-mismatch" && problem.file.endsWith("..benchmark.json"))
-    );
+    assert.equal(writePlaytestHashes(root).problems.filter((problem) => problem.severity === "error").length, 0);
+    assert.equal(read(root, "observation").conformanceFixtureHash, playtestManifestHash(fixture));
+});
+
+test("--write-hashes edits only digest fields and keeps comments", () => {
+    const { root } = checkout();
+    initPlaytestIntegration(root);
+    const text = readFileSync(path.join(root, "autodev.jsonc"), "utf8");
+    writeFileSync(path.join(root, "autodev.jsonc"), `// Keep this note.\n${text}`, "utf8");
+    write(root, "conformance", { fixtureId: "ui-checkpoints-v1" });
     writePlaytestHashes(root);
-    const written = JSON.parse(readFileSync(benchmarkFile, "utf8")) as Record<string, string>;
-    assert.notEqual(written.rubricHash, "0".repeat(64));
-    assert.equal(written.contentHash, playtestBenchmarkContentHash(written as never));
+    assert.match(readFileSync(path.join(root, "autodev.jsonc"), "utf8"), /^\/\/ Keep this note\./u);
 });
 
 test("a game without a binding is rejected instead of retaining a handwritten protocol path", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    const bindingFile = path.join(root, ".autodev", PLAYTESTS_BINDING_FILE);
     const complete = completeBinding(root);
 
     // A game that deletes the scaffold still has to hand-write an adapter. That
     // is reported rather than quietly treated as on-board.
-    rmSync(bindingFile);
+    editWorkspaceConfig(root, [{ path: ["playtest", "binding"], value: undefined }]);
     const report = checkPlaytestIntegration(root);
-    const missing = report.problems.find((problem) => problem.file.endsWith(PLAYTESTS_BINDING_FILE));
+    const missing = report.problems.find((problem) => problem.section === "playtest.binding");
     assert.ok(missing, "a missing binding must be reported");
     assert.equal(missing!.severity, "error");
-    assert.match(missing!.message, /game-written protocol adapters are not supported/u);
+    assert.equal(missing!.code, "missing-section");
 
     // Binding every method resolves every gap: a game that declares its protocol
     // surface is onboarded, not still owning the protocol.
@@ -371,7 +374,7 @@ test("a game without a binding is rejected instead of retaining a handwritten pr
     // is the scaffold's, not this binding's, so it is excluded rather than
     // tolerated.
     assert.deepEqual(
-        bound.problems.filter((problem) => problem.file.endsWith(PLAYTESTS_BINDING_FILE)),
+        bound.problems.filter((problem) => problem.section === "playtest.binding"),
         [],
         "a complete binding reports nothing"
     );
@@ -420,19 +423,18 @@ test("an unusable binding is rejected with a named gap", () => {
 test("every binding tier requires AutoDev's generic protocol adapter", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    const configFile = path.join(root, ".autodev", PLAYTESTS_CONFIG_FILE);
-    const config = read(root, PLAYTESTS_CONFIG_FILE) as {
+    const config = read(root, "config") as {
         adapter: Record<string, unknown>;
     };
     config.adapter.command = ["./my-own-adapter.js"];
-    writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    write(root, "config", config);
     for (const tier of ["declarative", "generated-scaffold"] as const) {
         const binding = completeBinding(root);
         binding.tier = tier;
         writeBinding(root, binding);
 
         const report = checkPlaytestIntegration(root);
-        const invalid = report.problems.find((problem) => problem.code === "invalid-binding");
+        const invalid = report.problems.find((problem) => problem.code === "invalid-config");
         assert.ok(invalid, `${tier} must require AutoDev's adapter`);
         assert.equal(invalid!.severity, "error");
         assert.match(invalid!.message, /generic adapter/u);
@@ -475,15 +477,14 @@ test("an invalid RNG version is rejected rather than half-advertised", () => {
 test("a declared policy AutoDev cannot run is caught at onboarding", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);
-    const configFile = path.join(root, ".autodev", PLAYTESTS_CONFIG_FILE);
-    const config = read(root, PLAYTESTS_CONFIG_FILE) as {
+    const config = read(root, "config") as {
         policies: string[];
     };
     // A game may name any policy string, so nothing in the config stops it
     // declaring one no code path constructs. Without this check the game would
     // pass `check`, be approved, and meet the refusal mid-run.
     config.policies = ["random", "a-policy-nobody-implemented"];
-    writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    write(root, "config", config);
 
     const problem = checkPlaytestIntegration(root).problems.find((entry) => entry.code === "unknown-policy");
     assert.ok(problem, "an unrunnable policy must be reported");
@@ -494,7 +495,7 @@ test("a declared policy AutoDev cannot run is caught at onboarding", () => {
 
     // Both advertised policies are accepted.
     config.policies = ["random", "first-legal"];
-    writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    write(root, "config", config);
     assert.deepEqual(
         checkPlaytestIntegration(root).problems.filter((entry) => entry.code === "unknown-policy"),
         []
