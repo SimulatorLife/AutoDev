@@ -66,6 +66,7 @@ const SCAFFOLD_ADAPTER_SCHEMAS: PlaytestAdapterBinding["schemas"] = {
     action: { type: "object", properties: {} },
     event: { type: "object", properties: {} }
 };
+const HASH_MISMATCH = "hash-mismatch" as const;
 const WRITE_HASHES_HINT = ' Run "autodev playtest check --write-hashes" to regenerate it.';
 
 type PlaytestSubsection = (typeof WORKSPACE_PLAYTEST_REQUIRED_KEYS)[number] | "benchmark" | "conformance";
@@ -203,7 +204,7 @@ export function checkPlaytestIntegration(checkoutRoot: string): PlaytestCheckRep
     checkBenchmarkDigests(playtest, binding, problems);
     checkConformanceFixture(playtest.conformance, problems);
 
-    if (!problems.some((problem) => problem.severity === "error")) {
+    if (problems.every((problem) => problem.severity !== "error")) {
         // Every sub-section checks out on its own; the file as a whole must
         // still validate, because that is what the Runtime reads.
         const whole = readWorkspaceConfig(checkoutRoot);
@@ -296,7 +297,7 @@ function checkObservationContract(
     if ((contract.conformanceFixtureHash?.toLowerCase() ?? null) !== expectedFixtureHash) {
         problems.push({
             severity: "error",
-            code: "hash-mismatch",
+            code: HASH_MISMATCH,
             section,
             message: `${section} records conformanceFixtureHash ${String(contract.conformanceFixtureHash)} but the playtest.conformance section derives ${String(expectedFixtureHash)}.${WRITE_HASHES_HINT}`
         });
@@ -306,7 +307,7 @@ function checkObservationContract(
     if (contract.schemaHash.toLowerCase() !== expected.toLowerCase()) {
         problems.push({
             severity: "error",
-            code: "hash-mismatch",
+            code: HASH_MISMATCH,
             section,
             message: `${section} records schemaHash ${contract.schemaHash} but the adapter binding's observation schema hashes to ${expected}.${WRITE_HASHES_HINT}`
         });
@@ -380,14 +381,15 @@ function checkBenchmarkDigests(
 ): void {
     const benchmark = playtest.benchmark;
     const digests = derivedDigests(playtest, binding);
-    if (!isPlainRecord(benchmark) || digests === null) return;
+    if (digests === null || !isPlainRecord(benchmark)) return;
     const section = sectionName("benchmark");
-    for (const [field, value] of Object.entries(derivedBenchmarkDigests(digests))) {
+    const expected = Object.entries(derivedBenchmarkDigests(digests));
+    for (const [field, value] of expected) {
         const recorded = benchmark[field];
         if (typeof recorded !== "string" || recorded.toLowerCase() !== value.toLowerCase()) {
             problems.push({
                 severity: "error",
-                code: "hash-mismatch",
+                code: HASH_MISMATCH,
                 section,
                 message: `${section} records ${field} as ${String(recorded)} but it is derived as ${value}.${WRITE_HASHES_HINT}`
             });
@@ -397,7 +399,7 @@ function checkBenchmarkDigests(
     if (typeof benchmark.contentHash !== "string" || benchmark.contentHash.toLowerCase() !== expectedContentHash.toLowerCase()) {
         problems.push({
             severity: "error",
-            code: "hash-mismatch",
+            code: HASH_MISMATCH,
             section,
             message: `${section} records contentHash as ${String(benchmark.contentHash)} but its content hashes to ${expectedContentHash}.${WRITE_HASHES_HINT}`
         });
@@ -438,7 +440,8 @@ export function writePlaytestHashes(checkoutRoot: string): PlaytestCheckReport {
         const { contentHash: _previous, ...content } = playtest.benchmark;
         const derived = derivedBenchmarkDigests(digests);
         const contentHash = playtestBenchmarkContentHash({ ...content, ...derived } as never);
-        for (const [field, value] of Object.entries({ ...derived, contentHash })) {
+        const regenerated = Object.entries({ ...derived, contentHash });
+        for (const [field, value] of regenerated) {
             edits.push({ path: [PLAYTESTS_WORKSPACE_SECTION, "benchmark", field], value });
         }
     }

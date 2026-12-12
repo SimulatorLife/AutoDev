@@ -45,7 +45,7 @@ function withSection<T>(name: string, validate: () => T): T {
     try {
         return validate();
     } catch (error) {
-        throw new TypeError(`playtest.${name}: ${error instanceof Error ? error.message : String(error)}`);
+        throw new TypeError(`playtest.${name}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
 }
 

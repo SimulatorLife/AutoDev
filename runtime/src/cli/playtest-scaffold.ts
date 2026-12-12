@@ -36,7 +36,7 @@ const SCAFFOLD_BODIES: readonly {
     {
         name: "observe",
         contract:
-            "// Return { episodeId, revision, observation, turnContext, frame }.\n  // `observation` is what a player can see; see playtest.observation.json."
+            "// Return { episodeId, revision, observation, turnContext, frame }.\n  // `observation` is what a player can see; see the playtest.observation section of autodev.jsonc."
     },
     {
         name: "legalActions",
@@ -51,7 +51,7 @@ const SCAFFOLD_BODIES: readonly {
     {
         name: "outcome",
         contract:
-            "// Return { episodeId, revision, state, outcome, metrics, evaluations,\n  // missingReasons }. See playtest.rubric.json for the metrics you report."
+            "// Return { episodeId, revision, state, outcome, metrics, evaluations,\n  // missingReasons }. See the playtest.rubric section for the metrics you report."
     }
 ];
 

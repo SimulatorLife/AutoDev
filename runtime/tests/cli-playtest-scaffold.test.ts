@@ -19,6 +19,8 @@ import { dispatchPlaytestCommand } from "../src/cli/playtest.ts";
 import { runPlaytestConformance } from "../src/cli/playtest-conformance.ts";
 import { PLAYTESTS_SCAFFOLD_BODY_COUNT, scaffoldAdapterModule, scaffoldBinding } from "../src/cli/playtest-scaffold.ts";
 
+const COLLATOR = new Intl.Collator("en");
+
 /**
 Where the operator asks for the generated module: the game's own source tree.
 */
@@ -50,7 +52,7 @@ test("a scaffold is onboarded by one command, not three", () => {
         assert.equal(scaffold(fixture.root), 0);
         // Every section the rest of the pipeline reads, so a game does not have to
         // discover that it also needed a plain `init`.
-        assert.deepEqual(Object.keys(playtestSection(fixture.root)).sort(), ["binding", "config", "observation", "rubric"]);
+        assert.deepEqual(Object.keys(playtestSection(fixture.root)).toSorted(COLLATOR.compare), ["binding", "config", "observation", "rubric"]);
         assert.ok(existsSync(path.join(fixture.root, MODULE)), "the module is written where the operator named it");
         assert.equal(playtestSection(fixture.root).binding!.entry, MODULE);
     } finally {
@@ -150,8 +152,8 @@ test("the generated module and binding agree on the factory", () => {
     const binding = scaffoldBinding({ factory: "makeGame", entry: MODULE });
     assert.equal(binding.entry, MODULE);
     assert.match(module, new RegExp(String.raw`export function ${binding.factory}\(\)`, "u"));
-    for (const reference of Object.values(binding.bindings).filter((entry) => entry !== undefined)) {
-        assert.match(module, new RegExp(String.raw`\b${reference.export}\(`, "u"));
+    for (const reference of Object.values(binding.bindings)) {
+        assert.match(module, new RegExp(String.raw`\b${reference!.export}\(`, "u"));
     }
 });
 

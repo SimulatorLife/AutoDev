@@ -29,9 +29,9 @@ import {
 import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
 import { commitFixtureCheckout, isolatedPlaytestPreparer, readFixturePlaytestSection, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 // Must match the sample fixture's bound rubric workspace; the loader checks it.
 const WORKSPACE_ID = "owner/fixture";

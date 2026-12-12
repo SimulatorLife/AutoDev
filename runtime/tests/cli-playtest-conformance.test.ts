@@ -13,7 +13,6 @@ import path from "node:path";
 import test from "node:test";
 
 import { PLAYTESTS_ADAPTER_BINDING_SCHEMA } from "@simulatorlife/autodev-core";
-
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { editWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 

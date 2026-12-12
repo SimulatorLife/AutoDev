@@ -5,7 +5,7 @@ The point of this file is the seam the unit test cannot cross: that the
 weights the gate judges against are the *approved benchmark's on disk*, and
 that the refusal a caller sees is a named refusal rather than a padded
 result. So the checkout, the approval and the benchmark are real files, and
-the cohort weights come from `playtest.benchmark.json` rather than from
+the cohort weights come from the `playtest.benchmark` section rather than from
 anything this test chose. Only the repository (the storage seam) and the
 sandbox are substituted; Docker is genuinely unavailable here, a file is not.
 
@@ -34,9 +34,9 @@ import {
 import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
 import { commitFixtureCheckout, isolatedPlaytestPreparer, readFixturePlaytestSection, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 const WORKSPACE_ID = "owner/fixture";
 const REFERENCE_BATCH_ID = "batch-mix-reference";

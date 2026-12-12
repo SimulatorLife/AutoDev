@@ -166,8 +166,7 @@ function readCommittedPlaytestSection(root: string): WorkspacePlaytestSection {
     const read = readWorkspaceConfig(root);
     if (read.status === "absent") {
         fail("config-unavailable", `The approved commit does not track ${WORKSPACE_CONFIG_FILE}.`);
-    }
-    if (read.status === "invalid") {
+    } else if (read.status === "invalid") {
         fail("config-invalid", `The committed ${WORKSPACE_CONFIG_FILE} is invalid: ${read.message}`);
     }
     if (read.config.playtest === null) {

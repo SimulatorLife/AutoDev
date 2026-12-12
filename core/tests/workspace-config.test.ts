@@ -152,8 +152,8 @@ test("the playtest section refuses unknown or missing entries and names the fail
     assert.throws(() => parse(withoutRubric), /must declare rubric/u);
     const binding = playtestSection().binding as Record<string, unknown>;
     assert.throws(() => parse({ ...playtestSection(), binding: { ...binding, bindings: {} } }), /^TypeError: playtest\.binding: .*reset binding/u);
-    const config = playtestSection().config as Record<string, unknown>;
-    assert.throws(() => parse({ ...playtestSection(), config: { ...config, schemaVersion: 2 } }), /playtest\.config: Playtest schemaVersion must be 1/u);
+    const gameConfig = playtestSection().config as Record<string, unknown>;
+    assert.throws(() => parse({ ...playtestSection(), config: { ...gameConfig, schemaVersion: 2 } }), /playtest\.config: Playtest schemaVersion must be 1/u);
     assert.throws(() => parse({ ...playtestSection(), rubric: { schemaVersion: 1 } }), /playtest\.rubric: /u);
     assert.throws(() => parse({ ...playtestSection(), conformance: [] }), /playtest\.conformance: /u);
 });

@@ -132,8 +132,6 @@ a method that returns a loosely-shaped result is rejected here exactly as an
 approved batch would reject it — with the same validator and the same message.
 */
 export async function runPlaytestConformance(checkoutRoot: string, options: ConformanceOptions = {}): Promise<ConformanceReport> {
-    const budgetMs = options.deadlineMs ?? CONFORMANCE_DEADLINE_MS;
-    const deadline: ConformanceDeadline = { at: performance.now() + budgetMs, budgetMs };
     if (!existsSync(path.join(checkoutRoot, WORKSPACE_CONFIG_FILE))) {
         return {
             ok: false,
@@ -149,6 +147,8 @@ export async function runPlaytestConformance(checkoutRoot: string, options: Conf
         };
     }
 
+    const budgetMs = options.deadlineMs ?? CONFORMANCE_DEADLINE_MS;
+    const deadline: ConformanceDeadline = { at: performance.now() + budgetMs, budgetMs };
     const declared = readDeclaredContext(checkoutRoot);
     if ("stage" in declared) {
         return {

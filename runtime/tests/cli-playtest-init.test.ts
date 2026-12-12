@@ -10,12 +10,13 @@ import {
     type PlaytestMetricRegistryInput,
     PLAYTESTS_REGISTRY_SCHEMA
 } from "@simulatorlife/autodev-core";
-
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { editWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 
 import { checkPlaytestIntegration, dispatchPlaytestCommand, initPlaytestIntegration, writePlaytestHashes } from "../src/cli/playtest.ts";
 import { doesObservationSchemaHashMatch, observationSchemaHash, playtestBenchmarkContentHash, playtestManifestHash } from "../src/playtesting/hash-chain.ts";
+
+const COLLATOR = new Intl.Collator("en");
 
 /**
 The temporary roots this file created, removed when the file's tests end.
@@ -121,7 +122,7 @@ test("init writes one inline playtest section into autodev.jsonc", () => {
     assert.equal(initPlaytestIntegration(root), 0);
     const document = parseJsoncObject(readFileSync(path.join(root, "autodev.jsonc"), "utf8"));
     assert.equal(document.schema, "autodev-workspace-config-v1");
-    assert.deepEqual(Object.keys(document.playtest as object).sort(), ["binding", "config", "observation", "rubric"]);
+    assert.deepEqual(Object.keys(document.playtest as object).toSorted(COLLATOR.compare), ["binding", "config", "observation", "rubric"]);
     // init writes no adapter code; nothing but the config file appears.
     assert.deepEqual(readdirSync(root), ["autodev.jsonc"]);
     // A second init is not destructive.
