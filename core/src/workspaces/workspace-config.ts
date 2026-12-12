@@ -13,6 +13,7 @@ repository.
 */
 import { isRecord } from "../shared/object-guards.ts";
 import { parseWorkspaceCommandsSection, type WorkspaceCommandsSection } from "./command-scripts.ts";
+import { parseWorkspacePlaytestSection, type WorkspacePlaytestSection } from "./playtest-section.ts";
 
 export const WORKSPACE_CONFIG_FILE = "autodev.jsonc";
 export const WORKSPACE_CONFIG_SCHEMA = "autodev-workspace-config-v1" as const;
@@ -24,13 +25,15 @@ export const MAX_WORKSPACE_CONFIG_BYTES = 1024 * 1024;
 export interface WorkspaceConfig {
     readonly schema: typeof WORKSPACE_CONFIG_SCHEMA;
     readonly commands: WorkspaceCommandsSection | null;
+    readonly playtest: WorkspacePlaytestSection | null;
 }
 
-const SECTIONS = ["commands"] as const;
+const SECTIONS = ["commands", "playtest"] as const;
 
 /**
 Validate a parsed `autodev.jsonc` object. Unknown sections are refused so a
-misspelled section fails instead of silently configuring nothing.
+misspelled section fails instead of silently configuring nothing, and an
+invalid section makes the whole file invalid rather than being skipped.
 */
 export function parseWorkspaceConfig(value: unknown): WorkspaceConfig {
     if (!isRecord(value)) throw new TypeError(`${WORKSPACE_CONFIG_FILE} must contain an object.`);
@@ -41,6 +44,7 @@ export function parseWorkspaceConfig(value: unknown): WorkspaceConfig {
     }
     return {
         schema: WORKSPACE_CONFIG_SCHEMA,
-        commands: value.commands === undefined ? null : parseWorkspaceCommandsSection(value.commands)
+        commands: value.commands === undefined ? null : parseWorkspaceCommandsSection(value.commands),
+        playtest: value.playtest === undefined ? null : parseWorkspacePlaytestSection(value.playtest)
     };
 }

@@ -194,6 +194,13 @@ export function assertPlaytestAssignmentManifest(value: unknown): asserts value 
     }
 }
 
+/**
+An adapter manifest pins the build by commit plus the section digests the
+approved-config loader derives: `configHash` and `rubricHash` are SHA-256 of
+the canonical JSON of the commit's `autodev.jsonc` `playtest.config` and
+`playtest.rubric` sections, so a batch's identity is independent of comments
+and of every other section of that file.
+*/
 function assertAdapterAssignmentManifest(manifest: Record<string, unknown>): void {
     const keys = new Set([
         "schema",

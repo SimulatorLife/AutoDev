@@ -806,7 +806,14 @@ export interface PlaytestAdapterAssignmentManifest {
     readonly batchId: string;
     readonly workspaceId: string;
     readonly buildSha: string;
+    /**
+  SHA-256 of the canonical JSON of the build's `autodev.jsonc`
+  `playtest.config` section; comments and other sections do not change it.
+  */
     readonly configHash: string;
+    /**
+  SHA-256 of the canonical JSON of the build's `playtest.rubric` section.
+  */
     readonly rubricHash: string;
     readonly approvalRevision: number;
     readonly createdAt: string;

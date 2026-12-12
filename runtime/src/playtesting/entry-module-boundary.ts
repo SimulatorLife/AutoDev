@@ -1,16 +1,15 @@
 /**
 The entry module a game declares, resolved inside the approved checkout.
 
-A game names its entry module in a binding file. The name is resolved against
-the integration directory, and the resolved path must stay inside the checkout
-the sandbox mounts read-only. That check lives here so the conformance loader
-and the adapter image agree on it, and so it is decided by the one owner of
-path containment rather than by a second spelling of it.
+A game names its entry module in the `playtest.binding` section of its
+`autodev.jsonc`. The name is resolved against the workspace root, where that
+file lives, and the resolved path must stay inside the checkout the sandbox
+mounts read-only. That check lives here so the conformance loader and the
+adapter image agree on it, and so it is decided by the one owner of path
+containment rather than by a second spelling of it.
 
-The checkout is the boundary, not the integration directory: a game's code
-lives in its own source tree, and a binding that could only name a module
-beside the binding file would force every game to keep a copy of its entry
-point inside `.autodev/`.
+Adapter code lives in the game's own source tree; the checkout is the
+boundary.
 */
 import path from "node:path";
 
@@ -27,10 +26,9 @@ reporting.
 
 An absolute name is taken as it is stated and held to the same check.
 */
-export function resolveEntryModule(integrationDirectory: string, checkoutRoot: string, entry: string): string {
-    const root = path.resolve(integrationDirectory);
+export function resolveEntryModule(checkoutRoot: string, entry: string): string {
     const boundary = path.resolve(checkoutRoot);
-    const resolved = path.resolve(path.isAbsolute(entry) ? entry : path.join(root, entry));
+    const resolved = path.resolve(boundary, entry);
     if (resolved === boundary || !isPathWithin(boundary, resolved)) {
         throw new TypeError("The declared entry module must resolve inside the approved checkout.");
     }

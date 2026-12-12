@@ -30,15 +30,27 @@ export function playtestManifestHash(value: unknown): string {
 }
 
 /**
-The digest the approval path records for the rubric.
+The section digests a build's identity carries.
 
-It hashes the file's own bytes rather than a canonical re-encoding, because
-approval compares against bytes it read from the approved checkout. Generation
-and verification must agree with it exactly, so a differently-encoded but
-equivalent registry is a real difference here.
+Each manifest lives inline in the workspace's `autodev.jsonc`, so its digest
+is the canonical JSON of its own section: comments, formatting and every
+other section (`commands` included) leave a batch's identity unchanged.
+`check`, `--write-hashes` and the approved-config loader all derive them here.
 */
-export function playtestFileHash(bytes: string | Uint8Array): string {
-    return createHash("sha256").update(bytes).digest("hex");
+export function playtestSectionDigests(section: {
+    readonly config: unknown;
+    readonly rubric: unknown;
+    readonly conformance: unknown;
+}): {
+    readonly configHash: string;
+    readonly rubricHash: string;
+    readonly conformanceFixtureHash: string | null;
+} {
+    return {
+        configHash: playtestManifestHash(section.config),
+        rubricHash: playtestManifestHash(section.rubric),
+        conformanceFixtureHash: section.conformance === undefined || section.conformance === null ? null : playtestManifestHash(section.conformance)
+    };
 }
 
 /**

@@ -1,9 +1,5 @@
-import { hasControlCharacters } from "../shared/control-characters.ts";
 import { isRecord } from "../shared/object-guards.ts";
 import { type PlaytestDiscoverySignal, type PlaytestGameMode, PLAYTESTS_GAME_MODES } from "./types.ts";
-
-const CONFIG_PATH_SEPARATOR_PATTERN = /[\\/]/u;
-const CONFIG_ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:|\\\\)/u;
 
 export interface PlaytestGameConfig {
     readonly schemaVersion: 1;
@@ -25,9 +21,6 @@ export interface PlaytestGameConfig {
         readonly wallTimeMinutes: number;
     };
     readonly analysis: {
-        readonly rubric: string;
-        readonly observationContract: string;
-        readonly benchmark: string | null;
         readonly critic: string;
         readonly maxReviewedSessions: number;
         /**
@@ -89,23 +82,6 @@ function assertPositiveInteger(value: unknown, name: string, maximum: number): v
     }
 }
 
-function assertRelativeConfigPath(value: unknown, name: string): asserts value is string {
-    if (
-        typeof value !== "string" ||
-        value === "." ||
-        value.trim().length === 0 ||
-        value !== value.trim() ||
-        value.length > 1024 ||
-        hasControlCharacters(value) ||
-        value.startsWith("/") ||
-        value.startsWith("\\") ||
-        CONFIG_ABSOLUTE_PATH_PATTERN.test(value) ||
-        value.split(CONFIG_PATH_SEPARATOR_PATTERN).includes("..")
-    ) {
-        throw new TypeError(name + " must be a bounded workspace-relative path.");
-    }
-}
-
 function assertOneOf<const T extends readonly string[]>(value: unknown, allowed: T, name: string): asserts value is T[number] {
     if (typeof value !== "string" || !allowed.includes(value)) {
         throw new TypeError(name + " has an unsupported value.");
@@ -141,7 +117,9 @@ function assertReviewSelection(value: unknown, maxReviewedSessions: number): voi
 }
 
 /**
-Validate the target-owned playtest.config.json contract without executing commands.
+Validate the `playtest.config` section of a workspace's `autodev.jsonc`
+without executing commands. The manifests it runs against (binding,
+observation contract, rubric, benchmark) are sibling sections, not paths.
 */
 export function assertPlaytestGameConfig(value: unknown): asserts value is PlaytestGameConfig {
     if (!isRecord(value)) throw new TypeError("Playtest configuration must be an object.");
@@ -201,9 +179,6 @@ export function assertPlaytestGameConfig(value: unknown): asserts value is Playt
     assertOnlyKeys(
         value.analysis,
         [
-            "rubric",
-            "observationContract",
-            "benchmark",
             "critic",
             "maxReviewedSessions",
             "reviewSelection",
@@ -215,11 +190,6 @@ export function assertPlaytestGameConfig(value: unknown): asserts value is Playt
         ],
         "Playtest analysis"
     );
-    assertRelativeConfigPath(value.analysis.rubric, "analysis.rubric");
-    assertRelativeConfigPath(value.analysis.observationContract, "analysis.observationContract");
-    if (value.analysis.benchmark !== null) {
-        assertRelativeConfigPath(value.analysis.benchmark, "analysis.benchmark");
-    }
     if (typeof value.analysis.critic !== "string" || value.analysis.critic.trim().length === 0) {
         throw new TypeError("analysis.critic must name auto or a configured critic.");
     }

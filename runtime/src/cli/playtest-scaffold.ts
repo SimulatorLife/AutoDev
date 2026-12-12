@@ -16,8 +16,10 @@ the first run names what to write.
 
 The binding this writes declares tier `generated-scaffold`, so a reviewer can
 see that AutoDev generated the bodies and the game filled them in, rather
-than that the game declared them.
+than that the game declared them. The module goes only where the operator
+names it, in the game's own source tree.
 */
+import { type PlaytestAdapterBinding, PLAYTESTS_ADAPTER_BINDING_SCHEMA } from "@simulatorlife/autodev-core";
 
 /**
 Bodies AutoDev can bridge for a game, and what each one must return.
@@ -79,8 +81,8 @@ export function ${input.factory}() {
   return {
 ${bodies}
 
-    // Optional methods AutoDev will not answer for you. Bind one in
-    // playtest.binding.json and it becomes available; leave it out and the
+    // Optional methods AutoDev will not answer for you. Bind one in the
+    // autodev.jsonc playtest.binding section and it becomes available; leave it out and the
     // Runtime is told the capability is absent rather than being misled.
     // fork(params) {},
     // replay(params) {},
@@ -99,29 +101,26 @@ How many bodies a generated module contains; reported by `--scaffold`.
 export const PLAYTESTS_SCAFFOLD_BODY_COUNT = SCAFFOLD_BODIES.length;
 
 /**
-The binding that goes with a generated module.
+The `playtest.binding` section that goes with a generated module. `entry` is
+the module's path relative to the workspace root.
 */
-export function scaffoldBinding(input: { readonly factory: string; readonly fileName: string }): string {
+export function scaffoldBinding(input: { readonly factory: string; readonly entry: string }): PlaytestAdapterBinding {
     const bindings = Object.fromEntries(SCAFFOLD_BODIES.map(({ name }) => [name, { export: name }]));
-    return `${JSON.stringify(
-        {
-            schema: "autodev-playtest-adapter-binding-v1",
-            schemaVersion: 1,
-            // AutoDev wrote these bodies; the game fills them in. Saying so keeps the
-            // tier a fact about how the code came to exist.
-            tier: "generated-scaffold",
-            entry: input.fileName,
-            factory: input.factory,
-            // Placeholders the game replaces with its own shapes. AutoDev hashes
-            // these rather than trusting a digest written beside them.
-            schemas: {
-                observation: { type: "object", properties: {} },
-                action: { type: "object", properties: {} },
-                event: { type: "object", properties: {} }
-            },
-            bindings
+    return {
+        schema: PLAYTESTS_ADAPTER_BINDING_SCHEMA,
+        schemaVersion: 1,
+        // AutoDev wrote these bodies; the game fills them in. Saying so keeps the
+        // tier a fact about how the code came to exist.
+        tier: "generated-scaffold",
+        entry: input.entry,
+        factory: input.factory,
+        // Placeholders the game replaces with its own shapes. AutoDev hashes
+        // these rather than trusting a digest written beside them.
+        schemas: {
+            observation: { type: "object", properties: {} },
+            action: { type: "object", properties: {} },
+            event: { type: "object", properties: {} }
         },
-        null,
-        2
-    )}\n`;
+        bindings
+    };
 }

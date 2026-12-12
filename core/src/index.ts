@@ -35,6 +35,7 @@ export * from "./usage/types.ts";
 export * from "./validation/types.ts";
 export * from "./workspaces/command-scripts.ts";
 export * from "./workspaces/health.ts";
+export * from "./workspaces/playtest-section.ts";
 export * from "./workspaces/playtesting.ts";
 export * from "./workspaces/types.ts";
 export * from "./workspaces/visual-playtesting.ts";

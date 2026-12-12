@@ -225,6 +225,11 @@ function assertIdentitySchemaHashes(identity: Record<string, unknown>): void {
     }
 }
 
+/**
+Adapter episodes carry the batch's exact build: commit, scenario, seed and
+`configHash`, the SHA-256 of the canonical JSON of that commit's
+`autodev.jsonc` `playtest.config` section.
+*/
 function assertAdapterIdentity(identity: Record<string, unknown>): void {
     if (
         typeof identity.repository !== "string" ||

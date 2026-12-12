@@ -55,7 +55,8 @@ export interface WorkspacePlaytestApproval {
 /**
 The exact committed build one batch executes: the approved checkout's HEAD
 commit at batch start, the game-build label supplied to its adapter, and the
-SHA-256 of that commit's playtest.config.json.
+SHA-256 of the canonical JSON of that commit's `autodev.jsonc` `playtest.config`
+section, so comments and other sections never change a batch's identity.
 */
 export interface WorkspacePlaytestBuild {
     readonly buildSha: string;

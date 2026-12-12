@@ -90,6 +90,10 @@ export interface PlaytestEpisodeIdentity {
   Null when a visual exploration does not have an engine scenario ID.
   */
     readonly scenarioId: string | null;
+    /**
+  SHA-256 of the canonical JSON of the build's `autodev.jsonc`
+  `playtest.config` section; comments and other sections do not change it.
+  */
     readonly configHash: string | null;
     /**
   Null when the visual browser session has no reproducible game RNG seed.
@@ -365,7 +369,14 @@ export interface PlaytestAdapterBatch extends PlaytestBatchBase {
     readonly repository: string;
     readonly buildSha: string;
     readonly gameBuild: string | null;
+    /**
+  SHA-256 of the canonical JSON of the build's `autodev.jsonc`
+  `playtest.config` section; comments and other sections do not change it.
+  */
     readonly configHash: string;
+    /**
+  SHA-256 of the canonical JSON of the build's `playtest.rubric` section.
+  */
     readonly rubricHash: string;
     readonly actionSchemaHash: string | null;
     readonly observationSchemaHash: string | null;

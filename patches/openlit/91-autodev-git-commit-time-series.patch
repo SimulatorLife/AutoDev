@@ -14,10 +14,17 @@ diff --git a/src/client/src/lib/platform/connectors/datasource/types.ts b/src/cl
  	metricNames(window: QueryTimeRange): Promise<string[]>;
  
 diff --git a/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
-index 5eba5e6..5e50c88 100644
 --- a/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
 +++ b/src/client/src/lib/platform/connectors/datasource/clickhouse/counter-deltas.ts
-@@ -122,6 +122,7 @@ function prepareCounterDeltaQuery(query: OpenLITQuery): {
+@@ -17,6 +17,7 @@
+ ] as const;
+ const AGENT_LAUNCH_METRIC_NAMES = ["autodev.agent.launches"] as const;
+ const MAX_COUNTER_SERIES = 10_000;
++const MAX_COUNTER_WINDOW_MS = 90 * 24 * 60 * 60 * 1_000;
+ const SERVICE_NAME = "autodev-router";
+ const GIT_ATTRIBUTION_KEY = "autodev.git.attribution";
+ const GIT_ATTRIBUTION_VALUE = "commit_identity";
+@@ -122,6 +123,7 @@ function prepareCounterDeltaQuery(query: OpenLITQuery): {
  				}
  			: {}),
  		start: query.timeRange.start.toISOString(),
@@ -25,7 +32,7 @@ index 5eba5e6..5e50c88 100644
  		end: query.timeRange.end.toISOString(),
  	};
  	const dimensionFilters = dimensions.flatMap((filter, index) => {
-@@ -139,12 +140,14 @@ function prepareCounterDeltaQuery(query: OpenLITQuery): {
+@@ -139,12 +141,14 @@ function prepareCounterDeltaQuery(query: OpenLITQuery): {
  	const selectionWhere = dimensionFilters.join("\n\t\t");
  	const start = "parseDateTime64BestEffort({start:String}, 9, 'UTC')";
  	const end = "parseDateTime64BestEffort({end:String}, 9, 'UTC')";
@@ -40,7 +47,7 @@ index 5eba5e6..5e50c88 100644
  		AND TimeUnix <= ${end}`;
  	const sql = `
  WITH matching_points AS (
-@@ -235,7 +238,9 @@ function validateCounterQuery(query: OpenLITQuery): {
+@@ -235,7 +239,9 @@ function validateCounterQuery(query: OpenLITQuery): {
  		query.aiSelector !== false ||
  		!Number.isFinite(query.timeRange.start.getTime()) ||
  		!Number.isFinite(query.timeRange.end.getTime()) ||

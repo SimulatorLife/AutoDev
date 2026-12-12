@@ -81,7 +81,9 @@ export interface PlaytestAdapterBinding {
   */
     readonly tier: "declarative" | "generated-scaffold";
     /**
-  Module the generic runtime imports, resolved inside the integration directory.
+  Module the generic runtime imports, resolved against the workspace root and
+  held inside the approved checkout. Adapter code lives in the game's normal
+  source tree.
   */
     readonly entry: string;
     /**
@@ -120,23 +122,12 @@ they are speaking because neither of them supplies it.
 export const PLAYTESTS_AUTODEV_ADAPTER_IMAGE_DIGEST = "sha256:autodev-playtest-adapter@sha256:" as const;
 
 /**
-The canonical integration directory a repository declares Playtesting in.
-
-One owner, because every consumer resolves against it: the CLI that lays it
-out, the approved-config loader that reads the config, the sandbox that names
-it when a checkout is not clean, and the generic adapter that finds the game's
-binding at run time. A second literal in any of them is a directory that one
-path creates and another refuses to find.
-*/
-export const PLAYTESTS_INTEGRATION_DIR = ".autodev";
-
-/**
 Where the sandbox mounts the approved checkout inside the container.
 
 Owned here, beside the adapter command that depends on it: the sandbox mounts
-here and the adapter resolves its integration directory here, so the two paths
-are a pair. Changing one without the other would leave the adapter looking
-outside the mount for a binding that is present.
+here and the adapter reads the workspace's `autodev.jsonc` here, so the two
+paths are a pair. Changing one without the other would leave the adapter
+looking outside the mount for a binding that is present.
 */
 export const PLAYTESTS_ADAPTER_CONTAINER_WORKSPACE = "/workspace";
 
@@ -144,15 +135,12 @@ export const PLAYTESTS_ADAPTER_CONTAINER_WORKSPACE = "/workspace";
 The command AutoDev's adapter image runs.
 
 A game bound through declarations does not declare this; the game under test
-is reached through the integration directory's binding file. The entrypoint
-is resolved inside the approved checkout so the sandbox's read-only,
-SHA-addressed mount is what bounds it.
+is reached through the `playtest.binding` section of the approved checkout's
+`autodev.jsonc`, which the adapter reads at the checkout root. It takes no
+arguments because there is nothing left to locate: the workspace config has
+one fixed path, and the sandbox's read-only, SHA-addressed mount bounds it.
 */
-export const PLAYTESTS_GENERIC_ADAPTER_COMMAND: readonly string[] = [
-    "/opt/autodev/playtest-adapter/main.js",
-    "--integration-dir",
-    PLAYTESTS_INTEGRATION_DIR
-];
+export const PLAYTESTS_GENERIC_ADAPTER_COMMAND: readonly string[] = ["/opt/autodev/playtest-adapter/main.js"];
 
 /**
 True when this adapter is AutoDev's, not a game-supplied command.

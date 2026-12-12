@@ -21,13 +21,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 
-import {
-    type PlaytestAdapterBinding,
-    type PlaytestBindableMethod,
-    type PlaytestJsonSchema,
-    PLAYTESTS_ADAPTER_BINDING_SCHEMA,
-    PLAYTESTS_INTEGRATION_DIR
-} from "@simulatorlife/autodev-core";
+import { type PlaytestAdapterBinding, type PlaytestBindableMethod, type PlaytestJsonSchema, WORKSPACE_CONFIG_FILE } from "@simulatorlife/autodev-core";
 
 import { PlaytestAdapterClient } from "../playtesting/adapter-client.ts";
 import { resolveEntryModule } from "../playtesting/entry-module-boundary.ts";
@@ -114,24 +108,17 @@ async function beforeDeadline<T>(operation: Promise<T>, deadline: ConformanceDea
 /**
 Read the game's schemas and declared tier.
 
-A binding that does not parse is reported here rather than thrown, so the
-operator gets one message naming the file rather than a stack trace.
+A `playtest` section that does not validate is reported here rather than
+thrown, so the operator gets one message naming the problem rather than a
+stack trace.
 */
 function readDeclaredContext(
-    integrationDirectory: string
+    checkoutRoot: string
 ):
     | Pick<ReturnType<typeof readAdapterContext>, "binding" | "observationSchema" | "actionSchema" | "eventSchema" | "modes" | "scenarioIds">
     | ConformanceFailure {
     try {
-        const context = readAdapterContext(integrationDirectory);
-        const binding = context.binding as PlaytestAdapterBinding;
-        if (binding.schema !== PLAYTESTS_ADAPTER_BINDING_SCHEMA) {
-            return {
-                stage: "binding",
-                message: `${PLAYTESTS_INTEGRATION_DIR}/playtest.binding.json does not declare the adapter binding schema.`
-            };
-        }
-        return context;
+        return readAdapterContext(checkoutRoot);
     } catch (error) {
         return failure("binding", error);
     }
@@ -147,8 +134,7 @@ approved batch would reject it — with the same validator and the same message.
 export async function runPlaytestConformance(checkoutRoot: string, options: ConformanceOptions = {}): Promise<ConformanceReport> {
     const budgetMs = options.deadlineMs ?? CONFORMANCE_DEADLINE_MS;
     const deadline: ConformanceDeadline = { at: performance.now() + budgetMs, budgetMs };
-    const integrationDirectory = path.resolve(checkoutRoot, PLAYTESTS_INTEGRATION_DIR);
-    if (!existsSync(integrationDirectory)) {
+    if (!existsSync(path.join(checkoutRoot, WORKSPACE_CONFIG_FILE))) {
         return {
             ok: false,
             tier: null,
@@ -156,14 +142,14 @@ export async function runPlaytestConformance(checkoutRoot: string, options: Conf
             episodeId: null,
             failures: [
                 {
-                    stage: "integration-directory",
-                    message: `No ${PLAYTESTS_INTEGRATION_DIR}/ directory. Run "autodev playtest init" first.`
+                    stage: "workspace-config",
+                    message: `No ${WORKSPACE_CONFIG_FILE} at the checkout root. Run "autodev playtest init" first.`
                 }
             ]
         };
     }
 
-    const declared = readDeclaredContext(integrationDirectory);
+    const declared = readDeclaredContext(checkoutRoot);
     if ("stage" in declared) {
         return {
             ok: false,
@@ -186,7 +172,7 @@ export async function runPlaytestConformance(checkoutRoot: string, options: Conf
     try {
         const startingHost = startGenericAdapterHost({
             binding,
-            loadEntry: createConformanceEntryLoader(integrationDirectory, checkoutRoot),
+            loadEntry: createConformanceEntryLoader(checkoutRoot),
             engineBuild: "conformance",
             modes: declared.modes as never,
             scenarioIds: declared.scenarioIds,
@@ -263,7 +249,6 @@ export async function runPlaytestConformance(checkoutRoot: string, options: Conf
             expectedRevision: revision
         });
         if (observed === null) return finish();
-        if (observed === null) return finish();
 
         // The action to take is the game's own: conformance steps through an action
         // it advertised, rather than one AutoDev invented, so a game that only
@@ -325,12 +310,9 @@ Load the game's entry the same way the adapter image does.
 Kept here rather than imported so `check`/`conformance` never depends on the
 adapter entrypoint's module-level side effects.
 */
-function createConformanceEntryLoader(
-    integrationDirectory: string,
-    checkoutRoot: string
-): (input: { entry: string; factory: string }) => Promise<Record<string, unknown>> {
+function createConformanceEntryLoader(checkoutRoot: string): (input: { entry: string; factory: string }) => Promise<Record<string, unknown>> {
     return async ({ entry, factory }) => {
-        const resolved = resolveEntryModule(integrationDirectory, checkoutRoot, entry);
+        const resolved = resolveEntryModule(checkoutRoot, entry);
         const module: unknown = await import(/* @runtime-external-import @vite-ignore */ pathToFileURL(resolved).href);
         const create = (module as Record<string, unknown>)[factory];
         if (typeof create !== "function") {
