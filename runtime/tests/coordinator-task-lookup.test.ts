@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { delegatedTaskLookupSchema } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, delegatedTaskLookupSchema } from "@simulatorlife/autodev-core";
 
-import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { lookupCoordinatorTask, openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";

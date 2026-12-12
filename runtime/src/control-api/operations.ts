@@ -18,11 +18,9 @@ import { GITHUB_CONTROL_AUDIT_RESOURCE, GITHUB_CONTROL_ERROR_STATUS, githubManag
 import { MCP_SERVER_MUTATION_AUDIT_RESOURCE, mcpServerMutationAuditResource } from "./mcp-mutations.ts";
 import { AGENT_ENABLEMENT_AUDIT_RESOURCE, agentAuditResource } from "./agents-catalog.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
-import { CONTROL_API_OPERATIONS_PATH } from "./operations-path.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
-
-export { CONTROL_API_OPERATIONS_PATH };
 
 type AutoDevelopmentOperationsFetch = (request: Request) => Response | Promise<Response>;
 

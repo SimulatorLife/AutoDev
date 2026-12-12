@@ -5,6 +5,7 @@ import {
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
     CONTROL_API_PROVIDERS_OPERATION_NAME,
     controlApiContractResponseSchema,
@@ -18,11 +19,16 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { CONTROL_API_OPERATIONS_PATH } from "../control-api/operations-path.ts";
 
 const CONTROL_API_CONTRACT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
 const CONTROL_API_EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 const CONTROL_API_PROBE_TIMEOUT_MS = 10_000;
+/**
+The smallest budget a probe may start with. A probe that begins without a
+budget it can use aborts before its request reaches the Control API, and the
+resulting timeout would hide the failure that actually occurred.
+*/
+const CONTROL_API_MIN_PROBE_BUDGET_MS = 1000;
 const DEV_PROBE_WORKSPACE_ID = "autodev-dev-probe/not-configured";
 const DEFAULT_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
 const CONTROL_API_BASE_URL_DEFAULT_PATTERN = /^\$\{AUTODEV_CONTROL_API_BASE_URL:-([^{}]+)\}$/u;
@@ -302,18 +308,32 @@ async function verifyWithDeadline(
     timeoutMs: number,
     deadline: number,
     retryDelayMs: number,
-    sleepImpl: (ms: number) => Promise<void>
+    sleepImpl: (ms: number) => Promise<void>,
+    lastFailure?: ControlApiUnavailableError
 ): Promise<void> {
-    const probeTimeoutMs = timeoutMs > 0 ? Math.min(CONTROL_API_PROBE_TIMEOUT_MS, Math.max(1, deadline - Date.now())) : CONTROL_API_PROBE_TIMEOUT_MS;
+    const remainingMs = deadline - Date.now();
+    // The deadline bounds how long the Console waits for the Control API, not
+    // how long a probe may take. A probe that cannot be given a usable budget
+    // is not started at all: its aborted request would report a timeout that
+    // hides the failure the previous attempts actually observed. The first
+    // attempt always runs: there is no observed failure to report yet, and a
+    // Control API that is already serving must not be refused over a short
+    // startup budget.
+    if (lastFailure && remainingMs < CONTROL_API_MIN_PROBE_BUDGET_MS) throw lastFailure;
+    const probeTimeoutMs =
+        timeoutMs > 0 ? Math.min(CONTROL_API_PROBE_TIMEOUT_MS, Math.max(CONTROL_API_MIN_PROBE_BUDGET_MS, remainingMs)) : CONTROL_API_PROBE_TIMEOUT_MS;
     try {
         await verifyControlApiCompatibilityOnce(config, fetchImpl, probeTimeoutMs);
     } catch (error) {
-        if (!(error instanceof ControlApiUnavailableError) || Date.now() >= deadline) {
+        if (!(error instanceof ControlApiUnavailableError)) {
+            throw error;
+        }
+        if (Date.now() >= deadline) {
             throw error;
         }
         const retryDelay = Math.min(retryDelayMs, Math.max(1, deadline - Date.now()));
         await sleepImpl(retryDelay);
-        await verifyWithDeadline(config, fetchImpl, timeoutMs, deadline, retryDelayMs, sleepImpl);
+        await verifyWithDeadline(config, fetchImpl, timeoutMs, deadline, retryDelayMs, sleepImpl, error);
     }
 }
 

@@ -15,6 +15,7 @@ import {
     CONTROL_API_HOOKS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
@@ -31,11 +32,7 @@ import {
 import { EvaluationSourceUnavailableError } from "@simulatorlife/autodev-data";
 import { Cli, Openapi, z } from "incur";
 
-import {
-    type AutoDevelopmentOperationAudit,
-    CONTROL_API_OPERATIONS_PATH,
-    didHandleAutoDevelopmentOperationsRequest
-} from "../src/control-api/operations.ts";
+import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { agentEnablementView } from "../src/control-api/agents-catalog.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";

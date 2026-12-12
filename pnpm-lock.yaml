@@ -576,6 +576,9 @@ importers:
       '@types/semver':
         specifier: 7.8.0
         version: 7.8.0
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       typescript7:
         specifier: 'catalog:'
         version: typescript@7.0.2

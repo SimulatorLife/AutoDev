@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 
 import { Parser, z } from "incur";
 
-import { controlApiProviderRolePatchResponseSchema } from "@simulatorlife/autodev-core";
+import { controlApiProviderRolePatchResponseSchema, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
-import { CONTROL_API_OPERATIONS_PATH, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
+import { didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { historyForResource, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../src/control-api/provider-routing-mutations.ts";

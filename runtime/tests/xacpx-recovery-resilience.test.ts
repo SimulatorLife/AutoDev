@@ -24,9 +24,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
+import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
-import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { CommandProcessTree, type ProcessRecord, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";

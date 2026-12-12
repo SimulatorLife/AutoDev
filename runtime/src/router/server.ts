@@ -31,7 +31,7 @@ import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
 import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
-import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import { resolveXacpxPublicSocketPath } from "../shared/xacpx-socket-path.ts";
 import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
 import { startXacpxOrchestrationIpcServer, type XacpxOrchestrationIpcHandle } from "../xacpx/orchestration-ipc.ts";
 import { configuredControlApiListener, isControlApiPath } from "./control-plane-config.ts";
@@ -218,10 +218,16 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                     env: collectorEnvironment,
                     signal: quotaAxiAbort.signal
                 });
-                // A read that never produced a status could not be run at all; a status
-                // outside the two quota-axi uses means the report it printed is not one
-                // this poll can trust.
-                if (outcome.status === null) throw new Error("quota-axi could not be read.");
+                // A read the shutdown aborted is not a read that failed. The process is
+                // leaving, nobody would publish the report, and a failure line here
+                // would blame the vendor for the Router's own retirement.
+                if (outcome.status === null) {
+                    if (quotaAxiAbort.signal.aborted) {
+                        resolve();
+                        return;
+                    }
+                    throw new Error("quota-axi could not be read.");
+                }
                 if (outcome.status !== 0 && outcome.status !== 1) throw new Error(`quota-axi exited with status ${outcome.status}.`);
                 let report: QuotaAxiReport;
                 try {
@@ -489,7 +495,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                         startedXacpxSocket = handle.socketPath;
                         writeErrorLine(`AutoDev worker XACPX orchestration IPC listening at ${handle.socketPath}`);
                     } else if (configuredXacpxSocket !== "none" && (IS_MAIN || Boolean(configuredXacpxSocket))) {
-                        const socketPath = resolveXacpxOrchestrationSocketPath(undefined, process.env);
+                        const socketPath = resolveXacpxPublicSocketPath(undefined, process.env);
                         void startXacpxOrchestrationIpcServer({
                             socketPath,
                             manager: SHARED_XACPX_SESSION_MANAGER

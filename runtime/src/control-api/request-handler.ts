@@ -25,6 +25,7 @@ import {
     type ControlApiMcpsResponse,
     controlApiModelEnablementPatchRequestSchema,
     type ControlApiModelPatchResponse,
+    CONTROL_API_OPERATIONS_PATH,
     type ControlApiProviderCheckResponse,
     controlApiProviderHostPatchRequestSchema,
     type ControlApiProviderHostPatchResponse,
@@ -103,7 +104,7 @@ import {
     PLAYTEST_PROCESS_SESSION_HEADER,
     resolvePlaytestingSessionContext
 } from "./playtesting-run-control.ts";
-import { CONTROL_API_OPERATIONS_PATH, didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
+import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import {
     getControlApiProviderModelDiscoverySnapshot,
     CONTROL_API_MODELS_RESOURCE_PATH,

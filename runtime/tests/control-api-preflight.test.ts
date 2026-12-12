@@ -5,12 +5,12 @@ import {
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
+    CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
     CONTROL_API_PROVIDERS_OPERATION_NAME,
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
-import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations-path.ts";
 import { verifyControlApiCompatibility } from "../src/cli/control-api-preflight.ts";
 
 const config = {
@@ -22,61 +22,71 @@ const evaluationsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_E
 const providersOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
 const providerModelsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`;
 
-function controlApiFixture(overrides: Readonly<Record<string, Response>> = {}): { readonly fetch: typeof fetch; readonly paths: string[] } {
+/**
+A response body can be read once, and the startup wait probes the Control API
+more than once. The fixture therefore hands out a fresh response per request.
+*/
+function controlApiFixture(overrides: Readonly<Record<string, () => Response>> = {}): { readonly fetch: typeof fetch; readonly paths: string[] } {
     const paths: string[] = [];
-    const responses: Readonly<Record<string, Response>> = {
-        [contractOperationPath]: Response.json({
-            data: {
-                schema: CONTROL_API_CONTRACT.schema,
-                version: CONTROL_API_CONTRACT.version
-            }
-        }),
-        [providersOperationPath]: Response.json({
-            ok: true,
-            data: {
-                schema: "autodev-control-providers-v5",
-                orchestratorTier: "balanced",
-                quotaAxi: null,
-                tiers: [],
-                providers: []
-            }
-        }),
-        [providerModelsOperationPath]: Response.json({
-            ok: true,
-            data: {
-                schema: "autodev-control-provider-model-discovery-v2",
-                source: "runtime-provider-discovery",
-                providers: []
-            }
-        }),
-        "/control/playtesting/capabilities": Response.json(
-            {
-                error: {
-                    code: "autodev_control_playtesting_workspace_not_found",
-                    message: "The probe workspace is not configured."
+    const responses: Readonly<Record<string, () => Response>> = {
+        [contractOperationPath]: () =>
+            Response.json({
+                data: {
+                    schema: CONTROL_API_CONTRACT.schema,
+                    version: CONTROL_API_CONTRACT.version
                 }
-            },
-            { status: 404 }
-        ),
-        "/control/playtesting/readiness": Response.json(
-            {
-                error: {
-                    code: "autodev_control_playtesting_workspace_not_found",
-                    message: "The probe workspace is not configured."
+            }),
+        [providersOperationPath]: () =>
+            Response.json({
+                ok: true,
+                data: {
+                    schema: "autodev-control-providers-v5",
+                    orchestratorTier: "balanced",
+                    quotaAxi: null,
+                    tiers: [],
+                    providers: []
                 }
-            },
-            { status: 404 }
-        ),
-        [evaluationsOperationPath]: Response.json({
-            data: {
-                schema: "autodev-control-evaluations-v1",
-                source: "openlit_evaluation",
-                readOnly: true,
-                totalEvaluations: 0,
-                truncated: false,
-                evaluations: []
-            }
-        }),
+            }),
+        [providerModelsOperationPath]: () =>
+            Response.json({
+                ok: true,
+                data: {
+                    schema: "autodev-control-provider-model-discovery-v2",
+                    source: "runtime-provider-discovery",
+                    providers: []
+                }
+            }),
+        "/control/playtesting/capabilities": () =>
+            Response.json(
+                {
+                    error: {
+                        code: "autodev_control_playtesting_workspace_not_found",
+                        message: "The probe workspace is not configured."
+                    }
+                },
+                { status: 404 }
+            ),
+        "/control/playtesting/readiness": () =>
+            Response.json(
+                {
+                    error: {
+                        code: "autodev_control_playtesting_workspace_not_found",
+                        message: "The probe workspace is not configured."
+                    }
+                },
+                { status: 404 }
+            ),
+        [evaluationsOperationPath]: () =>
+            Response.json({
+                data: {
+                    schema: "autodev-control-evaluations-v1",
+                    source: "openlit_evaluation",
+                    readOnly: true,
+                    totalEvaluations: 0,
+                    truncated: false,
+                    evaluations: []
+                }
+            }),
         ...overrides
     };
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -85,7 +95,7 @@ function controlApiFixture(overrides: Readonly<Record<string, Response>> = {}): 
         const headers = new Headers(init?.headers);
         assert.equal(headers.get("authorization"), `Bearer ${config.serviceToken}`);
         assert.equal(headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
-        return responses[url.pathname] ?? Response.json({}, { status: 404 });
+        return responses[url.pathname]?.() ?? Response.json({}, { status: 404 });
     };
     return { fetch, paths };
 }
@@ -105,10 +115,11 @@ test("Console compatibility requires and probes the typed Playtesting readiness 
 
 test("compatibility preflight requires the Incur operation data envelope", async () => {
     const fixture = controlApiFixture({
-        [contractOperationPath]: Response.json({
-            schema: CONTROL_API_CONTRACT.schema,
-            version: CONTROL_API_CONTRACT.version
-        })
+        [contractOperationPath]: () =>
+            Response.json({
+                schema: CONTROL_API_CONTRACT.schema,
+                version: CONTROL_API_CONTRACT.version
+            })
     });
     await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /contract revision is missing or stale/u);
 });
@@ -126,22 +137,23 @@ test("provider operations require the Incur response envelope", async () => {
             /provider-model discovery response contract is missing/u
         ]
     ] as const) {
-        const fixture = controlApiFixture({ [operationPath]: Response.json(body) });
+        const fixture = controlApiFixture({ [operationPath]: () => Response.json(body) });
         await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), expectedError);
     }
 });
 
 test("an unknown Playtesting readiness path refuses Console startup", async () => {
     const fixture = controlApiFixture({
-        "/control/playtesting/readiness": Response.json(
-            {
-                error: {
-                    code: "autodev_control_playtesting_unknown_path",
-                    message: "Unknown Playtesting resource path."
-                }
-            },
-            { status: 404 }
-        )
+        "/control/playtesting/readiness": () =>
+            Response.json(
+                {
+                    error: {
+                        code: "autodev_control_playtesting_unknown_path",
+                        message: "Unknown Playtesting resource path."
+                    }
+                },
+                { status: 404 }
+            )
     });
     await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /Playtesting readiness endpoint is missing/u);
 });
@@ -180,17 +192,53 @@ test("startup wait retries transient Control API connection refusal until the ro
 
 test("an unavailable evaluations operation refuses Console startup", async () => {
     const fixture = controlApiFixture({
-        [evaluationsOperationPath]: Response.json(
-            {
-                error: {
-                    code: "autodev_control_evaluations_unavailable",
-                    message: "Evaluation history is unavailable from the telemetry store."
-                }
-            },
-            { status: 503 }
-        )
+        [evaluationsOperationPath]: () =>
+            Response.json(
+                {
+                    error: {
+                        code: "autodev_control_evaluations_unavailable",
+                        message: "Evaluation history is unavailable from the telemetry store."
+                    }
+                },
+                { status: 503 }
+            )
     });
     await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /Evaluations operation returned HTTP 503/u);
+});
+
+test("a startup budget shorter than the probe budget still probes a serving Control API", async () => {
+    const fixture = controlApiFixture();
+    await verifyControlApiCompatibility(config, fixture.fetch, { timeoutMs: 500 });
+    assert.equal(fixture.paths[0], contractOperationPath);
+    assert.ok(fixture.paths.includes(providersOperationPath));
+});
+
+test("the startup wait reports the failure the Control API actually returned", async () => {
+    const fixture = controlApiFixture({
+        [providersOperationPath]: () =>
+            Response.json(
+                {
+                    ok: false,
+                    error: {
+                        code: "autodev_operation_failed",
+                        message: "Could not reach the XACPX Router socket."
+                    }
+                },
+                { status: 500 }
+            )
+    });
+    await assert.rejects(
+        verifyControlApiCompatibility(config, fixture.fetch, {
+            timeoutMs: 3000,
+            retryDelayMs: 50,
+            sleep: async (ms) => {
+                await new Promise<void>((resolve) => {
+                    setTimeout(resolve, ms);
+                });
+            }
+        }),
+        /the Providers endpoint returned HTTP 500/u
+    );
 });
 
 test("startup wait does not retry authorization or contract mismatch errors", async () => {

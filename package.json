@@ -24,6 +24,7 @@
     "opencli:version": "node runtime/src/cli/opencli-version.ts",
     "opencli:version:check": "node runtime/src/cli/opencli-version.ts --check",
     "opencli:bridge:build": "node runtime/src/cli/opencli-bridge-build.ts",
+    "playtest:adapter-image": "node runtime/src/cli/playtest-adapter-image.ts",
     "install:autodev": "bash scripts/install.sh",
     "validate:inventory": "AUTODEV_ENFORCE_INVENTORY=1 node --test tests/inventory/repository-inventory.test.ts",
     "generate:operation-types": "node scripts/generate-operation-types.ts",

@@ -160,8 +160,8 @@
         "acpx": "0.23.0",
         "cockatiel": "catalog:",
         "execa": "10.2.1",
-        "incur": "0.11.0",
         "fs-ext": "2.1.1",
+        "incur": "0.11.0",
         "lsp-mcp-server": "^1.1.28",
         "p-queue": "^10.0.0",
         "playwright-core": "catalog:",
@@ -178,6 +178,7 @@
         "@types/fs-ext": "2.0.3",
         "@types/node": "catalog:",
         "@types/semver": "7.8.0",
+        "esbuild": "0.28.2",
         "typescript7": "catalog:"
     }
 }

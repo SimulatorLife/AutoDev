@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
+import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { type ChatgptBrowserTabDriver, createBrowserTurnHistoryStore } from "../src/mcp/chatgpt-browser-turns.ts";

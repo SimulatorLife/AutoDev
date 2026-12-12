@@ -6,9 +6,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { CHATGPT_GOALS_SCHEMA_ID, type ChatgptGoalsStatus, chatgptGoalsStatusSchema, LOCAL_CONTROL_API_ACTOR } from "@simulatorlife/autodev-core";
-
-import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
+import {
+    CHATGPT_GOALS_SCHEMA_ID,
+    type ChatgptGoalsStatus,
+    chatgptGoalsStatusSchema,
+    CONTROL_API_OPERATIONS_PATH,
+    LOCAL_CONTROL_API_ACTOR
+} from "@simulatorlife/autodev-core";
 import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src/mcp/chatgpt-goal-operator.ts";

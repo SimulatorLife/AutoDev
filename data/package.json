@@ -5,6 +5,11 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "sideEffects": [
+    "./src/config/workspace-catalog.ts",
+    "./src/openlit/sync-model-catalogue.ts",
+    "./src/openlit/sync-workspace-catalogue.ts"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./rulesync-parser": "./src/rulesync/command-parser.ts",

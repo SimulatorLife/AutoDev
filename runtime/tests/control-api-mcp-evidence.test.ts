@@ -7,9 +7,12 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { CONTROL_API_MCP_CATALOG_OPERATION_NAME, CONTROL_API_MCP_RUNTIME_OPERATION_NAME } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
+    CONTROL_API_OPERATIONS_PATH
+} from "@simulatorlife/autodev-core";
 
-import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import {
     collectNativeTaskEvidence,

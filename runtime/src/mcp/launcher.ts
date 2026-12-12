@@ -32,7 +32,7 @@ import {
 } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { codeGraphWorkspaceEnvironment } from "../shared/code-graph-workspace.ts";
-import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
+import { resolveXacpxPublicSocketPath } from "../shared/xacpx-socket-path.ts";
 import { withXacpxLaunchEnvironment } from "../xacpx/mcp-launch-environment.ts";
 import { localFilesystemReadOnlyDirectories } from "./filesystem-server.ts";
 
@@ -359,7 +359,7 @@ export function runMcp(
             workspace,
             {
                 ...environment,
-                XACPX_ORCHESTRATION_SOCKET: resolveXacpxOrchestrationSocketPath(undefined, environment)
+                XACPX_ORCHESTRATION_SOCKET: resolveXacpxPublicSocketPath(undefined, environment)
             },
             declaredDelegatedRoleNames(),
             (launchEnvironment) => runMcpCommand(name, repositoryRoot, workspace, launchEnvironment, serverArguments)

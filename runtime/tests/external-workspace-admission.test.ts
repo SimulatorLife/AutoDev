@@ -7,11 +7,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
-import { EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
-import { CONTROL_API_OPERATIONS_PATH } from "../src/control-api/operations.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
