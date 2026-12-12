@@ -2080,6 +2080,7 @@ test("the installed catalogue separates universal git commands from reusable too
         "git_add",
         "git_unstage",
         "git_commit",
+        "run_script",
         "install_dependencies",
         "typecheck",
         "test",
@@ -2091,6 +2092,16 @@ test("the installed catalogue separates universal git commands from reusable too
         "knip",
         "duplicates"
     ]);
+    // A profile's run_script is only the toolchain's script runner: which
+    // scripts it may run is each workspace's operator-approved declaration.
+    // pnpm forwards everything after the script name; npm needs "--" so a
+    // script's own flags never reach npm as its configuration.
+    assert.deepEqual(effectiveAutodev.run_script?.args, ["run", "{script}"]);
+    assert.deepEqual(resolveProfileCommands(parsed, "npm-node").run_script?.args, ["run", "{script}", "--"]);
+    assert.deepEqual(resolveProfileCommands(parsed, "python-uv").run_script?.args, ["run", "{script}"]);
+    for (const withoutRunner of ["rust-cargo", "go", "none"] as const) {
+        assert.equal(Object.hasOwn(resolveProfileCommands(parsed, withoutRunner), "run_script"), false, withoutRunner);
+    }
     // Consumer profiles must not carry AutoDev-specific scripts or monorepo paths.
     for (const consumerProfile of ["pnpm-node", "npm-node", "python-uv", "rust-cargo", "go", "none"] as const) {
         const commands = resolveProfileCommands(parsed, consumerProfile);

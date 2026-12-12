@@ -11,6 +11,7 @@ only withdraw a script, never add or widen one.
 */
 import { hasControlCharacters } from "../shared/control-characters.ts";
 import { isRecord } from "../shared/object-guards.ts";
+import { compareStrings } from "../shared/sorting.ts";
 
 export const WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA = "autodev-workspace-command-scripts-approval-v1" as const;
 
@@ -76,20 +77,25 @@ function assertOnlyKeys(value: Readonly<Record<string, unknown>>, keys: readonly
     if (unknown !== undefined) throw new TypeError(`${name} contains an unknown field: ${unknown}.`);
 }
 
+const CANONICAL_WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
+
 export function isWorkspaceScriptName(value: unknown): value is string {
     return typeof value === "string" && SCRIPT_NAME_PATTERN.test(value);
 }
 
 /**
-A home-relative root: plain segments only, never absolute, `~`, `.` or `..`.
+A home-relative root: plain segments only, never absolute, `~` or `..`.
+Exactly `.` names the whole home -- for an installer that writes files
+directly in it -- where the host's secret directories stay denied.
 */
 export function isHomeRelativeRoot(value: unknown): value is string {
     if (typeof value !== "string" || value.length === 0 || value.length > 512) return false;
+    if (value === ".") return true;
     const segments = value.split("/");
     return segments.every((segment) => segment !== "." && segment !== ".." && HOST_ROOT_SEGMENT_PATTERN.test(segment));
 }
 
-function parseArgs(value: unknown, name: string): readonly string[] {
+function parseFixedArguments(value: unknown, name: string): readonly string[] {
     if (value === undefined) return [];
     if (!Array.isArray(value) || value.length > MAX_SCRIPT_ARGS) {
         throw new TypeError(`${name}.args must be an array of at most ${MAX_SCRIPT_ARGS} fixed arguments.`);
@@ -99,7 +105,8 @@ function parseArgs(value: unknown, name: string): readonly string[] {
             throw new TypeError(`${name}.args must contain only bounded, non-empty strings without control characters.`);
         }
         if (OPERATOR_ONLY_ARGUMENTS.some((flag) => argument === flag || argument.startsWith(`${flag}=`))) {
-            throw new TypeError(`${name}.args must not pass ${argument.split("=")[0]}; only the operator approves the command catalogue.`);
+            const flag = argument.includes("=") ? argument.slice(0, argument.indexOf("=")) : argument;
+            throw new TypeError(`${name}.args must not pass ${flag}; only the operator approves the command catalogue.`);
         }
     }
     return value as readonly string[];
@@ -132,7 +139,7 @@ export function parseWorkspaceScriptEntry(value: unknown, name: string): Workspa
         ) {
             throw new TypeError(`${name}.hostWriteRoots must list 1-${MAX_HOST_WRITE_ROOTS} unique home-relative directories.`);
         }
-        hostWriteRoots = [...(value.hostWriteRoots as string[])].toSorted();
+        hostWriteRoots = (value.hostWriteRoots as string[]).toSorted(compareStrings);
     } else if (isHostInstall) {
         throw new TypeError(`${name}.hostWriteRoots is required for the host_install class.`);
     }
@@ -146,14 +153,18 @@ export function parseWorkspaceScriptEntry(value: unknown, name: string): Workspa
     }
     let timeoutMs: number | null = null;
     if (value.timeoutMs !== undefined) {
-        if (!Number.isSafeInteger(value.timeoutMs) || (value.timeoutMs as number) < 1 || (value.timeoutMs as number) > MAX_WORKSPACE_SCRIPT_TIMEOUT_MS) {
+        if (
+            !Number.isSafeInteger(value.timeoutMs) ||
+            (value.timeoutMs as number) < 1 ||
+            (value.timeoutMs as number) > MAX_WORKSPACE_SCRIPT_TIMEOUT_MS
+        ) {
             throw new TypeError(`${name}.timeoutMs must be a positive integer of at most ${MAX_WORKSPACE_SCRIPT_TIMEOUT_MS}.`);
         }
         timeoutMs = value.timeoutMs as number;
     }
     return {
         description,
-        args: parseArgs(value.args, name),
+        args: parseFixedArguments(value.args, name),
         executionClass: executionClass as WorkspaceScriptExecutionClass,
         hostWriteRoots,
         postSettle,
@@ -210,7 +221,7 @@ export function parseWorkspaceCommandScriptsApproval(value: unknown): WorkspaceC
     if (!isRecord(value)) throw new TypeError("Command scripts approval must be an object.");
     assertOnlyKeys(value, ["schema", "workspaceId", "scripts", "approvedAt"], "Command scripts approval");
     if (value.schema !== WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA) throw new TypeError("Command scripts approval has an unsupported schema.");
-    if (typeof value.workspaceId !== "string" || !/^[^/\s]+\/[^/\s]+$/u.test(value.workspaceId)) {
+    if (typeof value.workspaceId !== "string" || !CANONICAL_WORKSPACE_ID_PATTERN.test(value.workspaceId)) {
         throw new TypeError("Command scripts approval must name a canonical owner/repository workspace.");
     }
     if (typeof value.approvedAt !== "string" || Number.isNaN(Date.parse(value.approvedAt))) {
@@ -224,7 +235,7 @@ export function parseWorkspaceCommandScriptsApproval(value: unknown): WorkspaceC
     };
 }
 
-export function workspaceScriptEntriesEqual(left: WorkspaceScriptEntry, right: WorkspaceScriptEntry): boolean {
+export function areWorkspaceScriptEntriesEqual(left: WorkspaceScriptEntry, right: WorkspaceScriptEntry): boolean {
     return (
         left.description === right.description &&
         left.executionClass === right.executionClass &&
@@ -259,7 +270,7 @@ export function workspaceScriptStatuses(
         const approved = approval?.scripts[name] ?? null;
         return {
             name,
-            state: approved !== null && workspaceScriptEntriesEqual(entry, approved) ? "approved" : "pending_approval",
+            state: approved !== null && areWorkspaceScriptEntriesEqual(entry, approved) ? "approved" : "pending_approval",
             declared: entry,
             approved
         };

@@ -104,6 +104,12 @@ export interface ApprovedCommandScope {
   */
     readonly hostHome?: string;
     /**
+  The broker's own search path, appended to a `host_install` command's PATH
+  so the install finds the host tools it configures (the agent CLIs whose
+  settings it projects). No other command sees it.
+  */
+    readonly hostSearchPath?: string;
+    /**
   Host files a `host_install` command may never write even inside its
   approved roots: the approved command catalogue copies and the Workspaces
   approval stores, so an install cannot widen its own grant.
@@ -356,8 +362,11 @@ export function commandSandboxProfile(
     */
         readonly allowsLocalListening?: boolean;
         /**
-    Host directories a `host_install` command may read and write, already
-    resolved to real absolute paths under the operator's home.
+    Host directories a `host_install` command may write, already resolved
+    to real absolute paths under the operator's home. Their presence also
+    grants host-wide reads and process execution: an install builds from the
+    host's toolchain. Writes, the network and the credential denies stay
+    as narrow as for any command.
     */
         readonly hostRoots?: readonly string[];
         /**
@@ -367,6 +376,10 @@ export function commandSandboxProfile(
     } = {}
 ): string {
     const hostRoots = options.hostRoots ?? [];
+    // A host install reads its own checkout's agent configuration (`.codex/`)
+    // and environment file to project them; for it, the workspace is exempt
+    // from those denies exactly like its approved roots.
+    const hostExempt = hostRoots.length > 0 ? [...hostRoots, workspace] : [];
     const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
     const observationCacheRoot = options.observationCacheRoot ? directory(options.observationCacheRoot) : undefined;
     if (observationCacheRoot) assertPrivateCommandRoot(observationCacheRoot);
@@ -377,12 +390,15 @@ export function commandSandboxProfile(
         "(allow file-read-metadata)",
         "(allow sysctl-read)",
         "(allow process-fork)",
-        "(allow process-exec " + [...readRoots, ...hostRoots].map(subtree).join(" ") + ")",
+        // A host install builds from the host's own toolchain (Xcode, the
+        // system Python, native addons), so it may read and execute host
+        // files; the credential denies below still apply to its reads.
+        hostRoots.length > 0 ? "(allow process-exec)" : "(allow process-exec " + readRoots.map(subtree).join(" ") + ")",
         "(allow signal (target same-sandbox))",
+        ...(hostRoots.length > 0 ? ["(allow file-read*)"] : []),
         "(allow file-read* " +
             [
                 ...readRoots.map(subtree),
-                ...hostRoots.map(subtree),
                 ...(observationCacheRoot ? [subtree(observationCacheRoot)] : []),
                 ...["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/private/etc/localtime"].map(literal),
                 // The host's public TLS configuration and trust store. LibreSSL
@@ -412,7 +428,7 @@ export function commandSandboxProfile(
         // operator approved for it.
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.env(\.[^/]*)?|\.npmrc|\.netrc|\.git-credentials)(/|$)") ` +
             "(require-not (require-any " +
-            [scratch, ...hostRoots].map(subtree).join(" ") +
+            [scratch, ...hostExempt].map(subtree).join(" ") +
             "))))",
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.ssh|\.aws|\.gnupg|\.config/gh)(/|$)") ` +
             "(require-not " +
@@ -422,7 +438,7 @@ export function commandSandboxProfile(
         // private writable roots. The credential rules above still apply there.
         String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.codex|\.autodev)(/|$)") ` +
             "(require-not (require-any " +
-            [scratch, cache, ...(observationCacheRoot ? [observationCacheRoot] : []), ...hostRoots].map(subtree).join(" ") +
+            [scratch, cache, ...(observationCacheRoot ? [observationCacheRoot] : []), ...hostExempt].map(subtree).join(" ") +
             "))))",
         "(allow file-read-data (require-all " + subtree(workspace) + String.raw` (regex #"/\.env\.example$")))`,
         // Declared isolation: incidental activity there is provably not an
@@ -476,10 +492,11 @@ function resolveHostHome(scope: ApprovedCommandScope): string {
 Resolve approved home-relative roots to absolute paths inside the home. A
 root that exists must resolve, through any link, to a directory still inside
 the home; one that does not exist yet is granted at its lexical path, where
-the install may create it.
+the install may create it. `.` is the home itself.
 */
 function resolveHostRoots(home: string, roots: readonly string[]): readonly string[] {
     return roots.map((root) => {
+        if (root === ".") return home;
         const lexical = path.join(home, ...root.split("/"));
         let resolved = lexical;
         try {
@@ -528,6 +545,47 @@ another's leftovers and nothing accumulates between runs. Callers that only
 need the command's identity or launchability pass the scratch root itself;
 the name of a per-execution directory is not part of what a command is.
 */
+/**
+The loopback registry proxy's port for a command that installs packages;
+undefined for any other command.
+*/
+function resolveRegistryPort(scope: ApprovedCommandScope, definition: CommandDefinition): number | null {
+    if (!isPackageRegistryRequired(definition)) return null;
+    if (!scope.registryEndpoint) throw new Error("Dependency installation requires an approved package-registry boundary.");
+    const endpoint = new URL(scope.registryEndpoint);
+    if (
+        endpoint.protocol !== "http:" ||
+        endpoint.hostname !== "127.0.0.1" ||
+        endpoint.username ||
+        endpoint.password ||
+        endpoint.pathname !== "/" ||
+        endpoint.search ||
+        endpoint.hash ||
+        !endpoint.port
+    ) {
+        throw new Error("Dependency installation requires a dedicated loopback registry endpoint.");
+    }
+    return Number(endpoint.port);
+}
+
+/**
+What a `host_install` command acts on: the operator's home, its approved
+write roots there, and the broker's own search path for the host tools it
+configures. Every other command gets none of them.
+*/
+function resolveHostInstall(
+    scope: ApprovedCommandScope,
+    definition: CommandDefinition
+): { readonly home: string; readonly roots: readonly string[]; readonly searchPath: readonly string[] } | null {
+    if (definition.executionClass !== "host_install") return null;
+    const home = resolveHostHome(scope);
+    return {
+        home,
+        roots: resolveHostRoots(home, definition.hostWriteRoots ?? []),
+        searchPath: (scope.hostSearchPath ?? "").split(path.delimiter).filter((entry) => path.isAbsolute(entry))
+    };
+}
+
 export function prepareCommand(
     scope: ApprovedCommandScope,
     definition: CommandDefinition,
@@ -538,9 +596,6 @@ export function prepareCommand(
         throw new Error("Commands MCP requires qualified macOS process confinement.");
     }
     accessSync(SANDBOX, constants.X_OK);
-    if (isPackageRegistryRequired(definition) && !scope.registryEndpoint) {
-        throw new Error("Dependency installation requires an approved package-registry boundary.");
-    }
     const workspace = directory(scope.workspace);
     const scratchRoot = directory(scope.scratch);
     const scratch = directory(executionScratch);
@@ -594,40 +649,27 @@ export function prepareCommand(
         }
         return path.dirname(resolved);
     });
-    let registryPort: number | undefined;
-    if (isPackageRegistryRequired(definition) && scope.registryEndpoint) {
-        const endpoint = new URL(scope.registryEndpoint);
-        if (
-            endpoint.protocol !== "http:" ||
-            endpoint.hostname !== "127.0.0.1" ||
-            endpoint.username ||
-            endpoint.password ||
-            endpoint.pathname !== "/" ||
-            endpoint.search ||
-            endpoint.hash ||
-            !endpoint.port
-        ) {
-            throw new Error("Dependency installation requires a dedicated loopback registry endpoint.");
-        }
-        registryPort = Number(endpoint.port);
-    }
-    if (!registryPort && isPackageRegistryRequired(definition)) {
-        throw new Error("Dependency installation requires an approved package-registry boundary.");
-    }
-    const hostHome = definition.executionClass === "host_install" ? resolveHostHome(scope) : undefined;
-    const hostRoots = hostHome ? resolveHostRoots(hostHome, definition.hostWriteRoots ?? []) : [];
+    const registryPort = resolveRegistryPort(scope, definition);
+    const hostInstall = resolveHostInstall(scope, definition);
     // pnpm and other installed scripts may use /usr/bin/env node. Include
     // the running Runtime's Node directory when it is already admitted,
     // before workspace shims. Do not broaden the profile to discover Node.
     const nodeDirectory = path.dirname(realpathSync(process.execPath));
     const runtimeNode = roots.some((root) => isPathWithin(root, nodeDirectory)) ? [nodeDirectory] : [];
     const environment: Record<string, string> = {
-        PATH: [...new Set([...runtimeNode, ...binDirectories, "/usr/bin", "/bin", path.join(workspace, "node_modules", ".bin")])].join(
-            path.delimiter
-        ),
+        PATH: [
+            ...new Set([
+                ...runtimeNode,
+                ...binDirectories,
+                "/usr/bin",
+                "/bin",
+                path.join(workspace, "node_modules", ".bin"),
+                ...(hostInstall?.searchPath ?? [])
+            ])
+        ].join(path.delimiter),
         // A host install acts on the operator's installation, so it runs with
         // the operator's home; every other command gets its private scratch.
-        HOME: hostHome ?? scratch,
+        HOME: hostInstall?.home ?? scratch,
         TMPDIR: scratch,
         XDG_CACHE_HOME: path.join(cache, "xdg"),
         /**
@@ -655,9 +697,10 @@ export function prepareCommand(
         // file names credential helpers, commit templates and aliases that point
         // outside the workspace, and the system file is host configuration. An
         // empty global configuration leaves Git with no identity of its own, so
-        // the Runtime's own identity is the only one a commit can carry.
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
+        // the Runtime's own identity is the only one a commit can carry. A host
+        // install is the exception: configuring the operator's global Git (its
+        // excludes file) is part of what it installs.
+        ...(hostInstall === null && { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }),
         // A host fsmonitor daemon is outside the command sandbox. Use Git's
         // ordinary index/worktree scan instead of attempting its IPC or hook.
         GIT_CONFIG_COUNT: "1",
@@ -676,11 +719,11 @@ export function prepareCommand(
         args: [
             "-p",
             commandSandboxProfile(workspace, scratch, cache, roots, {
-                ...(registryPort && { registryPort }),
+                ...(registryPort !== null && { registryPort }),
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
                 ...(definition.isolatedPaths?.length && { isolatedPaths: definition.isolatedPaths }),
                 ...(definition.allowsLocalListening && { allowsLocalListening: true }),
-                ...(hostRoots.length > 0 && { hostRoots, protectedHostPaths: scope.protectedHostPaths ?? [] }),
+                ...(hostInstall && { hostRoots: hostInstall.roots, protectedHostPaths: scope.protectedHostPaths ?? [] }),
                 ...(scope.inputRevisionCacheRoot && {
                     observationCacheRoot: scope.inputRevisionCacheRoot
                 })
@@ -691,7 +734,7 @@ export function prepareCommand(
         cwd: workspace,
         env: {
             ...environment,
-            ...packageManagerEnvironment(definition.executable, cache, registryPort ? scope.registryEndpoint : undefined)
+            ...packageManagerEnvironment(definition.executable, cache, registryPort === null ? undefined : scope.registryEndpoint)
         }
     };
 }

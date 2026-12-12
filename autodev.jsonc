@@ -1,0 +1,26 @@
+// AutoDev's own workspace configuration: how AutoDev may interact with this
+// repository. Nothing declared here runs until the operator approves it:
+//   autodev workspaces scripts SimulatorLife/AutoDev [list|approve|revoke]
+{
+    "schema": "autodev-workspace-config-v1",
+    "commands": {
+        "scripts": {
+            // Materialize this checkout as the live AutoDev installation. The
+            // installer writes across the home directory (its runtime homes,
+            // agent rules and skills, launch agents, Claude/Gemini/Copilot
+            // configuration and the global Git ignore), so it is granted the
+            // whole home; ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, the approved
+            // command catalogues and the Workspaces approvals stay denied.
+            // After it succeeds, the broker reconciles the gateway and restarts
+            // the managed services.
+            "install:autodev": {
+                "description": "Materialize this checkout as the live AutoDev installation, then restart its services.",
+                "args": ["--materialize-only"],
+                "executionClass": "host_install",
+                "hostWriteRoots": ["."],
+                "postSettle": "service_restart",
+                "timeoutMs": 600000
+            }
+        }
+    }
+}

@@ -24,8 +24,9 @@ import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess
 import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
 import { detectWorkspaceCommandProfile } from "../mcp/commands-main.ts";
 import { unsupportedChoice } from "./command-choice.ts";
+import { dispatchWorkspaceScriptsCommand } from "./workspace-scripts.ts";
 
-export const WORKSPACE_SUBCOMMANDS = ["discover", "add", "remove"] as const;
+export const WORKSPACE_SUBCOMMANDS = ["discover", "add", "remove", "scripts"] as const;
 
 const DEFAULT_SCAN_SUBDIRS = ["Desktop", "Developer", "Documents", "Projects", "Code", "GitHub", "src", "workspace", "Workspace"] as const;
 const IGNORED_DIRECTORY_NAMES = new Set(["node_modules", "dist", "build", ".next", "target", ".git", "vendor", "Library"]);
@@ -329,6 +330,9 @@ export function dispatchWorkspacesCommand(subcommand: string, arguments_: readon
         }
         case "remove": {
             return removeWorkspace(arguments_);
+        }
+        case "scripts": {
+            return dispatchWorkspaceScriptsCommand(arguments_);
         }
         default: {
             throw unsupportedChoice("workspaces subcommand", subcommand, WORKSPACE_SUBCOMMANDS);

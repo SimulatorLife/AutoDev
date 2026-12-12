@@ -845,8 +845,37 @@ Proposed policy only; reconcile with the actual canonical role contracts before 
 | typecheck | Allow | Allow | Conditional | Deny |
 | test | Allow | Allow | Conditional | Deny |
 | lint_fix | Allow | Allow | Deny | Deny |
+| run_script | Allow | Deny | Deny | Deny |
 
 A validator may run tests/typecheck only if its role explicitly authorizes the required writes, execution and confinement. No read-only role receives implicit executable access; no sealed playtest role receives a new file or command surface by implication. Other roles default to deny until reviewed. Provider choice never changes these semantics.
+
+### Workspace scripts and host installs (`run_script`)
+
+Profiles name meaning-based operations. A repository's own installer, deploy or generator has no portable name, so each workspace declares the scripts AutoDev may run in the `commands.scripts` section of its tracked root `autodev.jsonc`, for example AutoDev's own:
+
+```jsonc
+{
+  "schema": "autodev-workspace-config-v1",
+  "commands": {
+    "scripts": {
+      "install:autodev": {
+        "description": "Materialize this checkout as the live AutoDev installation, then restart its services.",
+        "args": ["--materialize-only"],
+        "executionClass": "host_install",
+        "hostWriteRoots": ["."],
+        "postSettle": "service_restart",
+        "timeoutMs": 600000
+      }
+    }
+  }
+}
+```
+
+- **Declaration and approval.** Core validates the section: at most 16 scripts, fixed arguments only, and `--approve-command-catalogue` is refused. `hostWriteRoots` and `postSettle` are allowed only with `host_install`. `autodev workspaces scripts <owner/repo> [list|approve|revoke] [--path <checkout>]` shows what is declared, approved or `pending_approval` (with the approved entry beside a changed one), approves exactly the declared set after checking package.json defines each script, or revokes it. Approvals live owner-only under `$CODEX_HOME/workspaces/command-script-approvals`, one per workspace.
+- **Exposure.** Each profile with a script runner (`autodev`/`pnpm-node`: `pnpm run <script> <args>`; `npm-node`: `npm run <script> -- <args>`; `python-uv`: `uv run <script> <args>`) declares it as `run_script`. The runner is never a tool of its own. The broker synthesizes one definition per approved script: the runner's argv, then the script's fixed arguments, with its class and timeout, run exclusively. It registers `run_script` only when the role holds it (the orchestrator, by default) and at least one declared script equals its approval. Before launch, every call checks the current declaration and approval again. A script whose definition changed since admission is refused as pending approval.
+- **`host_install` confinement.** The command runs with the operator's `HOME`, the operator's global Git configuration and the broker's search path appended to its own. Its Seatbelt profile allows writes only to the resolved roots (plus the usual workspace, scratch and cache), host-wide reads and process execution (installs build from Xcode, the system Python and native addons), and network only to the registry proxy. It still denies the `.ssh`, `.aws`, `.gnupg` and `.config/gh` secrets and writes to both approved command catalogues and `$CODEX_HOME/workspaces`. The `.env`/`.codex`/`.autodev` denies are lifted only inside the roots and the workspace, which an installer projects from.
+- **Deferred activation.** The installer's restart would end the broker that supervises it, so an agent-run AutoDev install passes `--materialize-only`. After a `host_install` with `postSettle: "service_restart"` settles successfully with verified cleanup, the broker spawns `runtime/src/platform/install-activation.ts` detached. That waits 5 s so the result is recorded first, then runs the same activation as a full install: gateway reconcile, service restart, gateway/XACPX readiness and the ChatGPT browser-bridge report. Activation logs to `install-activation.log` in the Commands run directory. A failed or cancelled install activates nothing. A materialization whose checkout changed the command catalogue leaves the approved copy untouched, and its output names the digest for the operator to approve.
+- **Qualified:** the real `pnpm run install:autodev --materialize-only` completes under this confinement against an isolated home, producing the same home layout as an unconfined run. Host-lane tests prove writes stay inside the roots and away from protected paths and `.ssh`, and that the dispatch, change refusal and post-settle record work.
 
 ## 7. Long-running execution and native MCP Tasks
 

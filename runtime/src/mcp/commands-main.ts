@@ -7,6 +7,7 @@ workspace -- and never the workspace's own declaration, because an agent
 that can edit the declaration could otherwise widen its own grants. When
 the approved catalogue cannot be established, the server refuses to start.
 */
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
     chmodSync,
@@ -34,7 +35,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { ConfigRepository, loadEffectiveConsumerConfig } from "@simulatorlife/autodev-data";
 import { arePathsOverlapping, isPathWithin, resolvePathWithExistingAncestor } from "@simulatorlife/autodev-data/files";
-import { autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
+import { defaultWorkspaceCommandScriptsApprovalRoot, WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
+import { autodevHome, autodevRunDirectory } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
@@ -43,10 +45,17 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
-import { type CommandCatalogue, isPackageRegistryRequired, parseCommandCatalogueText } from "./commands-catalogue.ts";
+import { defaultWorkspaceScriptSources, workspaceScriptCommands } from "./command-scripts.ts";
+import {
+    type CommandCatalogue,
+    type CommandDefinition,
+    isPackageRegistryRequired,
+    parseCommandCatalogueText,
+    type PostSettleStatus
+} from "./commands-catalogue.ts";
 import { type ApprovedCommandScope, commandWorkspaceKey, resolveTrustedExecutables } from "./commands-execution.ts";
 import { startRegistryProxy } from "./commands-registry-proxy.ts";
-import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands } from "./commands-server.ts";
+import { type CommandWorkspaceLease, createCommandsMcpServer, effectiveCommands, effectiveScriptRunner } from "./commands-server.ts";
 import { configureCommandExecutionTelemetry, shutdownTelemetry } from "./mcp-telemetry.ts";
 
 /**
@@ -1198,6 +1207,19 @@ export interface ResolvedCommandsScope {
   The private directory this scope's durable task records live in.
   */
     readonly taskDirectory: string;
+    /**
+  The workspace's declared and operator-approved scripts, as `run_script`
+  definitions, resolved at admission.
+  */
+    readonly scripts: ReadonlyMap<string, CommandDefinition>;
+    /**
+  Re-resolve the approved scripts from the workspace and the approval store.
+  */
+    readonly currentScripts: () => ReadonlyMap<string, CommandDefinition>;
+    /**
+  Start a successful host install's post-settle action, detached.
+  */
+    readonly startPostSettle: (action: NonNullable<CommandDefinition["postSettle"]>) => PostSettleStatus;
 }
 
 /**
@@ -1207,7 +1229,9 @@ Every value here comes from the Runtime's own configuration, the Runtime's
 own environment and the operator's approved catalogue. Nothing is taken
 from the workspace, and nothing is taken from the MCP request.
 */
-export function resolveCommandRecoveryScope(options: CommandsServerOptions): Omit<ResolvedCommandsScope, "workspaceId" | "commandProfile" | "scope"> {
+export function resolveCommandRecoveryScope(
+    options: CommandsServerOptions
+): Omit<ResolvedCommandsScope, "workspaceId" | "commandProfile" | "scope" | "scripts" | "currentScripts" | "startPostSettle"> {
     const environment = options.env ?? process.env;
     const home = options.home ?? (environment.HOME?.trim() || homedir());
     const role = (commandsArgumentValue(options.args, "--role") ?? environment[COMMANDS_ROLE_ENV] ?? "").trim().toLowerCase();
@@ -1271,14 +1295,18 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         explicitProfile
     );
     const effective = effectiveCommands({ role, workspaceId, commandProfile, catalogue });
+    const scriptRunner = effectiveScriptRunner({ role, workspaceId, commandProfile, catalogue });
+    const scriptSources = defaultWorkspaceScriptSources(
+        new WorkspaceCommandScriptsApprovalRepository(defaultWorkspaceCommandScriptsApprovalRoot(environment, home))
+    );
+    const currentScripts = (): ReadonlyMap<string, CommandDefinition> => workspaceScriptCommands(scriptRunner, workspace, workspaceId, scriptSources);
+    const scripts = currentScripts();
     const executables = resolveTrustedExecutables(
-        effective
-            .values()
-            .map((entry) => entry.executable)
-            .toArray(),
+        [...effective.values(), ...scripts.values()].map((entry) => entry.executable),
         environment,
         home
     );
+    const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
     const scope: ApprovedCommandScope = {
         workspace,
         scratch: commandScratchRoot(runDirectory),
@@ -1289,7 +1317,16 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         // made it, exactly as the Runtime's other agent paths do. The provider
         // is not part of a gateway scope, so the identity records the role and
         // reports the provider as unknown.
-        commitIdentityEnv: gitCommitIdentityEnvironment({ role })
+        commitIdentityEnv: gitCommitIdentityEnvironment({ role }),
+        hostHome: home,
+        ...(environment.PATH && { hostSearchPath: environment.PATH }),
+        // Neither approved catalogue copy and no Workspaces approval may be
+        // rewritten by a host install, inside its approved roots or not.
+        protectedHostPaths: [
+            path.join(autodevHome(environment, home), "config", APPROVED_CATALOGUE_FILE),
+            path.join(codexHome, "config", APPROVED_CATALOGUE_FILE),
+            path.join(codexHome, "workspaces")
+        ]
     };
     const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
     const cacheIdentity = commandDirectoryIdentity(scope.cache, true);
@@ -1298,12 +1335,69 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         workspaceId,
         commandProfile,
         scope,
+        scripts,
+        currentScripts,
+        startPostSettle: (action) =>
+            startInstallActivation(action, {
+                moduleDirectory: options.moduleDirectory,
+                workspace,
+                home,
+                codexHome,
+                runDirectory,
+                environment
+            }),
         isAuthorized() {
             return (
                 recovery.isAuthorized() && isSameDirectory(scope.scratch, scratchIdentity, true) && isSameDirectory(scope.cache, cacheIdentity, true)
             );
         }
     };
+}
+
+/**
+How long the activation process waits before restarting services, so the
+broker records the install's result before its gateway restarts.
+*/
+const INSTALL_ACTIVATION_DELAY_MS = 5000;
+
+/**
+Start the Runtime's own installation activation, detached from this broker:
+activation restarts the gateway that hosts it. Its output goes to a log in
+the scope's private run directory.
+*/
+function startInstallActivation(
+    action: NonNullable<CommandDefinition["postSettle"]>,
+    context: {
+        readonly moduleDirectory: string;
+        readonly workspace: string;
+        readonly home: string;
+        readonly codexHome: string;
+        readonly runDirectory: string;
+        readonly environment: NodeJS.ProcessEnv;
+    }
+): PostSettleStatus {
+    if (action !== "service_restart") return "failed";
+    let log: number | undefined;
+    try {
+        log = openSync(path.join(context.runDirectory, "install-activation.log"), "a", 0o600);
+        const child = spawn(
+            process.execPath,
+            [
+                path.resolve(context.moduleDirectory, "..", "platform", "install-activation.ts"),
+                context.workspace,
+                context.home,
+                context.codexHome,
+                String(INSTALL_ACTIVATION_DELAY_MS)
+            ],
+            { detached: true, env: { ...context.environment, HOME: context.home, CODEX_HOME: context.codexHome }, stdio: ["ignore", log, log] }
+        );
+        child.unref();
+        return child.pid === undefined ? "failed" : "scheduled";
+    } catch {
+        return "failed";
+    } finally {
+        if (log !== undefined) closeSync(log);
+    }
 }
 
 /**
@@ -1336,10 +1430,10 @@ export async function startCommandsServer(
     }
     const lease = createWorkspaceLease(resolved.runDirectory, resolved.workspaceKey);
     const effective = effectiveCommands(resolved);
-    const needsRegistry = effective
-        .values()
-        .some((definition) => isPackageRegistryRequired(definition) && Object.hasOwn(resolved.scope.executables, definition.executable));
-    const registry = needsRegistry
+    const isRegistryNeeded = [...effective.values(), ...resolved.scripts.values()].some(
+        (definition) => isPackageRegistryRequired(definition) && Object.hasOwn(resolved.scope.executables, definition.executable)
+    );
+    const registry = isRegistryNeeded
         ? await startRegistryProxy({
               registry: environment[COMMANDS_REGISTRY_ENV]?.trim() || "https://registry.npmjs.org"
           })
@@ -1359,6 +1453,9 @@ export async function startCommandsServer(
             tryAcquireWorkspace: lease.tryAcquire,
             describeWorkspaceBlock: lease.describeBlock,
             reconcileWorkspaceLease: lease.reconcileSettled,
+            scripts: resolved.scripts,
+            currentScripts: resolved.currentScripts,
+            startPostSettle: resolved.startPostSettle,
             ...(scheduler && { scheduler }),
             ...(beginWorkspaceCommand && { beginWorkspaceCommand }),
             ...(allowGoalObservation && { allowGoalObservation })

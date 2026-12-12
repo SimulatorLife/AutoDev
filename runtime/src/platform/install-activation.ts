@@ -25,24 +25,41 @@ export function parseInstallActivationArguments(arguments_: readonly string[]): 
 } {
     const [repositoryRoot, home, codexHome, delay] = arguments_;
     const delayMs = Number(delay);
-    if (!repositoryRoot || !home || !codexHome || arguments_.length !== 4 || !Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > MAX_DELAY_MS) {
+    if (
+        !repositoryRoot ||
+        !home ||
+        !codexHome ||
+        arguments_.length !== 4 ||
+        !Number.isSafeInteger(delayMs) ||
+        delayMs < 0 ||
+        delayMs > MAX_DELAY_MS
+    ) {
         throw new Error("usage: install-activation.ts <repositoryRoot> <home> <codexHome> <delayMs>");
     }
     return { repositoryRoot, home, codexHome, delayMs };
 }
 
-async function runEntryPoint(): Promise<void> {
+/**
+Wait out the delay, then activate: 0 once the services are reconciled and
+restarted, 1 with the reason on stderr otherwise.
+*/
+async function activateAfterDelay(argv: readonly string[]): Promise<number> {
     try {
-        const { delayMs, ...paths } = parseInstallActivationArguments(process.argv.slice(2));
+        const { delayMs, ...paths } = parseInstallActivationArguments(argv);
         await sleep(delayMs);
         await activateMaterializedInstallation(paths);
         writeErrorLine("autodev install activation: services reconciled and restarted.");
+        return 0;
     } catch (error) {
         writeErrorLine(`autodev install activation: ${errorMessage(error)}`);
-        process.exitCode = 1;
+        return 1;
     }
 }
 
+async function runEntryPoint(argv: readonly string[]): Promise<void> {
+    process.exitCode = await activateAfterDelay(argv);
+}
+
 if (isEntryPoint(import.meta.url)) {
-    await runEntryPoint();
+    await runEntryPoint(process.argv.slice(2));
 }

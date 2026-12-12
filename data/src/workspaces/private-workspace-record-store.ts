@@ -7,7 +7,7 @@ repository name never becomes a path segment, and every read refuses symlinks
 and anything that resolves outside the store's own root.
 */
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { atomicWriteSync } from "../files/atomic-write.ts";
@@ -42,33 +42,48 @@ function ensurePrivateDirectory(directory: string, root: string): void {
 }
 
 export class PrivateWorkspaceRecordStore {
-    private readonly root: string;
+    private readonly configuredRoot: string;
     private readonly fileName: string;
 
+    /**
+  Nothing is created until a record is written: reading a store that was
+  never written finds no record.
+  */
     constructor(rootDirectory: string, fileName: string) {
-        const absolute = path.resolve(rootDirectory);
-        if (!existsSync(absolute)) mkdirSync(absolute, { recursive: true, mode: OWNER_DIRECTORY_MODE });
-        const info = lstatSync(absolute);
-        if (!info.isDirectory() || info.isSymbolicLink()) throw new PrivateWorkspaceRecordStoreError("Record store root must be a real local directory.");
-        this.root = realpathSync(absolute);
-        if (this.root !== absolute) throw new PrivateWorkspaceRecordStoreError("Record store root must not resolve through a symlink.");
-        chmodSync(this.root, OWNER_DIRECTORY_MODE);
+        this.configuredRoot = path.resolve(rootDirectory);
         this.fileName = fileName;
     }
 
-    rootDirectory(): string {
-        return this.root;
+    /**
+  The store's real root, created owner-only when `shouldCreate` is set;
+  null when it does not exist and `shouldCreate` is not set.
+  */
+    private root(shouldCreate: boolean): string | null {
+        if (!existsSync(this.configuredRoot)) {
+            if (!shouldCreate) return null;
+            mkdirSync(this.configuredRoot, { recursive: true, mode: OWNER_DIRECTORY_MODE });
+        }
+        const root = realpathSync(this.configuredRoot);
+        if (!statSync(root).isDirectory()) throw new PrivateWorkspaceRecordStoreError("Record store root must be a directory.");
+        chmodSync(root, OWNER_DIRECTORY_MODE);
+        return root;
     }
 
-    private directory(workspaceId: string): string {
-        assertCanonicalWorkspaceId(workspaceId);
-        return path.join(this.root, createHash("sha256").update(workspaceId).digest("hex"));
+    private directory(root: string, workspaceId: string): string {
+        return path.join(root, createHash("sha256").update(workspaceId).digest("hex"));
+    }
+
+    rootDirectory(): string {
+        return this.root(false) ?? this.configuredRoot;
     }
 
     read(workspaceId: string): string | null {
-        const directory = this.directory(workspaceId);
+        assertCanonicalWorkspaceId(workspaceId);
+        const root = this.root(false);
+        if (root === null) return null;
+        const directory = this.directory(root, workspaceId);
         if (!existsSync(directory)) return null;
-        ensurePrivateDirectory(directory, this.root);
+        ensurePrivateDirectory(directory, root);
         const file = path.join(directory, this.fileName);
         let info: ReturnType<typeof lstatSync>;
         try {
@@ -77,14 +92,17 @@ export class PrivateWorkspaceRecordStore {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
             throw new PrivateWorkspaceRecordStoreError("Workspace record could not be inspected.", error);
         }
-        if (!info.isFile() || info.isSymbolicLink()) throw new PrivateWorkspaceRecordStoreError("Workspace record must be a regular non-symlink file.");
+        if (!info.isFile() || info.isSymbolicLink())
+            throw new PrivateWorkspaceRecordStoreError("Workspace record must be a regular non-symlink file.");
         chmodSync(file, OWNER_FILE_MODE);
         return readFileSync(file, "utf8");
     }
 
     write(workspaceId: string, content: string): void {
-        const directory = this.directory(workspaceId);
-        ensurePrivateDirectory(directory, this.root);
+        assertCanonicalWorkspaceId(workspaceId);
+        const root = this.root(true)!;
+        const directory = this.directory(root, workspaceId);
+        ensurePrivateDirectory(directory, root);
         try {
             atomicWriteSync(path.join(directory, this.fileName), content, { mode: OWNER_FILE_MODE });
         } catch (error) {
@@ -96,9 +114,12 @@ export class PrivateWorkspaceRecordStore {
   Remove the record. Returns whether one existed.
   */
     remove(workspaceId: string): boolean {
-        const directory = this.directory(workspaceId);
+        assertCanonicalWorkspaceId(workspaceId);
+        const root = this.root(false);
+        if (root === null) return false;
+        const directory = this.directory(root, workspaceId);
         if (!existsSync(directory)) return false;
-        ensurePrivateDirectory(directory, this.root);
+        ensurePrivateDirectory(directory, root);
         const file = path.join(directory, this.fileName);
         if (!existsSync(file)) return false;
         rmSync(file);

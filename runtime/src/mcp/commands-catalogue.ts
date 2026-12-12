@@ -14,6 +14,7 @@ it is never spliced into the middle of another argument, and a positional
 value only ever follows an end-of-options `--`. Nothing declared here is ever
 handed to a shell.
 */
+import { isHomeRelativeRoot } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 /**
@@ -53,15 +54,15 @@ What the broker runs after a `host_install` command settles successfully.
 const commandPostSettleActions = ["service_restart"] as const;
 /**
 A home-relative directory a `host_install` command may write: plain segments,
-never absolute, `~`, `.` or `..`.
+never absolute, `~` or `..`; exactly `.` is the whole home.
 */
-const homeRelativeRootSchema = z
-    .string()
-    .min(1)
-    .max(512)
-    .refine((value) => value.split("/").every((segment) => segment !== "." && segment !== ".." && /^[A-Za-z0-9._ -]{1,128}$/u.test(segment)), {
-        message: "A host write root must be a plain home-relative directory"
-    });
+/**
+Whether the broker could start a settled command's post-settle action.
+*/
+export const postSettleStatuses = ["scheduled", "failed"] as const;
+export type PostSettleStatus = (typeof postSettleStatuses)[number];
+
+const homeRelativeRootSchema = z.string().refine(isHomeRelativeRoot, { message: "A host write root must be a plain home-relative directory" });
 
 /**
 Bounds on a result's recorded selection: resolved workspaces can include
@@ -362,7 +363,7 @@ const commandDefinitionSchema = z
                 message: "Exactly the host_install commands declare host write roots"
             });
         }
-        if (definition.postSettle !== undefined && !isHostInstall) {
+        if (!isHostInstall && definition.postSettle !== undefined) {
             context.addIssue({
                 code: "custom",
                 path: ["postSettle"],
@@ -1087,7 +1088,7 @@ export const commandResultSchema = z.strictObject({
     postSettle: z
         .strictObject({
             action: z.enum(commandPostSettleActions),
-            status: z.enum(["scheduled", "failed"])
+            status: z.enum(postSettleStatuses)
         })
         .optional()
 });

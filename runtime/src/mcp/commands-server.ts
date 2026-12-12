@@ -24,9 +24,9 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { roleContract } from "../shared/execution-contract.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
-import { isSameScriptDefinition, RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition } from "./command-scripts.ts";
 import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
+import { isSameScriptDefinition, RUN_SCRIPT_COMMAND_ID, runScriptAdvertisedDefinition } from "./command-scripts.ts";
 import type { SupervisedCommandProgress } from "./command-supervisor.ts";
 import { DurableCommandTaskStore } from "./command-task-store.ts";
 import {
@@ -38,6 +38,7 @@ import {
     isWorkspaceChangePossible,
     MAX_COMMAND_INPUT_ELEMENTS,
     parseCommandCatalogue,
+    type PostSettleStatus,
     resolveProfileCommands
 } from "./commands-catalogue.ts";
 import { type ApprovedCommandScope, prepareCommand, runApprovedCommand } from "./commands-execution.ts";
@@ -135,7 +136,7 @@ export interface CommandsServerGrant {
   Start a `host_install` command's post-settle action after its successful
   result is recorded. Returns whether the action could be started.
   */
-    readonly startPostSettle?: (action: NonNullable<CommandDefinition["postSettle"]>) => boolean;
+    readonly startPostSettle?: (action: NonNullable<CommandDefinition["postSettle"]>) => PostSettleStatus;
 }
 
 /**
@@ -548,10 +549,10 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                     // and the action itself waits before acting so the result
                                     // below is recorded first.
                                     const postSettle =
-                                        result.status === "succeeded" && isCleanupVerified && definition.postSettle !== undefined
+                                        isCleanupVerified && result.status === "succeeded" && definition.postSettle !== undefined
                                             ? {
                                                   action: definition.postSettle,
-                                                  status: grant.startPostSettle?.(definition.postSettle) === true ? ("scheduled" as const) : ("failed" as const)
+                                                  status: grant.startPostSettle?.(definition.postSettle) ?? "failed"
                                               }
                                             : undefined;
                                     await extra.taskStore.storeTaskResult(

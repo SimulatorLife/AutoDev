@@ -73,7 +73,7 @@ export function runScriptAdvertisedDefinition(runner: CommandDefinition, scripts
     return parseCommandDefinition({
         ...runner,
         description: `${runner.description} Approved scripts: ${listing}`.slice(0, 500),
-        parameters: { ...runner.parameters, [SCRIPT_PARAMETER]: { ...parameter, enum: [...scripts.keys()] } }
+        parameters: { ...runner.parameters, [SCRIPT_PARAMETER]: { ...parameter, enum: scripts.keys().toArray() } }
     });
 }
 

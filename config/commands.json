@@ -320,6 +320,24 @@
     },
     "profiles": {
         "autodev": {
+            "run_script": {
+                "description": "Run one of this workspace's own scripts that its autodev.jsonc declares and the operator approved.",
+                "executable": "pnpm",
+                "args": ["run", "{script}"],
+                "parameters": {
+                    "script": {
+                        "type": "string",
+                        "description": "The approved package.json script to run.",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+                        "forbidLeadingDash": true
+                    }
+                },
+                "timeoutMs": 900000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
             "install_dependencies": {
                 "description": "Install dependencies and regenerate the lockfile. Optionally limit installation to the selected packages and their workspace dependencies.",
                 "executable": "pnpm",
@@ -789,6 +807,24 @@
             }
         },
         "pnpm-node": {
+            "run_script": {
+                "description": "Run one of this workspace's own scripts that its autodev.jsonc declares and the operator approved.",
+                "executable": "pnpm",
+                "args": ["run", "{script}"],
+                "parameters": {
+                    "script": {
+                        "type": "string",
+                        "description": "The approved package.json script to run.",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+                        "forbidLeadingDash": true
+                    }
+                },
+                "timeoutMs": 900000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
             "install_dependencies": {
                 "description": "Install dependencies with pnpm, optionally limited to selected workspace packages and their dependencies.",
                 "executable": "pnpm",
@@ -876,6 +912,24 @@
             }
         },
         "npm-node": {
+            "run_script": {
+                "description": "Run one of this workspace's own scripts that its autodev.jsonc declares and the operator approved.",
+                "executable": "npm",
+                "args": ["run", "{script}", "--"],
+                "parameters": {
+                    "script": {
+                        "type": "string",
+                        "description": "The approved package.json script to run.",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+                        "forbidLeadingDash": true
+                    }
+                },
+                "timeoutMs": 900000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
             "install_dependencies": {
                 "description": "Install dependencies with npm.",
                 "executable": "npm",
@@ -943,6 +997,24 @@
             }
         },
         "python-uv": {
+            "run_script": {
+                "description": "Run one of this workspace's own scripts that its autodev.jsonc declares and the operator approved.",
+                "executable": "uv",
+                "args": ["run", "{script}"],
+                "parameters": {
+                    "script": {
+                        "type": "string",
+                        "description": "The approved [project.scripts] entry to run.",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$",
+                        "forbidLeadingDash": true
+                    }
+                },
+                "timeoutMs": 900000,
+                "executionClass": "workspace_mutation",
+                "concurrency": "exclusive"
+            },
             "install_dependencies": {
                 "description": "Sync Python dependencies with uv.",
                 "executable": "uv",

@@ -246,7 +246,8 @@
           "duplicates",
           "format_fix",
           "build",
-          "git_commit"
+          "git_commit",
+          "run_script"
         ]
       },
       "mcpApprovalMode": {
