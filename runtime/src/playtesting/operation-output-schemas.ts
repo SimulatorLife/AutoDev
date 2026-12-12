@@ -10,13 +10,13 @@ import {
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     controlApiPlaytestingActiveRunsResponseSchema,
     controlApiPlaytestingCapabilitiesResponseSchema,
+    controlApiPlaytestingEpisodeDetailResponseSchema,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingRunCancellationResponseSchema,
     controlApiPlaytestingRunRequestLookupResponseSchema,
     controlApiPlaytestingRunStartedResponseSchema,
     controlApiPlaytestingRunStatusResponseSchema,
     playtestArtifactReferenceSchema,
-    playtestEpisodeSchema,
     playtestExecutionProvenanceSchema,
     playtestNumericResultSchema,
     playtestPlayerDebriefSchema,
@@ -740,16 +740,7 @@ export const playtestRunCancellationOutputSchema: z.ZodType<PlaytestRunCancellat
 
 export const playtestEpisodePageOutputSchema = controlApiPlaytestingPageResponseSchema("episodes");
 
-export const playtestEpisodeReadOutputSchema = z
-    .object({
-        episode: playtestEpisodeSchema,
-        review: sessionReviewOutputSchema.nullable()
-    })
-    .superRefine(({ episode }, context) => {
-        if (!hasValidCorePageRows("episodes", { rows: [episode] })) {
-            context.addIssue({ code: "custom", message: "The episode must satisfy the Core Playtesting contract." });
-        }
-    });
+export const playtestEpisodeReadOutputSchema = controlApiPlaytestingEpisodeDetailResponseSchema;
 
 function isCanonicalBase64(value: string): boolean {
     return Buffer.from(value, "base64").toString("base64") === value;

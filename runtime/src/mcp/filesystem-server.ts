@@ -1,13 +1,14 @@
 /**
-The one file-interaction surface every provider bridge offers its CLI.
+The file read/edit surface every provider bridge offers its CLI.
 
 AutoDev reads and edits files through one MCP server, `filesystem`
 (`@modelcontextprotocol/server-filesystem`), declared in
 `.rulesync/mcp.jsonc` and started by the typed MCP launcher
-(`runtime/src/mcp/launcher.ts`), which owns its command line. Codex starts it
-through `run-autodev-mcp.sh`; the Claude and Antigravity bridges start the
-same launcher directly for each turn, so every provider runs the same server
-with the same tools.
+(`runtime/src/mcp/launcher.ts`), which owns its command line. The Commands
+MCP separately exposes approved, workspace-scoped file and directory deletion.
+Codex starts the filesystem server through `run-autodev-mcp.sh`; the Claude
+and Antigravity bridges start the same launcher directly for each turn, so
+every provider runs the same server with the same tools.
 
 What a bridge adds is the turn's own scope, because the CLI process is
 started per turn and the catalogue entry is not:

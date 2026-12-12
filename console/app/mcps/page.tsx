@@ -8,6 +8,7 @@ import { ExternalWorkspaceAdmissionsPanel } from "../../src/features/mcps/Extern
 import { McpGatewayPanel } from "../../src/features/mcps/McpGatewayPanel.ts";
 import { McpsView } from "../../src/features/mcps/McpsView.ts";
 import { RecoveryBlockersPanel } from "../../src/features/mcps/RecoveryBlockersPanel.ts";
+import { type McpsListOffsets, resolveMcpsListOffset } from "../../src/lib/routes.ts";
 import {
     controlApiFailureCode,
     fetchChatgptGoals,
@@ -32,6 +33,9 @@ export default async function McpsPage({
         tunnel?: string | string[];
         external?: string | string[];
         goal?: string | string[];
+        goalOffset?: string | string[];
+        bindingOffset?: string | string[];
+        pendingOffset?: string | string[];
     }>;
 } = {}): Promise<React.JSX.Element> {
     const resolvedParameters = await searchParams;
@@ -68,6 +72,14 @@ export default async function McpsPage({
     // An unreadable observation read is not an empty observation. The page
     // reports the evidence as unavailable rather than reporting no servers.
     const runtime = runtimeResult.kind === "ok" ? runtimeResult.data : null;
+    const pageOffsets: McpsListOffsets = {
+        goalOffset: resolveMcpsListOffset(resolvedParameters?.goalOffset, goalsResult.kind === "ok" ? goalsResult.data.goals.length : 0),
+        bindingOffset: resolveMcpsListOffset(
+            resolvedParameters?.bindingOffset,
+            externalResult.kind === "ok" ? externalResult.data.bindings.length : 0
+        ),
+        pendingOffset: resolveMcpsListOffset(resolvedParameters?.pendingOffset, externalResult.kind === "ok" ? externalResult.data.pending.length : 0)
+    };
     return React.createElement(
         ConsolePageShell,
         {
@@ -109,10 +121,12 @@ export default async function McpsPage({
         }),
         React.createElement(ExternalWorkspaceAdmissionsPanel, {
             admissions: externalResult.kind === "ok" ? externalResult.data : null,
-            roles: result.data.gateway.roles
+            roles: result.data.gateway.roles,
+            pageOffsets
         }),
         React.createElement(ChatgptGoalsPanel, {
-            goals: goalsResult.kind === "ok" ? goalsResult.data : null
+            goals: goalsResult.kind === "ok" ? goalsResult.data : null,
+            pageOffsets
         }),
         React.createElement(ChatgptTunnelPanel, {
             status: tunnelResult.kind === "ok" ? tunnelResult.data : null

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
@@ -28,22 +31,28 @@ function request(method: string, url: string, body?: Record<string, unknown>): I
 }
 
 /**
-Options whose run-control owner records every read. The route resolves the
-owner with `options.playtestingRunControl ?? getDefaultPlaytestRunControl()`,
-so a read here marks the exact point at which a request would otherwise
-construct the default owner and its on-disk repositories.
+A run-control test double that records method use. Incur binds every command
+to its shared registry while constructing the CLI, so reading the injected
+owner reference alone does not mean a request invoked it.
 */
 function ownerReadCounter(): {
     readonly options: ControlApiRequestOptions;
     readonly reads: () => number;
 } {
     let reads = 0;
-    const options = {
-        get playtestingRunControl() {
-            reads += 1;
-            return {} as never;
+    const playtestingRunControl = new Proxy(
+        {},
+        {
+            get(_target, property) {
+                if (property !== "getCapabilities") return undefined;
+                return async () => {
+                    reads += 1;
+                    throw new Error("run-control invocation observed");
+                };
+            }
         }
-    } as ControlApiRequestOptions;
+    );
+    const options = { playtestingRunControl } as unknown as ControlApiRequestOptions;
     return { options, reads: () => reads };
 }
 
@@ -79,19 +88,39 @@ async function dispatch(method: string, pathname: string, options: ControlApiReq
     }
 }
 
-test("a provider routing operation never resolves the playtesting run-control owner", async () => {
+test("a provider routing operation never invokes the Playtesting run-control owner", async () => {
     const counter = ownerReadCounter();
-    await dispatch(
-        "PATCH",
-        `${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`,
-        counter.options,
-        { provider: "claude", scope: "subagent", priority: 2 }
-    );
-    assert.equal(counter.reads(), 0, "only run-control paths may resolve the run owner");
+    await dispatch("PATCH", `${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`, counter.options, {
+        provider: "claude",
+        scope: "subagent",
+        priority: 2
+    });
+    assert.equal(counter.reads(), 0, "provider routing does not call the Playtesting run owner");
 });
 
-test("a run-control path does resolve the playtesting run-control owner", async () => {
+test("the Playtesting capabilities operation resolves the shared run-control owner", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-run-control-owner-"));
+    const repositoryRoot = path.join(root, "repo");
+    const configDirectory = path.join(repositoryRoot, "config");
+    mkdirSync(configDirectory, { recursive: true });
+    writeFileSync(
+        path.join(configDirectory, "workspaces.json"),
+        JSON.stringify({
+            schema: "autodev-workspaces-v1",
+            workspaces: [{ id: "fixture/game", baseBranch: "main", enabled: true, agentRoles: null }]
+        }),
+        "utf8"
+    );
     const counter = ownerReadCounter();
-    await dispatch("GET", "/control/playtesting/capabilities", counter.options);
-    assert.ok(counter.reads() > 0, "the owner seam must observe run-control resolution, or the guard test proves nothing");
+    try {
+        await dispatch(
+            "POST",
+            `${CONTROL_API_OPERATIONS_PATH}/playtesting/capabilities`,
+            { ...counter.options, repositoryRoot },
+            { workspaceId: "fixture/game" }
+        );
+        assert.ok(counter.reads() > 0, "the capability operation calls the Playtesting run owner");
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });

@@ -67,7 +67,8 @@
         "filesystem",
         "lsp",
         "cocoindex-code",
-        "codegraphcontext"
+        "codegraphcontext",
+        "commands"
       ],
       "skills": [
         "ccc",
@@ -98,6 +99,10 @@
           "lsp_code_actions",
           "lsp_format_document"
         ],
+        "commands": [
+          "delete_directory",
+          "delete_file"
+        ],
         "codegraphcontext": [
           "list_indexed_repositories",
           "find_code",
@@ -107,6 +112,7 @@
       },
       "mcpApprovalMode": {
         "filesystem": "approve",
+        "commands": "approve",
         "cocoindex-code": "approve",
         "codegraphcontext": "approve"
       },
@@ -204,8 +210,8 @@
         "cocoindex-code",
         "codegraphcontext",
         "xacpx",
-        "autodev",
-        "commands"
+        "commands",
+        "autodev"
       ],
       "skills": [
         "orchestration",
@@ -247,7 +253,8 @@
           "format_fix",
           "build",
           "git_commit",
-          "run_script"
+          "delete_directory",
+          "delete_file"
         ]
       },
       "mcpApprovalMode": {
@@ -396,7 +403,8 @@
         "playwright",
         "openaiDeveloperDocs",
         "googleDeveloperKnowledge",
-        "exa"
+        "exa",
+        "commands"
       ],
       "skills": [
         "ccc",
@@ -431,6 +439,10 @@
           "browser_resize",
           "browser_close"
         ],
+        "commands": [
+          "delete_directory",
+          "delete_file"
+        ],
         "codegraphcontext": [
           "list_indexed_repositories",
           "find_code",
@@ -441,6 +453,7 @@
       "mcpApprovalMode": {
         "filesystem": "approve",
         "playwright": "approve",
+        "commands": "approve",
         "cocoindex-code": "approve",
         "codegraphcontext": "approve"
       },
@@ -582,7 +595,9 @@
           "duplicates",
           "format_fix",
           "build",
-          "git_commit"
+          "git_commit",
+          "delete_directory",
+          "delete_file"
         ],
         "codegraphcontext": [
           "list_indexed_repositories",

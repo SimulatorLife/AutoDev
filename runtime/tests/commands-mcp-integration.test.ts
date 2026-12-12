@@ -9,7 +9,7 @@ through an ordinary call and through the native task lifecycle.
 */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -47,10 +47,12 @@ function workspaceFixture(): string {
     return root;
 }
 
-async function connect(workspace: string, role: string): Promise<{ client: Client; close: () => Promise<void> }> {
+async function connect(workspace: string, role: string, commandProfile?: string): Promise<{ client: Client; close: () => Promise<void> }> {
+    const args = [SERVER, "--role", role, "--workspace", workspace];
+    if (commandProfile) args.push("--command-profile", commandProfile);
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: [SERVER, "--role", role, "--workspace", workspace],
+        args,
         env: processEnvironment()
     });
     const client = new Client({ name: "commands-integration", version: "1.0.0" });
@@ -85,13 +87,15 @@ test(
     async (t) => {
         const workspace = workspaceFixture();
         t.after(() => rmSync(workspace, { recursive: true, force: true }));
-        const { client, close } = await connect(workspace, "worker");
+        const { client, close } = await connect(workspace, "worker", "autodev");
         t.after(() => close());
 
         const listed = await client.listTools();
         const names = listed.tools.map((tool) => tool.name).sort(compareStrings);
         assert.deepEqual(names, [
             "build",
+            "delete_directory",
+            "delete_file",
             "duplicates",
             "format_check",
             "format_fix",
@@ -114,6 +118,23 @@ test(
             "test",
             "typecheck"
         ]);
+
+        for (const name of ["delete_file", "delete_directory"]) {
+            const tool = listed.tools.find((candidate) => candidate.name === name)!;
+            const schema = tool.inputSchema as {
+                properties?: Record<string, { type?: string; items?: { type?: string }; minItems?: number; maxItems?: number }>;
+                required?: string[];
+                additionalProperties?: boolean;
+            };
+            assert.deepEqual(Object.keys(schema.properties ?? {}), ["paths"]);
+            assert.deepEqual(schema.required, ["paths"]);
+            assert.equal(schema.properties?.paths?.type, "array");
+            assert.equal(schema.properties?.paths?.items?.type, "string");
+            assert.equal(schema.properties?.paths?.minItems, 1);
+            assert.equal(schema.properties?.paths?.maxItems, 1);
+            assert.equal(schema.additionalProperties, false);
+        }
+
         // Scoped variants are typed selectors and options of one command.
         const testTool = listed.tools.find((tool) => tool.name === "test")!;
         const testSchema = testTool.inputSchema as { properties?: Record<string, { type?: string }>; required?: string[] };
@@ -160,7 +181,7 @@ test(
     async (t) => {
         const workspace = workspaceFixture();
         t.after(() => rmSync(workspace, { recursive: true, force: true }));
-        const { client, close } = await connect(workspace, "validator");
+        const { client, close } = await connect(workspace, "validator", "autodev");
         t.after(() => close());
         const listed = await client.listTools();
         assert.deepEqual(listed.tools.map((tool) => tool.name).sort(compareStrings), [
@@ -201,6 +222,114 @@ test(
             version: "1.0.0"
         });
         await assert.rejects(() => client.connect(transport));
+    }
+);
+
+test(
+    "[host] writable file-editing roles receive only their granted deletion tools",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const workspace = workspaceFixture();
+        t.after(() => rmSync(workspace, { recursive: true, force: true }));
+        for (const role of ["default", "smart"] as const) {
+            const { client, close } = await connect(workspace, role);
+            try {
+                assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name).sort(compareStrings), ["delete_directory", "delete_file"]);
+            } finally {
+                await close();
+            }
+        }
+    }
+);
+
+test(
+    "[host] deletion commands remove only one selected workspace path",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async (t) => {
+        const workspace = workspaceFixture();
+        const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-commands-outside-")));
+        t.after(() => rmSync(workspace, { recursive: true, force: true }));
+        t.after(() => rmSync(outside, { recursive: true, force: true }));
+        const { client, close } = await connect(workspace, "worker");
+        t.after(() => close());
+        const call = (name: "delete_file" | "delete_directory", selectedPath: string) =>
+            client.callTool({ name, arguments: { paths: [selectedPath] } });
+        const status = (result: unknown) => (result as { structuredContent?: { status?: string } } | undefined)?.structuredContent?.status;
+
+        const file = path.join(workspace, "remove-me.txt");
+        writeFileSync(file, "remove");
+        const deletedFile = await call("delete_file", "remove-me.txt");
+        assert.equal(deletedFile.isError, false);
+        assert.equal(status(deletedFile), "succeeded");
+        assert.equal(existsSync(file), false);
+
+        const nested = path.join(workspace, "remove-tree", "child");
+        mkdirSync(nested, { recursive: true });
+        writeFileSync(path.join(nested, "nested.txt"), "remove");
+        const deletedDirectory = await call("delete_directory", "remove-tree");
+        assert.equal(deletedDirectory.isError, false);
+        assert.equal(status(deletedDirectory), "succeeded");
+        assert.equal(existsSync(path.join(workspace, "remove-tree")), false);
+
+        const target = path.join(workspace, "kept-target.txt");
+        const inWorkspaceLink = path.join(workspace, "in-workspace-link.txt");
+        writeFileSync(target, "keep");
+        symlinkSync(target, inWorkspaceLink);
+        const deletedLink = await call("delete_file", "in-workspace-link.txt");
+        assert.equal(deletedLink.isError, false);
+        assert.equal(status(deletedLink), "succeeded");
+        assert.equal(existsSync(inWorkspaceLink), false);
+        assert.equal(existsSync(target), true);
+
+        const directoryTarget = path.join(workspace, "kept-directory");
+        const directoryLink = path.join(workspace, "in-workspace-directory-link");
+        mkdirSync(directoryTarget);
+        writeFileSync(path.join(directoryTarget, "nested.txt"), "keep");
+        symlinkSync(directoryTarget, directoryLink);
+        const deletedDirectoryLink = await call("delete_directory", "in-workspace-directory-link");
+        assert.equal(deletedDirectoryLink.isError, false);
+        assert.equal(status(deletedDirectoryLink), "succeeded");
+        assert.equal(existsSync(directoryLink), false);
+        assert.equal(existsSync(path.join(directoryTarget, "nested.txt")), true);
+
+        const wrongKindDirectory = path.join(workspace, "wrong-kind-directory");
+        const wrongKindFile = path.join(workspace, "wrong-kind-file.txt");
+        mkdirSync(wrongKindDirectory);
+        writeFileSync(wrongKindFile, "keep");
+        const rejected = [
+            await call("delete_file", "missing.txt"),
+            await call("delete_directory", "wrong-kind-file.txt"),
+            await call("delete_file", "wrong-kind-directory"),
+            await call("delete_directory", "."),
+            await call("delete_file", "../outside.txt")
+        ];
+        assert.ok(rejected.every((result) => result.isError === true));
+        assert.equal(existsSync(wrongKindDirectory), true);
+        assert.equal(existsSync(wrongKindFile), true);
+        assert.equal(existsSync(path.join(workspace, "README.md")), true);
+
+        const outsideFile = path.join(outside, "outside.txt");
+        const outsideDirectory = path.join(outside, "outside-directory");
+        mkdirSync(outsideDirectory);
+        writeFileSync(outsideFile, "keep");
+        writeFileSync(path.join(outsideDirectory, "nested.txt"), "keep");
+        const outsideFileLink = path.join(workspace, "outside-file-link");
+        const outsideDirectoryLink = path.join(workspace, "outside-directory-link");
+        symlinkSync(outsideFile, outsideFileLink);
+        symlinkSync(outsideDirectory, outsideDirectoryLink);
+        const escaped = [
+            await call("delete_file", "outside-file-link"),
+            await call("delete_directory", "outside-directory-link"),
+            await call("delete_file", "outside-directory-link/nested.txt")
+        ];
+        assert.ok(escaped.every((result) => result.isError === true));
+        assert.equal(existsSync(outsideFile), true);
+        assert.equal(existsSync(outsideDirectory), true);
+        assert.equal(existsSync(path.join(outsideDirectory, "nested.txt")), true);
     }
 );
 

@@ -96,6 +96,7 @@ import {
     playtestSessionReviewOutputSchema,
     playtestWindowReadOutputSchema
 } from "./operation-output-schemas.ts";
+import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
 import { derivePlaytestPolicyValidity } from "./policy-validity-run.ts";
 import {
     ANALYSIS_READER_ROLES,
@@ -110,6 +111,7 @@ import {
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
     playtestMcpErrorDetails,
+    PlaytestSessionContextError,
     type PlaytestMcpSession,
     PlaytestMcpUnavailableError,
     PlaytestMcpValidationError,
@@ -1308,11 +1310,23 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     // 4. playtest.readEpisode
     cli.command("readEpisode", {
-        description: "Read an indexed playtest episode record and its latest review.",
-        options: z.object({
-            episodeId: z.string().min(1).max(256),
-            workspaceId: z.string().min(1).max(256).optional()
-        }),
+        description: "Read an indexed playtest episode, latest reviews, and its validated visual assignment when applicable.",
+        options: registerAutoDevelopmentOperationPolicy(
+            z.object({
+                episodeId: z.string().min(1).max(256),
+                workspaceId: z.string().min(1).max(256).optional()
+            }),
+            {
+                readOnly: true,
+                httpErrorStatuses: {
+                    autodev_control_playtesting_episode_not_found: 404,
+                    autodev_control_playtesting_visual_assignment_unavailable: 503,
+                    autodev_control_playtesting_visual_assignment_mismatch: 500,
+                    playtest_data_source_unavailable: 503,
+                    playtest_unavailable: 503
+                }
+            }
+        ),
         mcp: { name: "playtest.readEpisode", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestEpisodeReadOutputSchema,
         run: ({ options: { episodeId, workspaceId }, error, request }) =>
@@ -1327,17 +1341,15 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 );
                 const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
 
-                const episode = await playtestRepository.getEpisode(targetWorkspaceId, episodeId);
-                if (!episode) {
-                    throw new PlaytestMcpValidationError(
-                        'Playtest episode "' + episodeId + '" was not found in workspace "' + targetWorkspaceId + '".'
+                const detail = await readPlaytestingEpisodeDetail(playtestRepository, targetWorkspaceId, episodeId);
+                if (detail === null) {
+                    throw new PlaytestSessionContextError(
+                        404,
+                        "autodev_control_playtesting_episode_not_found",
+                        "The requested episode was not found."
                     );
                 }
-
-                const review = await playtestRepository.getLatestReviewForEpisode(targetWorkspaceId, episodeId);
-
-                const output: z.output<typeof playtestEpisodeReadOutputSchema> = { episode, review };
-                return output;
+                return detail;
             })
     });
 

@@ -21,7 +21,12 @@ import {
 } from "../playtesting/artifacts.ts";
 import { assertPlaytestCoverageManifest } from "../playtesting/coverage.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
-import { playtestEpisodeSchema } from "../playtesting/episode-schema.ts";
+import {
+    playtestEpisodeSchema,
+    playtestNumericResultSchema,
+    playtestProvenanceSchema
+} from "../playtesting/episode-schema.ts";
+import { PLAYTESTS_FINDING_IDENTITY_SCHEMA } from "../playtesting/finding-identity.ts";
 import type { PlaytestHumanPreferenceCounts, PlaytestPreferenceSensitivityDecision } from "../playtesting/human-preference.ts";
 import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
 import { playtestEvidenceLocatorSchema } from "../playtesting/protocol.ts";
@@ -42,7 +47,14 @@ import {
     PLAYTESTS_EPISODE_SCHEMA_V4,
     PLAYTESTS_EPISODE_SCHEMA_V5,
     PLAYTESTS_EPISODE_SCHEMA_V6,
+    PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
+    PLAYTESTS_COVERAGE_MODALITIES,
+    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
+    PLAYTESTS_FINDING_STATUSES,
+    PLAYTESTS_MISSING_REASONS,
+    PLAYTESTS_SEVERITIES,
     PLAYTESTS_SESSION_REVIEW_SCHEMA,
+    PLAYTESTS_VERIFICATION_STAGES,
     type PlaytestSessionReference
 } from "../playtesting/types.ts";
 import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "../playtesting/visual-decision.ts";
@@ -1212,7 +1224,8 @@ const sessionReviewPacketArtifactSchema = z
         artifactId: nonEmptyStringSchema,
         sha256: shaHexSchema,
         bytes: nonNegativeIntSchema,
-        mediaType: z.literal("application/vnd.autodev.playtest-evidence-packet+json")
+        mediaType: z.literal("application/vnd.autodev.playtest-evidence-packet+json"),
+        revision: nonNegativeIntSchema.exactOptional()
     })
     .readonly();
 
@@ -1223,18 +1236,232 @@ const sessionReviewEvidencePacketSchema = z
     })
     .readonly();
 
-const sessionReviewSchema = z
+const sessionReviewFindingIdentitySchema = z
     .looseObject({
-        schema: z.literal(PLAYTESTS_SESSION_REVIEW_SCHEMA),
-        episodeId: nonEmptyStringSchema,
-        reviewId: nonEmptyStringSchema,
-        version: nonNegativeIntSchema,
-        authorRole: z.literal("playtest-analyst"),
-        evidencePacket: sessionReviewEvidencePacketSchema.nullable(),
-        findings: z.array(z.unknown()).readonly(),
-        evidenceRefs: z.array(z.unknown()).readonly()
+        identitySchema: z.literal(PLAYTESTS_FINDING_IDENTITY_SCHEMA),
+        workspaceId: nonEmptyStringSchema,
+        mechanicKey: nonEmptyStringSchema,
+        failureSignature: z
+            .looseObject({
+                events: z.array(z.string()).readonly(),
+                action: z.string().nullable(),
+                witness: z.string()
+            })
+            .readonly(),
+        scope: z
+            .looseObject({
+                scenarioFamily: z.string(),
+                phase: z.string().nullable(),
+                modality: z.enum(PLAYTESTS_COVERAGE_MODALITIES).nullable()
+            })
+            .readonly()
     })
     .readonly();
+
+const sessionReviewFindingSchema = z
+    .looseObject({
+        identity: sessionReviewFindingIdentitySchema,
+        fingerprint: shaHexSchema,
+        findingId: nonEmptyStringSchema,
+        version: nonNegativeIntSchema,
+        title: nonEmptyStringSchema,
+        description: z.string(),
+        severity: z.enum(PLAYTESTS_SEVERITIES),
+        status: z.enum(PLAYTESTS_FINDING_STATUSES),
+        verificationStage: z.enum(PLAYTESTS_VERIFICATION_STAGES),
+        evidenceStatus: z.enum(["verified", "corroborated", "hypothesis", "not observed"]),
+        affectedEpisodes: nullableNonNegativeIntSchema,
+        totalEligibleEpisodes: nullableNonNegativeIntSchema,
+        affectedOpportunities: nullableNonNegativeIntSchema,
+        totalEligibleOpportunities: nullableNonNegativeIntSchema,
+        affectedCohorts: z.array(z.string()).readonly(),
+        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
+        experimentIds: z.array(z.string()).readonly(),
+        issueRefs: z.array(z.string()).readonly(),
+        lastVerifiedBuild: z.string().nullable(),
+        nextReviewAt: z.string().nullable()
+    })
+    .readonly();
+
+const sessionReviewClaimSchema = z
+    .looseObject({
+        text: z.string(),
+        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
+    })
+    .readonly();
+
+const sessionReviewAnchorSchema = z
+    .looseObject({
+        dimensionId: nonEmptyStringSchema,
+        version: nonNegativeIntSchema,
+        unit: z.enum(["decision", "episode", "cohort"]),
+        score: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.null()]),
+        rationale: z.string(),
+        counterexampleId: z.string().exactOptional(),
+        evidenceChecklist: z.array(z.string()).readonly(),
+        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
+        independentUnits: nullableNonNegativeIntSchema,
+        eligibleOpportunities: nullableNonNegativeIntSchema,
+        insufficientReason: z.enum(PLAYTESTS_MISSING_REASONS).exactOptional()
+    })
+    .readonly();
+
+const reviewCrossSessionContextSchema = z.discriminatedUnion("status", [
+    z
+        .looseObject({
+            status: z.literal("available"),
+            evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
+        })
+        .readonly(),
+    z
+        .looseObject({
+            status: z.literal("unavailable"),
+            reason: z.string()
+        })
+        .readonly(),
+    z
+        .looseObject({
+            status: z.literal(PLAYTEST_REVIEW_SECTION_NOT_RECORDED),
+            reason: z.string()
+        })
+        .readonly()
+]);
+
+const reviewAlternativesSchema = z.discriminatedUnion("status", [
+    z.looseObject({ status: z.literal("provided") }).readonly(),
+    z.looseObject({ status: z.literal("none-identified"), reason: z.string() }).readonly(),
+    z.looseObject({ status: z.literal(PLAYTEST_REVIEW_SECTION_NOT_RECORDED), reason: z.string() }).readonly()
+]);
+
+const reviewExperimentsSchema = z.discriminatedUnion("status", [
+    z.looseObject({ status: z.literal("proposed") }).readonly(),
+    z.looseObject({ status: z.literal("none-recommended"), reason: z.string() }).readonly(),
+    z.looseObject({ status: z.literal(PLAYTEST_REVIEW_SECTION_NOT_RECORDED), reason: z.string() }).readonly()
+]);
+
+const reviewFollowUpSchema = z.discriminatedUnion("status", [
+    z.looseObject({ status: z.literal("proposed"), text: z.string() }).readonly(),
+    z.looseObject({ status: z.literal("none"), reason: z.string() }).readonly(),
+    z.looseObject({ status: z.literal(PLAYTEST_REVIEW_SECTION_NOT_RECORDED), reason: z.string() }).readonly()
+]);
+
+const sessionReviewCompletenessSchema = z
+    .looseObject({
+        crossSessionContext: reviewCrossSessionContextSchema,
+        alternatives: reviewAlternativesSchema,
+        experiments: reviewExperimentsSchema,
+        followUp: reviewFollowUpSchema
+    })
+    .readonly();
+
+const sessionReviewSchema: z.ZodType<PlaytestSessionReview> = z
+    .looseObject({
+        schema: z.literal(PLAYTESTS_SESSION_REVIEW_SCHEMA),
+        reviewId: nonEmptyStringSchema,
+        version: nonNegativeIntSchema,
+        episodeId: nonEmptyStringSchema,
+        supersedes: z.string().nullable(),
+        evidencePacket: sessionReviewEvidencePacketSchema.nullable(),
+        authorRole: z.literal("playtest-analyst"),
+        authorId: nonEmptyStringSchema,
+        rubricHash: z.string(),
+        measurementVersion: nonEmptyStringSchema,
+        provenance: playtestProvenanceSchema,
+        chronologicalSummary: z.string(),
+        authoritativeMetrics: z.array(playtestNumericResultSchema).readonly(),
+        observations: z.array(sessionReviewClaimSchema).readonly(),
+        interpretations: z.array(sessionReviewClaimSchema).readonly(),
+        anchors: z.array(sessionReviewAnchorSchema).readonly(),
+        alternativeExplanations: z.array(z.string()).readonly(),
+        reportCompleteness: sessionReviewCompletenessSchema,
+        experiments: z
+            .array(
+                z
+                    .looseObject({
+                        hypothesis: z.string(),
+                        falsifier: z.string(),
+                        metricId: nonEmptyStringSchema,
+                        controls: z.array(z.string()).readonly(),
+                        budget: z.string()
+                    })
+                    .readonly()
+            )
+            .readonly(),
+        status: z.enum(["verified", "corroborated", "hypothesis", "not observed"]),
+        findings: z.array(sessionReviewFindingSchema).readonly(),
+        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
+        createdAt: z.string(),
+        notes: z.string()
+    })
+    .readonly();
+
+const discoverySessionReviewArtifactSchema = z
+    .strictObject({
+        artifactId: nonEmptyStringSchema,
+        sha256: shaHexSchema,
+        bytes: nonNegativeIntSchema,
+        mediaType: z.literal("application/vnd.autodev.playtest-discovery-evidence-packet+json")
+    })
+    .readonly();
+
+const discoverySessionReviewHypothesisSchema = z
+    .looseObject({
+        hypothesisId: nonEmptyStringSchema,
+        status: z.enum(["hypothesis", "not-observed"]),
+        text: z.string(),
+        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
+    })
+    .readonly();
+
+const discoverySessionReviewExperimentSchema = z
+    .looseObject({
+        hypothesis: z.string(),
+        falsifier: z.string(),
+        controls: z.array(z.string()).readonly(),
+        budget: z.string(),
+        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly()
+    })
+    .readonly();
+
+const discoverySessionReviewSchema: z.ZodType<PlaytestDiscoverySessionReview> = z
+    .strictObject({
+        schema: z.literal(PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA),
+        analysisKind: z.literal("discovery"),
+        reviewId: nonEmptyStringSchema,
+        version: z.number().int().positive(),
+        workspaceId: nonEmptyStringSchema,
+        batchId: nonEmptyStringSchema,
+        episodeId: nonEmptyStringSchema,
+        supersedes: z.string().nullable(),
+        evidencePacket: z
+            .strictObject({
+                packetId: nonEmptyStringSchema,
+                artifact: discoverySessionReviewArtifactSchema
+            })
+            .readonly(),
+        authorRole: z.literal("playtest-analyst"),
+        authorId: nonEmptyStringSchema,
+        measurementVersion: nonEmptyStringSchema,
+        chronologicalSummary: z.string(),
+        observations: z.array(discoverySessionReviewHypothesisSchema).readonly(),
+        interpretations: z.array(discoverySessionReviewHypothesisSchema).readonly(),
+        alternativeExplanations: z.array(discoverySessionReviewHypothesisSchema).readonly(),
+        experiments: z.array(discoverySessionReviewExperimentSchema).readonly(),
+        evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
+        createdAt: z.string(),
+        status: z.enum(["hypothesis", "not observed"])
+    })
+    .readonly()
+    .superRefine((value, context) => {
+        try {
+            assertPlaytestDiscoverySessionReview(value);
+        } catch (error) {
+            context.addIssue({
+                code: "custom",
+                message: error instanceof Error ? error.message : "Discovery session review is malformed."
+            });
+        }
+    });
 
 export const controlApiPlaytestingVisualAssignmentSchema = z
     .strictObject({
@@ -1251,16 +1478,8 @@ export const controlApiPlaytestingVisualAssignmentSchema = z
 
 export type ControlApiPlaytestingVisualAssignment = z.infer<typeof controlApiPlaytestingVisualAssignmentSchema>;
 
-const nullableLatestReviewSchema = z.custom<PlaytestSessionReview | null>((value) => value === null || sessionReviewSchema.safeParse(value).success);
-const nullableLatestDiscoveryReviewSchema = z.custom<PlaytestDiscoverySessionReview | null>((value) => {
-    if (value === null) return true;
-    try {
-        assertPlaytestDiscoverySessionReview(value);
-        return true;
-    } catch {
-        return false;
-    }
-});
+const nullableLatestReviewSchema = sessionReviewSchema.nullable();
+const nullableLatestDiscoveryReviewSchema = discoverySessionReviewSchema.nullable();
 
 export const controlApiPlaytestingEpisodeDetailResponseSchema = z
     .object({

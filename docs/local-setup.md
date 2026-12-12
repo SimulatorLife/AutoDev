@@ -177,15 +177,18 @@ Usage: pnpm autodev -- <command> [subcommand] [options]
 
 Commands:
   check
-  render agents|contract|mcp|catalog
-  router run|ensure|status|rollback
-  provider claude|mcode|copilot|antigravity
-  hook session-start|skill-read
+  operations
+  config show|init|set|validate|import
+  workspaces discover|scripts
+  render contract|mcp
+  router run|ensure|rollback
   repo bootstrap
-  diagnostics
+  qualify
   playtest init|check|conformance
   install
   lease list|release
+  gateway check-tasks|check-tools|check-xacpx|goal-tabs
+  xacpx list|inspect|reconcile|inspect-live|reconcile-live|inspect-offline|reconcile-offline
 ```
 
 Render target arguments (after `render`; bracketed options are optional):
@@ -217,14 +220,8 @@ require reading the source to recover. Omitting a subcommand says which one is
 missing rather than reporting the command itself as unknown:
 
 ```console
-$ pnpm autodev -- render
-autodev: render target requires one of: agents, contract, mcp, or catalog
-$ pnpm autodev -- provider openai
-autodev: unsupported provider: openai (expected one of: claude, minimax, copilot, or antigravity)
-$ pnpm autodev -- repo
-autodev: repo subcommand requires one of: bootstrap
-$ pnpm autodev -- statuss
-autodev: unsupported command: statuss (expected one of: check, render, router, provider, hook, repo, or install)
+$ pnpm autodev -- workspaces disover
+autodev: unsupported workspaces subcommand: disover (expected one of: discover or scripts)
 ```
 
 Commands exit `0` on success and `2` on a rejected argument. Diagnostics go to
@@ -1167,9 +1164,11 @@ away.
 
 ### File surface hook
 
-Files are read and edited only through the `filesystem` MCP server
-(`@modelcontextprotocol/server-filesystem`), on every provider; see "File
-interaction surface" in `docs/autodev-console-target-state.md`. Codex runs on
+Files are read and edited through the `filesystem` MCP server
+(`@modelcontextprotocol/server-filesystem`), on every provider. Use the
+Commands MCP's `delete_file` and `delete_directory` tools for explicit
+workspace deletions; see "File interaction surface" in
+`docs/autodev-console-target-state.md`. Codex runs on
 its own bundled model catalog, which offers `apply_patch`, and Codex 0.171
 offers `view_image` whatever `[tools] view_image` or the model's input
 modalities say. Neither can be removed by configuration, so

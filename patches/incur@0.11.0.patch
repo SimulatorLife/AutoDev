@@ -2,7 +2,15 @@ diff --git a/src/Cli.ts b/src/Cli.ts
 index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b2d7f692e 100644
 --- a/src/Cli.ts
 +++ b/src/Cli.ts
-@@ -2494,4 +2494,10 @@
+@@ -720,5 +720,7 @@
+           globals: InferOutput<globals>
+           /** The CLI name. */
+           name: string
+           /** Return a success result with optional metadata (e.g. CTAs). */
+           ok: (data: InferReturn<output>, meta?: { cta?: CtaBlock | undefined }) => never
++          /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++          mcp?: Mcp.RequestContext | undefined
+@@ -2494,4 +2496,10 @@
 -  let inputOptions: Record<string, unknown> = {}
 -  if (req.method === 'GET') for (const [key, value] of url.searchParams) inputOptions[key] = value
 -  else {
@@ -16,7 +24,7 @@ index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b
 +    }
 +  } else {
      try {
-@@ -2560,7 +2566,22 @@
+@@ -2560,7 +2568,22 @@
    const { command, path, rest } = resolved
 +  if (req.method === 'GET' || req.method === 'DELETE') {
 +    const optionsSchema = options.globals
@@ -39,6 +47,11 @@ index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b
      groupMiddlewares,
    })
  }
+@@ -4381,2 +4404,4 @@
+     /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+     request?: Request | undefined
++    /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++    mcp?: Mcp.RequestContext | undefined
 diff --git a/src/Openapi.ts b/src/Openapi.ts
 index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b353010f47e482 100644
 --- a/src/Openapi.ts
@@ -209,7 +222,29 @@ diff --git a/src/Mcp.ts b/src/Mcp.ts
 index 2539c455f8d70ca55b927728a94bdbf2483b26b1..0199a0c0c23b7e1a01f8bdaf4cf0a7c72acd8bfa 100644
 --- a/src/Mcp.ts
 +++ b/src/Mcp.ts
-@@ -917,3 +917,12 @@ function registerDirectTool(
+@@ -1,1 +1,1 @@
+-import type { InputRequiredResult, McpServer } from '@modelcontextprotocol/server'
++import type { InputRequiredResult, McpServer, ServerContext } from '@modelcontextprotocol/server'
+@@ -11,1 +11,10 @@
+ import * as Schema from './Schema.js'
++
++/** Request-scoped MCP metadata and cancellation context for a command invocation. */
++export type RequestContext = {
++  /** Metadata from the original MCP request, excluding the protocol envelope. */
++  _meta?: ServerContext['mcpReq']['_meta'] | undefined
++  /** Aborted when the MCP caller cancels this request. */
++  signal: ServerContext['mcpReq']['signal']
++}
++
+@@ -649,3 +658,7 @@
+     path: tool.name,
+     elicit: options.elicit,
++    mcp: options.extra && {
++      _meta: options.extra.mcpReq._meta,
++      signal: options.extra.mcpReq.signal,
++    },
+     request: options.request,
+@@ -917,3 +930,12 @@ function registerDirectTool(
    for (const [key, header] of Object.entries(tool.headers ?? {}))
      mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header })
 -  const hasInput = Object.keys(mergedShape).length > 0
@@ -236,12 +271,20 @@ index 2539c455f8d70ca55b927728a94bdbf2483b26b1..0199a0c0c23b7e1a01f8bdaf4cf0a7c7
 -      const extra = hasInput ? callArgs[1] : callArgs[0]
 +      // registerTool always passes (args, extra) because every tool gets an input schema.
 +      const params = callArgs[0] as Record<string, unknown>
-+      const extra = callArgs[1]
++      const extra = callArgs[1] as ServerContext
 diff --git a/dist/Mcp.js b/dist/Mcp.js
 index 88b0d102b99a87db69f74d7b8cbe6224dd87bec1..18c374403880996f2d61e601188dd1365337dc74 100644
 --- a/dist/Mcp.js
 +++ b/dist/Mcp.js
-@@ -460,3 +460,9 @@ function registerDirectTool(server, tool, options) {
+@@ -344,3 +344,7 @@
+         path: tool.name,
+         elicit: options.elicit,
++        mcp: options.extra && {
++            _meta: options.extra.mcpReq._meta,
++            signal: options.extra.mcpReq.signal,
++        },
+         request: options.request,
+@@ -460,3 +464,9 @@ function registerDirectTool(server, tool, options) {
      for (const [key, header] of Object.entries(tool.headers ?? {}))
          mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header });
 -    const hasInput = Object.keys(mergedShape).length > 0;
@@ -252,14 +295,14 @@ index 88b0d102b99a87db69f74d7b8cbe6224dd87bec1..18c374403880996f2d61e601188dd136
 +    ].some((schema) => schema !== undefined &&
 +        Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false);
 +    const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape);
-@@ -464,5 +470,5 @@ function registerDirectTool(server, tool, options) {
+@@ -464,5 +474,5 @@ function registerDirectTool(server, tool, options) {
          ...(tool.title ? { title: tool.title } : undefined),
          ...(tool.icons ? { icons: tool.icons } : undefined),
          ...(tool.description ? { description: tool.description } : undefined),
 -        ...(hasInput ? { inputSchema: z.object(mergedShape) } : undefined),
 +        inputSchema,
          ...(tool.outputSchema
-@@ -481,3 +487,3 @@ function registerDirectTool(server, tool, options) {
+@@ -481,3 +491,3 @@ function registerDirectTool(server, tool, options) {
 -        // registerTool passes (args, extra) when inputSchema is set, (extra) when not.
 -        const params = hasInput ? callArgs[0] : {};
 -        const extra = hasInput ? callArgs[1] : callArgs[0];
@@ -465,6 +508,133 @@ index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d
  function operationId(segments, method, args) {
      const raw = [...segments, ...(args.length ? [args.join(' ')] : [])].join(' ');
      const pascal = raw.replace(/(?:^|[\s_-]+)(\w)/g, (_, char) => char.toUpperCase());
+
+diff --git a/src/internal/command.ts b/src/internal/command.ts
+--- a/src/internal/command.ts
++++ b/src/internal/command.ts
+@@ -3,4 +3,5 @@
+ import type { FieldError } from '../Errors.js'
+ import { IncurError, ValidationError } from '../Errors.js'
+ import type { Context as MiddlewareContext, Handler as MiddlewareHandler } from '../middleware.js'
++import type { RequestContext as McpRequestContext } from '../Mcp.js'
+ import * as Parser from '../Parser.js'
+@@ -59,4 +60,5 @@
+     vars: varsSchema,
+     middlewares = [],
+     request,
++    mcp,
+     elicit = elicitation().elicit,
+@@ -122,6 +124,7 @@
+       globals,
+       name,
+       ok: okFn,
+       options: parsedOptions,
+       request,
++      ...(mcp && { mcp }),
+       var: varsMap,
+@@ -187,4 +190,5 @@
+         globals,
+         name,
+         request,
++        ...(mcp && { mcp }),
+         set(key: string, value: unknown) {
+@@ -433,2 +437,4 @@
+     /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+     request?: Request | undefined
++    /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++    mcp?: McpRequestContext | undefined
+
+diff --git a/src/middleware.ts b/src/middleware.ts
+--- a/src/middleware.ts
++++ b/src/middleware.ts
+@@ -1,2 +1,3 @@
+ import type { z } from 'zod'
+ import type * as Formatter from './Formatter.js'
++import type { RequestContext as McpRequestContext } from './Mcp.js'
+@@ -64,2 +65,4 @@
+   /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+   request?: Request | undefined
++  /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++  mcp?: McpRequestContext | undefined
+
+diff --git a/dist/internal/command.js b/dist/internal/command.js
+--- a/dist/internal/command.js
++++ b/dist/internal/command.js
+@@ -9,1 +9,1 @@
+-    const { argv, inputOptions, agent, format, formatExplicit, name, path, version, envSource = process.env, env: envSchema, globals = {}, vars: varsSchema, middlewares = [], request, elicit = elicitation().elicit, } = options;
++    const { argv, inputOptions, agent, format, formatExplicit, name, path, version, envSource = process.env, env: envSchema, globals = {}, vars: varsSchema, middlewares = [], request, mcp, elicit = elicitation().elicit, } = options;
+@@ -65,4 +65,5 @@
+             ok: okFn,
+             options: parsedOptions,
+             request,
++            ...(mcp && { mcp }),
+             var: varsMap,
+@@ -126,4 +127,5 @@
+             globals,
+             name,
+             request,
++            ...(mcp && { mcp }),
+             set(key, value) {
+
+diff --git a/dist/Mcp.d.ts b/dist/Mcp.d.ts
+--- a/dist/Mcp.d.ts
++++ b/dist/Mcp.d.ts
+@@ -1,1 +1,1 @@
+-import type { InputRequiredResult, McpServer } from '@modelcontextprotocol/server';
++import type { InputRequiredResult, McpServer, ServerContext } from '@modelcontextprotocol/server';
+@@ -6,1 +6,8 @@
+ import type { Handler as MiddlewareHandler } from './middleware.js';
++/** Request-scoped MCP metadata and cancellation context for a command invocation. */
++export type RequestContext = {
++    /** Metadata from the original MCP request, excluding the protocol envelope. */
++    _meta?: ServerContext['mcpReq']['_meta'] | undefined;
++    /** Aborted when the MCP caller cancels this request. */
++    signal: ServerContext['mcpReq']['signal'];
++};
+
+diff --git a/dist/Cli.d.ts b/dist/Cli.d.ts
+--- a/dist/Cli.d.ts
++++ b/dist/Cli.d.ts
+@@ -239,5 +239,7 @@
+             name: string;
+             /** Return a success result with optional metadata (e.g. CTAs). */
+             ok: (data: InferReturn<output>, meta?: {
+                 cta?: CtaBlock | undefined;
+             }) => never;
++            /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++            mcp?: Mcp.RequestContext | undefined;
+@@ -520,2 +522,4 @@
+         /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+         request?: Request | undefined;
++        /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++        mcp?: Mcp.RequestContext | undefined;
+
+diff --git a/dist/middleware.d.ts b/dist/middleware.d.ts
+--- a/dist/middleware.d.ts
++++ b/dist/middleware.d.ts
+@@ -1,2 +1,3 @@
+ import type { z } from 'zod';
+ import type * as Formatter from './Formatter.js';
++import type { RequestContext as McpRequestContext } from './Mcp.js';
+@@ -48,2 +49,4 @@
+     /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+     request?: Request | undefined;
++    /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++    mcp?: McpRequestContext | undefined;
+
+diff --git a/dist/internal/command.d.ts b/dist/internal/command.d.ts
+--- a/dist/internal/command.d.ts
++++ b/dist/internal/command.d.ts
+@@ -1,3 +1,4 @@
+ import { z } from 'zod';
+ import type { FieldError } from '../Errors.js';
+ import type { Handler as MiddlewareHandler } from '../middleware.js';
++import type { RequestContext as McpRequestContext } from '../Mcp.js';
+@@ -133,2 +134,4 @@
+         /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+         request?: Request | undefined;
++        /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++        mcp?: McpRequestContext | undefined;
 
 diff --git a/src/Parser.ts b/src/Parser.ts
 --- a/src/Parser.ts

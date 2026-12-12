@@ -48,6 +48,11 @@ autodev:
     openaiDeveloperDocs: {}
     googleDeveloperKnowledge: {}
     exa: {}
+    commands:
+      approval: approve
+      tools:
+        - delete_directory
+        - delete_file
     cocoindex-code:
       approval: approve
       envVars:

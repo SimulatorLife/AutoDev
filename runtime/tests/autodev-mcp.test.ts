@@ -600,7 +600,7 @@ function diagnosticsResult(query: AutoDevelopmentDiagnosticsQuery): Record<strin
 }
 
 interface McpTestClient {
-    request(method: string, parameters?: unknown): Promise<RpcResponse>;
+    request(method: string, parameters?: unknown, requestId?: number, signal?: AbortSignal): Promise<RpcResponse>;
 }
 
 async function connectMcp(cli: ReturnType<typeof createAutoDevelopmentCli>): Promise<McpTestClient> {
@@ -636,21 +636,27 @@ async function connectMcp(cli: ReturnType<typeof createAutoDevelopmentCli>): Pro
             body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })
         })
     );
+    const requestHeaders = {
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "mcp-protocol-version": protocolVersion,
+        ...(sessionId && { "mcp-session-id": sessionId })
+    };
     let nextId = 2;
+    const send = (message: Record<string, unknown>, signal?: AbortSignal) =>
+        cli.fetch(
+            new Request("http://autodev.test/mcp", {
+                method: "POST",
+                headers: requestHeaders,
+                body: JSON.stringify(message),
+                signal: signal ?? null
+            })
+        );
     return {
-        request: async (method, parameters) => {
-            const response = await cli.fetch(
-                new Request("http://autodev.test/mcp", {
-                    method: "POST",
-                    headers: {
-                        accept: "application/json, text/event-stream",
-                        "content-type": "application/json",
-                        "mcp-protocol-version": protocolVersion,
-                        ...(sessionId && { "mcp-session-id": sessionId })
-                    },
-                    body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, ...(parameters !== undefined && { params: parameters }) })
-                })
-            );
+        request: async (method, parameters, requestId, signal) => {
+            const id = requestId ?? nextId++;
+            if (requestId !== undefined) nextId = Math.max(nextId, requestId + 1);
+            const response = await send({ jsonrpc: "2.0", id, method, ...(parameters !== undefined && { params: parameters }) }, signal);
             return (await response.json()) as RpcResponse;
         }
     };
@@ -2824,4 +2830,83 @@ test("all canonical operation schemas and safe validation failures match across 
     assert.ok(invalidCases > 0, "invalid-input parity exercises operations with a schema-derived rejection case");
     assert.equal(handlerExecutions.length, 0, "no operation handler or mutation ran during validation checks");
     assert.equal(invalidCases + skippedValidation.length, mappings.length, "every generated operation has a validation case or explicit schema exception");
+});
+
+
+test("AutoDev Incur commands receive MCP request metadata and HTTP cancellation in command and middleware context", { timeout: 10_000 }, async () => {
+    const handlerStarted = Promise.withResolvers<Mcp.RequestContext>();
+    const handlerCancelled = Promise.withResolvers<void>();
+    let middlewareContext: Mcp.RequestContext | undefined;
+    const cli = createAutoDevelopmentCli({
+        operatorActor: "mcp-request-context-test",
+        environment: {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-mcp-request-context-test"
+        }
+    })
+        .use(async (context, next) => {
+            if (context.command.endsWith("mcp-request-context-probe")) middlewareContext = context.mcp;
+            await next();
+        })
+        .command("mcp-request-context-probe", {
+            description: "Test that the canonical command context carries its MCP request metadata and cancellation signal.",
+            options: z.object({}).strict(),
+            output: z.object({
+                metadata: z.string(),
+                cancelled: z.boolean()
+            }),
+            mcp: { name: "autodev.mcp-request-context-probe" },
+            run: async ({ mcp }) => {
+                if (!mcp) throw new Error("MCP request context is missing");
+                handlerStarted.resolve(mcp);
+                await new Promise<void>((resolve) => {
+                    const onAbort = () => {
+                        handlerCancelled.resolve();
+                        resolve();
+                    };
+                    if (mcp.signal.aborted) {
+                        onAbort();
+                        return;
+                    }
+                    mcp.signal.addEventListener("abort", onAbort, { once: true });
+                });
+                return {
+                    metadata: JSON.stringify(mcp._meta ?? null),
+                    cancelled: mcp.signal.aborted
+                };
+            }
+        });
+
+    const client = await connectMcp(cli);
+    const metadata = { "autodev/conversation-id": "mcp-context-regression" };
+    const requestId = 909;
+    const requestController = new AbortController();
+    const invocation = client.request(
+        "tools/call",
+        { name: "autodev.mcp-request-context-probe", arguments: {}, _meta: metadata },
+        requestId,
+        requestController.signal
+    );
+
+    try {
+        const started = await Promise.race([
+            handlerStarted.promise.then(() => true),
+            invocation.then(() => false)
+        ]);
+        assert.equal(started, true, "MCP invokes the registered canonical command");
+
+        const commandContext = await handlerStarted.promise;
+        assert.deepEqual(commandContext._meta, metadata);
+        assert.equal(middlewareContext, commandContext, "middleware and command receive the same MCP context");
+
+        requestController.abort();
+        await handlerCancelled.promise;
+        assert.equal(commandContext.signal.aborted, true, "HTTP MCP request cancellation reaches the command's signal");
+        await invocation.catch(() => undefined);
+    } finally {
+        requestController.abort();
+    }
 });

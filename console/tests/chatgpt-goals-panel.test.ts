@@ -60,18 +60,35 @@ test("ChatgptGoalHistory renders all retained history when opened", () => {
     assert.match(html, /Edited chatgpt-goals\.ts/u);
 });
 
-test("ChatGPT goal history stays out of initial markup across a full goal list", () => {
+test("large goal collections render one bounded page and retain access to every goal", () => {
     const goal = STATUS.goals[0]!;
     const goals = Array.from({ length: 33 }, (_, index) => ({
         ...goal,
         recordKey: index.toString(16).padStart(64, "0")
     }));
     const html = renderToStaticMarkup(React.createElement(ChatgptGoalsPanel, { goals: { ...STATUS, goals } }));
-    assert.equal(html.match(/data-chatgpt-goal-history=/gu)?.length, 33);
+    assert.match(html, /data-chatgpt-goals-status="33 Active goals"/u);
+    assert.equal(html.match(/data-chatgpt-goal=/gu)?.length, 10);
+    assert.equal(html.match(/data-chatgpt-goal-history=/gu)?.length, 10);
+    assert.match(html, /aria-label="ChatGPT goals pagination"/u);
+    assert.match(html, /1–10 of 33/u);
+    assert.match(html, /href="\/mcps\?goalOffset=10"/u);
     assert.doesNotMatch(
         html,
         /data-chatgpt-goal-history-content|Continuation attempts|Message acknowledgment timed out|Checkpoint history|Gateway check results/u
     );
+
+    const secondPageHtml = renderToStaticMarkup(
+        React.createElement(ChatgptGoalsPanel, {
+            goals: { ...STATUS, goals },
+            pageOffsets: { goalOffset: 10, bindingOffset: 20, pendingOffset: 10 }
+        })
+    );
+    const secondGoalKey = goals[10]!.recordKey;
+    const firstGoalKey = goals[0]!.recordKey;
+    assert.match(secondPageHtml, new RegExp(`data-chatgpt-goal="${secondGoalKey}"`, "u"));
+    assert.doesNotMatch(secondPageHtml, new RegExp(`data-chatgpt-goal="${firstGoalKey}"`, "u"));
+    assert.ok(secondPageHtml.includes(`href="/mcps?goalOffset=20&amp;bindingOffset=20&amp;pendingOffset=10"`));
 });
 
 test("ChatgptGoalsPanel exposes the observed provider wait and retry deadline", () => {

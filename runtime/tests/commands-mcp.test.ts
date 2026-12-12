@@ -2021,7 +2021,7 @@ function byCodeUnit(left: string, right: string): number {
 test("the installed catalogue separates universal git commands from reusable toolchain profiles", () => {
     const cataloguePath = path.join(import.meta.dirname, "..", "..", "config", "commands.json");
     const parsed = parseCommandCatalogueText(readFileSync(cataloguePath, "utf8"));
-    // Top-level commands carry only universal repository-independent git_* tools.
+    // Top-level commands carry universal Git and workspace-deletion tools.
     assert.deepEqual(Object.keys(parsed.commands), [
         "git_status",
         "git_diff",
@@ -2034,8 +2034,25 @@ test("the installed catalogue separates universal git commands from reusable too
         "git_merge_base",
         "git_add",
         "git_unstage",
-        "git_commit"
+        "git_commit",
+        "delete_file",
+        "delete_directory"
     ]);
+    for (const [id, expectedArgs] of [
+        ["delete_file", ["--", { each: "paths" }]],
+        ["delete_directory", ["-r", "--", { each: "paths" }]]
+    ] as const) {
+        const definition = parsed.commands[id]!;
+        assert.equal(definition.executable, "rm");
+        assert.deepEqual(definition.args, expectedArgs);
+        assert.deepEqual(definition.parameters, {});
+        assert.equal(definition.executionClass, "workspace_mutation");
+        assert.equal(definition.concurrency, "exclusive");
+        assert.deepEqual(definition.selectors?.paths?.kinds, [id === "delete_file" ? "file" : "directory"]);
+        assert.equal(definition.selectors?.paths?.mustExist, true);
+        assert.equal(definition.selectors?.paths?.minItems, 1);
+        assert.equal(definition.selectors?.paths?.maxItems, 1);
+    }
     assert.ok(parsed.profiles);
     assert.deepEqual(Object.keys(parsed.profiles).sort(byCodeUnit), ["autodev", "go", "none", "npm-node", "pnpm-node", "python-uv", "rust-cargo"]);
 
@@ -2080,6 +2097,8 @@ test("the installed catalogue separates universal git commands from reusable too
         "git_add",
         "git_unstage",
         "git_commit",
+        "delete_file",
+        "delete_directory",
         "run_script",
         "install_dependencies",
         "typecheck",

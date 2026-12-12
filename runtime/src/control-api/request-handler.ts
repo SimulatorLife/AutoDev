@@ -87,7 +87,6 @@ export const CONTROL_API_PATHS = {
     operations: CONTROL_API_OPERATIONS_PATH
 } as const;
 
-const PLAYTESTING_CAPABILITIES_PATH = `${CONTROL_API_PATHS.playtesting}/capabilities`;
 const PLAYTESTING_RUNS_PATH = `${CONTROL_API_PATHS.playtesting}/runs`;
 const PLAYTEST_SERVICE_NOT_MATCHED = { kind: "not-matched" } as const;
 
@@ -402,8 +401,7 @@ function authorizePlaytestingRunService(
     response: ServerResponse,
     pathname: string
 ): { readonly kind: "not-matched" } | { readonly kind: "denied" } | { readonly kind: "authorized"; readonly actor: ControlApiActor } {
-    const isRunControl =
-        pathname === PLAYTESTING_CAPABILITIES_PATH || pathname === PLAYTESTING_RUNS_PATH || pathname.startsWith(PLAYTESTING_RUNS_PATH + "/");
+    const isRunControl = pathname === PLAYTESTING_RUNS_PATH || pathname.startsWith(PLAYTESTING_RUNS_PATH + "/");
     if (!isRunControl) return PLAYTEST_SERVICE_NOT_MATCHED;
 
     const authorization = header(request, "authorization");

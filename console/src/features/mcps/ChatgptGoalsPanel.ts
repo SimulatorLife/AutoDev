@@ -16,6 +16,7 @@ import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
 import { NavigationLink } from "../../components/navigation/NavigationLink.ts";
+import { pageRows, Pagination } from "../../components/navigation/Pagination.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import {
     NOT_OBSERVED_LABEL,
@@ -26,11 +27,12 @@ import {
 } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { ACTION_LINK_CLASS, MONO_META_CLASS, MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
-import { agentDetailHref } from "../../lib/routes.ts";
+import { agentDetailHref, DEFAULT_MCPS_LIST_OFFSETS, MCPS_LIST_PAGE_SIZE, mcpsListHref, type McpsListOffsets } from "../../lib/routes.ts";
 import { ChatgptGoalHistory } from "./ChatgptGoalHistory.ts";
 
 export interface ChatgptGoalsPanelProperties {
     readonly goals: ChatgptGoalsStatus | null;
+    readonly pageOffsets?: McpsListOffsets;
 }
 
 const ACTION = "/api/mcp-gateway/goals";
@@ -621,7 +623,7 @@ function diagnosticReceipts(probes: ChatgptGoalsStatus["diagnosticProbes"]): Rea
     );
 }
 
-function goalsBody(goals: ChatgptGoalsStatus): React.ReactElement {
+function goalsBody(goals: ChatgptGoalsStatus, pageOffsets: McpsListOffsets): React.ReactElement {
     const widgetStatus = goals.userConfirmedContinuationTransport;
     const widgetText =
         widgetStatus === "configured"
@@ -635,17 +637,28 @@ function goalsBody(goals: ChatgptGoalsStatus): React.ReactElement {
         React.createElement(DetailValue, { label: "Automatic continuation transport" }, goals.automaticContinuationTransport),
         React.createElement(DetailValue, { label: "User-confirmed continuation transport" }, widgetText)
     );
+    const page = {
+        offset: pageOffsets.goalOffset,
+        limit: MCPS_LIST_PAGE_SIZE,
+        total: goals.goals.length
+    };
+    const visibleGoals = pageRows(goals.goals, page);
     const content =
         goals.goals.length === 0
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No active or orphaned ChatGPT goals are currently persisted.")
-            : React.createElement("div", { className: "flex flex-col gap-3" }, ...goals.goals.map((goal) => goalCard(goal)));
+            : React.createElement("div", { className: "flex flex-col gap-3" }, ...visibleGoals.map((goal) => goalCard(goal)));
     return React.createElement(
         React.Fragment,
         null,
         transportGrid,
         enrolledBrowserTabs(goals.browserTabs),
         diagnosticReceipts(goals.diagnosticProbes),
-        content
+        content,
+        React.createElement(Pagination, {
+            label: "ChatGPT goals",
+            ...page,
+            hrefForOffset: (offset: number) => mcpsListHref(pageOffsets, "goalOffset", offset)
+        })
     );
 }
 
@@ -653,7 +666,7 @@ export function ChatgptGoalDetail({ goal }: { readonly goal: ChatgptGoalOperator
     return goalCard(goal, true);
 }
 
-export function ChatgptGoalsPanel({ goals }: ChatgptGoalsPanelProperties): React.JSX.Element {
+export function ChatgptGoalsPanel({ goals, pageOffsets = DEFAULT_MCPS_LIST_OFFSETS }: ChatgptGoalsPanelProperties): React.JSX.Element {
     const verdict = panelStatus(goals);
     const header = React.createElement(
         "div",
@@ -673,7 +686,10 @@ export function ChatgptGoalsPanel({ goals }: ChatgptGoalsPanelProperties): React
         { className: MUTED_BODY_CLASS },
         "The /goal command links each objective to an authenticated ChatGPT conversation and workspace. You can review gateway-verified checks and reported progress here. Each follow-up requires confirmation in ChatGPT."
     );
-    const body = goals === null ? React.createElement("p", { className: MUTED_BODY_CLASS }, "ChatGPT goal state is unavailable.") : goalsBody(goals);
+    const body =
+        goals === null
+            ? React.createElement("p", { className: MUTED_BODY_CLASS }, "ChatGPT goal state is unavailable.")
+            : goalsBody(goals, pageOffsets);
 
     return React.createElement(
         "section",

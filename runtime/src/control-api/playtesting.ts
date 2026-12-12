@@ -4,16 +4,12 @@ import {
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PLAYTESTING_RESOURCES,
     type ControlApiPlaytestingEntityMap,
-    type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingPageResponse,
     type ControlApiPlaytestingResource,
     type ControlApiPlaytestingReviewsResponse,
-    type ControlApiPlaytestingVisualAssignment,
     type ControlApiPlaytestingWindowResponse,
     hasControlCharacters,
     isPlaytestFindingId,
-    type PlaytestBatch,
-    type PlaytestEpisode,
     type PlaytestFinding,
     type PlaytestJsonValue,
     PLAYTESTS_BATCH_STATES,
@@ -22,8 +18,7 @@ import {
     PLAYTESTS_FINDING_STATUSES,
     PLAYTESTS_HUMAN_INSTRUMENTS,
     PLAYTESTS_SEVERITIES,
-    PLAYTESTS_VERIFICATION_STAGES,
-    playtestVisualEpisodeRecordId
+    PLAYTESTS_VERIFICATION_STAGES
 } from "@simulatorlife/autodev-core";
 import { ConfigRepository } from "@simulatorlife/autodev-data";
 import {
@@ -153,8 +148,6 @@ export type PlaytestingReadRepository = Pick<
     | "listHumanStudies"
     | "getEpisode"
     | "getBatch"
-    | "getLatestReviewForEpisode"
-    | "getLatestDiscoveryReviewForEpisode"
 >;
 
 /**
@@ -241,10 +234,6 @@ function routeFor(pathname: string): ParsedRoute | null {
             windowId: null,
             mediaId: null
         };
-    }
-    if (parts.length === 2 && parts[0] === "episodes" && parts[1]) {
-        const id = decodeEntityId(parts[1]);
-        return id === null ? null : { resource: "episodes", id, windowId: null, mediaId: null };
     }
     if (parts.length === 4 && parts[0] === "episodes" && parts[1] && (parts[2] === "windows" || parts[2] === "media") && parts[3]) {
         const id = decodeEntityId(parts[1]);
@@ -550,94 +539,12 @@ function parseQuery(route: ParsedRoute, parameters: URLSearchParams, response: S
                 filters: {}
             };
         }
-        if (route.id === null) {
-            if (route.resource === "episodes") {
-                return null;
-            }
-            return pageRequest(parameters, route.resource);
-        }
-        return {
-            workspaceId: episodeDetailWorkspace(parameters),
-            limit: 1,
-            filters: {}
-        };
+        if (route.resource === "episodes") return null;
+        return pageRequest(parameters, route.resource);
     } catch (error) {
         didRespondQueryFailure(response, error);
         return null;
     }
-}
-
-/**
-Fail-closed when an autonomous-visual episode's manifest cannot be read or
-does not bind to the requested workspace, batch, assignment, execution
-mode, and recorded target provenance. There is no placeholder value for
-these faults: a Console cannot act on a visual target that might be wrong.
-*/
-class PlaytestVisualAssignmentUnavailableError extends Error {}
-
-/**
-The episode's visual batch exists but fails the exact-binding check.
-*/
-class PlaytestVisualAssignmentMismatchError extends Error {}
-
-function resolveVisualAssignment(batch: PlaytestBatch | null, episode: PlaytestEpisode, workspaceId: string): ControlApiPlaytestingVisualAssignment {
-    if (batch === null) {
-        throw new PlaytestVisualAssignmentUnavailableError("The episode's visual assignment manifest batch could not be read.");
-    }
-    if (batch.executionMode !== "autonomous-visual" || batch.workspaceId !== workspaceId || batch.batchId !== episode.batchId) {
-        throw new PlaytestVisualAssignmentMismatchError(
-            "The episode's visual batch does not match the requested workspace, batch, or execution mode."
-        );
-    }
-    const manifest = batch.assignmentInventory.manifest;
-    const assignmentId = episode.assignmentId;
-    const assignment = assignmentId === null ? undefined : manifest.assignments.find((entry) => entry.assignmentId === assignmentId);
-    const provenance = episode.executionProvenance;
-    if (
-        assignmentId === null ||
-        assignment === undefined ||
-        episode.episodeId !== playtestVisualEpisodeRecordId(episode.batchId, assignmentId) ||
-        manifest.workspaceId !== workspaceId ||
-        manifest.batchId !== episode.batchId ||
-        provenance.mode !== "autonomous-visual" ||
-        provenance.source.targetId !== manifest.targetId ||
-        provenance.source.targetOrigin !== manifest.targetOrigin
-    ) {
-        throw new PlaytestVisualAssignmentMismatchError("The episode's visual assignment manifest does not match its recorded identity.");
-    }
-    return {
-        targetId: manifest.targetId,
-        targetApprovalId: manifest.targetApprovalId,
-        targetRevision: manifest.targetRevision,
-        targetOrigin: manifest.targetOrigin,
-        areasOfFocus: manifest.areasOfFocus
-    };
-}
-
-async function readEpisodeDetail(
-    repository: PlaytestingReadRepository,
-    workspaceId: string,
-    episodeId: string
-): Promise<ControlApiPlaytestingEpisodeDetailResponse | null> {
-    const record = await repository.getEpisode(workspaceId, episodeId);
-    if (record === null) return null;
-    const isVisual = record.executionProvenance.mode === "autonomous-visual";
-    const [latestReview, latestDiscoveryReview, batch] = await Promise.all([
-        repository.getLatestReviewForEpisode(workspaceId, episodeId),
-        repository.getLatestDiscoveryReviewForEpisode(workspaceId, episodeId),
-        isVisual ? repository.getBatch(workspaceId, record.batchId) : Promise.resolve(null)
-    ]);
-    const visualAssignment = isVisual ? resolveVisualAssignment(batch, record, workspaceId) : null;
-    return {
-        schema: "autodev-control-playtesting-detail-v4",
-        workspaceId,
-        resource: "episode",
-        readOnly: true,
-        record,
-        latestReview,
-        latestDiscoveryReview,
-        visualAssignment
-    };
 }
 
 function entryStep(value: unknown): number | null {
@@ -831,7 +738,6 @@ function readDataResponse(
     artifactStoreForWorkspace: (workspaceId: string) => PlaytestArtifactStore
 ): Promise<
     | ControlApiPlaytestingPageResponse<unknown>
-    | ControlApiPlaytestingEpisodeDetailResponse
     | ControlApiPlaytestingWindowResponse
     | ControlApiPlaytestingReviewsResponse
     | null
@@ -841,9 +747,6 @@ function readDataResponse(
     }
     if (route.windowId !== null && "startStep" in query) {
         return readEpisodeWindow(repository, route, query, artifactStoreForWorkspace);
-    }
-    if (route.id !== null && !("startStep" in query)) {
-        return readEpisodeDetail(repository, query.workspaceId, route.id);
     }
     if (route.resource === "episodes") return Promise.resolve(null);
     if ("limit" in query) return readPage(repository, route.resource, query);
@@ -886,14 +789,6 @@ function didRespondDataFailure(response: ServerResponse, error: unknown): boolea
     }
     if (error instanceof PlaytestArtifactOversizedError) {
         sendPlaytestingError(response, 413, "autodev_control_playtesting_window_too_large", "Request a narrower episode window.");
-        return true;
-    }
-    if (error instanceof PlaytestVisualAssignmentUnavailableError) {
-        sendPlaytestingError(response, 503, "autodev_control_playtesting_visual_assignment_unavailable", error.message);
-        return true;
-    }
-    if (error instanceof PlaytestVisualAssignmentMismatchError) {
-        sendPlaytestingError(response, 500, "autodev_control_playtesting_visual_assignment_mismatch", error.message);
         return true;
     }
     return false;

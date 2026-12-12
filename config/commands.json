@@ -316,6 +316,40 @@
             "timeoutMs": 60000,
             "executionClass": "workspace_mutation",
             "concurrency": "exclusive"
+        },
+        "delete_file": {
+            "description": "Delete exactly one existing workspace file. A selected in-workspace symbolic link is removed as a link, not followed.",
+            "executable": "rm",
+            "args": ["--", { "each": "paths" }],
+            "timeoutMs": 30000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive",
+            "selectors": {
+                "paths": {
+                    "description": "Exactly one literal workspace-relative existing file; no glob expansion.",
+                    "kinds": ["file"],
+                    "mustExist": true,
+                    "minItems": 1,
+                    "maxItems": 1
+                }
+            }
+        },
+        "delete_directory": {
+            "description": "Recursively delete exactly one existing workspace directory. A selected in-workspace symbolic link is removed as a link, not followed.",
+            "executable": "rm",
+            "args": ["-r", "--", { "each": "paths" }],
+            "timeoutMs": 300000,
+            "executionClass": "workspace_mutation",
+            "concurrency": "exclusive",
+            "selectors": {
+                "paths": {
+                    "description": "Exactly one literal workspace-relative existing directory; no glob expansion.",
+                    "kinds": ["directory"],
+                    "mustExist": true,
+                    "minItems": 1,
+                    "maxItems": 1
+                }
+            }
         }
     },
     "profiles": {

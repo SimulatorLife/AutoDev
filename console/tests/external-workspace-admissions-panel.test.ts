@@ -52,6 +52,48 @@ test("external workspace admissions panel renders active bindings, pending reque
     assert.match(html, /Authorize workspace/u);
 });
 
+test("large admission collections render one bounded page while reporting full observed counts", () => {
+    const binding = STATUS.bindings[0]!;
+    const pending = STATUS.pending[0]!;
+    const admissions: ExternalWorkspaceAdmissionsStatus = {
+        ...STATUS,
+        bindings: Array.from({ length: 31 }, (_, index) => ({
+            ...binding,
+            bindingId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+            conversationKey: index.toString(16).padStart(24, "0")
+        })),
+        pending: Array.from({ length: 25 }, (_, index) => ({
+            ...pending,
+            conversationKey: (index + 100).toString(16).padStart(24, "0")
+        }))
+    };
+    const html = renderToStaticMarkup(
+        React.createElement(ExternalWorkspaceAdmissionsPanel, {
+            admissions,
+            roles: ["orchestrator", "reviewer"]
+        })
+    );
+    assert.match(html, /data-external-workspace-admissions-status="31 Active bindings"/u);
+    assert.equal(html.match(/data-external-binding=/gu)?.length, 10);
+    assert.equal(html.match(/data-external-pending=/gu)?.length, 10);
+    assert.match(html, /1–10 of 31/u);
+    assert.match(html, /1–10 of 25/u);
+    assert.match(html, /href="\/mcps\?bindingOffset=10"/u);
+    assert.match(html, /href="\/mcps\?pendingOffset=10"/u);
+
+    const secondPageHtml = renderToStaticMarkup(
+        React.createElement(ExternalWorkspaceAdmissionsPanel, {
+            admissions,
+            roles: ["orchestrator", "reviewer"],
+            pageOffsets: { goalOffset: 20, bindingOffset: 10, pendingOffset: 10 }
+        })
+    );
+    assert.match(secondPageHtml, /data-external-binding="orchestrator:00000000000000000000000a"/u);
+    assert.match(secondPageHtml, /data-external-pending="orchestrator:00000000000000000000006e"/u);
+    assert.match(secondPageHtml, /href="\/mcps\?goalOffset=20&amp;bindingOffset=20&amp;pendingOffset=10"/u);
+    assert.match(secondPageHtml, /href="\/mcps\?goalOffset=20&amp;bindingOffset=10&amp;pendingOffset=20"/u);
+});
+
 test("external workspace admissions panel reports unavailable state honestly", () => {
     const html = renderToStaticMarkup(
         React.createElement(ExternalWorkspaceAdmissionsPanel, {

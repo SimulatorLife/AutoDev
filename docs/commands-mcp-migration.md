@@ -85,7 +85,7 @@ The same role and workspace receive the same semantic command capabilities acros
 | Installation, health, reconciliation | Runtime installer and existing MCP management surface |
 | Agent delegation | XACPX, unchanged |
 
-Retain `@modelcontextprotocol/server-filesystem` as the file-interaction surface. The new command tools are not a substitute for reading/editing files through that interface. This migration does not by itself require removing provider-native shell tools; they remain subject to the existing execution contract.
+Retain `@modelcontextprotocol/server-filesystem` as the file-interaction surface for reads and edits. The Commands MCP also exposes `delete_file` and `delete_directory` as operator-approved, single-path workspace mutations; it is not a substitute for ordinary file access. This migration does not by itself require removing provider-native shell tools; they remain subject to the existing execution contract.
 
 ## Implementation status (2026-11-25)
 

@@ -88,6 +88,13 @@ function endOfPage(page: PagePosition): number {
 }
 
 /**
+Rows visible on one page of a collection.
+*/
+export function pageRows<T>(rows: readonly T[], page: PagePosition): readonly T[] {
+    return rows.slice(page.offset, endOfPage(page));
+}
+
+/**
 The inclusive row range this page shows.
 
 Two states have no range to report. An empty collection would render the

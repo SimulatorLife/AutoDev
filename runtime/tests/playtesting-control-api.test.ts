@@ -46,10 +46,12 @@ import {
     type PlaytestAnalystReviewDispatch,
     type PlaytestAnalystReviewRun,
     type PlaytestCrossSessionPacket,
+    type PlaytestMcpSession,
     PlaytestMcpConflictError,
     type PlaytestRunCapabilities,
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
+import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
 import { isSmartDirectVisualPolicyAvailable } from "../src/playtesting/smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "../src/playtesting/visual-browser-driver.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
@@ -233,6 +235,35 @@ async function callRunControl(
         status: response.statusCode,
         headers: response.headers,
         body: JSON.parse(response.body || "{}") as Record<string, unknown>
+    };
+}
+
+async function callPlaytestingCapabilities(
+    actor: { readonly actor: string; readonly role: "viewer" | "operator" },
+    options: Pick<PlaytestingRunControlApiOptions, "runControl" | "visualTargetRepository" | "visualReadinessProbes">,
+    session: PlaytestMcpSession = { workspaceId: WORKSPACE, role: "playtester", actor: actor.actor }
+): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
+    const runControl = options.runControl;
+    if (!runControl) throw new Error("Playtesting capabilities require the Runtime run owner.");
+    const cli = createPlaytestingOperationsCli({
+        artifactStoreForWorkspace: (workspaceId) => new PlaytestArtifactStore({ workspaceId }),
+        sessionProvider: { current: () => session },
+        playtestRunControl: runControl,
+        capabilityActor: actor,
+        ...(options.visualTargetRepository !== undefined && { capabilityVisualTargetRepository: options.visualTargetRepository }),
+        ...(options.visualReadinessProbes !== undefined && { visualReadinessProbes: options.visualReadinessProbes })
+    });
+    const response = await cli.fetch(
+        new Request("http://localhost/capabilities", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ workspaceId: session.workspaceId })
+        })
+    );
+    const payload = (await response.json()) as { readonly data?: unknown };
+    return {
+        status: response.status,
+        body: (payload.data ?? payload) as Record<string, unknown>
     };
 }
 
@@ -451,12 +482,7 @@ test("Control API branch requests use the shared approved run owner and reject m
         runControl: runControlFixture(calls)
     };
     const operator = { actor: "operator-branch", role: "operator" as const };
-    const capabilities = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options
-    );
+    const capabilities = await callPlaytestingCapabilities(operator, options);
     const capabilityRevision = String(capabilities.body.capabilityRevision);
     const requestId = "api-branch-request-1";
     const stale = await callRunControl(
@@ -670,9 +696,7 @@ test("capabilities expose approved visual targets without claiming an uninstalle
         entryRequirements: "consent-or-age-screen"
     };
     const smartDirectAvailable = isSmartDirectVisualPolicyAvailable();
-    const response = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
+    const response = await callPlaytestingCapabilities(
         { actor: "viewer-1", role: "viewer" },
         {
             runControl,
@@ -744,9 +768,7 @@ test("capabilities expose approved visual targets without claiming an uninstalle
         ),
         "target-local limitations are not reported as workspace-wide blockers"
     );
-    const operatorResponse = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
+    const operatorResponse = await callPlaytestingCapabilities(
         { actor: "operator-1", role: "operator" },
         {
             runControl,
@@ -768,9 +790,7 @@ test("capabilities expose approved visual targets without claiming an uninstalle
         !visualDriverAvailable
     );
 
-    const noEligibleTarget = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
+    const noEligibleTarget = await callPlaytestingCapabilities(
         { actor: "viewer-1", role: "viewer" },
         {
             runControl,
@@ -789,9 +809,7 @@ test("capabilities expose approved visual targets without claiming an uninstalle
         "the mode refuses when every approved target is locally unsupported"
     );
 
-    const unreadable = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
+    const unreadable = await callPlaytestingCapabilities(
         { actor: "viewer-1", role: "viewer" },
         {
             runControl,
@@ -866,12 +884,7 @@ test("Control API refuses unavailable visual and scripted modes without adapter 
             wallTimeMs: 120_000
         }
     ];
-    const capabilities = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options
-    );
+    const capabilities = await callPlaytestingCapabilities(operator, options);
     const capabilityRevision = String(capabilities.body.capabilityRevision);
     for (const launch of unavailableLaunches) {
         const launchPayload = { ...launch, capabilityRevision };
@@ -895,12 +908,7 @@ test("Control API refuses a visual launch that only needs an approved target, wi
         }
     };
     const operator = { actor: "operator-1", role: "operator" as const };
-    const capabilities = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options
-    );
+    const capabilities = await callPlaytestingCapabilities(operator, options);
     const readiness = capabilities.body.modeReadiness as {
         readonly "autonomous-visual": { readonly status: string };
     };
@@ -969,12 +977,7 @@ test("Control API run, status, list, and cancel delegate to the shared Runtime r
     };
     const operator = { actor: "operator-1", role: "operator" as const };
     const viewer = { actor: "viewer-1", role: "viewer" as const };
-    const capabilities = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        viewer,
-        options
-    );
+    const capabilities = await callPlaytestingCapabilities(viewer, options);
     assert.equal(capabilities.status, 200);
     assert.equal(capabilities.body.schema, "autodev-control-playtesting-capabilities-v3");
     assert.deepEqual(capabilities.body.runnablePolicies, ["random"]);
@@ -1008,12 +1011,7 @@ test("Control API run, status, list, and cancel delegate to the shared Runtime r
         !isPlaytestVisualBrowserDriverAvailable()
     );
 
-    const operatorCapabilities = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options
-    );
+    const operatorCapabilities = await callPlaytestingCapabilities(operator, options);
     const operatorCapabilityRevision = String(operatorCapabilities.body.capabilityRevision);
     const requestId = "api-primary-run-1";
     const launchRequest = batchLaunch({
@@ -1170,12 +1168,7 @@ test("Control API preserves the trusted MCP role and run ownership session acros
         runControl: runControlFixture(calls)
     };
     const operator = { actor: "playtest-runtime", role: "operator" as const };
-    const capabilities = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options
-    );
+    const capabilities = await callPlaytestingCapabilities(operator, options);
     const session = {
         workspaceId: WORKSPACE,
         role: "playtester",
@@ -1298,12 +1291,7 @@ test("Control API returns a conflict when a requestId is bound to another payloa
     };
     const operator = { actor: "operator-idempotency", role: "operator" as const };
     const options = { runControl };
-    const capabilities = await callRunControl(
-        "GET",
-        `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options
-    );
+    const capabilities = await callPlaytestingCapabilities(operator, options);
     const response = await callRunControl(
         "POST",
         "/control/playtesting/runs",
@@ -1332,9 +1320,7 @@ test("Control API reports missing Data and sandbox services as unavailable witho
                 throw new PlaytestSandboxUnavailableError("/private/docker-socket");
             }
         };
-        const capabilities = await callRunControl("GET", `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`, operator, {
-            runControl
-        });
+        const capabilities = await callPlaytestingCapabilities(operator, { runControl });
         const response = await callRunControl(
             "POST",
             "/control/playtesting/runs",
@@ -1539,269 +1525,6 @@ test("Playtesting invalid keyset cursors return 400, never an empty page", async
     assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_invalid_cursor");
 });
 
-test("selected episode returns its latest review and remains workspace-scoped", async () => {
-    const episode = {
-        episodeId: "episode-1",
-        schema: PLAYTESTS_EPISODE_SCHEMA,
-        executionProvenance: {
-            mode: "adapter-accelerated",
-            source: {
-                kind: "repo-checkout",
-                repository: WORKSPACE,
-                revision: "a".repeat(40),
-                revisionConfidence: "verified",
-                checkoutState: "clean",
-                artifactFingerprint: null,
-                targetId: null,
-                targetOrigin: null
-            },
-            observationSource: "engine-adapter",
-            actionSource: "engine-policy",
-            derivedFrom: null
-        }
-    };
-    const review = { reviewId: "review-1", status: "hypothesis" };
-    const discoveryReview = {
-        schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-        analysisKind: "discovery",
-        reviewId: "discovery-review-1",
-        version: 1,
-        workspaceId: WORKSPACE,
-        batchId: "batch-1",
-        episodeId: "episode-1",
-        supersedes: null,
-        evidencePacket: {
-            packetId: "packet-discovery-1",
-            artifact: {
-                artifactId: "packet-discovery-1",
-                sha256: "b".repeat(64),
-                bytes: 512,
-                mediaType: PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE
-            }
-        },
-        authorRole: "playtest-analyst",
-        authorId: "analyst-1",
-        measurementVersion: "playtesting-measurement-v2",
-        chronologicalSummary: "A visible control was observed.",
-        observations: [
-            {
-                hypothesisId: "obs-1",
-                status: "hypothesis",
-                text: "A visible control was available.",
-                evidenceRefs: [{ kind: "episode", id: "episode-1" }]
-            }
-        ],
-        interpretations: [],
-        alternativeExplanations: [],
-        experiments: [],
-        evidenceRefs: [{ kind: "episode", id: "episode-1" }],
-        createdAt: "2026-10-17T12:00:00.000Z",
-        status: "hypothesis"
-    };
-    let lookup: unknown;
-    const repository = readRepository({
-        getEpisode: async (workspaceId, episodeId) => {
-            lookup = { workspaceId, episodeId };
-            return episode as never;
-        },
-        getLatestReviewForEpisode: async () => review as never,
-        getLatestDiscoveryReviewForEpisode: async () => discoveryReview as never
-    });
-    const response = await call(`/control/playtesting/episodes/episode-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, { repository });
-    assert.equal(response.status, 200);
-    assert.deepEqual(lookup, { workspaceId: WORKSPACE, episodeId: "episode-1" });
-    assert.equal(response.body.schema, "autodev-control-playtesting-detail-v4");
-    assert.deepEqual(response.body.record, episode);
-    assert.deepEqual(response.body.latestReview, review);
-    assert.deepEqual(response.body.latestDiscoveryReview, discoveryReview);
-    assert.equal(response.body.visualAssignment, null);
-});
-
-const VISUAL_EPISODE_ID = playtestVisualEpisodeRecordId("batch-visual-1", "assignment-1");
-
-function visualEpisodeFixture(overrides: Record<string, unknown> = {}) {
-    return {
-        episodeId: VISUAL_EPISODE_ID,
-        schema: PLAYTESTS_EPISODE_SCHEMA,
-        batchId: "batch-visual-1",
-        assignmentId: "assignment-1",
-        executionProvenance: {
-            mode: "autonomous-visual",
-            source: {
-                kind: "URL-only",
-                repository: null,
-                revision: null,
-                revisionConfidence: "not-applicable",
-                checkoutState: "not-applicable",
-                artifactFingerprint: null,
-                targetId: "target-1",
-                targetOrigin: "https://visual.example.test"
-            },
-            observationSource: "browser-ui",
-            actionSource: "browser-input",
-            derivedFrom: null
-        },
-        ...overrides
-    };
-}
-
-function visualBatchFixture(overrides: Record<string, unknown> = {}) {
-    return {
-        executionMode: "autonomous-visual",
-        workspaceId: WORKSPACE,
-        batchId: "batch-visual-1",
-        assignmentInventory: {
-            status: "frozen-visual",
-            manifest: {
-                mode: "autonomous-visual",
-                batchId: "batch-visual-1",
-                workspaceId: WORKSPACE,
-                targetId: "target-1",
-                targetApprovalId: "approval-1",
-                targetRevision: 3,
-                targetOrigin: "https://visual.example.test",
-                policyId: "smart-direct",
-                policyVersion: "1",
-                cohortId: null,
-                areasOfFocus: "exploration",
-                assignments: [{ assignmentId: "assignment-1", ordinal: 0, maxSteps: 50 }]
-            }
-        },
-        ...overrides
-    };
-}
-
-test("adapter-accelerated episode detail returns a null visualAssignment", async () => {
-    const episode = {
-        episodeId: "episode-adapter-1",
-        schema: PLAYTESTS_EPISODE_SCHEMA,
-        batchId: "batch-adapter-1",
-        assignmentId: "assignment-adapter-1",
-        executionProvenance: {
-            mode: "adapter-accelerated",
-            source: {
-                kind: "repo-checkout",
-                repository: WORKSPACE,
-                revision: "a".repeat(40),
-                revisionConfidence: "verified",
-                checkoutState: "clean",
-                artifactFingerprint: null,
-                targetId: null,
-                targetOrigin: null
-            },
-            observationSource: "engine-adapter",
-            actionSource: "engine-policy",
-            derivedFrom: null
-        }
-    };
-    let getBatchCalls = 0;
-    const repository = readRepository({
-        getEpisode: async () => episode as never,
-        getBatch: async () => {
-            getBatchCalls += 1;
-            return null;
-        }
-    });
-    const response = await call(`/control/playtesting/episodes/episode-adapter-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
-        repository
-    });
-    assert.equal(response.status, 200);
-    assert.equal(response.body.schema, "autodev-control-playtesting-detail-v4");
-    assert.equal(response.body.visualAssignment, null);
-    assert.equal(getBatchCalls, 0);
-});
-
-test("autonomous-visual episode detail copies its exact frozen assignment manifest", async () => {
-    const episode = visualEpisodeFixture();
-    const batch = visualBatchFixture();
-    let lookup: unknown;
-    const repository = readRepository({
-        getEpisode: async () => episode as never,
-        getBatch: async (workspaceId, batchId) => {
-            lookup = { workspaceId, batchId };
-            return batch as never;
-        }
-    });
-    const response = await call(`/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
-        repository
-    });
-    assert.equal(response.status, 200);
-    assert.deepEqual(lookup, {
-        workspaceId: WORKSPACE,
-        batchId: "batch-visual-1"
-    });
-    assert.equal(response.body.schema, "autodev-control-playtesting-detail-v4");
-    assert.deepEqual(response.body.visualAssignment, {
-        targetId: "target-1",
-        targetApprovalId: "approval-1",
-        targetRevision: 3,
-        targetOrigin: "https://visual.example.test",
-        areasOfFocus: "exploration"
-    });
-});
-
-test("autonomous-visual episode detail rejects a noncanonical episode-to-assignment identity", async () => {
-    const episode = visualEpisodeFixture({ episodeId: "episode-visual-1" });
-    const repository = readRepository({
-        getEpisode: async () => episode as never,
-        getBatch: async () => visualBatchFixture() as never
-    });
-    const response = await call(`/control/playtesting/episodes/episode-visual-1?workspaceId=${encodeURIComponent(WORKSPACE)}`, { repository });
-    assert.equal(response.status, 500);
-    assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_visual_assignment_mismatch");
-});
-
-test("autonomous-visual episode detail fails closed when its batch cannot be read", async () => {
-    const episode = visualEpisodeFixture();
-    const repository = readRepository({
-        getEpisode: async () => episode as never,
-        getBatch: async () => null
-    });
-    const response = await call(`/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
-        repository
-    });
-    assert.equal(response.status, 503);
-    assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_visual_assignment_unavailable");
-});
-
-test("autonomous-visual episode detail fails closed on a mismatched assignment manifest", async () => {
-    const episode = visualEpisodeFixture();
-    const mismatchedBatch = visualBatchFixture({
-        assignmentInventory: {
-            status: "frozen-visual",
-            manifest: {
-                mode: "autonomous-visual",
-                batchId: "batch-visual-1",
-                workspaceId: WORKSPACE,
-                targetId: "target-1",
-                targetApprovalId: "approval-1",
-                targetRevision: 3,
-                targetOrigin: "https://visual.example.test",
-                policyId: "smart-direct",
-                policyVersion: "1",
-                cohortId: null,
-                areasOfFocus: "exploration",
-                assignments: [{ assignmentId: "a-different-assignment", ordinal: 0, maxSteps: 50 }]
-            }
-        }
-    });
-    const repository = readRepository({
-        getEpisode: async () => episode as never,
-        getBatch: async () => mismatchedBatch as never
-    });
-    const response = await call(`/control/playtesting/episodes/${VISUAL_EPISODE_ID}?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
-        repository
-    });
-    assert.equal(response.status, 500);
-    assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_visual_assignment_mismatch");
-});
-
-test("an unknown Playtesting episode detail returns not found", async () => {
-    const missing = await call(`/control/playtesting/episodes/missing?workspaceId=${encodeURIComponent(WORKSPACE)}`);
-    assert.equal(missing.status, 404);
-    assert.equal((missing.body.error as { code: string }).code, "autodev_control_playtesting_episode_not_found");
-});
-
 test("Control API authenticates Playtesting run control", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-api-"));
     const workspaceRoot = path.join(root, "repo", "config");
@@ -1857,30 +1580,11 @@ test("Control API authenticates Playtesting run control", async () => {
         });
         assert.equal(viewerRun.statusCode, 403);
 
-        const capabilitiesResponse = responseRecorder();
-        await didHandleControlApiRequest(
-            Object.assign(Readable.from([]), {
-                method: "GET",
-                url: `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-                headers: {
-                    host: "127.0.0.1",
-                    authorization: `Bearer ${token}`,
-                    "x-autodev-actor": "playtesting-operator"
-                }
-            }) as unknown as IncomingMessage,
-            capabilitiesResponse as unknown as ServerResponse,
-            "/control/playtesting/capabilities",
-            {
-                repositoryRoot: path.join(root, "repo"),
-                playtestingRunControl: delegatedRunControl
-            }
+        const capabilities = await callPlaytestingCapabilities(
+            { actor: "playtesting-operator", role: "operator" },
+            { runControl: delegatedRunControl }
         );
-        assert.equal(capabilitiesResponse.statusCode, 200);
-        const capabilityRevision = (
-            JSON.parse(capabilitiesResponse.body ?? "{}") as {
-                readonly capabilityRevision: string;
-            }
-        ).capabilityRevision;
+        const capabilityRevision = String(capabilities.body.capabilityRevision);
         const runRequestBody = batchLaunch({
             workspaceId: WORKSPACE,
             capabilityRevision,
@@ -1901,7 +1605,6 @@ test("Control API authenticates Playtesting run control", async () => {
         });
         assert.equal(operatorRun.statusCode, 202);
         assert.equal((JSON.parse(operatorRun.body ?? "{}") as { schema?: string }).schema, "autodev-control-playtesting-run-started-v3");
-
     } finally {
         if (environmentBefore.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = environmentBefore.token;
@@ -1939,7 +1642,13 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
 
     const calls: Array<{ readonly operation: string; readonly actor: string; readonly role: string; readonly workspaceId: string }> = [];
     let cancelCalls = 0;
+    const basePlaytestingRunControl = runControlFixture();
     const playtestingRunControl = {
+        ...basePlaytestingRunControl,
+        getCapabilities: async (session: { readonly actor: string; readonly role: string }, workspaceId: string) => {
+            calls.push({ operation: "capabilities", actor: session.actor, role: session.role, workspaceId });
+            return basePlaytestingRunControl.getCapabilities(session as PlaytestMcpSession, workspaceId);
+        },
         listActiveRuns: async (session: { readonly actor: string; readonly role: string }, workspaceId: string) => {
             calls.push({ operation: "list", actor: session.actor, role: session.role, workspaceId });
             return [{ batchId: "batch-operation-1" }];
@@ -1981,23 +1690,39 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
     };
 
     try {
+        const capabilitiesPath = "/control/operations/playtesting/capabilities";
         const activeRunsPath = "/control/operations/playtesting/activeRuns";
-        const unauthenticated = await invoke(activeRunsPath, undefined, { workspaceId: WORKSPACE });
-        assert.equal(unauthenticated.status, 401);
+        const unauthenticatedCapabilities = await invoke(capabilitiesPath, undefined, { workspaceId: WORKSPACE });
+        assert.equal(unauthenticatedCapabilities.status, 401);
 
-        const read = await invoke(activeRunsPath, "canonical-viewer", { workspaceId: WORKSPACE });
-        assert.equal(read.status, 200);
-        assert.equal(read.headers["cache-control"], "no-store");
-        assert.deepEqual(read.body.data, { runs: [{ batchId: "batch-operation-1" }] });
+        const capabilities = await invoke(capabilitiesPath, "canonical-viewer", { workspaceId: WORKSPACE });
+        assert.equal(capabilities.status, 200);
+        assert.equal(capabilities.headers["cache-control"], "no-store");
+        const capabilityData = capabilities.body.data as Record<string, unknown>;
+        assert.equal(capabilityData.workspaceId, WORKSPACE);
+        assert.equal(capabilityData.operatorActionsAvailable, false);
         assert.equal(calls.length, 1);
         assert.match(calls[0]!.actor, /^control-api:[a-f0-9]{64}$/u);
         assert.equal(calls[0]!.role, "control-viewer");
         assert.equal(calls[0]!.workspaceId, WORKSPACE);
 
+        const unauthenticatedRuns = await invoke(activeRunsPath, undefined, { workspaceId: WORKSPACE });
+        assert.equal(unauthenticatedRuns.status, 401);
+
+        const read = await invoke(activeRunsPath, "canonical-viewer", { workspaceId: WORKSPACE });
+        assert.equal(read.status, 200);
+        assert.equal(read.headers["cache-control"], "no-store");
+        assert.deepEqual(read.body.data, { runs: [{ batchId: "batch-operation-1" }] });
+        assert.equal(calls.length, 2);
+        assert.equal(calls[1]!.operation, "list");
+        assert.match(calls[1]!.actor, /^control-api:[a-f0-9]{64}$/u);
+        assert.equal(calls[1]!.role, "control-viewer");
+        assert.equal(calls[1]!.workspaceId, WORKSPACE);
+
         const crossWorkspace = await invoke(activeRunsPath, "canonical-viewer", { workspaceId: "other/game" });
         assert.ok(crossWorkspace.status >= 400);
         assert.match(JSON.stringify(crossWorkspace.body), /workspace_not_found/u);
-        assert.equal(calls.length, 1, "unconfigured workspaces are rejected before run-control access");
+        assert.equal(calls.length, 2, "unconfigured workspaces are rejected before run-control access");
 
         const mutation = await invoke("/control/operations/playtesting/cancel", "canonical-viewer", {
             workspaceId: WORKSPACE,
@@ -2063,23 +1788,12 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         };
         const delegatedCalls: unknown[] = [];
         const delegatedRunControl = runControlFixture(delegatedCalls);
-        const capabilityRequest = runRequest("GET", `/control/playtesting/capabilities?workspaceId=${encodeURIComponent(WORKSPACE)}`);
-        capabilityRequest.headers = {
-            host: "127.0.0.1",
-            authorization: "Bearer scoped-playtest-secret",
-            "x-autodev-playtest-session": Buffer.from(JSON.stringify(session)).toString("base64url")
-        };
-        const capabilityResponse = responseRecorder();
-        await didHandleControlApiRequest(capabilityRequest, capabilityResponse as unknown as ServerResponse, "/control/playtesting/capabilities", {
-            repositoryRoot: path.join(root, "repo"),
-            playtestingRunControl: delegatedRunControl
-        });
-        assert.equal(capabilityResponse.statusCode, 200);
-        const capabilityRevision = (
-            JSON.parse(capabilityResponse.body ?? "{}") as {
-                readonly capabilityRevision: string;
-            }
-        ).capabilityRevision;
+        const capabilities = await callPlaytestingCapabilities(
+            { actor: "autodev-playtester-runtime", role: "operator" },
+            { runControl: delegatedRunControl },
+            session
+        );
+        const capabilityRevision = String(capabilities.body.capabilityRevision);
         const scopedRequest = runRequest(
             "POST",
             "/control/playtesting/runs",

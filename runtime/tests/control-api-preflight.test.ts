@@ -21,13 +21,28 @@ const contractOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONT
 const evaluationsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 const providersOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
 const providerModelsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`;
+const playtestingCapabilitiesOperationPath = `${CONTROL_API_OPERATIONS_PATH}/playtesting/capabilities`;
+const playtestingCapabilitiesData = {
+    schema: "autodev-control-playtesting-capabilities-v3",
+    workspaceId: "autodev-dev-probe/not-configured",
+    modeReadiness: {
+        "adapter-accelerated": { status: "unavailable", reasons: [] },
+        "autonomous-visual": { status: "unavailable", reasons: [], targetStore: "available", targets: [] },
+        "scripted-regression": { status: "unavailable", reasons: [] }
+    }
+};
 
 /**
 A response body can be read once, and the startup wait probes the Control API
 more than once. The fixture therefore hands out a fresh response per request.
 */
-function controlApiFixture(overrides: Readonly<Record<string, () => Response>> = {}): { readonly fetch: typeof fetch; readonly paths: string[] } {
+function controlApiFixture(overrides: Readonly<Record<string, () => Response>> = {}): {
+    readonly fetch: typeof fetch;
+    readonly paths: string[];
+    readonly requests: { readonly path: string; readonly method: string; readonly body: string }[];
+} {
     const paths: string[] = [];
+    const requests: { readonly path: string; readonly method: string; readonly body: string }[] = [];
     const responses: Readonly<Record<string, () => Response>> = {
         [contractOperationPath]: () =>
             Response.json({
@@ -56,16 +71,11 @@ function controlApiFixture(overrides: Readonly<Record<string, () => Response>> =
                     providers: []
                 }
             }),
-        "/control/playtesting/capabilities": () =>
-            Response.json(
-                {
-                    error: {
-                        code: "autodev_control_playtesting_workspace_not_found",
-                        message: "The probe workspace is not configured."
-                    }
-                },
-                { status: 404 }
-            ),
+        [playtestingCapabilitiesOperationPath]: () =>
+            Response.json({
+                ok: true,
+                data: playtestingCapabilitiesData
+            }),
         "/control/playtesting/readiness": () =>
             Response.json(
                 {
@@ -92,12 +102,17 @@ function controlApiFixture(overrides: Readonly<Record<string, () => Response>> =
     const fetch: typeof globalThis.fetch = async (input, init) => {
         const url = new URL(String(input));
         paths.push(url.pathname);
+        requests.push({
+            path: url.pathname,
+            method: init?.method ?? "GET",
+            body: typeof init?.body === "string" ? init.body : ""
+        });
         const headers = new Headers(init?.headers);
         assert.equal(headers.get("authorization"), `Bearer ${config.serviceToken}`);
         assert.equal(headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
         return responses[url.pathname]?.() ?? Response.json({}, { status: 404 });
     };
-    return { fetch, paths };
+    return { fetch, paths, requests };
 }
 
 test("Console compatibility requires and probes the typed Playtesting readiness route", async () => {
@@ -107,10 +122,14 @@ test("Console compatibility requires and probes the typed Playtesting readiness 
         contractOperationPath,
         providersOperationPath,
         providerModelsOperationPath,
-        "/control/playtesting/capabilities",
+        playtestingCapabilitiesOperationPath,
         "/control/playtesting/readiness",
         evaluationsOperationPath
     ]);
+    const capabilitiesProbe = fixture.requests.find(({ path }) => path === playtestingCapabilitiesOperationPath);
+    assert.ok(capabilitiesProbe);
+    assert.equal(capabilitiesProbe.method, "POST");
+    assert.deepEqual(JSON.parse(capabilitiesProbe.body), { workspaceId: "autodev-dev-probe/not-configured" });
 });
 
 test("compatibility preflight requires the Incur operation data envelope", async () => {
@@ -184,7 +203,7 @@ test("startup wait retries transient Control API connection refusal until the ro
         contractOperationPath,
         providersOperationPath,
         providerModelsOperationPath,
-        "/control/playtesting/capabilities",
+        playtestingCapabilitiesOperationPath,
         "/control/playtesting/readiness",
         evaluationsOperationPath
     ]);

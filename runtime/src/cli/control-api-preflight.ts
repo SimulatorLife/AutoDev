@@ -22,6 +22,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 const CONTROL_API_CONTRACT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
 const CONTROL_API_EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
+const CONTROL_API_PLAYTESTING_CAPABILITIES_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/playtesting/capabilities`;
 const CONTROL_API_PROBE_TIMEOUT_MS = 10_000;
 /**
 The smallest budget a probe may start with. A probe that begins without a
@@ -148,7 +149,7 @@ interface ControlApiProbeResponse {
     readonly body: unknown;
 }
 
-type ControlApiProbe = (pathAndQuery: string) => Promise<ControlApiProbeResponse>;
+type ControlApiProbe = (pathAndQuery: string, init?: Pick<RequestInit, "method" | "body">) => Promise<ControlApiProbeResponse>;
 
 async function verifyProviderModelDiscovery(request: ControlApiProbe, expectedProviders: ReadonlySet<string>): Promise<void> {
     let result: ControlApiProbeResponse;
@@ -169,24 +170,25 @@ async function verifyProviderModelDiscovery(request: ControlApiProbe, expectedPr
 }
 
 async function verifyPlaytestingRoutes(request: ControlApiProbe): Promise<void> {
-    const playtestingQuery = new URLSearchParams({
-        workspaceId: DEV_PROBE_WORKSPACE_ID
-    });
+    const playtestingQuery = new URLSearchParams({ workspaceId: DEV_PROBE_WORKSPACE_ID });
     let playtesting: Awaited<ReturnType<typeof request>>;
     try {
-        playtesting = await request(`/control/playtesting/capabilities?${playtestingQuery.toString()}`);
+        playtesting = await request(CONTROL_API_PLAYTESTING_CAPABILITIES_OPERATION_PATH, {
+            method: "POST",
+            body: JSON.stringify({ workspaceId: DEV_PROBE_WORKSPACE_ID })
+        });
     } catch {
-        throw unavailableError("the workspace-scoped Playtesting endpoint did not respond");
+        throw unavailableError("the Playtesting capabilities operation did not respond");
     }
     if (playtesting.response.status === 401 || playtesting.response.status === 403) {
         throw authorizationError();
     }
-    const apiError = isRecord(playtesting.body) && isRecord(playtesting.body.error) ? playtesting.body.error : null;
-    const code = apiError && typeof apiError.code === "string" ? apiError.code : "";
-    const isCurrentPlaytestingCapabilities = isPlaytestingCapabilitiesResponse(playtesting.body, DEV_PROBE_WORKSPACE_ID);
-    const currentPlaytestingError = code.startsWith("autodev_control_playtesting_") && code !== "autodev_control_playtesting_unknown_path";
-    if (!isCurrentPlaytestingCapabilities && !currentPlaytestingError) {
-        throw startupError("the workspace-scoped Playtesting routes are missing");
+    if (playtesting.response.status >= 500) {
+        throw unavailableError(`the Playtesting capabilities operation returned HTTP ${playtesting.response.status}`);
+    }
+    const capabilities = isRecord(playtesting.body) ? playtesting.body.data : undefined;
+    if (!playtesting.response.ok || !isPlaytestingCapabilitiesResponse(capabilities, DEV_PROBE_WORKSPACE_ID)) {
+        throw startupError("the current Playtesting capabilities operation response is missing");
     }
 
     let readiness: Awaited<ReturnType<typeof request>>;
@@ -219,10 +221,13 @@ async function verifyControlApiCompatibilityOnce(
         "X-AutoDev-Actor": LOCAL_CONTROL_API_ACTOR,
         Accept: "application/json"
     };
-    const request: ControlApiProbe = async (pathAndQuery) => {
+    const request: ControlApiProbe = async (pathAndQuery, init) => {
+        const requestHeaders = new Headers(headers);
+        if (init?.body !== undefined && init.body !== null) requestHeaders.set("content-type", "application/json");
         const response = await fetchImpl(`${config.baseUrl}${pathAndQuery}`, {
-            method: "GET",
-            headers,
+            method: init?.method ?? "GET",
+            headers: requestHeaders,
+            ...(init?.body !== undefined && init.body !== null && { body: init.body }),
             signal: AbortSignal.timeout(Math.max(1, probeTimeoutMs))
         });
         let body: unknown;

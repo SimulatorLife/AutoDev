@@ -75,7 +75,12 @@ test("long multiline goal commands are admitted and retain their objective after
     const input = chatgptGoalStartToolInputSchema.parse({ ...setInput, rawCommand });
     const store = createChatgptGoalStore(root.path);
     store.set(BINDING_A, input);
-    assert.equal(createChatgptGoalStore(root.path).get(BINDING_A).goal?.objective, objective);
+    const storedGoal = store.get(BINDING_A).goal;
+    assert.ok(storedGoal);
+    assert.match(storedGoal.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu);
+    const restoredGoal = createChatgptGoalStore(root.path).get(BINDING_A).goal;
+    assert.equal(restoredGoal?.id, storedGoal.id);
+    assert.equal(restoredGoal?.objective, objective);
 
     const boundary = "/goal ".padEnd(MAX_GOAL_COMMAND_LENGTH, "x");
     assert.equal(parseChatgptGoalCommand(boundary).kind, "start");

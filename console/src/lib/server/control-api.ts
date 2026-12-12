@@ -49,6 +49,7 @@ import {
     CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
@@ -101,6 +102,8 @@ import {
     type ControlApiPermissionsResponse,
     controlApiPermissionsResponseSchema,
     type ControlApiPlaytestingEntityMap,
+    type ControlApiPlaytestingEpisodeDetailResponse,
+    controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiPlaytestingPageResponse,
     controlApiPlaytestingPageResponseSchema,
     type ControlApiPromptDetailResponse,
@@ -673,7 +676,11 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
 
 type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
 type PlaytestingListEpisodesOperation = AutoDevelopmentOperations["getPlaytestingListEpisodes"];
+type PlaytestingReadEpisodeOperation = AutoDevelopmentOperations["getPlaytestingReadEpisode"];
 export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingEpisodeReadQuery = PlaytestingReadEpisodeOperation["parameters"]["query"] & {
     readonly workspaceId: string;
 };
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
@@ -795,6 +802,30 @@ export async function fetchPlaytestingEpisodes(
         return { kind: "ok", data: parsed.data };
     }
     return invalidResponse("Playtesting episodes", CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
+}
+
+export async function fetchPlaytestingEpisodeDetail(
+    request: PlaytestingEpisodeReadQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingEpisodeDetailResponse>> {
+    type PlaytestingEpisodeDetailResponse = PlaytestingReadEpisodeOperation["responses"][200]["content"]["application/json"]["data"];
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
+        return invalidResponse("Playtesting episode", CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID);
+    }
+
+    const result = await fetchIncurOperation<PlaytestingEpisodeDetailResponse>(
+        (client, signal) => client.GET("/playtesting/readEpisode", { params: { query: request }, signal }),
+        config,
+        options
+    );
+    if (result.kind !== "ok") return result;
+
+    const parsed = controlApiPlaytestingEpisodeDetailResponseSchema.safeParse(result.data);
+    if (parsed.success && parsed.data.workspaceId === request.workspaceId && parsed.data.record.episodeId === request.episodeId) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse("Playtesting episode", CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
 }
 
 export function controlApiFailureCode(result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>): string {

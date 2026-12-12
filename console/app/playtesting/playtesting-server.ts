@@ -9,7 +9,6 @@ import {
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
@@ -35,7 +34,6 @@ import {
     controlApiPlaytestingComparisonDecisionResponseSchema,
     type ControlApiPlaytestingEntityMap,
     type ControlApiPlaytestingEpisodeDetailResponse,
-    controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiPlaytestingHumanValidationResponse,
     controlApiPlaytestingHumanValidationResponseSchema,
     type ControlApiPlaytestingPageResponse,
@@ -79,6 +77,7 @@ import {
     fetchControlApi,
     fetchControlApiBinary,
     type FetchControlApiOptions,
+    fetchPlaytestingEpisodeDetail,
     fetchPlaytestingEpisodes,
     PLAYTESTING_CONTROL_API_TIMEOUT_MS,
     type PlaytestingEpisodesQuery,
@@ -316,22 +315,13 @@ export async function fetchPlaytestingFinding(
     return { kind: "ok", data: result.data.page.rows[0] ?? null };
 }
 
-export async function fetchPlaytestingEpisode(
+export function fetchPlaytestingEpisode(
     workspaceId: string,
     episodeId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiPlaytestingEpisodeDetailResponse>> {
-    const path = `${CONTROL_API_PATHS.playtesting}/episodes/${encodeURIComponent(episodeId)}?workspaceId=${encodeURIComponent(workspaceId)}`;
-    const result = await fetchControlApi<unknown>(path, config, playtestingControlApiOptions(options));
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingEpisodeDetailResponseSchema,
-        result.data,
-        "Playtesting episode",
-        CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
-        (data) => data.workspaceId === workspaceId && data.record.episodeId === episodeId
-    );
+    return fetchPlaytestingEpisodeDetail({ workspaceId, episodeId }, config, playtestingControlApiOptions(options));
 }
 
 export function fetchPlaytestingFrame(

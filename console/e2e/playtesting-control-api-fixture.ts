@@ -28,7 +28,9 @@ import {
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
+    CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
+    controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
     type ControlApiHooksAppliedResponse,
@@ -1531,7 +1533,6 @@ async function didHandleSyntheticWorkspaceApproval(request: IncomingMessage, res
 
 const CANCEL_RUN_ROUTE = /^\/control\/playtesting\/runs\/([^/]+)\/cancel$/u;
 const STATUS_RUN_ROUTE = /^\/control\/playtesting\/runs\/([^/]+)$/u;
-const PLAYTEST_EPISODE_DETAIL_ROUTE = /^\/control\/playtesting\/episodes\/([^/]+)$/u;
 const PLAYTEST_EPISODE_WINDOW_ROUTE = /^\/control\/playtesting\/episodes\/([^/]+)\/windows\/([^/]+)$/u;
 
 function activeSyntheticRunRequest(value: Record<string, unknown> | null): {
@@ -2453,7 +2454,7 @@ function didHandleSyntheticReadFailureConfig(url: URL, response: ServerResponse)
     }
 }
 
-function sendSyntheticCapabilities(response: ServerResponse): void {
+function syntheticCapabilities(): Record<string, unknown> {
     const approval = playtestingState.workspaceApproval;
     const limits = approval?.limits as Record<string, unknown> | undefined;
     const scenarios = (approval?.allowedScenarios as string[] | undefined) ?? [];
@@ -2473,7 +2474,7 @@ function sendSyntheticCapabilities(response: ServerResponse): void {
                   }
               ]
             : [];
-    sendJson(response, {
+    return {
         schema: "autodev-control-playtesting-capabilities-v3",
         workspaceId: WORKSPACE_ID,
         capabilityRevision: "e".repeat(64),
@@ -2507,7 +2508,19 @@ function sendSyntheticCapabilities(response: ServerResponse): void {
         humanStudyAllowed: isApproved ? approval.humanStudyAllowed : false,
         revokedAt: approval?.revokedAt ?? null,
         runPreflight: "required-at-start"
-    });
+    };
+}
+
+async function didRespondSyntheticCapabilitiesOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    const operation = "playtesting/capabilities";
+    if (url.pathname !== operationPath(operation)) return false;
+    if (request.method !== "POST") {
+        response.writeHead(405).end();
+        return true;
+    }
+    await readJsonBody(request);
+    sendOperationSuccess(response, "playtest.capabilities", syntheticCapabilities());
+    return true;
 }
 
 function completeSyntheticRunIfReady(run: SyntheticRun): void {
@@ -2668,10 +2681,6 @@ function didRespondSyntheticRunList(response: ServerResponse): boolean {
 }
 
 function didHandleSyntheticRunRead(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
-    if (url.pathname === "/control/playtesting/capabilities") {
-        sendSyntheticCapabilities(response);
-        return true;
-    }
     if (url.pathname === "/control/playtesting/runs/by-request") {
         return didRespondSyntheticRunByRequest(request, response, url);
     }
@@ -2738,50 +2747,62 @@ function syntheticEpisodeFor(episodeId: string) {
 }
 
 /**
-The fixture's answer to a request for one episode.
+The fixture's answer to the canonical readEpisode operation.
 */
-function didRespondSyntheticEpisodeDetail(response: ServerResponse, url: URL): boolean {
-    const episodeMatch = url.pathname.match(PLAYTEST_EPISODE_DETAIL_ROUTE);
-    if (episodeMatch) {
-        const episodeId = decodeURIComponent(episodeMatch[1]!);
-        const record = syntheticEpisodeFor(episodeId);
-        if (!record) {
-            sendJson(
-                response,
-                {
-                    error: {
-                        code: "autodev_control_playtesting_episode_not_found",
-                        message: "The requested episode was not found."
-                    }
-                },
-                404
-            );
-            return true;
-        }
-        sendJson(response, {
-            schema: "autodev-control-playtesting-detail-v4",
-            workspaceId: WORKSPACE_ID,
-            resource: "episode",
-            readOnly: true,
-            record,
-            latestReview: episodeId === episode.episodeId ? latestReview : (syntheticRunReviews.get(episodeId) ?? null),
-            latestDiscoveryReview: null,
-            visualAssignment:
-                episodeId === VISUAL_EPISODE_ID
-                    ? {
-                          targetId: "visual-fixture-target",
-                          targetApprovalId: "visual-fixture-approval",
-                          targetRevision: 1,
-                          targetOrigin: "http://127.0.0.1:5173",
-                          areasOfFocus: "Explore the setup menu without starting a race."
-                      }
-                    : null
-        });
-        return true;
-    }
-    return false;
+function syntheticEpisodeDetail(episodeId: string) {
+    const record = syntheticEpisodeFor(episodeId);
+    if (!record) return null;
+    return controlApiPlaytestingEpisodeDetailResponseSchema.parse({
+        schema: CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
+        workspaceId: WORKSPACE_ID,
+        resource: "episode",
+        readOnly: true,
+        record,
+        latestReview: episodeId === episode.episodeId ? latestReview : (syntheticRunReviews.get(episodeId) ?? null),
+        latestDiscoveryReview: null,
+        visualAssignment:
+            episodeId === VISUAL_EPISODE_ID
+                ? {
+                      targetId: "visual-fixture-target",
+                      targetApprovalId: "visual-fixture-approval",
+                      targetRevision: 1,
+                      targetOrigin: "http://127.0.0.1:5173",
+                      areasOfFocus: "Explore the setup menu without starting a race."
+                  }
+                : null
+    });
 }
 
+function didRespondSyntheticEpisodeDetailOperation(response: ServerResponse, url: URL): boolean {
+    if (url.pathname !== operationPath("playtesting/readEpisode")) return false;
+    const workspaceId = url.searchParams.get("workspaceId") ?? WORKSPACE_ID;
+    if (workspaceId !== WORKSPACE_ID) return false;
+
+    const episodeId = url.searchParams.get("episodeId");
+    if (!episodeId || episodeId.length > 256) {
+        sendOperationFailure(
+            response,
+            "playtest.readEpisode",
+            "autodev_control_invalid_operation_input",
+            "A valid episodeId is required.",
+            400
+        );
+        return true;
+    }
+    const detail = syntheticEpisodeDetail(episodeId);
+    if (detail === null) {
+        sendOperationFailure(
+            response,
+            "playtest.readEpisode",
+            "autodev_control_playtesting_episode_not_found",
+            "The requested episode was not found.",
+            404
+        );
+        return true;
+    }
+    sendOperationSuccess(response, "playtest.readEpisode", detail);
+    return true;
+}
 /**
 The fixture's answer to a request for one episode's evidence window.
 */
@@ -2895,9 +2916,6 @@ function didHandleSyntheticPlaytestingRead(response: ServerResponse, url: URL): 
     if (url.pathname === "/control/playtesting/comparisons") {
         sendJson(response, page("comparisons", [playtestingState.comparison], 1));
         return true;
-    }
-    if (PLAYTEST_EPISODE_DETAIL_ROUTE.test(url.pathname)) {
-        return didRespondSyntheticEpisodeDetail(response, url);
     }
     if (PLAYTEST_EPISODE_WINDOW_ROUTE.test(url.pathname)) {
         return didRespondSyntheticEpisodeWindow(response, url);
@@ -5303,14 +5321,20 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         didHandleSyntheticReadFailureConfig(url, response) ||
         (await didHandleSyntheticMutationRoutes(request, response, url)) ||
         (await didHandleGithubMutations(request, response, url)) ||
-        didHandleFixtureCatalogRoutes(request, response, url)
+        didHandleFixtureCatalogRoutes(request, response, url) ||
+        (await didRespondSyntheticCapabilitiesOperation(request, response, url))
     )
         return;
     if (request.method !== "GET") {
         response.writeHead(405).end();
         return;
     }
-    if (didRespondOperation(url, response) || didRespondTaskLookupOperation(url, response)) return;
+    if (
+        didRespondSyntheticEpisodeDetailOperation(response, url) ||
+        didRespondOperation(url, response) ||
+        didRespondTaskLookupOperation(url, response)
+    )
+        return;
     if (url.pathname === operationPath("get-chatgpt-goal-status")) {
         sendOperationSuccess(response, "get-chatgpt-goal-status", GOALS_FIXTURE);
         return;

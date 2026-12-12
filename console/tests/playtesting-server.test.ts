@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+    PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
@@ -94,6 +95,8 @@ function adapterEpisodeRecord() {
         episodeId: "episode-1",
         revision: 1,
         batchId: "batch-1",
+        assignmentId: null,
+        branchLineage: null,
         executionProvenance: {
             mode: "adapter-accelerated",
             source: {
@@ -104,17 +107,75 @@ function adapterEpisodeRecord() {
                 checkoutState: "clean",
                 artifactFingerprint: null,
                 targetId: null,
-                targetOrigin: null
+                targetOrigin: null,
+                runtimeTarget: "adapter-1"
             },
             observationSource: "engine-adapter",
             actionSource: "engine-policy",
-            derivedFrom: null
+            derivedFrom: null,
+            provenanceRevision: 2
         },
-        identity: { workspaceId },
+        playerDebrief: {
+            schema: PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
+            status: "not-applicable",
+            reason: "non-reflective-policy"
+        },
+        identity: {
+            workspaceId,
+            repository: workspaceId,
+            buildSha: "a".repeat(40),
+            gameBuild: "build-1",
+            scenarioId: "tutorial",
+            configHash: "b".repeat(64),
+            seed: "seed-1",
+            rngInitialStateHash: null,
+            rngAlgorithm: null,
+            rngVersion: null,
+            policyId: "test-policy",
+            policyVersion: "1",
+            modelId: null,
+            modelRevision: null,
+            observationSchemaHash: "c".repeat(64),
+            actionSchemaHash: "d".repeat(64),
+            eventSchemaHash: "e".repeat(64),
+            protocolVersion: 1,
+            runtimeVersion: "runtime-1",
+            environmentHash: "f".repeat(64),
+            runtimePlatform: "fixture"
+        },
+        scenarioFamily: "tutorial",
+        policyCohort: "novice",
+        strategy: "test",
+        status: "completed",
         termination: { reason: "unknown", step: null },
+        outcome: "unknown",
+        outcomeMetrics: {},
+        completionCounts: {
+            assigned: 1,
+            started: 1,
+            completed: 1,
+            crashed: 0,
+            infrastructureFailed: 0,
+            cancelled: 0,
+            budgetTruncated: 0,
+            reviewed: 0,
+            eligible: 0
+        },
+        replayStatus: "unavailable",
+        trace: null,
+        frames: [],
         stepCount: 0,
         metrics: [],
-        frames: []
+        findingIds: [],
+        assignedAt: "2026-10-17T12:00:00.000Z",
+        startedAt: "2026-10-17T12:00:01.000Z",
+        completedAt: "2026-10-17T12:00:02.000Z",
+        simulationWallMs: null,
+        logicalTicks: null,
+        policyInferenceMs: null,
+        nativeDurationMs: null,
+        completeness: "unknown",
+        missingReasons: ["unobserved"]
     };
 }
 
@@ -345,8 +406,10 @@ test("Playtesting page rejects a response for another workspace rather than rend
     assert.equal(result.kind, "invalid-response");
 });
 
-test("Playtesting selected episode validates workspace binding and nullable review", async () => {
+test("Playtesting episode detail uses the generated operation and preserves the Core response", async () => {
     let requested = "";
+    let authorization = "";
+    let actor = "";
     const episode = adapterEpisodeRecord();
     const discoveryReview = {
         schema: PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
@@ -385,39 +448,65 @@ test("Playtesting selected episode validates workspace binding and nullable revi
         createdAt: "2026-10-17T12:00:00.000Z",
         status: "hypothesis"
     };
+    const detail = {
+        schema: "autodev-control-playtesting-detail-v4",
+        workspaceId,
+        resource: "episode",
+        readOnly: true,
+        record: episode,
+        latestReview: null,
+        latestDiscoveryReview: discoveryReview,
+        visualAssignment: null
+    };
     const result = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
         fetchImpl: (async (input) => {
-            requested = String(input);
-            return response({
-                schema: "autodev-control-playtesting-detail-v4",
-                workspaceId,
-                resource: "episode",
-                readOnly: true,
-                record: episode,
-                latestReview: null,
-                latestDiscoveryReview: discoveryReview,
-                visualAssignment: null
-            });
+            const request = input instanceof Request ? input : new Request(input);
+            requested = request.url;
+            authorization = request.headers.get("authorization") ?? "";
+            actor = request.headers.get("x-autodev-actor") ?? "";
+            return response({ ok: true, data: detail });
         }) as typeof fetch
     });
     assert.equal(result.kind, "ok");
     if (result.kind === "ok") {
+        assert.deepEqual(result.data, detail);
+        assert.deepEqual(result.data.record, episode);
+        assert.equal(result.data.latestReview, null);
         assert.deepEqual(result.data.latestDiscoveryReview, discoveryReview);
+        assert.equal(result.data.visualAssignment, null);
     }
-    assert.match(requested, /\/control\/playtesting\/episodes\/episode-1\?/u);
+    const url = new URL(requested);
+    assert.equal(url.pathname, "/control/operations/playtesting/readEpisode");
+    assert.equal(url.searchParams.get("workspaceId"), workspaceId);
+    assert.equal(url.searchParams.get("episodeId"), "episode-1");
+    assert.equal(authorization, `Bearer ${config.serviceToken}`);
+    assert.equal(actor, "autodev-local");
 });
 
-test("episode details reject stale schemas and adapter rows with visual assignments", async () => {
+test("Playtesting episode detail validates workspace and rejects incompatible Core detail", async () => {
+    let calls = 0;
+    const invalidWorkspace = await fetchPlaytestingEpisode("bad-workspace", "episode-1", config, {
+        fetchImpl: (async () => {
+            calls += 1;
+            return response({});
+        }) as typeof fetch
+    });
+    assert.equal(invalidWorkspace.kind, "invalid-response");
+    assert.equal(calls, 0);
+
     const stale = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
         fetchImpl: (async () =>
             response({
-                schema: "autodev-control-playtesting-detail-v2",
-                workspaceId,
-                resource: "episode",
-                readOnly: true,
-                record: adapterEpisodeRecord(),
-                latestReview: null,
-                latestDiscoveryReview: null
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-detail-v2",
+                    workspaceId,
+                    resource: "episode",
+                    readOnly: true,
+                    record: adapterEpisodeRecord(),
+                    latestReview: null,
+                    latestDiscoveryReview: null
+                }
             })) as typeof fetch
     });
     assert.equal(stale.kind, "invalid-response");
@@ -428,23 +517,41 @@ test("episode details reject stale schemas and adapter rows with visual assignme
     const adapterWithVisualAssignment = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
         fetchImpl: (async () =>
             response({
-                schema: "autodev-control-playtesting-detail-v4",
-                workspaceId,
-                resource: "episode",
-                readOnly: true,
-                record: adapterEpisodeRecord(),
-                latestReview: null,
-                latestDiscoveryReview: null,
-                visualAssignment: {
-                    targetId: "racing-game-local",
-                    targetApprovalId: "approval-1",
-                    targetRevision: 1,
-                    targetOrigin: "http://127.0.0.1:5173",
-                    areasOfFocus: null
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-detail-v4",
+                    workspaceId,
+                    resource: "episode",
+                    readOnly: true,
+                    record: adapterEpisodeRecord(),
+                    latestReview: null,
+                    latestDiscoveryReview: null,
+                    visualAssignment: {
+                        targetId: "racing-game-local",
+                        targetApprovalId: "approval-1",
+                        targetRevision: 1,
+                        targetOrigin: "http://127.0.0.1:5173",
+                        areasOfFocus: null
+                    }
                 }
             })) as typeof fetch
     });
     assert.equal(adapterWithVisualAssignment.kind, "invalid-response");
+});
+
+test("Playtesting episode detail preserves generated operation failures", async () => {
+    const unavailable = await fetchPlaytestingEpisode(workspaceId, "episode-1", config, {
+        fetchImpl: (async () =>
+            Response.json(
+                { error: { code: "autodev_control_playtesting_visual_assignment_unavailable", message: "Assignment unavailable." } },
+                { status: 503 }
+            )) as typeof fetch
+    });
+    assert.equal(unavailable.kind, "http-error");
+    if (unavailable.kind === "http-error") {
+        assert.equal(unavailable.status, 503);
+        assert.equal(unavailable.code, "autodev_control_playtesting_visual_assignment_unavailable");
+    }
 });
 
 test("Playtesting window fetch validates the exact episode, artifact, and step range", async () => {

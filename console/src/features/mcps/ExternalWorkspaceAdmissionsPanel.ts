@@ -5,10 +5,11 @@ import { Button } from "../../components/forms/Button.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { DETAIL_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { EntityLink } from "../../components/navigation/EntityLink.ts";
+import { pageRows, Pagination } from "../../components/navigation/Pagination.ts";
 import { DetailGrid, DetailValue } from "../../components/panels/DetailGrid.ts";
 import { NOT_OBSERVED_LABEL, NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeStatus } from "../../components/status/StatusBadge.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
-import { agentDetailHref } from "../../lib/routes.ts";
+import { agentDetailHref, DEFAULT_MCPS_LIST_OFFSETS, MCPS_LIST_PAGE_SIZE, mcpsListHref, type McpsListOffsets } from "../../lib/routes.ts";
 
 /**
 Operator controls for concurrent external (ChatGPT) workspace admission.
@@ -20,6 +21,7 @@ the conversation digest and role to an authorized workspace directory.
 export interface ExternalWorkspaceAdmissionsPanelProperties {
     readonly admissions: ExternalWorkspaceAdmissionsStatus | null;
     readonly roles: readonly string[];
+    readonly pageOffsets?: McpsListOffsets;
 }
 
 const ACTION = "/api/mcp-gateway/external-workspaces";
@@ -166,7 +168,18 @@ function pendingCard(request: PendingExternalWorkspaceRequest, revision: string)
     );
 }
 
-function admissionsBody(admissions: ExternalWorkspaceAdmissionsStatus, selectableRoles: readonly string[]): React.ReactElement {
+function admissionsBody(
+    admissions: ExternalWorkspaceAdmissionsStatus,
+    selectableRoles: readonly string[],
+    pageOffsets: McpsListOffsets
+): React.ReactElement {
+    const bindingsPage = {
+        offset: pageOffsets.bindingOffset,
+        limit: MCPS_LIST_PAGE_SIZE,
+        total: admissions.bindings.length
+    };
+    const visibleBindings = pageRows(admissions.bindings, bindingsPage);
+    const bindingCards = visibleBindings.map((binding) => bindingCard(binding, admissions.revision));
     const activeBindings = React.createElement(
         "div",
         { className: "flex flex-col gap-2" },
@@ -174,22 +187,35 @@ function admissionsBody(admissions: ExternalWorkspaceAdmissionsStatus, selectabl
         admissions.bindings.length === 0
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "No external conversations are currently bound to a workspace.")
             : React.createElement(
-                  "div",
-                  { className: "flex flex-col gap-3" },
-                  ...admissions.bindings.map((binding) => bindingCard(binding, admissions.revision))
+                  React.Fragment,
+                  null,
+                  React.createElement("div", { className: "flex flex-col gap-3" }, ...bindingCards),
+                  React.createElement(Pagination, {
+                      label: "Active conversation bindings",
+                      ...bindingsPage,
+                      hrefForOffset: (offset: number) => mcpsListHref(pageOffsets, "bindingOffset", offset)
+                  })
               )
     );
+    const pendingPage = {
+        offset: pageOffsets.pendingOffset,
+        limit: MCPS_LIST_PAGE_SIZE,
+        total: admissions.pending.length
+    };
+    const visibleRequests = pageRows(admissions.pending, pendingPage);
+    const pendingCards = visibleRequests.map((request) => pendingCard(request, admissions.revision));
     const pendingRequests =
         admissions.pending.length > 0
             ? React.createElement(
                   "div",
                   { className: "flex flex-col gap-2" },
                   React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Pending unbound conversations"),
-                  React.createElement(
-                      "div",
-                      { className: "flex flex-col gap-2" },
-                      ...admissions.pending.map((request) => pendingCard(request, admissions.revision))
-                  )
+                  React.createElement("div", { className: "flex flex-col gap-2" }, ...pendingCards),
+                  React.createElement(Pagination, {
+                      label: "Pending unbound conversations",
+                      ...pendingPage,
+                      hrefForOffset: (offset: number) => mcpsListHref(pageOffsets, "pendingOffset", offset)
+                  })
               )
             : null;
     const conversationKeyInput = React.createElement("input", {
@@ -267,7 +293,11 @@ function admissionsBody(admissions: ExternalWorkspaceAdmissionsStatus, selectabl
     return React.createElement(React.Fragment, null, activeBindings, pendingRequests, admitForm);
 }
 
-export function ExternalWorkspaceAdmissionsPanel({ admissions, roles }: ExternalWorkspaceAdmissionsPanelProperties): React.JSX.Element {
+export function ExternalWorkspaceAdmissionsPanel({
+    admissions,
+    roles,
+    pageOffsets = DEFAULT_MCPS_LIST_OFFSETS
+}: ExternalWorkspaceAdmissionsPanelProperties): React.JSX.Element {
     const verdict = admissionsStatus(admissions);
     const selectableRoles = roles.length > 0 ? roles : ["orchestrator"];
     const heading = React.createElement(
@@ -292,7 +322,7 @@ export function ExternalWorkspaceAdmissionsPanel({ admissions, roles }: External
     const body =
         admissions === null
             ? React.createElement("p", { className: MUTED_BODY_CLASS }, "External workspace admission state is unavailable.")
-            : admissionsBody(admissions, selectableRoles);
+            : admissionsBody(admissions, selectableRoles, pageOffsets);
     return React.createElement(
         "section",
         {

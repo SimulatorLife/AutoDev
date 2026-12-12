@@ -37,6 +37,11 @@ autodev:
         - lsp_rename
         - lsp_code_actions
         - lsp_format_document
+    commands:
+      approval: approve
+      tools:
+        - delete_directory
+        - delete_file
     cocoindex-code:
       approval: approve
       envVars:

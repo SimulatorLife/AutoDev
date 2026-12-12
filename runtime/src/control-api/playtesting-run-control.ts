@@ -44,7 +44,8 @@ import {
     PlaytestMcpUnavailableError,
     PlaytestMcpValidationError,
     type PlaytestRunControl,
-    PlaytestSessionContextError} from "../playtesting/run-control.ts";
+    PlaytestSessionContextError
+} from "../playtesting/run-control.ts";
 import { isSmartDirectVisualPolicyAvailable } from "../playtesting/smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "../playtesting/visual-browser-driver.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
@@ -82,7 +83,6 @@ const analysisRequestSchema = z
             });
         }
     });
-const CAPABILITIES_PATH = "/control/playtesting/capabilities";
 const WAIT_MILLISECONDS_PATTERN = /^(0|[1-9][0-9]{0,4})$/u;
 const RUN_ROUTE = /^\/control\/playtesting\/runs\/([^/]+)$/u;
 const CANCEL_ROUTE = /^\/control\/playtesting\/runs\/([^/]+)\/cancel$/u;
@@ -1032,32 +1032,6 @@ export async function projectPlaytestingCapabilities(input: {
     return controlApiPlaytestingCapabilitiesResponseSchema.parse({ ...capabilities, capabilityRevision });
 }
 
-async function getCapabilities(
-    request: IncomingMessage,
-    response: ServerResponse,
-    pathname: string,
-    actor: PlaytestingRunControlActor,
-    options: PlaytestingRunControlApiOptions,
-    runControl: PlaytestRunControl
-): Promise<void> {
-    const query = workspaceQuery(request, pathname, ["workspaceId"], options, response);
-    if (!query) return;
-    const session = sessionFor(request, actor, query.workspaceId, response, options.requireSessionHeader ?? false, options.trustedSessionRole);
-    if (!session) return;
-    try {
-        const body = await projectPlaytestingCapabilities({
-            session,
-            actor,
-            workspaceId: query.workspaceId,
-            options,
-            runControl
-        });
-        sendJson(response, 200, body, { "cache-control": "no-store" });
-    } catch (error) {
-        recordRunError(response, error, options, actor, undefined, query.workspaceId);
-    }
-}
-
 async function listRuns(
     request: IncomingMessage,
     response: ServerResponse,
@@ -1269,7 +1243,6 @@ function recordRunError(
 }
 
 type RunControlRoute =
-    | { readonly kind: "capabilities" }
     | { readonly kind: "collection" }
     | { readonly kind: "request-lookup" }
     | { readonly kind: "analyses" }
@@ -1278,7 +1251,6 @@ type RunControlRoute =
     | { readonly kind: "comparison-decision"; readonly comparisonId: string };
 
 function runControlRoute(pathname: string): RunControlRoute | null {
-    if (pathname === CAPABILITIES_PATH) return { kind: "capabilities" };
     if (pathname === REQUEST_LOOKUP_PATH) return { kind: "request-lookup" };
     if (pathname === RUNS_PATH) return { kind: "collection" };
     if (pathname === ANALYSES_PATH) return { kind: "analyses" };
@@ -1305,14 +1277,6 @@ async function dispatchRunControlRoute(input: {
         case "request-lookup": {
             if (method === "GET") {
                 await lookupRunByRequest(request, response, pathname, actor, options, runControl);
-            } else {
-                sendMethodNotAllowed(response, "GET");
-            }
-            return;
-        }
-        case "capabilities": {
-            if (method === "GET") {
-                await getCapabilities(request, response, pathname, actor, options, runControl);
             } else {
                 sendMethodNotAllowed(response, "GET");
             }

@@ -60,6 +60,8 @@ autodev:
         - format_fix
         - build
         - git_commit
+        - delete_directory
+        - delete_file
 ---
 
 You are the root orchestrator. Plan, delegate bounded independent work through the configured orchestration layer when useful, integrate and validate child results, and preserve the active workspace boundary.

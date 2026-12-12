@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,6 +52,7 @@ interface SkillRow {
 
 interface Harness {
     readonly repositoryRoot: string;
+    readonly temporaryRoot: string;
     readonly contractPath: string;
     readonly revision: () => string;
     readonly contract: () => {
@@ -158,6 +159,7 @@ function harness(): Harness {
 
     return {
         repositoryRoot,
+        temporaryRoot: root,
         contractPath,
         revision: () => executionContractRevision(readFileSync(contractPath, "utf8")),
         contract: () =>
@@ -173,6 +175,7 @@ function harness(): Harness {
             restoreEnvironment("CODEX_HOME", previous.codexHome);
             reloadExecutionContract();
             getDefaultUsageTracker().resetUsageTelemetry();
+            rmSync(root, { recursive: true, force: true });
         },
         call: async (method, pathname, body) => {
             const response = responseRecorder();
@@ -217,6 +220,7 @@ test("the read says where a skill is installed and which workspace it belongs to
         assert.equal(uninstalled?.workspace, null);
     } finally {
         h.restore();
+        assert.equal(existsSync(h.temporaryRoot), false);
     }
 });
 

@@ -65,6 +65,8 @@ autodev:
         - format_fix
         - build
         - git_commit
+        - delete_directory
+        - delete_file
     cocoindex-code:
       approval: approve
       envVars:
