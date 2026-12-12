@@ -56,10 +56,27 @@ export const providerRoutingUpdateSchema = z.object(providerRoutingUpdateShape).
 export const providerRoutingUpdateRpcSchema = z
     .object({
         coordinatorSession: z.string().trim().min(1),
+        operatorActor: z.string().trim().min(1).optional(),
         ...providerRoutingUpdateShape
     })
     .strict()
     .superRefine(validateProviderRoutingUpdate);
+
+export class ProviderRoutingMutationError extends Error {
+    readonly code: string;
+
+    constructor(code: string, message: string) {
+        super(message);
+        this.code = code;
+    }
+}
+
+export interface ProviderRoutingUpdateRequest {
+    readonly provider: string;
+    readonly update: ProviderRoutingUpdateSettings;
+    readonly inventoryRole: string;
+    readonly operatorActor: string | null;
+}
 
 export interface ProviderRoutingUpdateSettings {
     readonly enabled?: boolean;

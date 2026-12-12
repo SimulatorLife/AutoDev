@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
+import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Parser, z } from "incur";
 
-import { controlApiProviderRolePatchResponseSchema, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
+import {
+    controlApiProviderRolePatchResponseSchema,
+    CONTROL_API_OPERATIONS_PATH,
+    CONTROL_API_PROVIDERS_OPERATION_NAME
+} from "@simulatorlife/autodev-core";
 
 import { didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -15,6 +21,10 @@ import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../s
 import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { XacpxOrchestrationError } from "../src/xacpx/orchestration-client.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "provider-reconciliation-secret-token-0123456789abcdef";
@@ -66,15 +76,24 @@ function request(method: string, url: string, body?: Record<string, unknown> | s
     }) as IncomingMessage;
 }
 
-function harness(persistNow: () => Promise<boolean> = async () => true): {
-    readonly restore: () => void;
+async function harness(): Promise<{
+    readonly restore: () => Promise<void>;
     readonly call: (
         method: string,
         pathname: string,
         body?: Record<string, unknown> | string,
         actor?: string
     ) => Promise<{ status: number; body: Record<string, unknown> | null }>;
-} {
+}> {
+    const directory = createShortTemporaryDirectory("provider-reconcile-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = path.join(directory, "xacpx.sock");
+    const orchestration = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        repositoryRoot: REPOSITORY_ROOT,
+        manager: new XacpxSessionManager()
+    });
+    const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
+    process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousOperators = process.env.AUTODEV_CONTROL_OPERATORS;
     const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
@@ -86,7 +105,7 @@ function harness(persistNow: () => Promise<boolean> = async () => true): {
     // test exercises what the runtime reports, not where it stores it, so the
     // persistence is replaced with a manager that reports success: the mutation
     // then lands in the live routing policy exactly as it does in production.
-    const originalPersistence = setDefaultPersistenceManager({ persistNow } as unknown as RouterPersistence);
+    const originalPersistence = setDefaultPersistenceManager({ persistNow: () => Promise.resolve(true) } as unknown as RouterPersistence);
 
     const restoreEnvironment = (name: string, previous: string | undefined): void => {
         if (previous === undefined) delete process.env[name];
@@ -94,7 +113,10 @@ function harness(persistNow: () => Promise<boolean> = async () => true): {
     };
 
     return {
-        restore: () => {
+        restore: async () => {
+            await orchestration.close();
+            rmSync(directory, { recursive: true, force: true });
+            restoreEnvironment("XACPX_ORCHESTRATION_SOCKET", previousSocket);
             setDefaultPersistenceManager(originalPersistence);
             restoreEnvironment("AUTODEV_CONTROL_API_TOKEN", previousToken);
             restoreEnvironment("AUTODEV_CONTROL_OPERATORS", previousOperators);
@@ -102,7 +124,7 @@ function harness(persistNow: () => Promise<boolean> = async () => true): {
         },
         call: async (method, pathname, body, actor) => {
             const response = responseRecorder();
-            await didHandleControlApiRequest(request(method, pathname, body, actor), response, pathname);
+            await didHandleControlApiRequest(request(method, pathname, body, actor), response, pathname, { repositoryRoot: REPOSITORY_ROOT });
             let parsed: Record<string, unknown> | null = null;
             if (response.body) {
                 try {
@@ -124,8 +146,9 @@ async function readProvider(
         body: Record<string, unknown> | null;
     }>
 ): Promise<ProviderRecord> {
-    const read = await call("GET", "/control/providers");
-    const providers = read.body?.providers as ProviderRecord[] | undefined;
+    const read = await call("GET", PROVIDERS_PATH);
+    const data = read.body?.data as { providers?: ProviderRecord[] } | undefined;
+    const providers = data?.providers;
     const provider = providers?.find((entry) => entry.id === PROVIDER);
     assert.ok(provider, `the providers read must carry ${PROVIDER}`);
     return provider;
@@ -133,6 +156,7 @@ async function readProvider(
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const PROVIDER_ROUTING_PATH = `${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`;
+const PROVIDERS_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
 const PROVIDER_INVENTORY = {
     observedAt: "2026-12-11T00:00:00.000Z",
     role: "orchestrator",
@@ -174,12 +198,24 @@ function createProviderOperationCli(events: string[], updateWorker?: () => void 
     return createAutoDevelopmentCli({
         environment,
         operatorActor: OPERATOR_ACTOR,
-        request: async (_socketPath, method) => {
+        request: async (_socketPath, method, parameters) => {
             if (method === "coordinator.register_external") return null;
             assert.equal(method, "provider.update");
-            events.push("worker.update");
-            await updateWorker?.();
-            return PROVIDER_INVENTORY;
+            const { coordinatorSession, operatorActor, provider, ...update } = parameters;
+            assert.equal(coordinatorSession, "provider-routing-parity");
+            assert.equal(operatorActor, OPERATOR_ACTOR);
+            assert.equal(typeof provider, "string");
+            try {
+                const result = await updateProviderRoutingControl({ provider: String(provider), ...update }, OPERATOR_ACTOR, async () => {
+                    events.push("worker.update");
+                    await updateWorker?.();
+                    return PROVIDER_INVENTORY;
+                });
+                return result.data;
+            } catch (error) {
+                if (error instanceof ProviderRoutingMutationError) throw new XacpxOrchestrationError(error.code, error.message);
+                throw error;
+            }
         }
     });
 }
@@ -279,12 +315,13 @@ test("the providers read carries each provider's own reconciliation view", async
     // The audit ring is process-wide, so an earlier spec's operation for the
     // same provider would otherwise decide what this one observes.
     resetOperationHistoryForTests();
-    const h = harness();
+    const h = await harness();
     try {
-        const read = await h.call("GET", "/control/providers");
+        const read = await h.call("GET", PROVIDERS_PATH);
         assert.equal(read.status, 200);
-        assert.equal(read.body?.schema, "autodev-control-providers-v5");
-        const providers = read.body?.providers as ProviderRecord[];
+        const data = read.body?.data as { schema?: string; providers?: ProviderRecord[] } | undefined;
+        assert.equal(data?.schema, "autodev-control-providers-v5");
+        const providers = data?.providers ?? [];
         assert.ok(providers.length > 0);
         for (const provider of providers) {
             const status = provider.reconciliation.status;
@@ -301,13 +338,13 @@ test("the providers read carries each provider's own reconciliation view", async
             assert.deepEqual(provider.reconciliation.history, []);
         }
     } finally {
-        h.restore();
+        await h.restore();
     }
 });
 
 test("the retired provider role, agent-model and enablement routes never reach provider mutation handlers", async () => {
     resetOperationHistoryForTests();
-    const h = harness();
+    const h = await harness();
     const before = ROUTING_POLICY.runtimeState();
     try {
         const retiredRoutes = [
@@ -328,13 +365,13 @@ test("the retired provider role, agent-model and enablement routes never reach p
             "the gateway records route retirement denials without entering provider mutation auditing"
         );
     } finally {
-        h.restore();
+        await h.restore();
     }
 });
 
 test("an applied provider write is observed on the next read", async () => {
     resetOperationHistoryForTests();
-    const h = harness();
+    const h = await harness();
     try {
         const before = await readProvider(h.call);
         const applied = await h.call("PATCH", `/control/providers/${PROVIDER}/limits`, { perSession: 3, acrossSessions: 8 });
@@ -355,7 +392,7 @@ test("an applied provider write is observed on the next read", async () => {
         assert.equal(after.reconciliation.history[0]?.action, "patch_provider_limits");
         assert.equal(after.reconciliation.history[0]?.resource, `/control/providers/${PROVIDER}/limits`);
     } finally {
-        h.restore();
+        await h.restore();
         ROUTING_POLICY.clearProviderLimits(PROVIDER);
     }
 });

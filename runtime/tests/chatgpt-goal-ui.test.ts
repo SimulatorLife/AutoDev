@@ -30,6 +30,7 @@ function createHostFixture() {
     const status = { textContent: elementText("status") };
     let clickHandler: ((event: { isTrusted: boolean }) => void) | undefined;
     let messageHandler: ((event: { source: unknown; data: Message }) => void) | undefined;
+    let globalsHandler: (() => void) | undefined;
     const button = {
         disabled: true,
         hidden: false,
@@ -46,6 +47,7 @@ function createHostFixture() {
         }
     };
     const window = {
+        openai: undefined as { toolOutput: unknown; toolResponseMetadata?: unknown } | undefined,
         chrome: {
             runtime: {
                 sendMessage(extensionId: string, message: Message, callback: (receipt: Message) => void) {
@@ -56,7 +58,8 @@ function createHostFixture() {
         },
         addEventListener(name: string, handler: (event: { source: unknown; data: Message }) => void) {
             if (name === "message") messageHandler = handler;
-            else assert.ok(["openai:set_globals", "pagehide"].includes(name));
+            else if (name === "openai:set_globals") globalsHandler = () => handler({ source: parent, data: {} });
+            else assert.equal(name, "pagehide");
         }
     };
     runInNewContext(script, {
@@ -99,6 +102,11 @@ function createHostFixture() {
         receive(data: Message, source: unknown = parent) {
             assert.ok(messageHandler);
             messageHandler({ source, data: { jsonrpc: "2.0", ...data } });
+        },
+        setGlobals(toolOutput: unknown, toolResponseMetadata?: unknown) {
+            window.openai = { toolOutput, toolResponseMetadata };
+            assert.ok(globalsHandler);
+            globalsHandler();
         },
         click(isTrusted = true) {
             assert.ok(clickHandler);
@@ -171,6 +179,45 @@ test("pending enrollment widget recovers private proof after the bridge reconnec
     host.receive({ method: "ui/resource-teardown", id: 42 });
     host.advance(60_000);
     assert.equal(host.extensionMessages.length, 1);
+});
+
+test("pending enrollment received through ChatGPT host globals retrieves missing private proof after initialization", () => {
+    for (const beforeInitialization of [true, false]) {
+        const host = createHostFixture();
+        const enrollment = {
+            state: "awaiting_identity",
+            enrollmentId: "a1c355b2-e13b-4f35-9de0-ac7c521a12ac",
+            expiresAt: new Date(60_000).toISOString()
+        };
+        const pending = { status: "enrollment_pending", enrollment };
+        const init = { id: 1, result: { protocolVersion: "2026-01-26", hostCapabilities: { serverTools: {} } } };
+        if (beforeInitialization) host.setGlobals(pending);
+        host.receive(init);
+        if (!beforeInitialization) host.setGlobals(pending);
+        host.advance(10_000);
+        assert.deepEqual(host.messages.at(-1)?.params, {
+            name: "workspace__get_goal",
+            arguments: { enrollmentProofFor: enrollment.enrollmentId }
+        });
+        const proof = { enrollmentId: enrollment.enrollmentId, expiresAt: enrollment.expiresAt, token: "e".repeat(64), extensionId: "a".repeat(32) };
+        host.receive({
+            id: host.messages.at(-1)?.id,
+            result: { structuredContent: { status: "unbound", enrollment }, _meta: { autodevEnrollmentProof: proof } }
+        });
+        assert.deepEqual(host.extensionMessages, [
+            {
+                extensionId: proof.extensionId,
+                message: { type: "autodev-enrollment-proof-v1", token: proof.token, expiresAt: proof.expiresAt }
+            }
+        ]);
+        assert.equal(
+            host.messages.some((message) => message.method === "ui/message"),
+            false
+        );
+        host.receive({ method: "ui/resource-teardown", id: 42 });
+        host.advance(60_000);
+        assert.equal(host.extensionMessages.length, 1);
+    }
 });
 
 test("goal probe sends exactly one harmless host request after a trusted click", () => {

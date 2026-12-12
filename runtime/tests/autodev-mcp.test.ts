@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
@@ -23,11 +25,14 @@ import {
 import { Cli, Mcp, Schema, z } from "incur";
 
 import { getControlApiProviderModelDiscoverySnapshot, setControlApiProviderModelDiscoverySource } from "../src/control-api/model-catalog.ts";
+import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
+import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-catalog-rpc.ts";
+import { XacpxSessionManager } from "../src/xacpx/manager.ts";
+import { requestXacpxOrchestration } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
@@ -802,10 +807,12 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     const codexHome = createShortTemporaryDirectory("autodev-mcp-chatgpt-", DAEMON_SOCKET_RESERVED_BYTES);
     const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
     const coordinatorSession = `autodev-mcp-test-${randomUUID()}`;
+    const manager = new XacpxSessionManager();
     const orchestration = await startXacpxOrchestrationIpcServer({
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
-        manager: createScriptedAcpManager(async () => "unused")
+        manager,
+        updateProviderRouting: createProviderRoutingRpcHandler((role) => manager.providerInventory(role))
     });
     const previousProviderDiscovery = getControlApiProviderModelDiscoverySnapshot();
     const previousCodexAssignment = ROUTING_POLICY.assignmentFor("codex", "subagent");
@@ -817,11 +824,17 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         displayName: null,
         routeability: { status: "supported" as const }
     };
-    const originalPersistence = setDefaultPersistenceManager({
-        async persistNow() {
-            return true;
-        }
-    } as unknown as RouterPersistence);
+    let persistCalls = 0;
+    const stateFile = path.join(codexHome, "router-state.json");
+    const originalPersistence = setDefaultPersistenceManager(
+        new RouterPersistence({
+            stateFile,
+            getSnapshot: () => {
+                persistCalls += 1;
+                return { ...ROUTING_POLICY.runtimeState() };
+            }
+        })
+    );
     t.after(async () => {
         await orchestration.close();
         setControlApiProviderModelDiscoverySource(previousProviderDiscovery ? () => previousProviderDiscovery : null);
@@ -874,6 +887,76 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
     await assertRecentSessionParity(cli, client, diagnosticQueries);
     await assertSessionDiagnostics(client, diagnosticQueries);
     await assertProviderRouting(client);
+    assert.equal(persistCalls, 1, "the Router persists the mutation exactly once");
+    const agentCli = createAutoDevelopmentCli({
+        environment: {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: `agent-${coordinatorSession}`,
+            XACPX_ORCHESTRATION_SOCKET: socketPath
+        }
+    });
+    const agentClient = await connectMcp(agentCli);
+    const agentUpdate = await mcpToolCall(agentClient, "update-provider-routing", {
+        provider: "codex",
+        scope: "subagent",
+        priority: 2
+    });
+    assert.notEqual(agentUpdate?.isError, true, JSON.stringify(agentUpdate));
+    const agentInventory = objectResult(agentUpdate);
+    const codex = (agentInventory.providers as Array<Record<string, unknown>>).find((provider) => provider.id === "codex");
+    assert.ok(codex);
+    assert.equal(ROUTING_POLICY.assignmentFor("codex", "subagent")?.priority, 2);
+    assert.equal(ROUTING_POLICY.assignmentFor("codex", "subagent")?.model, "gpt-6-luna");
+    assert.equal(persistCalls, 2, "an admitted MCP frontend uses the same owner without a separate local write");
+
+    // A separate frontend process has no Router persistence owner. This is the
+    // installed MCP failure mode, which same-process fixtures used to mask.
+    const frontend = await promisify(execFile)(
+        process.execPath,
+        [
+            "--input-type=module",
+            "-e",
+            `import { createAutoDevelopmentCli } from "./runtime/src/operations/autodev.ts";
+             await createAutoDevelopmentCli().serve(["update-provider-routing", "--provider", "codex", "--scope", "subagent", "--priority", "3", "--json"]);`
+        ],
+        {
+            cwd: REPOSITORY_ROOT,
+            env: {
+                ...process.env,
+                AUTODEV_AGENT_ROLE: "orchestrator",
+                AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+                AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+                AUTODEV_XACPX_COORDINATOR_SESSION: `external-${coordinatorSession}`,
+                XACPX_ORCHESTRATION_SOCKET: socketPath
+            },
+            timeout: 20_000
+        }
+    );
+    assert.ok(frontend.stdout.includes("codex"), frontend.stdout);
+    assert.equal(ROUTING_POLICY.assignmentFor("codex", "subagent")?.priority, 3);
+    assert.equal(ROUTING_POLICY.assignmentFor("codex", "subagent")?.model, "gpt-6-luna");
+    assert.equal(persistCalls, 3, "a real separate frontend persists only through the Router IPC owner");
+    const savedState = JSON.parse(readFileSync(stateFile, "utf8")) as Record<string, unknown>;
+    assert.deepEqual(savedState.roleAssignments, ROUTING_POLICY.runtimeState().roleAssignments);
+
+    const foreignCoordinator = `foreign-${coordinatorSession}`;
+    await requestXacpxOrchestration(socketPath, "coordinator.register_external", {
+        coordinatorSession: foreignCoordinator,
+        workspace: codexHome
+    });
+    await assert.rejects(
+        requestXacpxOrchestration(socketPath, "provider.update", {
+            coordinatorSession: foreignCoordinator,
+            provider: "codex",
+            scope: "subagent",
+            priority: 1
+        }),
+        /require the AutoDev repository coordinator/u
+    );
+    assert.equal(persistCalls, 3, "a foreign workspace cannot persist Router configuration");
 });
 
 test("canonical read operations have CLI, MCP, and HTTP execution and validation parity", async (t) => {

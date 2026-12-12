@@ -38,7 +38,7 @@ export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
     return tools.has("set_goal") || tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
 }
-const GOAL_UI_VERSION = "4.5.1";
+const GOAL_UI_VERSION = "4.5.2";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
@@ -599,13 +599,28 @@ export const GOAL_UI_HTML = `<!doctype html>
     }
     return true;
   };
-  const readHostEnrollmentProof = () => {
-    const host = window.openai;
-    const envelope = host?.toolResponseMetadata;
-    const meta = envelope?.mcp_tool_result?._meta ?? envelope?.call_tool_result?._meta ?? envelope?._meta ?? envelope;
-    return publishEnrollmentProof(host?.toolOutput, meta);
+  // Both host delivery surfaces must recover a pending enrollment even when
+  // the initial tool result arrives without its private proof metadata.
+  const observePendingEnrollment = (result, ...metadata) => {
+    if (closed || interrupted || result?.status !== "enrollment_pending") return false;
+    if (metadata.some((meta) => publishEnrollmentProof(result, meta))) return true;
+    const enrollment = result.enrollment;
+    if (enrollmentProof && enrollmentProof.enrollmentId === enrollment?.enrollmentId &&
+        enrollmentProof.expiresAt === enrollment?.expiresAt) return true;
+    if (enrollmentProof) clearEnrollmentProof();
+    heading.textContent = "AutoDev goal enrollment";
+    button.hidden = true;
+    summary.textContent = "The request is retained without browser mutation.";
+    status.textContent = "Host identity proof is not available; waiting for the bridge.";
+    scheduleProofRefresh(enrollment);
+    return true;
   };
-  window.addEventListener("openai:set_globals", readHostEnrollmentProof);
+  const hostEnrollmentMetadata = () => {
+    const envelope = window.openai?.toolResponseMetadata;
+    return envelope?.mcp_tool_result?._meta ?? envelope?.call_tool_result?._meta ?? envelope?._meta ?? envelope;
+  };
+  const readHostEnrollmentResult = () => observePendingEnrollment(window.openai?.toolOutput, hostEnrollmentMetadata());
+  window.addEventListener("openai:set_globals", readHostEnrollmentResult);
   window.addEventListener("pagehide", clearEnrollmentProof);
   window.addEventListener("message", (event) => {
     if (event.source !== parent || event.data?.jsonrpc !== "2.0") return;
@@ -646,19 +661,10 @@ export const GOAL_UI_HTML = `<!doctype html>
       ready = true;
       serverTools = !!data.result.hostCapabilities?.serverTools;
       post({ method: "ui/notifications/initialized" });
-      if (!readHostEnrollmentProof()) refresh();
+      if (!readHostEnrollmentResult()) refresh();
     } else if (ready && data.method === "ui/notifications/tool-result") {
       const result = data.params?.structuredContent;
-      if (result?.status === "enrollment_pending") {
-        if (!publishEnrollmentProof(result, data.params?._meta) && !readHostEnrollmentProof()) {
-          heading.textContent = "AutoDev goal enrollment";
-          button.hidden = true;
-          summary.textContent = "The request is retained without browser mutation.";
-          status.textContent = "Host identity proof is not available; waiting for the bridge.";
-          scheduleProofRefresh(result.enrollment);
-        }
-        return;
-      }
+      if (observePendingEnrollment(result, data.params?._meta, hostEnrollmentMetadata())) return;
       clearEnrollmentProof();
       if (result?.status === "set" || result?.status === "updated") {
         heading.textContent = "AutoDev goal";

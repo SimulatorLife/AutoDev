@@ -44,7 +44,7 @@ import { operatorCodexHome } from "../shared/codex-login.ts";
 import { MAX_DELEGATION_OPERATION_TASKS, verifyDelegationContext, type XacpxTaskProvenance } from "../shared/execution-context.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
-import { providerRoutingUpdateRpcSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
+import { ProviderRoutingMutationError, type ProviderRoutingUpdateRequest, providerRoutingUpdateRpcSchema } from "../shared/provider-routing-contract.ts";
 import {
     isReadOnlyXacpxRpc,
     isSameXacpxCoordinatorSession,
@@ -118,6 +118,7 @@ class OrchestrationRpcError extends Error {
 export interface XacpxOrchestrationIpcOptions {
     readonly socketPath: string;
     readonly manager: XacpxSessionManager;
+    readonly updateProviderRouting?: (request: ProviderRoutingUpdateRequest) => Promise<unknown>;
     /**
   Catalogue startup may register an identity, but cannot launch agents.
   */
@@ -191,12 +192,6 @@ function nonEmptyString(value: unknown): string | null {
     return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-interface ProviderRoutingUpdateRequest {
-    readonly provider: string;
-    readonly update: ProviderRoutingUpdateSettings;
-    readonly inventoryRole: string;
-}
-
 function parseProviderRoutingUpdate(parameters: Record<string, unknown>): ProviderRoutingUpdateRequest | null {
     const parsed = providerRoutingUpdateRpcSchema.safeParse(parameters);
     if (!parsed.success) return null;
@@ -209,7 +204,7 @@ function parseProviderRoutingUpdate(parameters: Record<string, unknown>): Provid
     const normalizedScope = scope ?? (normalizedAgentRole ? "subagent" : undefined);
     const update = {
         ...(enabled !== undefined && { enabled }),
-        ...(normalizedScope && { scope: normalizedScope }),
+        ...(scope && { scope }),
         ...(normalizedAgentRole && { agentRole: normalizedAgentRole }),
         ...(priority !== undefined && { priority }),
         ...(model !== undefined && { model: model as string | null }),
@@ -218,7 +213,8 @@ function parseProviderRoutingUpdate(parameters: Record<string, unknown>): Provid
     return {
         provider,
         update,
-        inventoryRole: normalizedAgentRole ?? (normalizedScope === "orchestrator" ? "orchestrator" : "default")
+        inventoryRole: normalizedAgentRole ?? (normalizedScope === "orchestrator" ? "orchestrator" : "default"),
+        operatorActor: parsed.data.operatorActor ?? null
     };
 }
 
@@ -1390,11 +1386,24 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                 if (!coordinatorSession) {
                     throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "coordinatorSession is required");
                 }
+                const workspaceRoot = coordinators.get(coordinatorSession)?.workspaceRoot;
+                const mutationRoot = options.repositoryRoot ?? (environment.AUTODEV_REPO_ROOT?.trim() || repositoryRoot);
+                if (!workspaceRoot || physicalPath(workspaceRoot) !== physicalPath(mutationRoot)) {
+                    throw new OrchestrationRpcError(
+                        "ORCHESTRATION_INVALID_REQUEST",
+                        "Provider routing updates require the AutoDev repository coordinator."
+                    );
+                }
                 const request = parseProviderRoutingUpdate(parameters);
                 if (!request) {
                     throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "provider.update settings are invalid or incomplete");
                 }
-                return manager.updateProviderRouting(request.provider, request.update, request.inventoryRole);
+                // The Router owns policy and its persistence connection. Frontends
+                // only submit the mutation; they never write a process-local copy.
+                if (!options.updateProviderRouting) {
+                    throw new OrchestrationRpcError("ORCHESTRATION_INVALID_REQUEST", "Provider routing mutation is unavailable on this Router.");
+                }
+                return await options.updateProviderRouting(request);
             }
 
             case "group.new": {
@@ -1963,7 +1972,10 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
                             socket.write(`${JSON.stringify(response)}\n`);
                         }
                     } catch (error) {
-                        const code = error instanceof OrchestrationRpcError ? error.code : "ORCHESTRATION_INTERNAL_ERROR";
+                        const code =
+                            error instanceof OrchestrationRpcError || error instanceof ProviderRoutingMutationError
+                                ? error.code
+                                : "ORCHESTRATION_INTERNAL_ERROR";
                         const response: XacpxRpcResponse = {
                             id: requestId,
                             ok: false,

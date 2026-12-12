@@ -21,7 +21,9 @@ import { providerMutationReconciliation } from "./provider-reconciliation.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { hasRoleContract } from "../shared/execution-contract.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
-import { providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
+import { ProviderRoutingMutationError, type ProviderRoutingUpdateRequest, providerRoutingUpdateSchema, type ProviderRoutingUpdateSettings } from "../shared/provider-routing-contract.ts";
+
+export { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";
 
 const UNKNOWN_PROVIDER_ERROR = "autodev_control_api_unknown_provider";
 const UNKNOWN_PROVIDER_MESSAGE = "Unknown provider.";
@@ -31,13 +33,16 @@ const ROUTING_SYNC_ERROR = "autodev_control_api_provider_routing_sync_failed";
 const EMPTY_REASONING_EFFORTS: ReadonlySet<unknown> = new Set([undefined, null, ""]);
 const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "auto", "disabled"]);
 
-export class ProviderRoutingMutationError extends Error {
-    readonly code: string;
-
-    constructor(code: string, message: string) {
-        super(message);
-        this.code = code;
-    }
+/** Bind the canonical mutation to the live Router's inventory and persistence owner. */
+export function createProviderRoutingRpcHandler(readInventory: (role: string) => unknown) {
+    return async (request: ProviderRoutingUpdateRequest): Promise<unknown> => {
+        const result = await updateProviderRoutingControl(
+            { provider: request.provider, ...request.update },
+            request.operatorActor,
+            () => Promise.resolve(readInventory(request.inventoryRole))
+        );
+        return result.data;
+    };
 }
 
 type ProviderRoutingRequest = ProviderRoutingUpdateSettings & {

@@ -2483,23 +2483,6 @@ export class XacpxSessionManager {
         });
     }
 
-    updateProviderRouting(
-        provider: string,
-        update: {
-            readonly enabled?: boolean;
-            readonly scope?: "orchestrator" | "subagent";
-            readonly agentRole?: string;
-            readonly priority?: 1 | 2 | 3 | "auto" | "disabled";
-            readonly model?: string | null;
-            readonly reasoningEffort?: string | null;
-        },
-        inventoryRole: string
-    ) {
-        if (!this.policy.updateProviderSettings(provider, update))
-            throw new Error("The requested provider routing update is invalid or the provider is unknown.");
-        return this.providerInventory(inventoryRole);
-    }
-
     providerInventory(role: string) {
         const normalizedRole = role.trim().toLowerCase();
         if (!hasRoleContract(normalizedRole)) throw new Error(`Unknown agent role '${role}'.`);

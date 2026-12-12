@@ -132,7 +132,6 @@ import { mcpAppliedView } from "../control-api/mcp-applied.ts";
 import { mcpRuntimeView } from "../control-api/mcp-runtime.ts";
 import { defaultMcpCodexHome, McpServerMutationError, updateMcpServer } from "../control-api/mcp-mutations.ts";
 import { auditMutation } from "../control-api/operation-audit.ts";
-import { ProviderRoutingMutationError, updateProviderRoutingControl } from "../control-api/provider-routing-mutations.ts";
 import { QualificationRunUnavailableError, qualificationView } from "../control-api/qualification.ts";
 import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
 import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
@@ -160,10 +159,10 @@ import { fetchRouterStatus } from "../router/status-client.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
-import { providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
+import { ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD, providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
-import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
+import { requestXacpxOrchestration, XacpxOrchestrationError } from "../xacpx/orchestration-client.ts";
 import {
     AutoDevelopmentDiagnosticsError,
     lookupAutoDevelopmentTaskEvidence,
@@ -1231,15 +1230,20 @@ export function createAutoDevelopmentCli({
                             reasoningEffort: options.reasoningEffort === null ? null : options.reasoningEffort.trim()
                         })
                     };
-                    const result = await updateProviderRoutingControl(routingUpdate, operatorActor, async () =>
-                        providerInventorySchema.parse(
+                    try {
+                        return providerRoutingUpdateOutputSchema.parse(
                             await callRouter(scope, "provider.update", {
                                 coordinatorSession: scope.coordinatorSession,
+                                ...(operatorActor?.trim() && { operatorActor: operatorActor.trim() }),
                                 ...routingUpdate
                             })
-                        )
-                    );
-                    return providerRoutingUpdateOutputSchema.parse(result.data);
+                        );
+                    } catch (routingError) {
+                        if (routingError instanceof XacpxOrchestrationError && routingError.code.startsWith("autodev_control_api_")) {
+                            throw new ProviderRoutingMutationError(routingError.code, routingError.message);
+                        }
+                        throw routingError;
+                    }
                 })
         })
         .command("get-session-diagnostics", {

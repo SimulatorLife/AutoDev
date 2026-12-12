@@ -22,6 +22,7 @@ import {
 } from "../control-api/request-handler.ts";
 import { setControlApiProviderCliVersionSource, setControlApiProviderQuotaAxiSource } from "../control-api/provider-catalog.ts";
 import { setControlApiProviderModelDiscoverySource } from "../control-api/model-catalog.ts";
+import { createProviderRoutingRpcHandler } from "../control-api/provider-routing-mutations.ts";
 import { setControlApiLiveSessionsSource } from "../control-api/live-agent-source.ts";
 import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../operations/autodev-diagnostics.ts";
 import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";
@@ -44,6 +45,7 @@ import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 
 const IS_MAIN = isEntryPoint(import.meta.url);
+const updateProviderRouting = createProviderRoutingRpcHandler((role) => SHARED_XACPX_SESSION_MANAGER.providerInventory(role));
 
 async function closeRetiredXacpxIpcHandle(handle: XacpxOrchestrationIpcHandle): Promise<void> {
     try {
@@ -473,6 +475,7 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                         const handle = await startXacpxOrchestrationIpcServer({
                             socketPath: workerXacpxSocket,
                             manager: SHARED_XACPX_SESSION_MANAGER,
+                            updateProviderRouting,
                             ...(workerGenerationId && {
                                 onActiveOperationsChanged: (activeExecutions: number) => {
                                     if (!process.connected || !process.send) return;
@@ -498,7 +501,8 @@ export function startRouterServer(port = PORT, host = HOST): Server {
                         const socketPath = resolveXacpxPublicSocketPath(undefined, process.env);
                         void startXacpxOrchestrationIpcServer({
                             socketPath,
-                            manager: SHARED_XACPX_SESSION_MANAGER
+                            manager: SHARED_XACPX_SESSION_MANAGER,
+                            updateProviderRouting
                         })
                             .then((handle) => {
                                 if (isCleanedUp || processShutdown) {
