@@ -51,6 +51,7 @@ import {
     GOAL_UI_STATUS_TOOL,
     GOAL_UI_TOOL,
     GOAL_UI_URI,
+    goalUiToolMetadata,
     hasGoalContinuationWidget,
     hasGoalUiResource
 } from "./chatgpt-goal-ui.ts";
@@ -279,10 +280,8 @@ function verifyGoalToolSchemas(tool: Tool, shortName: string): void {
 function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidget: boolean): void {
     if (!tool.name.startsWith(prefix)) return;
     const shortName = tool.name.slice(prefix.length);
-    const isDiagnostic = shortName === GOAL_UI_TOOL;
-    const isContinuation = shortName === GOAL_CONTINUE_TOOL;
-    const expectedUi = hasContinuationWidget || isDiagnostic ? { resourceUri: GOAL_UI_URI } : undefined;
-    if ((isDiagnostic || isContinuation) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
+    const expectedUi = goalUiToolMetadata(shortName, hasContinuationWidget)._meta?.ui;
+    if ((expectedUi || shortName === GOAL_CONTINUE_TOOL) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
         throw new ApprovedMcpInventoryError("goal_ui_tool_metadata_mismatch", "Approved goal UI tool metadata is missing or invalid");
     }
     if (

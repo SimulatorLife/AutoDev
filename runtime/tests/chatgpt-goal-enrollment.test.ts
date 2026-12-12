@@ -27,6 +27,7 @@ import {
     type ChatgptTurnState,
     isChatgptTurnInProgress
 } from "../src/mcp/chatgpt-browser-turns.ts";
+import { GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, CONTINUATION_PROMPT_PREFIX } from "../src/mcp/chatgpt-goals.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { activateEnrolledGoal, createWorkspaceControlServer, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
@@ -906,6 +907,9 @@ test("without a browser bridge a /goal fails closed and names the explicit fallb
     try {
         await server.connect(serverTransport);
         await client.connect(clientTransport);
+        const { tools } = await client.listTools();
+        assert.deepEqual(tools.find((tool) => tool.name === "set_goal")?._meta?.ui, { resourceUri: GOAL_UI_URI });
+        assert.equal((await client.listResources()).resources[0]?.uri, GOAL_UI_URI);
         const refused = await client.callTool({ name: "set_goal", arguments: goalInput(A, "AutoDev") });
         assert.equal(refused.isError, true);
         assert.match(JSON.stringify(refused.content), /needs the AutoDev browser bridge/u);

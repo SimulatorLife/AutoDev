@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess,execFileSync, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -37,7 +37,8 @@ import {
     CHATGPT_MCP_POOL_TOKEN_ENV,
     classifyXacpxStartupFailure,
     type GatewayAdmission,
-    startChatgptBackendPool} from "../src/mcp/chatgpt-backend-pool.ts";
+    startChatgptBackendPool
+} from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend, filesystemSandboxProfile, observeGoalFilesystemPaths } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_STATUS_TOOL, GOAL_UI_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, summarizeGoalEvidence } from "../src/mcp/chatgpt-goals.ts";
@@ -58,7 +59,8 @@ import {
     runChatgptTunnelDaemon,
     tunnelClientMcpEnvironment,
     tunnelMetadata,
-    validateRuntimeKey} from "../src/platform/chatgpt-tunnel-install.ts";
+    validateRuntimeKey
+} from "../src/platform/chatgpt-tunnel-install.ts";
 import {
     dependencyEnvironment,
     ensureMcpGateway,
@@ -72,7 +74,8 @@ import {
     resolveSupergateway,
     runMcpGatewayDaemon,
     superviseChild,
-    verifyPublishedInventory} from "../src/platform/mcp-gateway-service.ts";
+    verifyPublishedInventory
+} from "../src/platform/mcp-gateway-service.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { chatgptTunnelMutationSchema } from "../src/shared/core-contract.ts";
@@ -539,6 +542,8 @@ test(
             assert.ok(client.getServerCapabilities()?.resources);
             const goalProbe = tools.tools.find((tool) => tool.name === "workspace__" + GOAL_UI_TOOL);
             assert.deepEqual(goalProbe?._meta?.ui, { resourceUri: GOAL_UI_URI });
+            const goalStart = tools.tools.find((tool) => tool.name === "workspace__set_goal");
+            assert.deepEqual(goalStart?._meta?.ui, { resourceUri: GOAL_UI_URI });
             const resources = await client.listResources();
             assert.deepEqual(
                 resources.resources.map((resource) => resource.uri),

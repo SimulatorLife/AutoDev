@@ -35,8 +35,15 @@ export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
     return tools.has(GOAL_CONTINUE_TOOL) && tools.has(GOAL_CONTINUE_BRIDGE_TOOL);
 }
 
+export function goalUiToolMetadata(tool: string, hasContinuationWidget: boolean): { _meta?: { ui: { resourceUri: string } } } {
+    return tool === "set_goal" || tool === GOAL_UI_TOOL || (tool === GOAL_CONTINUE_TOOL && hasContinuationWidget)
+        ? { _meta: { ui: { resourceUri: GOAL_UI_URI } } }
+        : {};
+}
+
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
-    return tools.has("set_goal") || tools.has(GOAL_UI_TOOL) || hasGoalContinuationWidget(tools);
+    const hasContinuationWidget = hasGoalContinuationWidget(tools);
+    return [...tools].some((tool) => goalUiToolMetadata(tool, hasContinuationWidget)._meta !== undefined);
 }
 const GOAL_UI_VERSION = "4.5.2";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;

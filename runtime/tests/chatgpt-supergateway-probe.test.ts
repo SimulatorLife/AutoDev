@@ -229,7 +229,8 @@ test("installer inventory verifies the advertised lifecycle schemas", async () =
         const descriptor: Tool = {
             name,
             inputSchema: advertisedInput(input),
-            outputSchema: outputSchema(output)
+            outputSchema: outputSchema(output),
+            ...(shortName === "set_goal" && { _meta: { ui: { resourceUri: GOAL_UI_URI } } })
         };
         const verify = (tool: Tool) =>
             verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools: [...tools, tool] }) }), [...expectedTools, name], workspacePrefix);
@@ -243,7 +244,24 @@ test("installer inventory verifies the advertised lifecycle schemas", async () =
             }),
             /goal input schema/u
         );
-        await assert.rejects(verify({ name, inputSchema: descriptor.inputSchema }), /goal output schema/u);
+        await assert.rejects(verify({ ...descriptor, outputSchema: undefined }), /goal output schema/u);
+    }
+});
+
+test("installer inventory rejects an absent or stale enrollment widget link even when the probe is correct", async () => {
+    const { tools } = await fixture().listTools();
+    const name = workspacePrefix + "set_goal";
+    const descriptor: Tool = {
+        name,
+        inputSchema: advertisedInput(chatgptGoalStartToolInputSchema),
+        outputSchema: outputSchema(chatgptGoalStartOutputSchema),
+        _meta: { ui: { resourceUri: GOAL_UI_URI } }
+    };
+    const verify = (tool: Tool) =>
+        verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools: [...tools, tool] }) }), [...expectedTools, name], workspacePrefix);
+    await verify(descriptor);
+    for (const meta of [{}, { ui: {} }, { ui: { resourceUri: "ui://autodev/stale.html" } }]) {
+        await assert.rejects(verify({ ...descriptor, _meta: meta }), /goal UI tool metadata/u);
     }
 });
 
