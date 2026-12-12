@@ -283,6 +283,14 @@ function mcpOperationPolicy(catalog: CanonicalOperationCatalog, method: string, 
 }
 
 const HTTP_STATUS_BY_OPERATION_ERROR = new Map<string, number>([
+    // Playtesting session-context refusals, raised by every Playtesting
+    // operation before it reads anything.
+    ["autodev_control_playtesting_invalid_request", 400],
+    ["autodev_control_playtesting_invalid_session", 400],
+    ["autodev_control_playtesting_session_required", 401],
+    ["autodev_control_playtesting_forbidden", 403],
+    ["autodev_control_playtesting_workspace_not_found", 404],
+    ["autodev_control_playtesting_workspace_catalog_unavailable", 503],
     ["autodev_task_lookup_unavailable", 503],
     ["autodev_chatgpt_lookup_store_unavailable", 503],
     ["autodev_chatgpt_aliases_unavailable", 503],

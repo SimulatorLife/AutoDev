@@ -113,6 +113,18 @@ function isPlaytestingCapabilitiesResponse(value: unknown, workspaceId: string):
 }
 
 /**
+Whether a probe answered with one of the current Playtesting surface's own
+typed refusals. The probe workspace is deliberately unregistered, so a typed
+refusal (for example `workspace_not_found`) proves the current route serves;
+only an unknown path does not.
+*/
+function isCurrentPlaytestingRefusal(body: unknown): boolean {
+    const error = isRecord(body) && isRecord(body.error) ? body.error : null;
+    const code = error && typeof error.code === "string" ? error.code : "";
+    return code.startsWith("autodev_control_playtesting_") && code !== "autodev_control_playtesting_unknown_path";
+}
+
+/**
 The discovery response, as the shared schema states it, and the providers this
 Console checkout expects to find in it.
 
@@ -187,7 +199,8 @@ async function verifyPlaytestingRoutes(request: ControlApiProbe): Promise<void> 
         throw unavailableError(`the Playtesting capabilities operation returned HTTP ${playtesting.response.status}`);
     }
     const capabilities = isRecord(playtesting.body) ? playtesting.body.data : undefined;
-    if (!playtesting.response.ok || !isPlaytestingCapabilitiesResponse(capabilities, DEV_PROBE_WORKSPACE_ID)) {
+    const isCurrentCapabilities = playtesting.response.ok && isPlaytestingCapabilitiesResponse(capabilities, DEV_PROBE_WORKSPACE_ID);
+    if (!isCurrentCapabilities && !isCurrentPlaytestingRefusal(playtesting.body)) {
         throw startupError("the current Playtesting capabilities operation response is missing");
     }
 
@@ -200,13 +213,9 @@ async function verifyPlaytestingRoutes(request: ControlApiProbe): Promise<void> 
     if (readiness.response.status === 401 || readiness.response.status === 403) {
         throw authorizationError();
     }
-    const readinessError = isRecord(readiness.body) && isRecord(readiness.body.error) ? readiness.body.error : null;
-    const readinessCode = readinessError && typeof readinessError.code === "string" ? readinessError.code : "";
     const parsedReadiness = controlApiPlaytestingReadinessResponseSchema.safeParse(readiness.body);
     const currentReadinessResponse = parsedReadiness.success && parsedReadiness.data.workspaceId === DEV_PROBE_WORKSPACE_ID;
-    const currentReadinessError =
-        readinessCode.startsWith("autodev_control_playtesting_") && readinessCode !== "autodev_control_playtesting_unknown_path";
-    if (!currentReadinessResponse && !currentReadinessError) {
+    if (!currentReadinessResponse && !isCurrentPlaytestingRefusal(readiness.body)) {
         throw startupError("the Playtesting readiness endpoint is missing");
     }
 }

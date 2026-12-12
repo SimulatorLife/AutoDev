@@ -1,16 +1,440 @@
+diff --git a/dist/Cli.d.ts b/dist/Cli.d.ts
+index 8dd617f..e1af077 100644
+--- a/dist/Cli.d.ts
++++ b/dist/Cli.d.ts
+@@ -240,6 +240,8 @@ export declare namespace create {
+             ok: (data: InferReturn<output>, meta?: {
+                 cta?: CtaBlock | undefined;
+             }) => never;
++            /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++            mcp?: Mcp.RequestContext | undefined;
+             options: InferOutput<options>;
+             /** Variables set by middleware. */
+             var: InferVars<vars>;
+@@ -519,6 +521,8 @@ type CommandDefinition<args extends z.ZodObject<any> | undefined = undefined, en
+         }) => never;
+         /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+         request?: Request | undefined;
++        /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++        mcp?: Mcp.RequestContext | undefined;
+         options: InferOutput<options>;
+         /** Variables set by middleware. */
+         var: InferVars<vars>;
+diff --git a/dist/Cli.js b/dist/Cli.js
+index 4d6e56c..0bd9406 100644
+--- a/dist/Cli.js
++++ b/dist/Cli.js
+@@ -1775,10 +1775,18 @@ async function fetchImpl(name, commands, req, options = {}) {
+         return new Response('Not Found', { status: 404 });
+     }
+     // Parse options from search params (GET) or body (non-GET)
+-    let inputOptions = {};
+-    if (req.method === 'GET')
+-        for (const [key, value] of url.searchParams)
+-            inputOptions[key] = value;
++    let inputOptions = Object.create(null);
++    if (req.method === 'GET' || req.method === 'DELETE') {
++        for (const [key, value] of url.searchParams) {
++            const previous = inputOptions[key];
++            if (previous === undefined)
++                inputOptions[key] = value;
++            else if (Array.isArray(previous))
++                inputOptions[key] = [...previous, value];
++            else
++                inputOptions[key] = [previous, value];
++        }
++    }
+     else {
+         try {
+             const contentType = req.headers.get('content-type') ?? '';
+@@ -1830,6 +1838,21 @@ async function fetchImpl(name, commands, req, options = {}) {
+     if ('fetchGateway' in resolved)
+         return resolved.fetchGateway.fetch(req);
+     const { command, path, rest } = resolved;
++    if (req.method === 'GET' || req.method === 'DELETE') {
++        const optionsSchema = options.globals
++            ? z.object({ ...command.options?.shape, ...options.globals.schema.shape })
++            : command.options;
++        const properties = optionsSchema
++            ? Schema.toJsonSchema(optionsSchema, { io: 'input' }).properties
++            : undefined;
++        if (isRecord(properties)) {
++            for (const [key, schema] of Object.entries(properties)) {
++                if (isRecord(schema) && schema.type === 'array' && typeof inputOptions[key] === 'string') {
++                    inputOptions[key] = [inputOptions[key]];
++                }
++            }
++        }
++    }
+     const groupMiddlewares = 'middlewares' in resolved ? resolved.middlewares : [];
+     return executeCommand(path, command, rest, inputOptions, req, start, {
+         ...options,
+diff --git a/dist/Mcp.d.ts b/dist/Mcp.d.ts
+index 05b9cab..c57c202 100644
+--- a/dist/Mcp.d.ts
++++ b/dist/Mcp.d.ts
+@@ -1,9 +1,16 @@
+-import type { InputRequiredResult, McpServer } from '@modelcontextprotocol/server';
++import type { InputRequiredResult, McpServer, ServerContext } from '@modelcontextprotocol/server';
+ import type { Readable, Writable } from 'node:stream';
+ import { z } from 'zod';
+ import * as Command from './internal/command.js';
+ import { type FormattedCtaBlock } from './internal/cta.js';
+ import type { Handler as MiddlewareHandler } from './middleware.js';
++/** Request-scoped MCP metadata and cancellation context for a command invocation. */
++export type RequestContext = {
++    /** Metadata from the original MCP request, excluding the protocol envelope. */
++    _meta?: ServerContext['mcpReq']['_meta'] | undefined;
++    /** Aborted when the MCP caller cancels this request. */
++    signal: ServerContext['mcpReq']['signal'];
++};
+ /** Starts a stdio MCP server that exposes commands as tools. Serves the 2026-07-28 protocol and the 2025 `initialize` handshake. */
+ export declare function serve<const globals extends z.ZodObject<any> | undefined = undefined>(name: string, version: string, commands: Map<string, any>, options?: serve.Options<globals>): Promise<void>;
+ /** @internal Creates an MCP server instance with every command tool registered. Stdio serves one per connection; HTTP serves one per request. */
+diff --git a/dist/Mcp.js b/dist/Mcp.js
+index 88b0d10..7943276 100644
+--- a/dist/Mcp.js
++++ b/dist/Mcp.js
+@@ -343,6 +343,10 @@ async function runTool(tool, params, options = {}) {
+         parseMode: 'flat',
+         path: tool.name,
+         elicit: options.elicit,
++        mcp: options.extra && {
++            _meta: options.extra.mcpReq._meta,
++            signal: options.extra.mcpReq.signal,
++        },
+         request: options.request,
+         vars: options.vars,
+         version: options.version,
+@@ -459,12 +463,18 @@ function registerDirectTool(server, tool, options) {
+     // `x-mcp-header` asks 2026-07-28 HTTP clients to mirror the argument into `Mcp-Param-{name}`.
+     for (const [key, header] of Object.entries(tool.headers ?? {}))
+         mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header });
+-    const hasInput = Object.keys(mergedShape).length > 0;
++    const strictInput = [
++        tool.command.args,
++        tool.command.options,
++        options.globals,
++    ].some((schema) => schema !== undefined &&
++        Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false);
++    const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape);
+     server.registerTool(tool.name, {
+         ...(tool.title ? { title: tool.title } : undefined),
+         ...(tool.icons ? { icons: tool.icons } : undefined),
+         ...(tool.description ? { description: tool.description } : undefined),
+-        ...(hasInput ? { inputSchema: z.object(mergedShape) } : undefined),
++        inputSchema,
+         ...(tool.outputSchema
+             ? { outputSchema: options.fromJsonSchema(tool.outputSchema) }
+             : undefined),
+@@ -478,9 +488,9 @@ function registerDirectTool(server, tool, options) {
+             }
+             : undefined),
+     }, async (...callArgs) => {
+-        // registerTool passes (args, extra) when inputSchema is set, (extra) when not.
+-        const params = hasInput ? callArgs[0] : {};
+-        const extra = hasInput ? callArgs[1] : callArgs[0];
++        // registerTool always passes (args, extra) because every tool gets an input schema.
++        const params = callArgs[0];
++        const extra = callArgs[1];
+         // The SDK has already parsed `params` with `mergedShape`, so globals are not parsed again.
+         return callTool(tool, params, { ...callOptions(options, extra), parsed: true });
+     });
+diff --git a/dist/Openapi.js b/dist/Openapi.js
+index 07335ad..cb51c1b 100644
+--- a/dist/Openapi.js
++++ b/dist/Openapi.js
+@@ -9,12 +9,13 @@ export function fromCli(cli, options = {}) {
+     if (!commands)
+         throw new Error('No commands registered on this CLI instance');
+     const paths = {};
++    const schemas = {};
+     const globals = Cli.toGlobals.get(cli)?.schema;
+     const root = Cli.toRootDefinition.get(cli);
+     if (root)
+-        addCommand(paths, [], root, globals);
++        addCommand(paths, [], root, globals, schemas);
+     for (const [name, entry] of commands)
+-        addEntry(paths, splitCommandName(name), entry, globals);
++        addEntry(paths, splitCommandName(name), entry, globals, schemas);
+     return {
+         openapi: '3.2.0',
+         info: {
+@@ -25,33 +26,34 @@ export function fromCli(cli, options = {}) {
+                 : undefined),
+         },
+         ...(options.servers ? { servers: options.servers } : undefined),
++        ...(Object.keys(schemas).length ? { components: { schemas } } : undefined),
+         paths,
+     };
+ }
+-function addEntry(paths, segments, entry, globals) {
++function addEntry(paths, segments, entry, globals, schemas) {
+     if ('_alias' in entry)
+         return;
+     if ('_fetch' in entry)
+         return;
+     if ('_group' in entry) {
+         if (entry.root)
+-            addCommand(paths, segments, entry.root, globals);
++            addCommand(paths, segments, entry.root, globals, schemas);
+         for (const [name, child] of entry.commands)
+-            addEntry(paths, [...segments, ...splitCommandName(name)], child, globals);
++            addEntry(paths, [...segments, ...splitCommandName(name)], child, globals, schemas);
+         return;
+     }
+-    addCommand(paths, segments, entry, globals);
++    addCommand(paths, segments, entry, globals, schemas);
+ }
+ function splitCommandName(name) {
+     return name.split(/\s+/).filter(Boolean);
+ }
+-function addCommand(paths, segments, command, globals) {
++function addCommand(paths, segments, command, globals, schemas) {
+     // Globals are read from the same query or body as options and win over a same-named option.
+     const options = globals
+         ? z.object({ ...command.options?.shape, ...globals.shape })
+         : command.options;
+-    const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined;
+-    const optionsSchema = options ? Schema.toJsonSchema(options) : undefined;
++    const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined;
++    const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined;
+     const outputSchema = command.output ? Schema.toJsonSchema(command.output) : undefined;
+     const args = objectProperties(argsSchema);
+     const requiredArgs = new Set(requiredProperties(argsSchema));
+@@ -71,12 +73,13 @@ function addCommand(paths, segments, command, globals) {
+                     ...(requiredProperties(optionsSchema).includes(name) ? { required: true } : undefined),
+                     schema,
+                 });
++        const id = operationId(segments, method, variant.args);
+         const operation = {
+-            operationId: operationId(segments, method, variant.args),
++            operationId: id,
+             ...(command.description ? { summary: command.description } : undefined),
+             ...(parameters.length ? { parameters } : undefined),
+             ...requestBody(method, optionsSchema),
+-            responses: responses(outputSchema),
++            responses: responses(componentizeOutputSchema(outputSchema, id, schemas)),
+         };
+         const item = (paths[variant.path] ?? {});
+         item[method] = operation;
+@@ -188,6 +191,76 @@ function objectProperties(schema) {
+ function requiredProperties(schema) {
+     return (schema?.required ?? []);
+ }
++function componentizeOutputSchema(schema, operationId, schemas) {
++    if (!schema || !hasRootSchemaReference(schema))
++        return schema;
++    const componentName = `IncurOutput_${operationId}`;
++    const componentSchema = structuredClone(schema);
++    const definitionComponents = new Map();
++    const definitions = [];
++    for (const group of ['$defs', 'definitions']) {
++        const entries = componentSchema[group];
++        if (entries === null || typeof entries !== 'object' || Array.isArray(entries))
++            continue;
++        for (const [name, definition] of Object.entries(entries)) {
++            const definitionComponentName = `${componentName}_Definition_${definitions.length}`;
++            definitionComponents.set(`${group}/${encodePointerSegment(name)}`, definitionComponentName);
++            definitions.push({ componentName: definitionComponentName, schema: definition });
++        }
++        delete componentSchema[group];
++    }
++    for (const definition of definitions) {
++        const definitionSchema = structuredClone(definition.schema);
++        rewriteRootSchemaReferences(definitionSchema, componentName, definitionComponents);
++        schemas[definition.componentName] = definitionSchema;
++    }
++    rewriteRootSchemaReferences(componentSchema, componentName, definitionComponents);
++    schemas[componentName] = componentSchema;
++    return { $ref: `#/components/schemas/${componentName}` };
++}
++function hasRootSchemaReference(value) {
++    if (Array.isArray(value))
++        return value.some(hasRootSchemaReference);
++    if (value === null || typeof value !== 'object')
++        return false;
++    const record = value;
++    const reference = record.$ref;
++    return ((typeof reference === 'string' && (reference === '#' || reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/'))) || Object.values(record).some(hasRootSchemaReference));
++}
++function rewriteRootSchemaReferences(value, componentName, definitionComponents) {
++    if (Array.isArray(value)) {
++        for (const item of value)
++            rewriteRootSchemaReferences(item, componentName, definitionComponents);
++        return;
++    }
++    if (value === null || typeof value !== 'object')
++        return;
++    const record = value;
++    const reference = record.$ref;
++    if (typeof reference === 'string') {
++        if (reference === '#')
++            record.$ref = `#/components/schemas/${componentName}`;
++        else {
++            const definitionPrefix = reference.startsWith('#/$defs/')
++                ? '$defs/'
++                : reference.startsWith('#/definitions/')
++                    ? 'definitions/'
++                    : undefined;
++            if (definitionPrefix) {
++                const [name, ...rest] = reference.slice(definitionPrefix.length + 2).split('/');
++                const target = definitionComponents.get(`${definitionPrefix}${name}`);
++                if (target) {
++                    record.$ref = `#/components/schemas/${target}${rest.length ? `/${rest.join('/')}` : ''}`;
++                }
++            }
++        }
++    }
++    for (const child of Object.values(record))
++        rewriteRootSchemaReferences(child, componentName, definitionComponents);
++}
++function encodePointerSegment(value) {
++    return value.replace(/~/g, '~0').replace(/\//g, '~1');
++}
+ function operationId(segments, method, args) {
+     const raw = [...segments, ...(args.length ? [args.join(' ')] : [])].join(' ');
+     const pascal = raw.replace(/(?:^|[\s_-]+)(\w)/g, (_, char) => char.toUpperCase());
+diff --git a/dist/Parser.js b/dist/Parser.js
+index 0401216..98715ef 100644
+--- a/dist/Parser.js
++++ b/dist/Parser.js
+@@ -241,7 +241,9 @@ function isBooleanOption(name, schema) {
+     const field = schema.shape[name];
+     if (!field)
+         return false;
+-    return unwrap(field).constructor.name === 'ZodBoolean';
++    const inner = unwrap(field);
++    const def = inner.def;
++    return inner.constructor.name === 'ZodBoolean' || (def.type === 'literal' && Array.from(def.values).includes(true));
+ }
+ /** Checks if an option is a count type (z.count()). */
+ function isCountOption(name, schema) {
+@@ -340,6 +342,11 @@ function coerce(value, name, schema) {
+         return value;
+     const inner = unwrap(field);
+     const typeName = inner.constructor.name;
++    if (typeof value === 'string') {
++        const numericLiteral = coerceNumericLiteral(value, field);
++        if (numericLiteral !== undefined)
++            return numericLiteral;
++    }
+     if (inner.def.type === 'number' && typeof value === 'string') {
+         return Number(value);
+     }
+@@ -348,6 +355,25 @@ function coerce(value, name, schema) {
+     }
+     return value;
+ }
++function coerceNumericLiteral(value, schema) {
++    const def = schema.def;
++    if (def.innerType)
++        return coerceNumericLiteral(value, def.innerType);
++    if (def.type === 'union') {
++        for (const option of def.options) {
++            const numericLiteral = coerceNumericLiteral(value, option);
++            if (numericLiteral !== undefined)
++                return numericLiteral;
++        }
++    }
++    if (def.type === 'literal') {
++        for (const literal of def.values) {
++            if (typeof literal === 'number' && String(literal) === value)
++                return literal;
++        }
++    }
++    return undefined;
++}
+ /**
+  * Parses known global options from argv, passing unknown flags and positionals through to `rest`.
+  *
+diff --git a/dist/internal/command.d.ts b/dist/internal/command.d.ts
+index 65ad0e9..e1a87fb 100644
+--- a/dist/internal/command.d.ts
++++ b/dist/internal/command.d.ts
+@@ -1,6 +1,7 @@
+ import { z } from 'zod';
+ import type { FieldError } from '../Errors.js';
+ import type { Handler as MiddlewareHandler } from '../middleware.js';
++import type { RequestContext as McpRequestContext } from '../Mcp.js';
+ /** @internal Sentinel symbol for `ok()` and `error()` return values. */
+ declare const sentinel: unique symbol;
+ /** @internal CTA block for command output. */
+@@ -132,6 +133,8 @@ export declare namespace execute {
+         path: string;
+         /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+         request?: Request | undefined;
++        /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++        mcp?: McpRequestContext | undefined;
+         /** `c.elicit` for an MCP tool call. Defaults to one that fails with `ELICITATION_UNSUPPORTED`. */
+         elicit?: ReturnType<typeof elicitation>['elicit'] | undefined;
+         /** Vars schema for middleware variables. */
+diff --git a/dist/internal/command.js b/dist/internal/command.js
+index 3c1ff05..28592b0 100644
+--- a/dist/internal/command.js
++++ b/dist/internal/command.js
+@@ -6,7 +6,7 @@ import { toJsonSchema } from '../Schema.js';
+ const sentinel = Symbol.for('incur.sentinel');
+ /** @internal Unified command execution used by CLI, HTTP, and MCP transports. */
+ export async function execute(command, options) {
+-    const { argv, inputOptions, agent, format, formatExplicit, name, path, version, envSource = process.env, env: envSchema, globals = {}, vars: varsSchema, middlewares = [], request, elicit = elicitation().elicit, } = options;
++    const { argv, inputOptions, agent, format, formatExplicit, name, path, version, envSource = process.env, env: envSchema, globals = {}, vars: varsSchema, middlewares = [], request, mcp, elicit = elicitation().elicit, } = options;
+     const displayName = options.displayName ?? name;
+     const parseMode = options.parseMode ?? 'argv';
+     const varsMap = varDefaults(varsSchema);
+@@ -66,6 +66,7 @@ export async function execute(command, options) {
+             ok: okFn,
+             options: parsedOptions,
+             request,
++            ...(mcp && { mcp }),
+             var: varsMap,
+             version,
+         });
+@@ -126,6 +127,7 @@ export async function execute(command, options) {
+                 globals,
+                 name,
+                 request,
++                ...(mcp && { mcp }),
+                 set(key, value) {
+                     varsMap[key] = value;
+                 },
+diff --git a/dist/middleware.d.ts b/dist/middleware.d.ts
+index bf9fbe9..594ed90 100644
+--- a/dist/middleware.d.ts
++++ b/dist/middleware.d.ts
+@@ -1,5 +1,6 @@
+ import type { z } from 'zod';
+ import type * as Formatter from './Formatter.js';
++import type { RequestContext as McpRequestContext } from './Mcp.js';
+ /** @internal Infers the output type of a vars schema, or `{}` if undefined. */
+ type InferVars<vars extends z.ZodObject<any> | undefined> = vars extends z.ZodObject<any> ? z.output<vars> : {};
+ /** @internal Infers the output type of an env schema, or `{}` if undefined. */
+@@ -47,6 +48,8 @@ export type Context<vars extends z.ZodObject<any> | undefined = undefined, env e
+     name: string;
+     /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+     request?: Request | undefined;
++    /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++    mcp?: McpRequestContext | undefined;
+     /** Set a typed variable for downstream middleware and handlers. */
+     set<key extends string & keyof InferVars<vars>>(key: key, value: InferVars<vars>[key]): void;
+     /** Variables set by upstream middleware. */
 diff --git a/src/Cli.ts b/src/Cli.ts
-index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b2d7f692e 100644
+index 72ac0e1..0e8f4b3 100644
 --- a/src/Cli.ts
 +++ b/src/Cli.ts
-@@ -720,5 +720,7 @@
-           globals: InferOutput<globals>
-           /** The CLI name. */
+@@ -722,6 +722,8 @@ export declare namespace create {
            name: string
            /** Return a success result with optional metadata (e.g. CTAs). */
            ok: (data: InferReturn<output>, meta?: { cta?: CtaBlock | undefined }) => never
 +          /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
 +          mcp?: Mcp.RequestContext | undefined
-@@ -2494,4 +2496,10 @@
+           options: InferOutput<options>
+           /** Variables set by middleware. */
+           var: InferVars<vars>
+@@ -2491,9 +2493,15 @@ async function fetchImpl(
+   }
+ 
+   // Parse options from search params (GET) or body (non-GET)
 -  let inputOptions: Record<string, unknown> = {}
 -  if (req.method === 'GET') for (const [key, value] of url.searchParams) inputOptions[key] = value
 -  else {
@@ -24,7 +448,11 @@ index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b
 +    }
 +  } else {
      try {
-@@ -2560,7 +2568,22 @@
+       const contentType = req.headers.get('content-type') ?? ''
+       if (contentType.includes('application/json'))
+@@ -2558,6 +2566,21 @@ async function fetchImpl(
+   if ('fetchGateway' in resolved) return resolved.fetchGateway.fetch(req)
+ 
    const { command, path, rest } = resolved
 +  if (req.method === 'GET' || req.method === 'DELETE') {
 +    const optionsSchema = options.globals
@@ -44,34 +472,112 @@ index 72ac0e128edd3619143b0832ef3a6a08062a5e5e..722b3a4a975147689b5e904f545b2d2b
    const groupMiddlewares = 'middlewares' in resolved ? resolved.middlewares : []
    return executeCommand(path, command, rest, inputOptions, req, start, {
      ...options,
-     groupMiddlewares,
-   })
- }
-@@ -4381,2 +4404,4 @@
+@@ -4380,6 +4403,8 @@ type CommandDefinition<
+     ok: (data: InferReturn<output>, meta?: { cta?: CtaBlock | undefined }) => never
      /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
      request?: Request | undefined
 +    /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
 +    mcp?: Mcp.RequestContext | undefined
+     options: InferOutput<options>
+     /** Variables set by middleware. */
+     var: InferVars<vars>
+diff --git a/src/Mcp.ts b/src/Mcp.ts
+index 2539c45..ab9f5ac 100644
+--- a/src/Mcp.ts
++++ b/src/Mcp.ts
+@@ -1,4 +1,4 @@
+-import type { InputRequiredResult, McpServer } from '@modelcontextprotocol/server'
++import type { InputRequiredResult, McpServer, ServerContext } from '@modelcontextprotocol/server'
+ import type { Readable, Writable } from 'node:stream'
+ import { z } from 'zod'
+ 
+@@ -10,6 +10,15 @@ import type { Handler as MiddlewareHandler } from './middleware.js'
+ import * as Parser from './Parser.js'
+ import * as Schema from './Schema.js'
+ 
++/** Request-scoped MCP metadata and cancellation context for a command invocation. */
++export type RequestContext = {
++  /** Metadata from the original MCP request, excluding the protocol envelope. */
++  _meta?: ServerContext['mcpReq']['_meta'] | undefined
++  /** Aborted when the MCP caller cancels this request. */
++  signal: ServerContext['mcpReq']['signal']
++}
++
++
+ /** Starts a stdio MCP server that exposes commands as tools. Serves the 2026-07-28 protocol and the 2025 `initialize` handshake. */
+ export async function serve<const globals extends z.ZodObject<any> | undefined = undefined>(
+   name: string,
+@@ -647,6 +656,10 @@ async function runTool(
+     parseMode: 'flat',
+     path: tool.name,
+     elicit: options.elicit,
++    mcp: options.extra && {
++      _meta: options.extra.mcpReq._meta,
++      signal: options.extra.mcpReq.signal,
++    },
+     request: options.request,
+     vars: options.vars,
+     version: options.version,
+@@ -916,7 +929,16 @@ function registerDirectTool(
+   // `x-mcp-header` asks 2026-07-28 HTTP clients to mirror the argument into `Mcp-Param-{name}`.
+   for (const [key, header] of Object.entries(tool.headers ?? {}))
+     mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header })
+-  const hasInput = Object.keys(mergedShape).length > 0
++  const strictInput = [
++    tool.command.args,
++    tool.command.options,
++    options.globals,
++  ].some(
++    (schema) =>
++      schema !== undefined &&
++      Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false,
++  )
++  const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape)
+ 
+   server.registerTool(
+     tool.name,
+@@ -924,7 +946,7 @@ function registerDirectTool(
+       ...(tool.title ? { title: tool.title } : undefined),
+       ...(tool.icons ? { icons: tool.icons } : undefined),
+       ...(tool.description ? { description: tool.description } : undefined),
+-      ...(hasInput ? { inputSchema: z.object(mergedShape) } : undefined),
++      inputSchema,
+       ...(tool.outputSchema
+         ? { outputSchema: options.fromJsonSchema(tool.outputSchema) }
+         : undefined),
+@@ -939,9 +961,9 @@ function registerDirectTool(
+         : undefined),
+     },
+     async (...callArgs: any[]) => {
+-      // registerTool passes (args, extra) when inputSchema is set, (extra) when not.
+-      const params = hasInput ? (callArgs[0] as Record<string, unknown>) : {}
+-      const extra = hasInput ? callArgs[1] : callArgs[0]
++      // registerTool always passes (args, extra) because every tool gets an input schema.
++      const params = callArgs[0] as Record<string, unknown>
++      const extra = callArgs[1] as ServerContext
+       // The SDK has already parsed `params` with `mergedShape`, so globals are not parsed again.
+       return callTool(tool, params, { ...callOptions(options, extra), parsed: true })
+     },
 diff --git a/src/Openapi.ts b/src/Openapi.ts
-index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b353010f47e482 100644
+index d7d0898..f255627 100644
 --- a/src/Openapi.ts
 +++ b/src/Openapi.ts
-@@ -80,10 +80,12 @@
+@@ -80,10 +80,12 @@ export function fromCli(cli: Cli.Cli<any, any, any, any>, options: GenerateOptio
    if (!commands) throw new Error('No commands registered on this CLI instance')
  
    const paths: NonNullable<Document['paths']> = {}
 +  const schemas: Record<string, Record<string, unknown>> = {}
    const globals = Cli.toGlobals.get(cli)?.schema
    const root = Cli.toRootDefinition.get(cli as unknown as Cli.Root)
+-  if (root) addCommand(paths, [], root, globals)
+-  for (const [name, entry] of commands) addEntry(paths, splitCommandName(name), entry, globals)
 +  if (root) addCommand(paths, [], root, globals, schemas)
 +  for (const [name, entry] of commands)
 +    addEntry(paths, splitCommandName(name), entry, globals, schemas)
--  if (root) addCommand(paths, [], root, globals)
--  for (const [name, entry] of commands) addEntry(paths, splitCommandName(name), entry, globals)
  
    return {
      openapi: '3.2.0',
-@@ -95,6 +97,7 @@
+@@ -95,6 +97,7 @@ export function fromCli(cli: Cli.Cli<any, any, any, any>, options: GenerateOptio
          : undefined),
      },
      ...(options.servers ? { servers: options.servers } : undefined),
@@ -79,7 +585,7 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
      paths,
    }
  }
-@@ -181,16 +184,17 @@
+@@ -181,16 +184,17 @@ function addEntry(
    segments: string[],
    entry: any,
    globals: z.ZodObject<any> | undefined,
@@ -88,19 +594,19 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
    if ('_alias' in entry) return
    if ('_fetch' in entry) return
    if ('_group' in entry) {
-+    if (entry.root) addCommand(paths, segments, entry.root, globals, schemas)
 -    if (entry.root) addCommand(paths, segments, entry.root, globals)
++    if (entry.root) addCommand(paths, segments, entry.root, globals, schemas)
      for (const [name, child] of entry.commands)
-+      addEntry(paths, [...segments, ...splitCommandName(name)], child, globals, schemas)
 -      addEntry(paths, [...segments, ...splitCommandName(name)], child, globals)
++      addEntry(paths, [...segments, ...splitCommandName(name)], child, globals, schemas)
      return
    }
-+  addCommand(paths, segments, entry, globals, schemas)
 -  addCommand(paths, segments, entry, globals)
++  addCommand(paths, segments, entry, globals, schemas)
  }
  
  function splitCommandName(name: string) {
-@@ -202,6 +206,7 @@
+@@ -202,13 +206,14 @@ function addCommand(
    segments: string[],
    command: any,
    globals: z.ZodObject<any> | undefined,
@@ -108,28 +614,32 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
  ) {
    // Globals are read from the same query or body as options and win over a same-named option.
    const options = globals
-@@ -210,2 +214,2 @@
+     ? z.object({ ...command.options?.shape, ...globals.shape })
+     : command.options
 -  const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined
 -  const optionsSchema = options ? Schema.toJsonSchema(options) : undefined
 +  const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined
 +  const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined
-@@ -230,12 +235,13 @@
+   const outputSchema = command.output ? Schema.toJsonSchema(command.output) : undefined
+   const args = objectProperties(argsSchema)
+   const requiredArgs = new Set(requiredProperties(argsSchema))
+@@ -230,12 +235,13 @@ function addCommand(
            schema,
          })
  
 +    const id = operationId(segments, method, variant.args)
      const operation: OperationObject = {
-+      operationId: id,
 -      operationId: operationId(segments, method, variant.args),
++      operationId: id,
        ...(command.description ? { summary: command.description } : undefined),
        ...(parameters.length ? { parameters } : undefined),
        ...requestBody(method, optionsSchema),
-+      responses: responses(componentizeOutputSchema(outputSchema, id, schemas)),
 -      responses: responses(outputSchema),
++      responses: responses(componentizeOutputSchema(outputSchema, id, schemas)),
      }
  
      const item = (paths[variant.path] ?? {}) as PathItemObject
-@@ -359,6 +365,88 @@
+@@ -359,6 +365,88 @@ function requiredProperties(schema: Record<string, unknown> | undefined) {
    return (schema?.required ?? []) as string[]
  }
  
@@ -218,430 +728,11 @@ index d7d0898ba385819184cc10016c2e6fd7b328d21d..c3346b51881b2d4e6e9f8d8719b35301
  function operationId(segments: string[], method: HttpMethod, args: string[]) {
    const raw = [...segments, ...(args.length ? [args.join(' ')] : [])].join(' ')
    const pascal = raw.replace(/(?:^|[\s_-]+)(\w)/g, (_, char: string) => char.toUpperCase())
-diff --git a/src/Mcp.ts b/src/Mcp.ts
-index 2539c455f8d70ca55b927728a94bdbf2483b26b1..0199a0c0c23b7e1a01f8bdaf4cf0a7c72acd8bfa 100644
---- a/src/Mcp.ts
-+++ b/src/Mcp.ts
-@@ -1,1 +1,1 @@
--import type { InputRequiredResult, McpServer } from '@modelcontextprotocol/server'
-+import type { InputRequiredResult, McpServer, ServerContext } from '@modelcontextprotocol/server'
-@@ -11,1 +11,10 @@
- import * as Schema from './Schema.js'
-+
-+/** Request-scoped MCP metadata and cancellation context for a command invocation. */
-+export type RequestContext = {
-+  /** Metadata from the original MCP request, excluding the protocol envelope. */
-+  _meta?: ServerContext['mcpReq']['_meta'] | undefined
-+  /** Aborted when the MCP caller cancels this request. */
-+  signal: ServerContext['mcpReq']['signal']
-+}
-+
-@@ -649,3 +658,7 @@
-     path: tool.name,
-     elicit: options.elicit,
-+    mcp: options.extra && {
-+      _meta: options.extra.mcpReq._meta,
-+      signal: options.extra.mcpReq.signal,
-+    },
-     request: options.request,
-@@ -917,3 +930,12 @@ function registerDirectTool(
-   for (const [key, header] of Object.entries(tool.headers ?? {}))
-     mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header })
--  const hasInput = Object.keys(mergedShape).length > 0
-+  const strictInput = [
-+    tool.command.args,
-+    tool.command.options,
-+    options.globals,
-+  ].some(
-+    (schema) =>
-+      schema !== undefined &&
-+      Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false,
-+  )
-+  const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape)
-@@ -924,5 +933,5 @@ function registerDirectTool(
-       ...(tool.title ? { title: tool.title } : undefined),
-       ...(tool.icons ? { icons: tool.icons } : undefined),
-       ...(tool.description ? { description: tool.description } : undefined),
--      ...(hasInput ? { inputSchema: z.object(mergedShape) } : undefined),
-+      inputSchema,
-       ...(tool.outputSchema
-@@ -942,3 +951,3 @@ function registerDirectTool(
--      // registerTool passes (args, extra) when inputSchema is set, (extra) when not.
--      const params = hasInput ? (callArgs[0] as Record<string, unknown>) : {}
--      const extra = hasInput ? callArgs[1] : callArgs[0]
-+      // registerTool always passes (args, extra) because every tool gets an input schema.
-+      const params = callArgs[0] as Record<string, unknown>
-+      const extra = callArgs[1] as ServerContext
-diff --git a/dist/Mcp.js b/dist/Mcp.js
-index 88b0d102b99a87db69f74d7b8cbe6224dd87bec1..18c374403880996f2d61e601188dd1365337dc74 100644
---- a/dist/Mcp.js
-+++ b/dist/Mcp.js
-@@ -344,3 +344,7 @@
-         path: tool.name,
-         elicit: options.elicit,
-+        mcp: options.extra && {
-+            _meta: options.extra.mcpReq._meta,
-+            signal: options.extra.mcpReq.signal,
-+        },
-         request: options.request,
-@@ -460,3 +464,9 @@ function registerDirectTool(server, tool, options) {
-     for (const [key, header] of Object.entries(tool.headers ?? {}))
-         mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header });
--    const hasInput = Object.keys(mergedShape).length > 0;
-+    const strictInput = [
-+        tool.command.args,
-+        tool.command.options,
-+        options.globals,
-+    ].some((schema) => schema !== undefined &&
-+        Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false);
-+    const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape);
-@@ -464,5 +474,5 @@ function registerDirectTool(server, tool, options) {
-         ...(tool.title ? { title: tool.title } : undefined),
-         ...(tool.icons ? { icons: tool.icons } : undefined),
-         ...(tool.description ? { description: tool.description } : undefined),
--        ...(hasInput ? { inputSchema: z.object(mergedShape) } : undefined),
-+        inputSchema,
-         ...(tool.outputSchema
-@@ -481,3 +491,3 @@ function registerDirectTool(server, tool, options) {
--        // registerTool passes (args, extra) when inputSchema is set, (extra) when not.
--        const params = hasInput ? callArgs[0] : {};
--        const extra = hasInput ? callArgs[1] : callArgs[0];
-+        // registerTool always passes (args, extra) because every tool gets an input schema.
-+        const params = callArgs[0];
-+        const extra = callArgs[1];
-diff --git a/dist/Cli.js b/dist/Cli.js
-index 4d6e56ccdac24cccb70980b3cd01ab19edce2280..0bd94060382f31db06997c24e9c74ddf1d3261cc 100644
---- a/dist/Cli.js
-+++ b/dist/Cli.js
-@@ -1778,6 +1778,14 @@
--    let inputOptions = {};
--    if (req.method === 'GET')
--        for (const [key, value] of url.searchParams)
--            inputOptions[key] = value;
--    else {
-+    let inputOptions = Object.create(null);
-+    if (req.method === 'GET' || req.method === 'DELETE') {
-+        for (const [key, value] of url.searchParams) {
-+            const previous = inputOptions[key];
-+            if (previous === undefined)
-+                inputOptions[key] = value;
-+            else if (Array.isArray(previous))
-+                inputOptions[key] = [...previous, value];
-+            else
-+                inputOptions[key] = [previous, value];
-+        }
-+    }
-+    else {
-         try {
-@@ -1832,7 +1840,22 @@
-     const { command, path, rest } = resolved;
-+    if (req.method === 'GET' || req.method === 'DELETE') {
-+        const optionsSchema = options.globals
-+            ? z.object({ ...command.options?.shape, ...options.globals.schema.shape })
-+            : command.options;
-+        const properties = optionsSchema
-+            ? Schema.toJsonSchema(optionsSchema, { io: 'input' }).properties
-+            : undefined;
-+        if (isRecord(properties)) {
-+            for (const [key, schema] of Object.entries(properties)) {
-+                if (isRecord(schema) && schema.type === 'array' && typeof inputOptions[key] === 'string') {
-+                    inputOptions[key] = [inputOptions[key]];
-+                }
-+            }
-+        }
-+    }
-     const groupMiddlewares = 'middlewares' in resolved ? resolved.middlewares : [];
-     return executeCommand(path, command, rest, inputOptions, req, start, {
-         ...options,
-         groupMiddlewares,
-     });
- }
-diff --git a/dist/Openapi.js b/dist/Openapi.js
-index 9a76b38501b139e87fe5200e64e4017c89c1b971..a9734875583ff8f765eff3fe56b1969d681ec2a8 100644
---- a/dist/Openapi.js
-+++ b/dist/Openapi.js
-@@ -9,12 +9,13 @@
-     if (!commands)
-         throw new Error('No commands registered on this CLI instance');
-     const paths = {};
-+    const schemas = {};
-     const globals = Cli.toGlobals.get(cli)?.schema;
-     const root = Cli.toRootDefinition.get(cli);
-     if (root)
-+        addCommand(paths, [], root, globals, schemas);
--        addCommand(paths, [], root, globals);
-     for (const [name, entry] of commands)
-+        addEntry(paths, splitCommandName(name), entry, globals, schemas);
--        addEntry(paths, splitCommandName(name), entry, globals);
-     return {
-         openapi: '3.2.0',
-         info: {
-@@ -25,27 +26,28 @@
-                 : undefined),
-         },
-         ...(options.servers ? { servers: options.servers } : undefined),
-+        ...(Object.keys(schemas).length ? { components: { schemas } } : undefined),
-         paths,
-     };
- }
-+function addEntry(paths, segments, entry, globals, schemas) {
--function addEntry(paths, segments, entry, globals) {
-     if ('_alias' in entry)
-         return;
-     if ('_fetch' in entry)
-         return;
-     if ('_group' in entry) {
-         if (entry.root)
-+            addCommand(paths, segments, entry.root, globals, schemas);
--            addCommand(paths, segments, entry.root, globals);
-         for (const [name, child] of entry.commands)
-+            addEntry(paths, [...segments, ...splitCommandName(name)], child, globals, schemas);
--            addEntry(paths, [...segments, ...splitCommandName(name)], child, globals);
-         return;
-     }
-+    addCommand(paths, segments, entry, globals, schemas);
--    addCommand(paths, segments, entry, globals);
- }
- function splitCommandName(name) {
-     return name.split(/\s+/).filter(Boolean);
- }
-+function addCommand(paths, segments, command, globals, schemas) {
--function addCommand(paths, segments, command, globals) {
-     // Globals are read from the same query or body as options and win over a same-named option.
-     const options = globals
-         ? z.object({ ...command.options?.shape, ...globals.shape })
-@@ -53,2 +55,2 @@
--    const argsSchema = command.args ? Schema.toJsonSchema(command.args) : undefined;
--    const optionsSchema = options ? Schema.toJsonSchema(options) : undefined;
-+    const argsSchema = command.args ? Schema.toJsonSchema(command.args, { io: 'input' }) : undefined;
-+    const optionsSchema = options ? Schema.toJsonSchema(options, { io: 'input' }) : undefined;
-@@ -71,12 +73,13 @@
-                     ...(requiredProperties(optionsSchema).includes(name) ? { required: true } : undefined),
-                     schema,
-                 });
-+        const id = operationId(segments, method, variant.args);
-         const operation = {
-+            operationId: id,
--            operationId: operationId(segments, method, variant.args),
-             ...(command.description ? { summary: command.description } : undefined),
-             ...(parameters.length ? { parameters } : undefined),
-             ...requestBody(method, optionsSchema),
-+            responses: responses(componentizeOutputSchema(outputSchema, id, schemas)),
--            responses: responses(outputSchema),
-         };
-         const item = (paths[variant.path] ?? {});
-         item[method] = operation;
-@@ -188,6 +191,76 @@
- function requiredProperties(schema) {
-     return (schema?.required ?? []);
- }
-+function componentizeOutputSchema(schema, operationId, schemas) {
-+    if (!schema || !hasRootSchemaReference(schema))
-+        return schema;
-+    const componentName = `IncurOutput_${operationId}`;
-+    const componentSchema = structuredClone(schema);
-+    const definitionComponents = new Map();
-+    const definitions = [];
-+    for (const group of ['$defs', 'definitions']) {
-+        const entries = componentSchema[group];
-+        if (entries === null || typeof entries !== 'object' || Array.isArray(entries))
-+            continue;
-+        for (const [name, definition] of Object.entries(entries)) {
-+            const definitionComponentName = `${componentName}_Definition_${definitions.length}`;
-+            definitionComponents.set(`${group}/${encodePointerSegment(name)}`, definitionComponentName);
-+            definitions.push({ componentName: definitionComponentName, schema: definition });
-+        }
-+        delete componentSchema[group];
-+    }
-+    for (const definition of definitions) {
-+        const definitionSchema = structuredClone(definition.schema);
-+        rewriteRootSchemaReferences(definitionSchema, componentName, definitionComponents);
-+        schemas[definition.componentName] = definitionSchema;
-+    }
-+    rewriteRootSchemaReferences(componentSchema, componentName, definitionComponents);
-+    schemas[componentName] = componentSchema;
-+    return { $ref: `#/components/schemas/${componentName}` };
-+}
-+function hasRootSchemaReference(value) {
-+    if (Array.isArray(value))
-+        return value.some(hasRootSchemaReference);
-+    if (value === null || typeof value !== 'object')
-+        return false;
-+    const record = value;
-+    const reference = record.$ref;
-+    return ((typeof reference === 'string' && (reference === '#' || reference.startsWith('#/$defs/') || reference.startsWith('#/definitions/'))) || Object.values(record).some(hasRootSchemaReference));
-+}
-+function rewriteRootSchemaReferences(value, componentName, definitionComponents) {
-+    if (Array.isArray(value)) {
-+        for (const item of value)
-+            rewriteRootSchemaReferences(item, componentName, definitionComponents);
-+        return;
-+    }
-+    if (value === null || typeof value !== 'object')
-+        return;
-+    const record = value;
-+    const reference = record.$ref;
-+    if (typeof reference === 'string') {
-+        if (reference === '#')
-+            record.$ref = `#/components/schemas/${componentName}`;
-+        else {
-+            const definitionPrefix = reference.startsWith('#/$defs/')
-+                ? '$defs/'
-+                : reference.startsWith('#/definitions/')
-+                    ? 'definitions/'
-+                    : undefined;
-+            if (definitionPrefix) {
-+                const [name, ...rest] = reference.slice(definitionPrefix.length + 2).split('/');
-+                const target = definitionComponents.get(`${definitionPrefix}${name}`);
-+                if (target) {
-+                    record.$ref = `#/components/schemas/${target}${rest.length ? `/${rest.join('/')}` : ''}`;
-+                }
-+            }
-+        }
-+    }
-+    for (const child of Object.values(record))
-+        rewriteRootSchemaReferences(child, componentName, definitionComponents);
-+}
-+function encodePointerSegment(value) {
-+    return value.replace(/~/g, '~0').replace(/\//g, '~1');
-+}
- function operationId(segments, method, args) {
-     const raw = [...segments, ...(args.length ? [args.join(' ')] : [])].join(' ');
-     const pascal = raw.replace(/(?:^|[\s_-]+)(\w)/g, (_, char) => char.toUpperCase());
-
-diff --git a/src/internal/command.ts b/src/internal/command.ts
---- a/src/internal/command.ts
-+++ b/src/internal/command.ts
-@@ -3,4 +3,5 @@
- import type { FieldError } from '../Errors.js'
- import { IncurError, ValidationError } from '../Errors.js'
- import type { Context as MiddlewareContext, Handler as MiddlewareHandler } from '../middleware.js'
-+import type { RequestContext as McpRequestContext } from '../Mcp.js'
- import * as Parser from '../Parser.js'
-@@ -59,4 +60,5 @@
-     vars: varsSchema,
-     middlewares = [],
-     request,
-+    mcp,
-     elicit = elicitation().elicit,
-@@ -122,6 +124,7 @@
-       globals,
-       name,
-       ok: okFn,
-       options: parsedOptions,
-       request,
-+      ...(mcp && { mcp }),
-       var: varsMap,
-@@ -187,4 +190,5 @@
-         globals,
-         name,
-         request,
-+        ...(mcp && { mcp }),
-         set(key: string, value: unknown) {
-@@ -433,2 +437,4 @@
-     /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
-     request?: Request | undefined
-+    /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
-+    mcp?: McpRequestContext | undefined
-
-diff --git a/src/middleware.ts b/src/middleware.ts
---- a/src/middleware.ts
-+++ b/src/middleware.ts
-@@ -1,2 +1,3 @@
- import type { z } from 'zod'
- import type * as Formatter from './Formatter.js'
-+import type { RequestContext as McpRequestContext } from './Mcp.js'
-@@ -64,2 +65,4 @@
-   /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
-   request?: Request | undefined
-+  /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
-+  mcp?: McpRequestContext | undefined
-
-diff --git a/dist/internal/command.js b/dist/internal/command.js
---- a/dist/internal/command.js
-+++ b/dist/internal/command.js
-@@ -9,1 +9,1 @@
--    const { argv, inputOptions, agent, format, formatExplicit, name, path, version, envSource = process.env, env: envSchema, globals = {}, vars: varsSchema, middlewares = [], request, elicit = elicitation().elicit, } = options;
-+    const { argv, inputOptions, agent, format, formatExplicit, name, path, version, envSource = process.env, env: envSchema, globals = {}, vars: varsSchema, middlewares = [], request, mcp, elicit = elicitation().elicit, } = options;
-@@ -65,4 +65,5 @@
-             ok: okFn,
-             options: parsedOptions,
-             request,
-+            ...(mcp && { mcp }),
-             var: varsMap,
-@@ -126,4 +127,5 @@
-             globals,
-             name,
-             request,
-+            ...(mcp && { mcp }),
-             set(key, value) {
-
-diff --git a/dist/Mcp.d.ts b/dist/Mcp.d.ts
---- a/dist/Mcp.d.ts
-+++ b/dist/Mcp.d.ts
-@@ -1,1 +1,1 @@
--import type { InputRequiredResult, McpServer } from '@modelcontextprotocol/server';
-+import type { InputRequiredResult, McpServer, ServerContext } from '@modelcontextprotocol/server';
-@@ -6,1 +6,8 @@
- import type { Handler as MiddlewareHandler } from './middleware.js';
-+/** Request-scoped MCP metadata and cancellation context for a command invocation. */
-+export type RequestContext = {
-+    /** Metadata from the original MCP request, excluding the protocol envelope. */
-+    _meta?: ServerContext['mcpReq']['_meta'] | undefined;
-+    /** Aborted when the MCP caller cancels this request. */
-+    signal: ServerContext['mcpReq']['signal'];
-+};
-
-diff --git a/dist/Cli.d.ts b/dist/Cli.d.ts
---- a/dist/Cli.d.ts
-+++ b/dist/Cli.d.ts
-@@ -239,5 +239,7 @@
-             name: string;
-             /** Return a success result with optional metadata (e.g. CTAs). */
-             ok: (data: InferReturn<output>, meta?: {
-                 cta?: CtaBlock | undefined;
-             }) => never;
-+            /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
-+            mcp?: Mcp.RequestContext | undefined;
-@@ -520,2 +522,4 @@
-         /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
-         request?: Request | undefined;
-+        /** MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
-+        mcp?: Mcp.RequestContext | undefined;
-
-diff --git a/dist/middleware.d.ts b/dist/middleware.d.ts
---- a/dist/middleware.d.ts
-+++ b/dist/middleware.d.ts
-@@ -1,2 +1,3 @@
- import type { z } from 'zod';
- import type * as Formatter from './Formatter.js';
-+import type { RequestContext as McpRequestContext } from './Mcp.js';
-@@ -48,2 +49,4 @@
-     /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
-     request?: Request | undefined;
-+    /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
-+    mcp?: McpRequestContext | undefined;
-
-diff --git a/dist/internal/command.d.ts b/dist/internal/command.d.ts
---- a/dist/internal/command.d.ts
-+++ b/dist/internal/command.d.ts
-@@ -1,3 +1,4 @@
- import { z } from 'zod';
- import type { FieldError } from '../Errors.js';
- import type { Handler as MiddlewareHandler } from '../middleware.js';
-+import type { RequestContext as McpRequestContext } from '../Mcp.js';
-@@ -133,2 +134,4 @@
-         /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
-         request?: Request | undefined;
-+        /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
-+        mcp?: McpRequestContext | undefined;
-
 diff --git a/src/Parser.ts b/src/Parser.ts
+index bbad84c..dc02851 100644
 --- a/src/Parser.ts
 +++ b/src/Parser.ts
-@@ -281,7 +281,9 @@
- /** Checks if an option's inner type is boolean. */
- function isBooleanOption(name: string, schema: z.ZodObject<any> | undefined): boolean {
+@@ -283,7 +283,9 @@ function isBooleanOption(name: string, schema: z.ZodObject<any> | undefined): bo
    if (!schema) return false
    const field = schema.shape[name]
    if (!field) return false
@@ -650,10 +741,9 @@ diff --git a/src/Parser.ts b/src/Parser.ts
 +  const def = inner.def as any
 +  return inner.constructor.name === 'ZodBoolean' || (def.type === 'literal' && Array.from(def.values).includes(true))
  }
-@@ -384,14 +386,35 @@
- function coerce(value: unknown, name: string, schema: z.ZodObject<any>): unknown {
-   const field = schema.shape[name]
-   if (!field) return value
+ 
+ /** Checks if an option is a count type (z.count()). */
+@@ -387,6 +389,10 @@ function coerce(value: unknown, name: string, schema: z.ZodObject<any>): unknown
    const inner = unwrap(field)
    const typeName = inner.constructor.name
  
@@ -664,12 +754,10 @@ diff --git a/src/Parser.ts b/src/Parser.ts
    if (inner.def.type === 'number' && typeof value === 'string') {
      return Number(value)
    }
-   if (typeName === 'ZodBoolean' && typeof value === 'string') {
-     return value === 'true'
-   }
+@@ -396,6 +402,23 @@ function coerce(value: unknown, name: string, schema: z.ZodObject<any>): unknown
    return value
  }
-+
+ 
 +function coerceNumericLiteral(value: string, schema: z.ZodType): number | undefined {
 +  const def = schema.def as any
 +  if (def.innerType) return coerceNumericLiteral(value, def.innerType)
@@ -686,59 +774,73 @@ diff --git a/src/Parser.ts b/src/Parser.ts
 +  }
 +  return undefined
 +}
-
-diff --git a/dist/Parser.js b/dist/Parser.js
---- a/dist/Parser.js
-+++ b/dist/Parser.js
-@@ -237,9 +237,11 @@
- /** Checks if an option's inner type is boolean. */
- function isBooleanOption(name, schema) {
-     if (!schema)
-         return false;
-     const field = schema.shape[name];
-     if (!field)
-         return false;
--    return unwrap(field).constructor.name === 'ZodBoolean';
-+    const inner = unwrap(field);
-+    const def = inner.def;
-+    return inner.constructor.name === 'ZodBoolean' || (def.type === 'literal' && Array.from(def.values).includes(true));
- }
-@@ -337,14 +339,38 @@
- function coerce(value, name, schema) {
-     const field = schema.shape[name];
-     if (!field)
-         return value;
-     const inner = unwrap(field);
-     const typeName = inner.constructor.name;
-+    if (typeof value === 'string') {
-+        const numericLiteral = coerceNumericLiteral(value, field);
-+        if (numericLiteral !== undefined)
-+            return numericLiteral;
-+    }
-     if (inner.def.type === 'number' && typeof value === 'string') {
-         return Number(value);
-     }
-     if (typeName === 'ZodBoolean' && typeof value === 'string') {
-         return value === 'true';
-     }
-     return value;
- }
-+function coerceNumericLiteral(value, schema) {
-+    const def = schema.def;
-+    if (def.innerType)
-+        return coerceNumericLiteral(value, def.innerType);
-+    if (def.type === 'union') {
-+        for (const option of def.options) {
-+            const numericLiteral = coerceNumericLiteral(value, option);
-+            if (numericLiteral !== undefined)
-+                return numericLiteral;
-+        }
-+    }
-+    if (def.type === 'literal') {
-+        for (const literal of def.values) {
-+            if (typeof literal === 'number' && String(literal) === value)
-+                return literal;
-+        }
-+    }
-+    return undefined;
-+}
++
+ /**
+  * Parses known global options from argv, passing unknown flags and positionals through to `rest`.
+  *
+diff --git a/src/internal/command.ts b/src/internal/command.ts
+index 7b86fd0..087c7f1 100644
+--- a/src/internal/command.ts
++++ b/src/internal/command.ts
+@@ -3,6 +3,7 @@ import { z } from 'zod'
+ import type { FieldError } from '../Errors.js'
+ import { IncurError, ValidationError } from '../Errors.js'
+ import type { Context as MiddlewareContext, Handler as MiddlewareHandler } from '../middleware.js'
++import type { RequestContext as McpRequestContext } from '../Mcp.js'
+ import * as Parser from '../Parser.js'
+ import { toJsonSchema } from '../Schema.js'
+ 
+@@ -58,6 +59,7 @@ export async function execute(command: any, options: execute.Options): Promise<e
+     vars: varsSchema,
+     middlewares = [],
+     request,
++    mcp,
+     elicit = elicitation().elicit,
+   } = options
+   const displayName = options.displayName ?? name
+@@ -124,6 +126,7 @@ export async function execute(command: any, options: execute.Options): Promise<e
+       ok: okFn,
+       options: parsedOptions,
+       request,
++      ...(mcp && { mcp }),
+       var: varsMap,
+       version,
+     })
+@@ -187,6 +190,7 @@ export async function execute(command: any, options: execute.Options): Promise<e
+         globals,
+         name,
+         request,
++        ...(mcp && { mcp }),
+         set(key: string, value: unknown) {
+           varsMap[key] = value
+         },
+@@ -432,6 +436,8 @@ export declare namespace execute {
+     path: string
+     /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+     request?: Request | undefined
++    /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++    mcp?: McpRequestContext | undefined
+     /** `c.elicit` for an MCP tool call. Defaults to one that fails with `ELICITATION_UNSUPPORTED`. */
+     elicit?: ReturnType<typeof elicitation>['elicit'] | undefined
+     /** Vars schema for middleware variables. */
+diff --git a/src/middleware.ts b/src/middleware.ts
+index b855d3d..f107eba 100644
+--- a/src/middleware.ts
++++ b/src/middleware.ts
+@@ -1,6 +1,7 @@
+ import type { z } from 'zod'
+ 
+ import type * as Formatter from './Formatter.js'
++import type { RequestContext as McpRequestContext } from './Mcp.js'
+ 
+ /** @internal Infers the output type of a vars schema, or `{}` if undefined. */
+ type InferVars<vars extends z.ZodObject<any> | undefined> =
+@@ -62,6 +63,8 @@ export type Context<
+   name: string
+   /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
+   request?: Request | undefined
++  /** The MCP request metadata and cancellation signal; undefined outside MCP tool calls. */
++  mcp?: McpRequestContext | undefined
+   /** Set a typed variable for downstream middleware and handlers. */
+   set<key extends string & keyof InferVars<vars>>(key: key, value: InferVars<vars>[key]): void
+   /** Variables set by upstream middleware. */

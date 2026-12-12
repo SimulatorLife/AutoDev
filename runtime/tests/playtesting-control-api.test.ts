@@ -1719,9 +1719,12 @@ test("canonical Playtesting operations preserve authenticated actor and workspac
         assert.equal(calls[1]!.role, "control-viewer");
         assert.equal(calls[1]!.workspaceId, WORKSPACE);
 
-        const crossWorkspace = await invoke(activeRunsPath, "canonical-viewer", { workspaceId: "other/game" });
-        assert.ok(crossWorkspace.status >= 400);
-        assert.match(JSON.stringify(crossWorkspace.body), /workspace_not_found/u);
+        // An unregistered workspace is the caller's error: a typed 404, not a server failure.
+        for (const operationPath of [activeRunsPath, capabilitiesPath]) {
+            const crossWorkspace = await invoke(operationPath, "canonical-viewer", { workspaceId: "other/game" });
+            assert.equal(crossWorkspace.status, 404, operationPath);
+            assert.equal((crossWorkspace.body.error as { code?: string }).code, "autodev_control_playtesting_workspace_not_found");
+        }
         assert.equal(calls.length, 2, "unconfigured workspaces are rejected before run-control access");
 
         const mutation = await invoke("/control/operations/playtesting/cancel", "canonical-viewer", {

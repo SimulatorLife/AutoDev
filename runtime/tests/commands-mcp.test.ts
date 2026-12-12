@@ -415,6 +415,34 @@ test("a role's grant decides the effective command set, and a read-only role get
     );
 });
 
+test("a grant with no launchable command still serves an empty tools/list", async (t) => {
+    const root = mkdtempSync(path.join(tmpdir(), "empty-grant-"));
+    const taskDirectory = taskDirectoryFixture();
+    // `test` is not launchable (unapproved executable), and the catalogue
+    // has nothing else the worker role is granted.
+    const created = createCommandsMcpServer({
+        role: "worker",
+        workspaceId: null,
+        catalogue: parseCommandCatalogue({ version: 1, commands: { test: { ...fixture, executable: "unapproved" } } }),
+        scope: scopeFixture(root),
+        taskDirectory,
+        isAuthorized: () => true,
+        tryAcquireWorkspace: () => null
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "empty-grant-test", version: "1.0.0" });
+    t.after(async () => {
+        await created.close();
+        await client.close();
+        rmSync(root, { recursive: true, force: true });
+        rmSync(taskDirectory, { recursive: true, force: true });
+    });
+    await created.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    assert.deepEqual(created.commandIds, []);
+    assert.deepEqual((await client.listTools()).tools, []);
+});
+
 /**
 A private directory for one scope's durable task records.
 */

@@ -161,6 +161,27 @@ test("provider operations require the Incur response envelope", async () => {
     }
 });
 
+test("the capabilities operation's typed refusal of the unregistered probe workspace proves the current route", async () => {
+    const workspaceNotFound = () =>
+        Response.json(
+            {
+                ok: false,
+                error: {
+                    code: "autodev_control_playtesting_workspace_not_found",
+                    message: "The requested workspace was not found."
+                }
+            },
+            { status: 404 }
+        );
+    await verifyControlApiCompatibility(config, controlApiFixture({ [playtestingCapabilitiesOperationPath]: workspaceNotFound }).fetch);
+    const unknownPath = () =>
+        Response.json({ ok: false, error: { code: "autodev_control_playtesting_unknown_path", message: "Unknown." } }, { status: 404 });
+    await assert.rejects(
+        verifyControlApiCompatibility(config, controlApiFixture({ [playtestingCapabilitiesOperationPath]: unknownPath }).fetch),
+        /Playtesting capabilities operation response is missing/u
+    );
+});
+
 test("an unknown Playtesting readiness path refuses Console startup", async () => {
     const fixture = controlApiFixture({
         "/control/playtesting/readiness": () =>

@@ -337,7 +337,12 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
         { name: "commands", version: "1.0.0" },
         {
             taskStore: store,
+            // Declared up front so `tools/list` is served even when the grant
+            // resolves to no launchable command (for example a role whose
+            // commands are not yet in the approved catalogue): an empty
+            // grant lists no tools rather than failing as an unknown method.
             capabilities: {
+                tools: {},
                 tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } }
             },
             maxTaskQueueSize: 16,
