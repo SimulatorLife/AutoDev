@@ -173,7 +173,6 @@ async function readProvider(
 }
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const PROVIDER_ROUTING_PATH = `${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`;
 const PROVIDERS_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
 const PROVIDER_INVENTORY = {
     observedAt: "2026-12-11T00:00:00.000Z",
@@ -696,20 +695,14 @@ test("provider updates revalidate queued mutations after the prior commit", asyn
     const initialState = ROUTING_POLICY.runtimeState();
     ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: true });
     const events: string[] = [];
-    let signalPersistStarted: (() => void) | undefined;
-    let releasePersist: (() => void) | undefined;
-    const persistStarted = new Promise<void>((resolve) => {
-        signalPersistStarted = resolve;
-    });
-    const pendingPersist = new Promise<void>((resolve) => {
-        releasePersist = resolve;
-    });
+    const persistStarted = Promise.withResolvers<void>();
+    const pendingPersist = Promise.withResolvers<void>();
     let persistCount = 0;
     const originalPersistence = setDefaultPersistenceManager({
         async persistNow() {
             events.push("persist");
             if (persistCount++ === 0) {
-                signalPersistStarted?.();
+                persistStarted.resolve();
                 await pendingPersist;
             }
             return true;
@@ -728,7 +721,7 @@ test("provider updates revalidate queued mutations after the prior commit", asyn
             events.push("worker.role");
             return true;
         });
-        releasePersist?.();
+        pendingPersist.resolve();
 
         await disable;
         await assert.rejects(roleChange, (error: unknown) => {
@@ -739,7 +732,7 @@ test("provider updates revalidate queued mutations after the prior commit", asyn
         assert.equal(ROUTING_POLICY.isProviderDisabled(PROVIDER), true);
         assert.deepEqual(events, ["persist", "worker.disable"]);
     } finally {
-        releasePersist?.();
+        pendingPersist.resolve();
         await Promise.allSettled([disable, roleChange].filter((result): result is Promise<unknown> => result !== undefined));
         ROUTING_POLICY.restoreRuntimeState(initialState);
         setDefaultPersistenceManager(originalPersistence);

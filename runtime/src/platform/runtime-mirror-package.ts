@@ -35,12 +35,10 @@ export interface RuntimeMirrorPackageInput {
 
 function runtimePackageManifest(runtimePackage: unknown): {
     readonly name: string;
-    readonly version: string | null;
     readonly exports: Readonly<Record<string, string>>;
 } {
     const manifest = runtimePackage as {
         readonly name?: unknown;
-        readonly version?: unknown;
         readonly exports?: unknown;
     } | null;
     if (manifest === null || typeof manifest !== "object") throw new Error("runtime-package-manifest-unreadable");
@@ -54,7 +52,6 @@ function runtimePackageManifest(runtimePackage: unknown): {
     }
     return {
         name: manifest.name,
-        version: typeof manifest.version === "string" ? manifest.version : null,
         exports
     };
 }
@@ -77,7 +74,6 @@ export function renderRuntimeMirrorPackage(input: RuntimeMirrorPackageInput): st
     return `${JSON.stringify(
         {
             name: manifest.name,
-            ...(manifest.version !== null && { version: manifest.version }),
             type: "module",
             exports
         },

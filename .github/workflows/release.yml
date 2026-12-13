@@ -1,0 +1,92 @@
+name: Release
+
+# Publish a GitHub release only after both push workflows have passed for
+# the same commit that is still at main.
+on:
+    workflow_run:
+        workflows:
+            - Gates
+            - Console acceptance
+        types:
+            - completed
+        branches:
+            - main
+
+permissions:
+    actions: read
+    contents: write
+    issues: write
+    pull-requests: write
+
+concurrency:
+    group: release
+    cancel-in-progress: false
+
+jobs:
+    release:
+        if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout main
+              uses: actions/checkout@v6
+              with:
+                  ref: main
+                  fetch-depth: 0
+
+            - name: Confirm both required push checks passed for this commit
+              id: release-gate
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+              run: |
+                  if [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]]; then
+                    echo "main moved past $HEAD_SHA; a later commit will release after its checks pass"
+                    echo "ready=false" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+
+                  required_workflows=(
+                    "Gates"
+                    "Console acceptance"
+                  )
+                  for workflow in "${required_workflows[@]}"; do
+                    has_successful_push_run="$(gh run list \
+                      --workflow "$workflow" \
+                      --commit "$HEAD_SHA" \
+                      --json conclusion,event \
+                      --jq 'any(.[]; .conclusion == "success" and .event == "push")')"
+                    if [[ "$has_successful_push_run" != "true" ]]; then
+                      echo "$workflow has no successful push run for $HEAD_SHA"
+                      echo "ready=false" >> "$GITHUB_OUTPUT"
+                      exit 0
+                    fi
+                  done
+
+                  echo "Both required push checks passed for $HEAD_SHA"
+                  echo "ready=true" >> "$GITHUB_OUTPUT"
+
+            - name: Setup pnpm
+              if: steps.release-gate.outputs.ready == 'true'
+              uses: pnpm/action-setup@v6
+
+            - name: Setup Node
+              if: steps.release-gate.outputs.ready == 'true'
+              uses: actions/setup-node@v6
+              with:
+                  node-version-file: .node-version
+                  cache: pnpm
+                  cache-dependency-path: pnpm-lock.yaml
+
+            - name: Install AutoDev dependencies
+              if: steps.release-gate.outputs.ready == 'true'
+              run: pnpm install --frozen-lockfile
+
+            - name: Create GitHub release
+              if: steps.release-gate.outputs.ready == 'true'
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  GIT_AUTHOR_NAME: github-actions[bot]
+                  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+                  GIT_COMMITTER_NAME: github-actions[bot]
+                  GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+              run: pnpm release

@@ -1548,10 +1548,9 @@ function filterSyntheticRows(url: URL, rows: Record<string, unknown>[]): Record<
     let filtered = workspace === null ? rows : rows.filter((row) => row.workspace_id === workspace);
     for (const key of Object.keys(SYNTHETIC_ID_COLUMNS) as (keyof typeof SYNTHETIC_ID_COLUMNS)[]) {
         const value = url.searchParams.get(`param_${key}`);
-        if (value !== null) {
-            const column = SYNTHETIC_ID_COLUMNS[key];
-            filtered = filtered.filter((row) => row[column] === value);
-        }
+        if (value === null) continue;
+        const column = SYNTHETIC_ID_COLUMNS[key];
+        filtered = filtered.filter((row) => row[column] === value);
     }
     const episodeIdParameters = url.searchParams
         .entries()

@@ -58,7 +58,7 @@ import { SUBMIT_ON_CHANGE_SCRIPT } from "../src/components/forms/submit-on-chang
 import { ICON_PATHS, NAV_ICONS, navIcon } from "../src/components/icons/Icon.ts";
 import { AppShell } from "../src/components/layout/AppShell.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../src/components/layout/PageBody.ts";
-import { shouldCloseSidebarOnEscape, shouldCloseSidebarOnNavigation } from "../src/components/navigation/AppNav.ts";
+import { expandedOnlyClass, shouldCloseSidebarOnEscape, shouldCloseSidebarOnNavigation } from "../src/components/navigation/AppNav.ts";
 import {
     type FormElementLike,
     type FormLike,
@@ -170,6 +170,7 @@ import {
 import { CONSOLE_BUILD_DIST_DIR, CONSOLE_DEV_DIST_DIR, consoleDistributionDirectory } from "../src/lib/build-output.ts";
 import { CONTROL_REFUSAL_REASONS, readControlRefusal } from "../src/lib/control-failure.ts";
 import { CANONICAL_NAV_GROUPS, CANONICAL_NAVIGATION, type CanonicalNavSection } from "../src/lib/navigation.ts";
+import { releaseUrl, releaseVersion } from "../src/lib/release.ts";
 import { canonicalNavPath, canonicalSectionFromPath } from "../src/lib/routes.ts";
 import {
     CONTROL_API_PATHS,
@@ -3500,8 +3501,8 @@ test("server Control API client uses only its configured token and fixed local a
         { baseUrl: "http://127.0.0.1:4101", serviceToken: token },
         {
             fetchImpl: async (input, init) => {
-                const request = new Request(input, init);
-                requests.push({ url: request.url, headers: request.headers });
+                const capturedRequest = new Request(input, init);
+                requests.push({ url: capturedRequest.url, headers: capturedRequest.headers });
                 return Response.json({
                     ok: true,
                     data: {
@@ -6896,7 +6897,6 @@ test("the trace table marks the span the trace was opened for, and only that one
         process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
         process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input) => {
-            const url = String(input);
             if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
                 return evaluationOperationResponse({
                     schema: "autodev-control-evaluations-v1",
@@ -17548,4 +17548,26 @@ test("ChatGPT tunnel Console route enforces same-origin and forwards valid mutat
             });
         }
     );
+});
+
+test("AppNav shows the root package version and hides the release link in rail mode", () => {
+    const rootPackage = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
+    assert.equal(releaseVersion, rootPackage.version);
+
+    const markup = renderToStaticMarkup(React.createElement(AppNav, { activeSection: "Agents" }));
+    const releaseIndex = markup.indexOf('data-nav-release="true"');
+    assert.notEqual(releaseIndex, -1, "AppNav must render the release link");
+    const releaseTagStart = markup.lastIndexOf("<a", releaseIndex);
+    const releaseTagEnd = markup.indexOf(">", releaseIndex);
+    const releaseTag = markup.slice(releaseTagStart, releaseTagEnd + 1);
+    assert.ok(releaseTag.includes('href="' + releaseUrl + '"'), "release link must target the matching GitHub release");
+    assert.ok(releaseTag.includes('class="' + expandedOnlyClass(false) + " " + MUTED_META_CLASS), "release link must use the muted metadata class");
+    assert.equal(expandedOnlyClass(true), "hidden", "release link visibility must switch off in rail mode");
+
+    const brandIndex = markup.indexOf('data-nav-brand="autodev"');
+    const brandClose = markup.indexOf("</a>", brandIndex);
+    assert.ok(brandClose < releaseTagStart, "release link must be a sibling below the brand link");
+    const releaseTextStart = releaseTagEnd + 1;
+    const releaseTextEnd = markup.indexOf("</a>", releaseTextStart);
+    assert.equal(markup.slice(releaseTextStart, releaseTextEnd), "v" + rootPackage.version);
 });

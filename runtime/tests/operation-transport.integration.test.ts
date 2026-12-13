@@ -22,28 +22,41 @@ const SERVICE_TOKEN = "s".repeat(64);
 const VIEWER = "operation-transport-viewer";
 const OPERATOR = "operation-transport-operator";
 
-type LoopbackDispatcher = (request: IncomingMessage, response: ServerResponse, pathname: string) => Promise<boolean> | boolean;
+type LoopbackDispatchOutcome = "handled" | "unhandled";
+
+type LoopbackDispatcher = (
+    request: IncomingMessage,
+    response: ServerResponse,
+    pathname: string
+) => Promise<LoopbackDispatchOutcome> | LoopbackDispatchOutcome;
 
 interface LoopbackServer {
     readonly url: string;
-    close(destroyConnections?: boolean): Promise<void>;
+    close(shouldDestroyConnections?: boolean): Promise<void>;
 }
 
-async function startLoopbackServer(dispatch: LoopbackDispatcher): Promise<LoopbackServer> {
+async function closeQuietly(close: () => Promise<void>): Promise<void> {
+    try {
+        await close();
+    } catch {
+        // A transport that already closed must not fail the assertions the test made about the stream.
+    }
+}
+
+async function startLoopbackServer(handleDispatch: LoopbackDispatcher): Promise<LoopbackServer> {
     const server = createServer((request, response) => {
         const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
-        void Promise.resolve(dispatch(request, response, pathname))
-            .then((handled) => {
-                if (handled || response.headersSent) {
-                    return;
+        void (async () => {
+            try {
+                const outcome = await handleDispatch(request, response, pathname);
+                if (outcome === "unhandled" && !response.headersSent) {
+                    response.writeHead(404);
+                    response.end();
                 }
-
-                response.writeHead(404);
-                response.end();
-            })
-            .catch((error: unknown) => {
+            } catch (error: unknown) {
                 response.destroy(error instanceof Error ? error : undefined);
-            });
+            }
+        })();
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -56,15 +69,15 @@ async function startLoopbackServer(dispatch: LoopbackDispatcher): Promise<Loopba
 
     return {
         url: `http://127.0.0.1:${(address as AddressInfo).port}`,
-        close: (destroyConnections = false) =>
+        close: (shouldDestroyConnections = false) =>
             new Promise<void>((resolve, reject) => {
                 server.close((error) => (error ? reject(error) : resolve()));
-                if (destroyConnections) server.closeAllConnections();
+                if (shouldDestroyConnections) server.closeAllConnections();
             })
     };
 }
 
-function containsTextContent(content: unknown): boolean {
+function hasTextContent(content: unknown): boolean {
     return (
         Array.isArray(content) &&
         content.some((block: unknown) => {
@@ -97,8 +110,10 @@ test("authenticated Incur operations traverse the Control API over loopback HTTP
     const restoreEnvironment = setControlApiEnvironment();
     let server: LoopbackServer;
     try {
-        server = await startLoopbackServer((request, response, pathname) =>
-            didHandleControlApiRequest(request, response, pathname, { repositoryRoot: REPOSITORY_ROOT })
+        server = await startLoopbackServer(async (request, response, pathname) =>
+            (await didHandleControlApiRequest(request, response, pathname, { repositoryRoot: REPOSITORY_ROOT }))
+                ? "handled"
+                : "unhandled"
         );
     } catch (error) {
         restoreEnvironment();
@@ -116,8 +131,8 @@ test("authenticated Incur operations traverse the Control API over loopback HTTP
     });
     t.after(async () => {
         try {
-            await client.close().catch(() => undefined);
-            await transport.close().catch(() => undefined);
+            await closeQuietly(() => client.close());
+            await closeQuietly(() => transport.close());
         } finally {
             try {
                 await server.close();
@@ -167,10 +182,10 @@ test("authenticated Incur operations traverse the Control API over loopback HTTP
     assert.ok(tools.tools.some((tool) => tool.name === CONTROL_API_CONTRACT_OPERATION_NAME));
     const mcpRead = await client.callTool({ name: "get-runtime-status", arguments: {} });
     assert.notEqual(mcpRead.isError, true, "a real Streamable HTTP MCP client can call the same canonical operation");
-    assert.ok(containsTextContent(mcpRead.content));
+    assert.ok(hasTextContent(mcpRead.content));
     const mcpContract = await client.callTool({ name: CONTROL_API_CONTRACT_OPERATION_NAME, arguments: {} });
     assert.notEqual(mcpContract.isError, true, "a real Streamable HTTP MCP client can call the contract operation");
-    assert.ok(containsTextContent(mcpContract.content));
+    assert.ok(hasTextContent(mcpContract.content));
 });
 
 test("didHandleControlApiRequest authenticates before injecting a test Incur stream and cancels it on disconnect", { timeout: 10_000 }, async (t) => {
@@ -211,23 +226,29 @@ test("didHandleControlApiRequest authenticates before injecting a test Incur str
         }
     });
 
-    const server = await startLoopbackServer((request, response, pathname) => {
-        if (request.headers.authorization === "Bearer " + SERVICE_TOKEN) {
-            response.once("close", () => responseClosed.resolve({ destroyed: response.destroyed, writableEnded: response.writableEnded }));
-        }
-        return didHandleControlApiRequest(request, response, pathname, {
-            repositoryRoot: REPOSITORY_ROOT,
-            operationsCliFactory: (_environment, actor) => {
-                operationsFactoryCalls += 1;
-                assert.equal(actor.actor, OPERATOR);
-                assert.equal(actor.role, "operator");
-                return cli;
+    let server: LoopbackServer;
+    try {
+        server = await startLoopbackServer(async (request, response, pathname) => {
+            if (request.headers.authorization === "Bearer " + SERVICE_TOKEN) {
+                response.once("close", () =>
+                    responseClosed.resolve({ destroyed: response.destroyed, writableEnded: response.writableEnded })
+                );
             }
+            const handled = await didHandleControlApiRequest(request, response, pathname, {
+                repositoryRoot: REPOSITORY_ROOT,
+                operationsCliFactory: (_environment, actor) => {
+                    operationsFactoryCalls += 1;
+                    assert.equal(actor.actor, OPERATOR);
+                    assert.equal(actor.role, "operator");
+                    return cli;
+                }
+            });
+            return handled ? "handled" : "unhandled";
         });
-    }).catch((error: unknown) => {
+    } catch (error: unknown) {
         restoreEnvironment();
         throw error;
-    });
+    }
     t.after(async () => {
         controller.abort();
         try {
@@ -296,11 +317,13 @@ test("the authenticated HTTP gateway streams each Incur record and closes after 
 
     let server: LoopbackServer;
     try {
-        server = await startLoopbackServer((request, response, pathname) =>
-            didHandleControlApiRequest(request, response, pathname, {
+        server = await startLoopbackServer(async (request, response, pathname) =>
+            (await didHandleControlApiRequest(request, response, pathname, {
                 repositoryRoot: REPOSITORY_ROOT,
                 operationsCliFactory: () => cli
-            })
+            }))
+                ? "handled"
+                : "unhandled"
         );
     } catch (error) {
         allowSecondChunk.resolve();
@@ -395,8 +418,8 @@ test("the production Incur MCP stdio entrypoint serves the canonical Runtime sta
     const client = new Client({ name: "operation-transport-stdio-test", version: "1.0.0" });
 
     t.after(async () => {
-        await client.close().catch(() => undefined);
-        await transport.close().catch(() => undefined);
+        await closeQuietly(() => client.close());
+        await closeQuietly(() => transport.close());
         rmSync(home, { recursive: true, force: true });
     });
 
@@ -405,5 +428,5 @@ test("the production Incur MCP stdio entrypoint serves the canonical Runtime sta
     assert.ok(tools.tools.some((tool) => tool.name === "get-runtime-status"));
     const result = await client.callTool({ name: "get-runtime-status", arguments: {} });
     assert.notEqual(result.isError, true, "the deployed Incur stdio server executes the canonical operation");
-    assert.ok(containsTextContent(result.content));
+    assert.ok(hasTextContent(result.content));
 });

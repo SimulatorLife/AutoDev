@@ -40,15 +40,15 @@ function ownerReadCounter(): {
     readonly reads: () => number;
 } {
     let reads = 0;
+    const capabilities = async () => {
+        reads += 1;
+        throw new Error("run-control invocation observed");
+    };
     const playtestingRunControl = new Proxy(
         {},
         {
             get(_target, property) {
-                if (property !== "getCapabilities") return undefined;
-                return async () => {
-                    reads += 1;
-                    throw new Error("run-control invocation observed");
-                };
+                return property === "getCapabilities" ? capabilities : undefined;
             }
         }
     );

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
 import test from "node:test";
 
 import { CONTROL_API_HOOKS_APPLIED_OPERATION_NAME, CONTROL_API_HOOKS_OPERATION_NAME } from "@simulatorlife/autodev-core";
@@ -12,7 +10,7 @@ import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex
 import { hooksAppliedView } from "../src/control-api/hooks-applied.ts";
 import { readHooksCatalog } from "../src/control-api/hooks-catalog.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { makeRequest, responseRecorder } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
 
 const SERVICE_TOKEN = "h".repeat(64);
@@ -49,21 +47,6 @@ const DECLARATION = `{
     }
   }
 }`;
-
-function request(method: string, url: string, body?: unknown, actor: string = OPERATOR_ACTOR): IncomingMessage {
-    const payload = body === undefined ? "" : JSON.stringify(body);
-    return Object.assign(Readable.from([payload]), {
-        method,
-        url,
-        headers: {
-            host: "127.0.0.1",
-            authorization: `Bearer ${SERVICE_TOKEN}`,
-            "x-autodev-actor": actor,
-            "content-type": "application/json",
-            "content-length": String(Buffer.byteLength(payload))
-        }
-    }) as unknown as IncomingMessage;
-}
 
 /**
 Isolated repository and applied-state directories. No generation is required.
@@ -103,31 +86,6 @@ async function withControlApiCredential<T>(run: () => Promise<T>): Promise<T> {
         if (previousViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
         else process.env.AUTODEV_CONTROL_VIEWERS = previousViewers;
     }
-}
-
-async function call(
-    method: string,
-    url: string,
-    options: {
-        readonly repositoryRoot: string;
-        readonly codexHome: string;
-    },
-    body?: unknown,
-    actor: string = OPERATOR_ACTOR
-): Promise<{
-    statusCode: number;
-    headers: Record<string, string | number>;
-    body: Record<string, unknown> | null;
-}> {
-    const response = responseRecorder();
-    await withControlApiCredential(async () => {
-        await didHandleControlApiRequest(request(method, url, body, actor), response, url, options);
-    });
-    return {
-        statusCode: response.statusCode,
-        headers: response.headers,
-        body: responseBody(response) as Record<string, unknown> | null
-    };
 }
 
 test("the hook declaration publishes the target's effective events and observed revision", async (t) => {

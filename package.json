@@ -1,7 +1,12 @@
 {
   "name": "@simulatorlife/autodev",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SimulatorLife/AutoDev.git"
+  },
   "engines": {
     "node": ">=26.13.1 <27"
   },
@@ -21,6 +26,7 @@
     "validate:actionlint": "actionlint",
     "validate:shell": "find scripts -type f -name '*.sh' -exec shellcheck --severity=warning {} +",
     "autodev": "node runtime/src/cli/autodev.ts",
+    "release": "semantic-release",
     "opencli:version": "node runtime/src/cli/opencli-version.ts",
     "opencli:version:check": "node runtime/src/cli/opencli-version.ts --check",
     "opencli:bridge:build": "node runtime/src/cli/opencli-bridge-build.ts",
@@ -47,10 +53,13 @@
     "@opentelemetry/api": "catalog:",
     "@opentelemetry/sdk-metrics": "catalog:",
     "@opentelemetry/sdk-trace": "catalog:",
+    "@semantic-release/git": "12.0.0-beta.2",
+    "@semantic-release/npm": "14.0.0-beta.4",
     "@simulatorlife/autodev-core": "workspace:*",
     "@simulatorlife/autodev-data": "workspace:*",
     "@simulatorlife/autodev-runtime": "workspace:*",
     "@types/node": "catalog:",
+    "conventional-changelog-conventionalcommits": "^10.4.1",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "eslint-import-resolver-typescript": "^4.4.6",
@@ -73,6 +82,7 @@
     "playwright-core": "catalog:",
     "prettier": "^3.10.1",
     "rulesync": "43.20.0",
+    "semantic-release": "26.0.2",
     "smol-toml": "catalog:",
     "typescript": "catalog:typescript-api",
     "typescript-eslint": "^8.74.0",

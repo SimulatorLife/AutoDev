@@ -251,7 +251,8 @@ test(
     },
     async (t) => {
         const workspace = workspaceFixture();
-        const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-commands-outside-")));
+        const outsideRoot = mkdtempSync(path.join(tmpdir(), "autodev-commands-outside-"));
+        const outside = realpathSync(outsideRoot);
         t.after(() => rmSync(workspace, { recursive: true, force: true }));
         t.after(() => rmSync(outside, { recursive: true, force: true }));
         const { client, close } = await connect(workspace, "worker");

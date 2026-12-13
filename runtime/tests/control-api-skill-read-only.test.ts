@@ -28,7 +28,8 @@ function request(): IncomingMessage {
 }
 
 test("get-skills returns the declared skill through its canonical operation", async () => {
-    const root = mkdtempSync(join(realpathSync(tmpdir()), "autodev-get-skills-operation-"));
+    const realTemporary = realpathSync(tmpdir());
+    const root = mkdtempSync(join(realTemporary, "autodev-get-skills-operation-"));
     const previous = {
         home: process.env.HOME,
         token: process.env.AUTODEV_CONTROL_API_TOKEN,

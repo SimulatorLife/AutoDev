@@ -191,8 +191,8 @@ function isUniqueEnumList<T extends string>(value: unknown, choices: readonly T[
     );
 }
 
-function boundedVisualPlaytestProgressLimit(field: string, minimum: number, maximum: number): z.ZodNumber {
-    return z.number().refine((amount) => Number.isSafeInteger(amount) && amount >= minimum && amount <= maximum, {
+function boundedVisualPlaytestProgressLimit(field: string, maximum: number): z.ZodNumber {
+    return z.number().refine((amount) => Number.isSafeInteger(amount) && amount >= 1 && amount <= maximum, {
         error: `Visual progress policy ${field} is out of range.`
     });
 }
@@ -201,8 +201,8 @@ function boundedVisualPlaytestProgressLimit(field: string, minimum: number, maxi
 Strict operator-authored no-progress thresholds for a visual target.
 */
 export const workspaceVisualPlaytestProgressPolicySchema = z.strictObject({
-    maxUnchangedDecisions: boundedVisualPlaytestProgressLimit("maxUnchangedDecisions", 1, 10_000),
-    maxUnchangedMs: boundedVisualPlaytestProgressLimit("maxUnchangedMs", 1, 3_600_000)
+    maxUnchangedDecisions: boundedVisualPlaytestProgressLimit("maxUnchangedDecisions", 10_000),
+    maxUnchangedMs: boundedVisualPlaytestProgressLimit("maxUnchangedMs", 3_600_000)
 });
 
 function assertVisualPlaytestProgressPolicy(value: unknown): asserts value is WorkspaceVisualPlaytestProgressPolicy {

@@ -275,7 +275,7 @@ function assertVisualAssignmentManifest(manifest: Record<string, unknown>): void
         const parsedAssignment = visualBatchAssignmentSchema.safeParse(value);
         if (!parsedAssignment.success) throw new TypeError("Visual batch assignment is malformed.");
         const { assignmentId, ordinal, maxSteps } = parsedAssignment.data;
-        if (ids.has(assignmentId) || ordinal !== index || maxSteps > limits.maxStepsPerEpisode) {
+        if (ordinal !== index || ids.has(assignmentId) || maxSteps > limits.maxStepsPerEpisode) {
             throw new TypeError("Visual batch assignment is malformed.");
         }
         ids.add(assignmentId);

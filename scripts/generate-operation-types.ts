@@ -40,7 +40,7 @@ if (!response.ok) {
     throw new Error(`Incur OpenAPI generation failed with HTTP ${response.status}.`);
 }
 
-const jsonValueType = 'export type JsonValue = import("@simulatorlife/autodev-core").PlaytestJsonValue;';
+const jsonValueType = 'import type { PlaytestJsonValue } from "@simulatorlife/autodev-core";\n\nexport type JsonValue = PlaytestJsonValue;';
 const outputPath = fileURLToPath(new URL("../console/src/lib/server/operations-openapi.ts", import.meta.url));
 const specification = (await response.json()) as Parameters<typeof openapiTS>[0];
 const generatedTypes = await openapiTS(specification, {

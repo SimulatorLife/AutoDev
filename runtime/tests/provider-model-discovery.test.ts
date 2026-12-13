@@ -236,13 +236,15 @@ test("model-API discovery registers the routeable listing with the MiniMax Code 
     writeFileSync(config, "provider: custom_provider\n");
     const operatorConfig = join(home, ".minimax", "config.yaml");
     const environment = { HOME: home, AUTODEV_HOME: autodevHome, AUTODEV_REPO_ROOT: REPOSITORY_ROOT, LATTICE_API_KEY: "fixture-secret" };
-    let ids = ["gemma-4-12b", "fresh-chat-model", "embeddings-gemma2-multimodal"];
-    const adapter = modelApiModelAdapter(latticeRoute(), environment, async () => Response.json({ data: ids.map((id) => ({ id })) }));
+    const catalog = { ids: ["gemma-4-12b", "fresh-chat-model", "embeddings-gemma2-multimodal"] };
+    const adapter = modelApiModelAdapter(latticeRoute(), environment, async () =>
+        Response.json({ data: catalog.ids.map((id) => ({ id })) })
+    );
     const signal = new AbortController().signal;
     assert.equal(adapter.exhaustive, true);
     assert.deepEqual(
         await adapter.discover(signal),
-        ids.map((id) => ({ id, displayName: null }))
+        catalog.ids.map((id) => ({ id, displayName: null }))
     );
     const registered = () => parse(readFileSync(config, "utf8")) as Record<string, any>;
     const lattice = () => registered().custom_provider.lattice;
@@ -257,7 +259,7 @@ test("model-API discovery registers the routeable listing with the MiniMax Code 
     assert.ok(!first.includes("fixture-secret"), "the credential is referenced, never written");
     await adapter.discover(signal);
     assert.equal(readFileSync(config, "utf8"), first, "an unchanged listing rewrites nothing");
-    ids = ["next-chat-model"];
+    catalog.ids = ["next-chat-model"];
     await adapter.discover(signal);
     assert.deepEqual(Object.keys(lattice().models), ["next-chat-model"]);
     assert.equal(registered().defaultModel, "custom_provider:lattice/next-chat-model");

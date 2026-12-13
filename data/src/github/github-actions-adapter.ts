@@ -408,6 +408,14 @@ export interface GithubActionsAdapterOptions {
     readonly timeoutMs?: number;
 }
 
+/**
+Request options shared by the adapter calls that read recent runs.
+*/
+export interface GithubActionsAdapterRequestOptions {
+    readonly token?: string | undefined;
+    readonly limit?: number | undefined;
+}
+
 export interface GithubApiWorkflow {
     readonly id: number;
     readonly name: string;
@@ -439,6 +447,56 @@ export class GithubActionsApiError extends Error {
 function sanitizeErrorMessage(message: string, token: string | undefined): string {
     if (!token || token.trim().length === 0) return message;
     return message.replaceAll(token, "[REDACTED]");
+}
+
+/**
+Only the fixed GitHub API origin may be reached, and only GET plus the
+allowlisted workflow enable/disable PUT may be issued.
+*/
+function assertAllowedGithubRequest(url: URL, method: string, allowedWritePath: string | undefined): void {
+    if (url.origin !== GITHUB_API_ORIGIN) {
+        throw new GithubActionsApiError("GitHub Actions API pagination attempted to leave the fixed API origin", 502, "invalid_pagination");
+    }
+    const isAllowedWrite =
+        method === "PUT" &&
+        allowedWritePath !== undefined &&
+        url.pathname === allowedWritePath &&
+        WORKFLOW_ENABLEMENT_PATH_PATTERN.test(url.pathname);
+    if (method !== "GET" && !isAllowedWrite) {
+        throw new GithubActionsApiError(
+            "GitHub Actions API adapter only permits GET and allowlisted workflow enable/disable PUT requests",
+            502,
+            "invalid_request"
+        );
+    }
+}
+
+/**
+Reject a successful payload that is not the JSON the caller expects.
+Returns the error response to hand back, or null when the payload is fine.
+*/
+function validateSuccessPayload(method: string, response: Response, url: URL, body: BoundedResponseBody): Response | null {
+    if (method !== "GET" || !response.ok || response.status === 204) return null;
+    if (url.pathname.endsWith("/actions/workflows") || url.pathname.endsWith("/actions/runs")) {
+        const collectionField = url.pathname.endsWith("/actions/workflows") ? "workflows" : "workflow_runs";
+        const invalidPayload = invalidSuccessPayload(body.bytes, collectionField);
+        if (invalidPayload === "invalid_json") {
+            return internalErrorResponse(invalidPayload, "GitHub Actions API returned invalid JSON");
+        }
+        if (invalidPayload) {
+            return internalErrorResponse(invalidPayload, "GitHub Actions API returned an invalid JSON object");
+        }
+        return null;
+    }
+    try {
+        const parsed: unknown = JSON.parse(new TextDecoder().decode(body.bytes));
+        if (!isRecord(parsed)) {
+            return internalErrorResponse("invalid_payload", "GitHub Actions API returned an invalid JSON object");
+        }
+    } catch {
+        return internalErrorResponse("invalid_json", "GitHub Actions API returned invalid JSON");
+    }
+    return null;
 }
 
 export class GithubActionsAdapter {
@@ -485,22 +543,8 @@ export class GithubActionsAdapter {
 
         const fetchBounded: typeof fetch = async (input, init) => {
             const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
-            if (url.origin !== GITHUB_API_ORIGIN) {
-                throw new GithubActionsApiError("GitHub Actions API pagination attempted to leave the fixed API origin", 502, "invalid_pagination");
-            }
             const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-            const isAllowedWrite =
-                method === "PUT" &&
-                allowedWritePath !== undefined &&
-                url.pathname === allowedWritePath &&
-                WORKFLOW_ENABLEMENT_PATH_PATTERN.test(url.pathname);
-            if (method !== "GET" && !isAllowedWrite) {
-                throw new GithubActionsApiError(
-                    "GitHub Actions API adapter only permits GET and allowlisted workflow enable/disable PUT requests",
-                    502,
-                    "invalid_request"
-                );
-            }
+            assertAllowedGithubRequest(url, method, allowedWritePath);
 
             assertRequestWithinTimeout(controller, startedAt, this.timeoutMs);
             const response = await this.fetchFn(input, {
@@ -533,27 +577,9 @@ export class GithubActionsAdapter {
             const paginationError = paginationConflictResponse(response);
             if (paginationError) return paginationError;
 
-            if (method === "GET" && response.ok && response.status !== 204) {
-                if (url.pathname.endsWith("/actions/workflows") || url.pathname.endsWith("/actions/runs")) {
-                    const collectionField = url.pathname.endsWith("/actions/workflows") ? "workflows" : "workflow_runs";
-                    const invalidPayload = invalidSuccessPayload(body.bytes, collectionField);
-                    if (invalidPayload === "invalid_json") {
-                        return internalErrorResponse(invalidPayload, "GitHub Actions API returned invalid JSON");
-                    }
-                    if (invalidPayload) {
-                        return internalErrorResponse(invalidPayload, "GitHub Actions API returned an invalid JSON object");
-                    }
-                } else {
-                    try {
-                        const parsed: unknown = JSON.parse(new TextDecoder().decode(body.bytes));
-                        if (!isRecord(parsed)) {
-                            return internalErrorResponse("invalid_payload", "GitHub Actions API returned an invalid JSON object");
-                        }
-                    } catch {
-                        return internalErrorResponse("invalid_json", "GitHub Actions API returned invalid JSON");
-                    }
-                }
-            }
+            const invalidPayloadResponse = validateSuccessPayload(method, response, url, body);
+            if (invalidPayloadResponse) return invalidPayloadResponse;
+
             return responseWithBody(response, body.bytes, url.href);
         };
 
@@ -582,7 +608,7 @@ export class GithubActionsAdapter {
 
     async listWorkflows(owner: string, repository_: string, token?: string): Promise<readonly GithubApiWorkflow[]> {
         const repository = this.validateRepository(owner, repository_);
-        return await this.withOctokit(token, async (octokit) => {
+        const workflows: readonly GithubApiWorkflow[] = await this.withOctokit(token, async (octokit) => {
             const result = await collectPaginatedItems(
                 octokit.paginate.iterator(octokit.rest.actions.listRepoWorkflows, {
                     ...repository,
@@ -596,17 +622,17 @@ export class GithubActionsAdapter {
             validateWorkflowCount(result.totalCount, result.items.length);
             return result.items.map(parseApiWorkflow);
         });
+        return workflows;
     }
 
     async listRecentRuns(
         owner: string,
         repository_: string,
-        token?: string,
-        options: { limit?: number } = {}
+        options: GithubActionsAdapterRequestOptions = {}
     ): Promise<readonly GithubWorkflowRun[]> {
         const repository = this.validateRepository(owner, repository_);
         const limit = boundedRunsLimit(options.limit);
-        return await this.withOctokit(token, async (octokit) => {
+        const runs: readonly GithubWorkflowRun[] = await this.withOctokit(options.token, async (octokit) => {
             const result = await collectPaginatedItems(
                 octokit.paginate.iterator(octokit.rest.actions.listWorkflowRunsForRepo, {
                     ...repository,
@@ -619,17 +645,17 @@ export class GithubActionsAdapter {
             );
             return result.items.map((item, index) => parseWorkflowRun(item, index)).slice(0, limit);
         });
+        return runs;
     }
 
     async fetchRuntimeSnapshot(
         owner: string,
         repository: string,
-        token?: string,
-        options: { limit?: number } = {}
+        options: GithubActionsAdapterRequestOptions = {}
     ): Promise<GithubActionsRuntimeSnapshot> {
         const [workflows, rawRuns] = await Promise.all([
-            this.listWorkflows(owner, repository, token),
-            this.listRecentRuns(owner, repository, token, options)
+            this.listWorkflows(owner, repository, options.token),
+            this.listRecentRuns(owner, repository, options)
         ]);
 
         // Correlate workflowPath if the run object didn't have path explicitly.
@@ -660,7 +686,7 @@ export class GithubActionsAdapter {
     async getWorkflow(owner: string, repository_: string, workflowId: number, token?: string): Promise<GithubApiWorkflow> {
         const repository = this.validateRepository(owner, repository_);
         const validWorkflowId = this.validateWorkflowId(workflowId);
-        return await this.withOctokit(token, async (octokit) => {
+        const workflow: GithubApiWorkflow = await this.withOctokit(token, async (octokit) => {
             const response = await octokit.rest.actions.getWorkflow({
                 ...repository,
                 workflow_id: validWorkflowId,
@@ -668,21 +694,22 @@ export class GithubActionsAdapter {
             });
             return parseApiWorkflow(response.data, 0);
         });
+        return workflow;
     }
 
-    async setWorkflowEnabled(owner: string, repository_: string, workflowId: number, enabled: boolean, token: string | undefined): Promise<void> {
+    async setWorkflowEnabled(owner: string, repository_: string, workflowId: number, isEnabled: boolean, token: string | undefined): Promise<void> {
         const repository = this.validateRepository(owner, repository_);
         const validWorkflowId = this.validateWorkflowId(workflowId);
         const trimmedToken = token?.trim();
         if (!trimmedToken) {
             throw new GithubActionsApiError("GitHub workflow enablement requires an authenticated server-side token", 401, "missing_token");
         }
-        const action = enabled ? "enable" : "disable";
+        const action = isEnabled ? "enable" : "disable";
         const allowedWritePath = `/repos/${repository.owner}/${repository.repo}/actions/workflows/${validWorkflowId}/${action}`;
         await this.withOctokit(
             trimmedToken,
             async (octokit) => {
-                if (enabled) {
+                if (isEnabled) {
                     await octokit.rest.actions.enableWorkflow({
                         ...repository,
                         workflow_id: validWorkflowId,

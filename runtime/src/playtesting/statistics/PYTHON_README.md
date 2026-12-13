@@ -13,12 +13,12 @@ without rewriting correlation/bootstrap math.
 
 ## Pinned versions
 
-| Library       | Version  |
-| ------------- | -------- |
-| Python        | >=3.12,<3.14 |
-| NumPy         | 2.3.5    |
-| SciPy         | 1.17.0   |
-| statsmodels   | 0.14.6   |
+| Library     | Version      |
+| ----------- | ------------ |
+| Python      | >=3.12,<3.14 |
+| NumPy       | 2.3.5        |
+| SciPy       | 1.17.0       |
+| statsmodels | 0.14.6       |
 
 The exact resolved package set, including hashes, lives in `uv.lock`.
 Reproducing the install:

@@ -61,9 +61,9 @@ test("config import replaces workspace entries through canonical upserts", () =>
                 agentRoles: null
             }
         ]);
-        const before = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog().revision;
+        const revisionBefore = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog().revision;
         assert.equal(dispatchConfigCommand("import", ["--file", bundlePath]), 0);
-        return { before, after: new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog() };
+        return { before: revisionBefore, after: new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog() };
     });
 
     assert.equal(after.status, "valid");

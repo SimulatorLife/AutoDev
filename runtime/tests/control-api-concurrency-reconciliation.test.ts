@@ -64,7 +64,7 @@ function request(method: string, url: string, body?: Record<string, unknown>): I
     }) as IncomingMessage;
 }
 
-function harness(persistNow: () => Promise<boolean> = async () => true): {
+function harness(shouldPersistNow: () => Promise<boolean> = async () => true): {
     readonly manager: ConcurrencyManager;
     readonly restore: () => void;
     readonly call: (
@@ -80,7 +80,7 @@ function harness(persistNow: () => Promise<boolean> = async () => true): {
 
     // Persistence is injected so the test can exercise both successful
     // writes and rollback after a storage failure without touching disk.
-    const originalPersistence = setDefaultPersistenceManager({ persistNow } as unknown as RouterPersistence);
+    const originalPersistence = setDefaultPersistenceManager({ persistNow: shouldPersistNow } as unknown as RouterPersistence);
 
     // A manager of the test's own, so the config file's limit is the one the
     // test states and no other test's write is in force.

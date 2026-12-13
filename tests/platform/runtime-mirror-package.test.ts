@@ -21,6 +21,7 @@ test.after(() => {
 
 const RUNTIME_PACKAGE = {
     name: "@simulatorlife/autodev-runtime",
+    version: "0.0.7",
     type: "module",
     exports: {
         ".": "./src/index.ts",
@@ -38,6 +39,7 @@ test("the installed manifest keeps the package name and rewrites export targets"
     ) as { name: string; type: string; exports: Record<string, string> };
 
     assert.equal(manifest.name, "@simulatorlife/autodev-runtime");
+    assert.equal("version" in manifest, false);
     assert.equal(manifest.type, "module");
     assert.equal(manifest.exports["./router/routing"], "./router/routing.ts");
     assert.equal(manifest.exports["./shared/output"], "./shared/output.ts");

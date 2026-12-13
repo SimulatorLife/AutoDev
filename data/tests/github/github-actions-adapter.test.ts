@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { GithubActionsAdapter, GithubActionsApiError } from "../../src/github/github-actions-adapter.ts";
+import { GithubActionsAdapter, type GithubActionsAdapterRequestOptions, GithubActionsApiError } from "../../src/github/github-actions-adapter.ts";
 
 test("GithubActionsAdapter uses fixed https://api.github.com origin and sends standard GitHub headers", async () => {
     let capturedUrl = "";
@@ -101,7 +101,7 @@ test("GithubActionsAdapter paginates runs only until the bounded sample is full"
         }
     });
 
-    const runs = await adapter.listRecentRuns("SimulatorLife", "AutoDev", "safe-token", { limit: 3 });
+    const runs = await adapter.listRecentRuns("SimulatorLife", "AutoDev", { token: "safe-token", limit: 3 });
 
     assert.deepEqual(
         runs.map(({ id }) => id),
@@ -123,17 +123,11 @@ test("GithubActionsAdapter rejects incomplete and invalid JSON API results", asy
     const incompleteAdapter = new GithubActionsAdapter({
         fetchFn: async (input) => {
             const url = String(input);
-            return url.includes("/actions/workflows")
-                ? Response.json({
-                      total_count: 0,
-                      incomplete_results: true,
-                      workflows: []
-                  })
-                : Response.json({
-                      total_count: 0,
-                      incomplete_results: true,
-                      workflow_runs: []
-                  });
+            return Response.json({
+                total_count: 0,
+                incomplete_results: true,
+                ...(url.includes("/actions/workflows") ? { workflows: [] } : { workflow_runs: [] })
+            });
         }
     });
     await assert.rejects(() => incompleteAdapter.listWorkflows("SimulatorLife", "AutoDev"), { code: "partial_result" });
@@ -319,7 +313,7 @@ test("GithubActionsAdapter bounds run query limits and extracts run facts", asyn
 
     const adapter = new GithubActionsAdapter({ fetchFn: mockFetch });
     // Requesting 999 runs should be clamped to MAX_BOUNDED_RUNS (100).
-    const runs = await adapter.listRecentRuns("SimulatorLife", "AutoDev", "test-token", { limit: 999 });
+    const runs = await adapter.listRecentRuns("SimulatorLife", "AutoDev", { token: "test-token", limit: 999 });
 
     assert.ok(requestedUrl.includes("per_page=100"));
     assert.equal(runs.length, 3);
@@ -342,8 +336,8 @@ test("GithubActionsAdapter rejects non-numeric run limits before fetch", async (
     });
 
     for (const limit of [NaN, Infinity, "10", null]) {
-        const options = { limit } as unknown as { limit?: number };
-        await assert.rejects(() => adapter.listRecentRuns("SimulatorLife", "AutoDev", "safe-token", options), { code: "invalid_limit" });
+        const options = { token: "safe-token", limit } as unknown as GithubActionsAdapterRequestOptions;
+        await assert.rejects(() => adapter.listRecentRuns("SimulatorLife", "AutoDev", options), { code: "invalid_limit" });
     }
     assert.equal(fetchCalls, 0);
 });
@@ -483,7 +477,7 @@ test("GithubActionsAdapter rejects malformed successful payload collection field
     const adapter = new GithubActionsAdapter({ fetchFn: mockFetch });
 
     await assert.rejects(() => adapter.listWorkflows("SimulatorLife", "AutoDev", "safe-token"), { code: "invalid_payload" });
-    await assert.rejects(() => adapter.listRecentRuns("SimulatorLife", "AutoDev", "safe-token"), { code: "invalid_payload" });
+    await assert.rejects(() => adapter.listRecentRuns("SimulatorLife", "AutoDev", { token: "safe-token" }), { code: "invalid_payload" });
 });
 
 test("GithubActionsAdapter rejects malformed workflow and run records instead of dropping them", async () => {
@@ -509,7 +503,7 @@ test("GithubActionsAdapter rejects malformed workflow and run records instead of
     }
 
     for (const workflowRuns of [[validRun, { ...validRun, status: 9 }], [null]]) {
-        await assert.rejects(() => makeAdapter([], workflowRuns).listRecentRuns("SimulatorLife", "AutoDev", "safe-token"), {
+        await assert.rejects(() => makeAdapter([], workflowRuns).listRecentRuns("SimulatorLife", "AutoDev", { token: "safe-token" }), {
             code: "invalid_payload"
         });
     }
@@ -521,7 +515,7 @@ test("GithubActionsAdapter treats genuinely empty workflow and run arrays as aut
     });
 
     assert.deepEqual(await adapter.listWorkflows("SimulatorLife", "AutoDev", "safe-token"), []);
-    assert.deepEqual(await adapter.listRecentRuns("SimulatorLife", "AutoDev", "safe-token"), []);
+    assert.deepEqual(await adapter.listRecentRuns("SimulatorLife", "AutoDev", { token: "safe-token" }), []);
 });
 
 test("fetchRuntimeSnapshot retrieves workflows, correlated runs, and scoped statistics", async () => {
@@ -575,7 +569,7 @@ test("fetchRuntimeSnapshot retrieves workflows, correlated runs, and scoped stat
     };
 
     const adapter = new GithubActionsAdapter({ fetchFn: mockFetch });
-    const snapshot = await adapter.fetchRuntimeSnapshot("SimulatorLife", "AutoDev", "token");
+    const snapshot = await adapter.fetchRuntimeSnapshot("SimulatorLife", "AutoDev", { token: "token" });
 
     assert.equal(snapshot.workflows.length, 1);
     assert.equal(snapshot.workflows[0]?.state, "active");
@@ -616,7 +610,7 @@ test("GithubActionsAdapter handles errors without leaking secrets or tokens", as
     };
     const adapterNet = new GithubActionsAdapter({ fetchFn: mockNetError });
     await assert.rejects(
-        async () => adapterNet.listRecentRuns("SimulatorLife", "AutoDev", SECRET_TOKEN),
+        async () => adapterNet.listRecentRuns("SimulatorLife", "AutoDev", { token: SECRET_TOKEN }),
         (error: unknown) => {
             assert.ok(error instanceof GithubActionsApiError);
             assert.equal(error.status, 502);

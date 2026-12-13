@@ -481,7 +481,7 @@ export async function githubWorkflowsView(
         if (cached && now - cached.timestamp < GITHUB_SNAPSHOT_CACHE_TTL_MS) {
             snapshot = cached.snapshot;
         } else {
-            snapshot = await adapter.fetchRuntimeSnapshot(binding.owner, binding.repo, binding.token, { limit: 30 });
+            snapshot = await adapter.fetchRuntimeSnapshot(binding.owner, binding.repo, { token: binding.token, limit: 30 });
             if (!isTestOverride) {
                 GITHUB_SNAPSHOT_CACHE.set(cacheKey, {
                     timestamp: Date.now(),

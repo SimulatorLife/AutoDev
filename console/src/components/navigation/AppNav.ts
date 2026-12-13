@@ -3,9 +3,11 @@
 import React from "react";
 
 import { CANONICAL_NAV_GROUPS, type CanonicalNavGroup, type CanonicalNavGroupId, type CanonicalNavSection } from "../../lib/navigation.ts";
+import { releaseUrl, releaseVersion } from "../../lib/release.ts";
 import { canonicalNavPath } from "../../lib/routes.ts";
 import { Button } from "../forms/Button.ts";
 import { Icon, navIcon } from "../icons/Icon.ts";
+import { MUTED_META_CLASS } from "../ui/text-classes.ts";
 import { CommandPalette } from "./CommandPalette.ts";
 import { NavigationLink } from "./NavigationLink.ts";
 
@@ -82,7 +84,7 @@ export function AppNav({ activeSection, counts }: AppNavProperties): React.JSX.E
         setHasExplicitPreference(true);
         persistSidebarPreference(isNextIsCollapsed);
     };
-    const expandedLabelClass = isCollapsed ? "hidden" : "inline";
+    const expandedLabelClass = expandedOnlyClass(isCollapsed);
     const brandLinkProperties: NavigationLinkProperties = {
         href: "/agents",
         "aria-label": "AutoDev Console",
@@ -108,10 +110,23 @@ export function AppNav({ activeSection, counts }: AppNavProperties): React.JSX.E
     const brandRow = React.createElement(
         "div",
         {
-            className: "mb-6 flex items-center px-2 " + (isCollapsed ? "justify-center" : "justify-start"),
+            className: "mb-1 flex items-center px-2 " + (isCollapsed ? "justify-center" : "justify-start"),
             "data-nav-brand-row": "true"
         },
         React.createElement(NavigationLink, brandLinkProperties, brandName, brandRailLabel)
+    );
+    const releaseRow = React.createElement(
+        "div",
+        { className: "mb-6 px-2", "data-nav-release-row": "true" },
+        React.createElement(
+            "a",
+            {
+                href: releaseUrl,
+                "data-nav-release": "true",
+                className: expandedLabelClass + " " + MUTED_META_CLASS + " no-underline hover:text-fg"
+            },
+            `v${releaseVersion}`
+        )
     );
 
     return React.createElement(
@@ -144,6 +159,7 @@ export function AppNav({ activeSection, counts }: AppNavProperties): React.JSX.E
                 " bg-surface text-fg border-r border-border"
         },
         brandRow,
+        releaseRow,
         React.createElement(
             "div",
             { className: "mb-4 px-2", "data-nav-search-slot": "true" },
@@ -330,7 +346,7 @@ function renderNavItem(
     return React.createElement("li", { key: section }, navigationLink);
 }
 
-function expandedOnlyClass(isCollapsed: boolean): string {
+export function expandedOnlyClass(isCollapsed: boolean): string {
     return isCollapsed ? "hidden" : "inline";
 }
 

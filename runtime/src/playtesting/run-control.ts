@@ -829,12 +829,12 @@ function approvalIsStillExact(
 /**
 The Runtime's own version.
 
-The repository root's manifest owns the version; the Runtime package manifest
-is the fallback for an installed tree that carries its own version.
+The Runtime package manifest owns the version it reports; a tree whose
+package manifest declares no version takes the repository root's version.
 */
 function currentRuntimeVersion(): string {
     const sourceRoot = resolveRuntimeSourceRoot(import.meta.dirname);
-    for (const manifestPath of [path.join(sourceRoot, "package.json"), resolveRuntimePackageManifest(import.meta.dirname)]) {
+    for (const manifestPath of [resolveRuntimePackageManifest(import.meta.dirname), path.join(sourceRoot, "package.json")]) {
         try {
             const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown };
             if (typeof manifest.version === "string" && manifest.version.length > 0) return manifest.version;

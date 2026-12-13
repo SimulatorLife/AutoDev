@@ -1,104 +1,94 @@
 {
-  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
-  // Knip reports unused files, dependencies, and exports.
-  //   pnpm run knip             whole repository, tests included
-  //   pnpm run knip:production  shipped code only: finds code kept alive by tests
-  //
-  // Plugins (node --test, Next.js, Playwright, ESLint, TypeScript) supply the
-  // default entries. The entries below are files started by a path string
-  // (hooks, spawned servers, shell scripts) rather than an import, which Knip
-  // cannot follow. A trailing `!` marks a pattern as production code.
-  "ignoreIssues": {
-    // PLAYTESTS_MAX_ANALYSIS_SESSIONS names the analyst-dispatch bound, which
-    // is defined as never exceeding the batch review ceiling it aliases.
-    "core/src/playtesting/batch-run.ts": ["duplicates"]
-  },
-  "workspaces": {
-    ".": {
-      "entry": [
-        // Skill scripts are run directly by agents following the skill.
-        ".rulesync/skills/*/scripts/*.ts",
-        // Manually run benchmarks.
-        "scripts/*.ts"
-      ],
-      // Repository tooling and tests only; nothing here ships.
-      "project": [
-        "*.{js,ts}",
-        ".rulesync/**/*.ts",
-        "scripts/*.ts",
-        "tests/**/*.ts"
-      ],
-      // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it
-      // through runtime/package.json with createRequire.
-      "ignoreDependencies": ["@jackwener/opencli", "prettier"],
-      // System tools installed outside pnpm.
-      "ignoreBinaries": ["actionlint", "shellcheck"]
+    "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+    // Knip reports unused files, dependencies, and exports.
+    //   pnpm run knip             whole repository, tests included
+    //   pnpm run knip:production  shipped code only: finds code kept alive by tests
+    //
+    // Plugins (node --test, Next.js, Playwright, ESLint, TypeScript) supply the
+    // default entries. The entries below are files started by a path string
+    // (hooks, spawned servers, shell scripts) rather than an import, which Knip
+    // cannot follow. A trailing `!` marks a pattern as production code.
+    "ignoreIssues": {
+        // PLAYTESTS_MAX_ANALYSIS_SESSIONS names the analyst-dispatch bound, which
+        // is defined as never exceeding the batch review ceiling it aliases.
+        "core/src/playtesting/batch-run.ts": ["duplicates"]
     },
-    "console": {
-      "entry": [
-        // Imported by next.config.ts, which Knip reads as plugin configuration
-        // and never as a production entry.
-        "src/lib/build-output.ts!",
-        // Alternative Playwright configs passed with `playwright test --config`.
-        "playwright.*.config.ts"
-      ],
-      "project": [
-        "app/**/*.{ts,tsx,css}!",
-        "src/**/*.{ts,tsx,css}!",
-        "*.ts",
-        "e2e/**/*.ts",
-        "tests/**/*.ts"
-      ]
-    },
-    "core": {
-      "project": ["src/**/*.ts!", "tests/**/*.ts"]
-    },
-    "data": {
-      "project": ["src/**/*.ts!", "tests/**/*.ts"]
-    },
-    "runtime": {
-      "entry": [
-        // Hooks registered in .rulesync/hooks.jsonc.
-        "src/hooks/*.ts!",
-        // Spawned by path: MCP launcher, gateway service, Claude Code telemetry.
-        "src/playtesting/mcp-main.ts!",
-        "src/mcp/chatgpt-supergateway-probe.ts!",
-        "src/telemetry/otel-headers-helper.ts!",
-        // Launchd entry of the unfinished zero-downtime Router generation
-        // workstream (docs/autodev-console-migration.md); not yet installed.
-        "src/router/ingress-main.ts!",
-        // Started by scripts/run-autodev-console.sh, scripts/openlit/up.sh and
-        // package scripts (which production mode does not read).
-        "src/cli/verify-control-api.ts!",
-        // The MCP gateway service's process entry point: launchd starts it and
-        // the installer reconciles it by path.
-        "src/cli/mcp-gateway-service.ts!",
-        // Spawned as child processes by the playtesting tests.
-        "tests/fixtures/**/*.mjs"
-      ],
-      // Vendored upstream source sits outside the project on purpose.
-      "project": ["src/**/*.ts!", "tests/**/*.{ts,mjs}"],
-      // Packages installed for their executables, which the runtime launches
-      // by package name (resolveRuntimePackageBin, MCP launcher, gateway).
-      "ignoreDependencies": [
-        "@agentclientprotocol/claude-agent-acp",
-        "@agentclientprotocol/codex-acp",
-        "@anthropic-ai/claude-code",
-        "@ganglion/xacpx",
-        "@github/copilot",
-        "@minimax-ai/code",
-        "@modelcontextprotocol/server-filesystem",
-        "@openai/codex",
-        "@playwright/mcp",
-        "acpx",
-        "supergateway",
-        "typescript-language-server",
-        // Target-state optional trajectory normalization
-        // (docs/autodev-console-target-state.md, "Experience / trajectories").
-        "@letta-ai/trajectory"
-      ],
-      // Python toolchain the statistics tests require on PATH.
-      "ignoreBinaries": ["uv"]
+    "workspaces": {
+        ".": {
+            "entry": [
+                // Skill scripts are run directly by agents following the skill.
+                ".rulesync/skills/*/scripts/*.ts",
+                // Manually run benchmarks.
+                "scripts/*.ts"
+            ],
+            // Repository tooling and tests only; nothing here ships.
+            "project": ["*.{js,ts}", ".rulesync/**/*.ts", "scripts/*.ts", "tests/**/*.ts"],
+            // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it
+            // through runtime/package.json with createRequire.
+            // semantic-release loads the npm plugin and preset by runtime string.
+            "ignoreDependencies": ["@jackwener/opencli", "@semantic-release/npm", "conventional-changelog-conventionalcommits", "prettier"],
+            // System tools installed outside pnpm.
+            "ignoreBinaries": ["actionlint", "shellcheck"]
+        },
+        "console": {
+            "entry": [
+                // Imported by next.config.ts, which Knip reads as plugin configuration
+                // and never as a production entry.
+                "src/lib/build-output.ts!",
+                // Alternative Playwright configs passed with `playwright test --config`.
+                "playwright.*.config.ts"
+            ],
+            "project": ["app/**/*.{ts,tsx,css}!", "src/**/*.{ts,tsx,css}!", "*.ts", "e2e/**/*.ts", "tests/**/*.ts"]
+        },
+        "core": {
+            "project": ["src/**/*.ts!", "tests/**/*.ts"]
+        },
+        "data": {
+            "project": ["src/**/*.ts!", "tests/**/*.ts"]
+        },
+        "runtime": {
+            "entry": [
+                // Hooks registered in .rulesync/hooks.jsonc.
+                "src/hooks/*.ts!",
+                // Spawned by path: MCP launcher, gateway service, Claude Code telemetry.
+                "src/playtesting/mcp-main.ts!",
+                "src/mcp/chatgpt-supergateway-probe.ts!",
+                "src/telemetry/otel-headers-helper.ts!",
+                // Launchd entry of the unfinished zero-downtime Router generation
+                // workstream (docs/autodev-console-migration.md); not yet installed.
+                "src/router/ingress-main.ts!",
+                // Started by scripts/run-autodev-console.sh, scripts/openlit/up.sh and
+                // package scripts (which production mode does not read).
+                "src/cli/verify-control-api.ts!",
+                // The MCP gateway service's process entry point: launchd starts it and
+                // the installer reconciles it by path.
+                "src/cli/mcp-gateway-service.ts!",
+                // Spawned as child processes by the playtesting tests.
+                "tests/fixtures/**/*.mjs"
+            ],
+            // Vendored upstream source sits outside the project on purpose.
+            "project": ["src/**/*.ts!", "tests/**/*.{ts,mjs}"],
+            // Packages installed for their executables, which the runtime launches
+            // by package name (resolveRuntimePackageBin, MCP launcher, gateway).
+            "ignoreDependencies": [
+                "@agentclientprotocol/claude-agent-acp",
+                "@agentclientprotocol/codex-acp",
+                "@anthropic-ai/claude-code",
+                "@ganglion/xacpx",
+                "@github/copilot",
+                "@minimax-ai/code",
+                "@modelcontextprotocol/server-filesystem",
+                "@openai/codex",
+                "@playwright/mcp",
+                "acpx",
+                "supergateway",
+                "typescript-language-server",
+                // Target-state optional trajectory normalization
+                // (docs/autodev-console-target-state.md, "Experience / trajectories").
+                "@letta-ai/trajectory"
+            ],
+            // Python toolchain the statistics tests require on PATH.
+            "ignoreBinaries": ["uv"]
+        }
     }
-  }
 }

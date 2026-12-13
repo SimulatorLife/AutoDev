@@ -58,6 +58,12 @@ import { isRecord } from "../shared/object-guards.ts";
 import type { WorkspacePlaytestLimits } from "../workspaces/playtesting.ts";
 import { assertWorkspaceVisualPlaytestTargetApproval, type WorkspaceVisualPlaytestTargetApproval } from "../workspaces/visual-playtesting.ts";
 
+/**
+Evidence and claim statuses shared by every session review contract.
+*/
+const REVIEW_EVIDENCE_STATUS_VALUES = ["verified", "corroborated", "hypothesis", "not observed"] as const;
+const REVIEW_CLAIM_STATUS_VALUES = ["hypothesis", "not observed"] as const;
+
 export type { PlaytestVisualPolicyId } from "../playtesting/visual-decision.ts";
 
 export const CONTROL_API_PLAYTESTING_READINESS_SCHEMA = "autodev-control-playtesting-readiness-v1" as const;
@@ -539,7 +545,7 @@ const analystReviewSummarySchema = z
     .object({
         episodeId: nonEmptyStringSchema,
         reviewId: nonEmptyStringSchema,
-        status: z.enum(["verified", "corroborated", "hypothesis", "not observed"])
+        status: z.enum(REVIEW_EVIDENCE_STATUS_VALUES)
     })
     .readonly();
 
@@ -650,7 +656,7 @@ export const controlApiPlaytestingReviewClaimSchema = z
     .object({
         hypothesisId: z.string(),
         text: z.string(),
-        status: z.enum(["hypothesis", "not observed"])
+        status: z.enum(REVIEW_CLAIM_STATUS_VALUES)
     })
     .readonly();
 
@@ -660,7 +666,7 @@ export const controlApiPlaytestingReviewFindingSchema = z
     .object({
         findingId: z.string(),
         title: z.string(),
-        evidenceStatus: z.enum(["verified", "corroborated", "hypothesis", "not observed"])
+        evidenceStatus: z.enum(REVIEW_EVIDENCE_STATUS_VALUES)
     })
     .readonly();
 
@@ -1232,25 +1238,29 @@ const sessionReviewEvidencePacketSchema = z
     })
     .readonly();
 
+const sessionReviewFindingFailureSignatureSchema = z
+    .looseObject({
+        events: z.array(z.string()).readonly(),
+        action: z.string().nullable(),
+        witness: z.string()
+    })
+    .readonly();
+
+const sessionReviewFindingScopeSchema = z
+    .looseObject({
+        scenarioFamily: z.string(),
+        phase: z.string().nullable(),
+        modality: z.enum(PLAYTESTS_COVERAGE_MODALITIES).nullable()
+    })
+    .readonly();
+
 const sessionReviewFindingIdentitySchema = z
     .looseObject({
         identitySchema: z.literal(PLAYTESTS_FINDING_IDENTITY_SCHEMA),
         workspaceId: nonEmptyStringSchema,
         mechanicKey: nonEmptyStringSchema,
-        failureSignature: z
-            .looseObject({
-                events: z.array(z.string()).readonly(),
-                action: z.string().nullable(),
-                witness: z.string()
-            })
-            .readonly(),
-        scope: z
-            .looseObject({
-                scenarioFamily: z.string(),
-                phase: z.string().nullable(),
-                modality: z.enum(PLAYTESTS_COVERAGE_MODALITIES).nullable()
-            })
-            .readonly()
+        failureSignature: sessionReviewFindingFailureSignatureSchema,
+        scope: sessionReviewFindingScopeSchema
     })
     .readonly();
 
@@ -1265,7 +1275,7 @@ const sessionReviewFindingSchema = z
         severity: z.enum(PLAYTESTS_SEVERITIES),
         status: z.enum(PLAYTESTS_FINDING_STATUSES),
         verificationStage: z.enum(PLAYTESTS_VERIFICATION_STAGES),
-        evidenceStatus: z.enum(["verified", "corroborated", "hypothesis", "not observed"]),
+        evidenceStatus: z.enum(REVIEW_EVIDENCE_STATUS_VALUES),
         affectedEpisodes: nullableNonNegativeIntSchema,
         totalEligibleEpisodes: nullableNonNegativeIntSchema,
         affectedOpportunities: nullableNonNegativeIntSchema,
@@ -1350,6 +1360,16 @@ const sessionReviewCompletenessSchema = z
     })
     .readonly();
 
+const sessionReviewExperimentSchema = z
+    .looseObject({
+        hypothesis: z.string(),
+        falsifier: z.string(),
+        metricId: nonEmptyStringSchema,
+        controls: z.array(z.string()).readonly(),
+        budget: z.string()
+    })
+    .readonly();
+
 const sessionReviewSchema: z.ZodType<PlaytestSessionReview> = z
     .looseObject({
         schema: z.literal(PLAYTESTS_SESSION_REVIEW_SCHEMA),
@@ -1370,20 +1390,8 @@ const sessionReviewSchema: z.ZodType<PlaytestSessionReview> = z
         anchors: z.array(sessionReviewAnchorSchema).readonly(),
         alternativeExplanations: z.array(z.string()).readonly(),
         reportCompleteness: sessionReviewCompletenessSchema,
-        experiments: z
-            .array(
-                z
-                    .looseObject({
-                        hypothesis: z.string(),
-                        falsifier: z.string(),
-                        metricId: nonEmptyStringSchema,
-                        controls: z.array(z.string()).readonly(),
-                        budget: z.string()
-                    })
-                    .readonly()
-            )
-            .readonly(),
-        status: z.enum(["verified", "corroborated", "hypothesis", "not observed"]),
+        experiments: z.array(sessionReviewExperimentSchema).readonly(),
+        status: z.enum(REVIEW_EVIDENCE_STATUS_VALUES),
         findings: z.array(sessionReviewFindingSchema).readonly(),
         evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
         createdAt: z.string(),
@@ -1445,7 +1453,7 @@ const discoverySessionReviewSchema: z.ZodType<PlaytestDiscoverySessionReview> = 
         experiments: z.array(discoverySessionReviewExperimentSchema).readonly(),
         evidenceRefs: z.array(playtestEvidenceLocatorSchema).readonly(),
         createdAt: z.string(),
-        status: z.enum(["hypothesis", "not observed"])
+        status: z.enum(REVIEW_CLAIM_STATUS_VALUES)
     })
     .readonly()
     .superRefine((value, context) => {

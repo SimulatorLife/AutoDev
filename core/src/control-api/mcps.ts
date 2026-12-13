@@ -494,13 +494,14 @@ export const chatgptTunnelMutationSchema = z
     .strict()
     .superRefine((mutation, context) => {
         const hasRuntimeKey = Object.hasOwn(mutation, "runtimeKey");
-        if (mutation.action === "rotate" && !hasRuntimeKey) {
+        const isRotate = mutation.action === "rotate";
+        if (isRotate && !hasRuntimeKey) {
             context.addIssue({
                 code: "custom",
                 path: ["runtimeKey"],
                 message: "A runtime key is required when rotating the tunnel."
             });
-        } else if (mutation.action !== "rotate" && hasRuntimeKey) {
+        } else if (!isRotate && hasRuntimeKey) {
             context.addIssue({
                 code: "custom",
                 path: ["runtimeKey"],

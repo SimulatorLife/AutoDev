@@ -37,6 +37,11 @@ export const CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME 
 
 const agentRoleSchema = z.string();
 
+/**
+Placeholder identity used while a schema validates its own payload.
+*/
+const SCHEMA_VALIDATION_MARKER = "schema-validation";
+
 export const workspaceCatalogStatusSchema = z.enum(["valid", "invalid", "unavailable"]);
 
 const workspaceConfiguredHealthSchema = z
@@ -276,7 +281,7 @@ export const workspacePlaytestApprovalApproveInputSchema = z
                 schema: WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
                 workspaceId: input.workspaceId,
                 revision: 1,
-                approvalId: "schema-validation",
+                approvalId: SCHEMA_VALIDATION_MARKER,
                 checkoutRoot: input.checkoutRoot,
                 adapterImageDigest: input.adapterImageDigest,
                 workingDirectory: input.workingDirectory,
@@ -288,7 +293,7 @@ export const workspacePlaytestApprovalApproveInputSchema = z
                 issueReporting: input.issueReporting,
                 humanStudyAllowed: input.humanStudyAllowed,
                 approvedAt: "2000-01-01T00:00:00.000Z",
-                approvedBy: "schema-validation",
+                approvedBy: SCHEMA_VALIDATION_MARKER,
                 revokedAt: null,
                 revokedBy: null,
                 revocationReason: null
@@ -341,7 +346,7 @@ export const workspaceVisualPlaytestTargetApproveInputSchema = z
                 workspaceId: input.workspaceId,
                 targetId: input.targetId,
                 revision: 1,
-                approvalId: "schema-validation",
+                approvalId: SCHEMA_VALIDATION_MARKER,
                 name: input.name,
                 entryUrl: input.entryUrl,
                 allowedOrigins: input.allowedOrigins,
@@ -353,7 +358,7 @@ export const workspaceVisualPlaytestTargetApproveInputSchema = z
                 limits: input.limits,
                 ...(input.progressPolicy !== undefined && { progressPolicy: input.progressPolicy }),
                 approvedAt: "2000-01-01T00:00:00.000Z",
-                approvedBy: "schema-validation",
+                approvedBy: SCHEMA_VALIDATION_MARKER,
                 revokedAt: null,
                 revokedBy: null,
                 revocationReason: null

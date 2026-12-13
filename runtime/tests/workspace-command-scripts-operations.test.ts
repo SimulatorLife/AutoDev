@@ -18,6 +18,7 @@ const TOKEN = "s".repeat(64);
 const WORKSPACE_ID = "owner/repo";
 const OPERATION_NAME = "manage-workspace-command-scripts";
 const OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${OPERATION_NAME}`;
+const NAME_COLLATOR = new Intl.Collator("en");
 
 test("workspace script approval contract is generated into the operator HTTP and MCP inventories", async () => {
     const operations = createAutoDevelopmentCli({ operatorActor: "workspace-operator" });
@@ -30,7 +31,11 @@ test("workspace script approval contract is generated into the operator HTTP and
     assert.ok(commands);
     const tool = Mcp.collectTools(commands, []).find((candidate) => candidate.name === OPERATION_NAME);
     assert.ok(tool);
-    assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ["action", "checkoutPath", "workspaceId"]);
+    assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).toSorted(NAME_COLLATOR.compare), [
+        "action",
+        "checkoutPath",
+        "workspaceId"
+    ]);
     assert.equal(tool.annotations?.readOnlyHint, false);
 
     const viewerCommands = Cli.toCommands.get(createAutoDevelopmentCli());

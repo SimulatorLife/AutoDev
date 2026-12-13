@@ -15,6 +15,7 @@ import { makeRequest, responseBody, responseRecorder } from "./support/control-a
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MODEL = "gpt-6-luna";
 const SERVICE_TOKEN = "model-enablement-test-service-token";
+const NAME_COLLATOR = new Intl.Collator("en");
 
 async function runCli(cli: ReturnType<typeof createAutoDevelopmentCli>, arguments_: string[]): Promise<{ exitCode: number; output: string }> {
     const chunks: string[] = [];
@@ -130,8 +131,12 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
         const tool = tools.find((candidate) => candidate.name === CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME);
         assert.ok(tool, "operator MCP inventory contains model enablement");
         const inputSchema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] };
-        assert.deepEqual(Object.keys(inputSchema.properties ?? {}).sort(), ["enabled", "model", "provider"]);
-        assert.deepEqual([...(inputSchema.required ?? [])].sort(), ["enabled", "model", "provider"]);
+        assert.deepEqual(Object.keys(inputSchema.properties ?? {}).toSorted(NAME_COLLATOR.compare), [
+            "enabled",
+            "model",
+            "provider"
+        ]);
+        assert.deepEqual([...(inputSchema.required ?? [])].toSorted(NAME_COLLATOR.compare), ["enabled", "model", "provider"]);
         assert.equal((tool.annotations as Record<string, unknown>)?.readOnlyHint, false);
 
         const help = await runCli(cli, [CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME, "--help"]);

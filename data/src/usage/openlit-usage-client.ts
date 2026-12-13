@@ -406,9 +406,9 @@ export class OpenLITUsageClient {
         options?: OpenLITUsageRequestOptions
     ): Promise<OpenLITGoalUsageResult> {
         const { goalId } = query;
-        const sessionId = query.sessionId === undefined ? undefined : safeAutoDevelopmentSessionId(query.sessionId);
         if (typeof goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(goalId)) return { kind: "invalid-goal-id" };
-        if (query.sessionId !== undefined && sessionId === null) return { kind: "invalid-session-id" };
+        const sessionId = query.sessionId === undefined ? undefined : safeAutoDevelopmentSessionId(query.sessionId);
+        if (sessionId === null && query.sessionId !== undefined) return { kind: "invalid-session-id" };
 
         try {
             const response = await this.fetchWithTimeout(
@@ -1175,9 +1175,9 @@ function mcpCallsByServerRows(widget: OpenLITWidgetResult | undefined): ParsedMc
         const role = candidate[roleAxis];
         if (
             count === null ||
+            typeof server !== "string" ||
             !Number.isSafeInteger(count) ||
             count < 0 ||
-            typeof server !== "string" ||
             server.length === 0 ||
             (role !== undefined && role !== null && typeof role !== "string")
         ) {
@@ -1218,10 +1218,10 @@ function mcpToolCallRows(widget: OpenLITWidgetResult | undefined): ParsedMcpTool
         const calls = numberValue(candidate[widget.yAxis]);
         if (
             typeof server !== "string" ||
-            server.length === 0 ||
             typeof tool !== "string" ||
-            tool.length === 0 ||
             calls === null ||
+            server.length === 0 ||
+            tool.length === 0 ||
             !Number.isSafeInteger(calls) ||
             calls < 0
         ) {
@@ -1261,10 +1261,10 @@ function mcpToolErrorRows(widget: OpenLITWidgetResult | undefined): ParsedMcpToo
         const errors = numberValue(candidate[widget.yAxis]);
         if (
             typeof server !== "string" ||
-            server.length === 0 ||
             typeof tool !== "string" ||
-            tool.length === 0 ||
             errors === null ||
+            server.length === 0 ||
+            tool.length === 0 ||
             !Number.isSafeInteger(errors) ||
             errors < 0
         ) {
@@ -1381,12 +1381,20 @@ function gitCommitTimeSeriesForWidget(
     for (const candidate of widget.rows) {
         if (!isRecord(candidate)) return { rows: null, partial: true };
         const bucket = candidate.bucket;
-        const count = numberValue(candidate.count);
         if (typeof bucket !== "string" || bucket.length > 64) return { rows: null, partial: true };
+        const count = numberValue(candidate.count);
         const bucketTime = Date.parse(bucket);
         if (!Number.isFinite(bucketTime)) return { rows: null, partial: true };
         const canonicalBucket = new Date(bucketTime).toISOString();
-        if (canonicalBucket !== bucket || !Number.isSafeInteger(count) || count === null || count < 0 || bucket <= previousBucket || (total > Number.MAX_SAFE_INTEGER - count)) return { rows: null, partial: true };
+        if (
+            canonicalBucket !== bucket ||
+            count === null ||
+            !Number.isSafeInteger(count) ||
+            count < 0 ||
+            bucket <= previousBucket ||
+            total > Number.MAX_SAFE_INTEGER - count
+        )
+            return { rows: null, partial: true };
         total += count;
         previousBucket = bucket;
         rows.push({ bucket, count });

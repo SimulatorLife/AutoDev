@@ -77,10 +77,14 @@ function uuidForIndex(index: number): string {
 }
 
 function createVerificationDriver(expectedUuid: string, sent: string[], onUnbind: () => void): ChatgptBrowserTabDriver {
-    return {
+    const driver: ChatgptBrowserTabDriver = {
         async rebindConversation(session, uuid) {
             assert.equal(uuid, expectedUuid);
-            const state = await this.observe({ openCliSession: session, contextId: "test-profile", pageId: "cdp-page-303" });
+            const state = await driver.observe({
+                openCliSession: session,
+                contextId: "test-profile",
+                pageId: "cdp-page-303"
+            });
             assert.ok("conversationId" in state);
             return { url: `https://chatgpt.com/c/${expectedUuid}`, pageId: "cdp-page-303", contextId: "test-profile", state };
         },
@@ -121,6 +125,7 @@ function createVerificationDriver(expectedUuid: string, sent: string[], onUnbind
             onUnbind();
         }
     };
+    return driver;
 }
 
 test("durable alias store retains more than 64 conversations independently of goal-tab enrollment eviction and revocation", () => {

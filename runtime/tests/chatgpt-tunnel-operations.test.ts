@@ -9,8 +9,7 @@ import {
     CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
     CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
     CONTROL_API_OPERATIONS_PATH} from "@simulatorlife/autodev-core";
-import type { Cli} from "incur";
-import { Openapi } from "incur";
+import { type Cli,Openapi } from "incur";
 
 import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";

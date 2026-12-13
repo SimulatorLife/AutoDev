@@ -13,6 +13,7 @@ import { qualificationRunFile, writeQualificationRun } from "../src/qualificatio
 import { autodevStateHome } from "../src/shared/autodev-home.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const NAME_COLLATOR = new Intl.Collator("en");
 
 function scopedEnvironment(root: string): NodeJS.ProcessEnv {
     return {
@@ -184,7 +185,10 @@ test("direct MCP schemas keep strict input validation for empty and nonempty ope
             assert.equal(httpResponse.status, 400, `${operation.name} HTTP rejects unknown arguments`);
 
             const tool = toolList.result?.tools?.find((candidate) => candidate.name === operation.name);
-            assert.deepEqual(Object.keys(tool?.inputSchema?.properties ?? {}).sort(), operation.inputProperties);
+            assert.deepEqual(
+                Object.keys(tool?.inputSchema?.properties ?? {}).toSorted(NAME_COLLATOR.compare),
+                [...operation.inputProperties].toSorted(NAME_COLLATOR.compare)
+            );
             assert.equal(tool?.inputSchema?.additionalProperties, false, `${operation.name} MCP schema is strict`);
 
             const mcpResponse = await cli.fetch(

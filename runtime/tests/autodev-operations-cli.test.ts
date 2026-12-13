@@ -47,6 +47,33 @@ test("the top-level CLI no longer dispatches the duplicate diagnostics command",
     assert.throws(() => runMain(["diagnostics", "session-123"]), /unsupported command: diagnostics/u);
 });
 
+const NAME_COLLATOR = new Intl.Collator("en");
+
+const GLOBAL_GOAL_OPERATION_NAMES = [
+    "get-chatgpt-goal-status",
+    "list-chatgpt-goal-probes",
+    "get-chatgpt-goal-receipt",
+    "pause-chatgpt-goal",
+    "resume-chatgpt-goal",
+    "cancel-chatgpt-goal",
+    "archive-chatgpt-goal",
+    "reconcile-chatgpt-goal"
+];
+
+const GOAL_MUTATION_OPERATION_NAMES = new Set([
+    "pause-chatgpt-goal",
+    "resume-chatgpt-goal",
+    "cancel-chatgpt-goal",
+    "archive-chatgpt-goal",
+    "reconcile-chatgpt-goal"
+]);
+
+const GOAL_MUTATION_NAMES = new Set(
+    GLOBAL_GOAL_OPERATION_NAMES.filter((name) => GOAL_MUTATION_OPERATION_NAMES.has(name))
+);
+
+type OperatorTool = ReturnType<typeof Mcp.collectTools>[number];
+
 function operationNamesFromHelp(output: string): string[] {
     const marker = "Commands:\n";
     const markerIndex = output.indexOf(marker);
@@ -56,106 +83,150 @@ function operationNamesFromHelp(output: string): string[] {
         .split(/\r?\n/u)
         .map((line) => /^ {2}(\S+)\s{2,}/u.exec(line)?.[1])
         .filter((name): name is string => name !== undefined)
-        .sort();
+        .toSorted(NAME_COLLATOR.compare);
     assert.ok(names.length > 0, "Incur CLI help exposes operation names");
     return names;
+}
+
+async function fetchApiSpecification(definitions: ReturnType<typeof createAutoDevelopmentCli>): Promise<{
+    readonly paths?: Record<string, unknown>;
+}> {
+    const response = await definitions.fetch(new Request("http://autodev.test/openapi.json"));
+    assert.equal(response.status, 200);
+    return (await response.json()) as { readonly paths?: Record<string, unknown> };
+}
+
+function assertOperatorApiInventory(specification: { readonly paths?: Record<string, unknown> }): void {
+    const paths = specification.paths ?? {};
+    for (const route of [
+        "/get-router-status",
+        "/get-runtime-status",
+        "/get-qualification-status",
+        "/get-model-catalog",
+        "/get-control-api-contract",
+        "/get-agents",
+        "/get-hooks"
+    ]) {
+        assert.ok(Object.hasOwn(paths, route));
+    }
+    for (const operationName of [
+        CONTROL_API_EVALUATIONS_OPERATION_NAME,
+        CONTROL_API_TOOLS_OPERATION_NAME,
+        CONTROL_API_MCP_CATALOG_OPERATION_NAME,
+        CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME
+    ]) {
+        assert.ok(Object.hasOwn(paths, `/${operationName}`));
+    }
+}
+
+function assertReadOnlyTool(tool: OperatorTool | undefined): void {
+    assert.equal(tool?.annotations?.readOnlyHint, true);
+}
+
+function assertReadOnlyCatalogTool(tool: OperatorTool | undefined, message: string): void {
+    assert.equal(tool?.annotations?.readOnlyHint, true);
+    assert.deepEqual(tool?.inputSchema.properties, {}, message);
+}
+
+function assertOperatorToolInventory(tools: readonly OperatorTool[]): void {
+    const toolNames = new Set(tools.map((tool) => tool.name));
+    for (const name of GLOBAL_GOAL_OPERATION_NAMES) {
+        assert.ok(toolNames.has(name), `operator MCP exposes ${name}`);
+    }
+    assertReadOnlyTool(tools.find((tool) => tool.name === "get-router-status"));
+    assertReadOnlyTool(tools.find((tool) => tool.name === "get-runtime-status"));
+    assertReadOnlyCatalogTool(
+        tools.find((tool) => tool.name === "get-qualification-status"),
+        "the qualification operation has no MCP input parameters"
+    );
+    assertReadOnlyCatalogTool(
+        tools.find((tool) => tool.name === "get-model-catalog"),
+        "the model catalog operation has no MCP input parameters"
+    );
+    assertReadOnlyCatalogTool(
+        tools.find((tool) => tool.name === "get-control-api-contract"),
+        "the API contract operation has no MCP input parameters"
+    );
+    assertReadOnlyCatalogTool(
+        tools.find((tool) => tool.name === CONTROL_API_EVALUATIONS_OPERATION_NAME),
+        "the Evaluations operation has no MCP input parameters"
+    );
+    assertReadOnlyCatalogTool(
+        tools.find((tool) => tool.name === CONTROL_API_TOOLS_OPERATION_NAME),
+        "the tools catalog operation has no MCP input parameters"
+    );
+    assertReadOnlyCatalogTool(
+        tools.find((tool) => tool.name === CONTROL_API_MCP_CATALOG_OPERATION_NAME),
+        "the MCP catalog operation has no MCP input parameters"
+    );
+    assertReadOnlyCatalogTool(
+        tools.find((tool) => tool.name === "get-agents"),
+        "the agents catalog operation has no MCP input parameters"
+    );
+    assertReadOnlyCatalogTool(
+        tools.find((tool) => tool.name === "get-hooks"),
+        "the hooks declaration operation has no MCP input parameters"
+    );
+    const agentEnablementTool = tools.find((tool) => tool.name === CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME);
+    assert.deepEqual(Object.keys(agentEnablementTool?.inputSchema.properties ?? {}).toSorted(NAME_COLLATOR.compare), [
+        "enabled",
+        "expectedRevision",
+        "role"
+    ]);
+    assert.equal(agentEnablementTool?.annotations?.readOnlyHint, false, "Agent enablement remains an operator mutation");
+}
+
+function assertViewerToolInventory(toolNames: ReadonlySet<string>): void {
+    const viewerReadNames = GLOBAL_GOAL_OPERATION_NAMES.filter((name) => !GOAL_MUTATION_NAMES.has(name));
+    for (const name of viewerReadNames) {
+        assert.ok(toolNames.has(name), `viewer MCP exposes read operation ${name}`);
+    }
+    assert.ok(toolNames.has("get-runtime-status"), "viewer MCP exposes the canonical runtime status read");
+    assert.ok(toolNames.has("get-qualification-status"), "viewer MCP exposes the canonical qualification status read");
+    assert.ok(toolNames.has("get-model-catalog"), "viewer MCP exposes the canonical model catalog read");
+    assert.ok(toolNames.has("get-control-api-contract"), "viewer MCP exposes the canonical API contract read");
+    assert.ok(toolNames.has(CONTROL_API_EVALUATIONS_OPERATION_NAME), "viewer MCP exposes the canonical Evaluations read");
+    assert.ok(toolNames.has(CONTROL_API_TOOLS_OPERATION_NAME), "viewer MCP exposes the canonical Tools catalog read");
+    assert.ok(toolNames.has(CONTROL_API_MCP_CATALOG_OPERATION_NAME), "viewer MCP exposes the canonical MCP catalog read");
+    assert.ok(toolNames.has("get-agents"), "viewer MCP exposes the canonical Agents catalog read");
+    assert.ok(toolNames.has("get-hooks"), "viewer MCP exposes the canonical Hooks declaration read");
+    assert.ok(
+        !toolNames.has(CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME),
+        "viewer MCP hides Agent enablement mutation"
+    );
+    for (const name of GOAL_MUTATION_NAMES) {
+        assert.ok(!toolNames.has(name), `viewer MCP hides mutation ${name}`);
+    }
 }
 
 test("Incur CLI root help matches top-level commands in the operator API inventory", async () => {
     const operatorActor = "test-operator";
     const definitions = createAutoDevelopmentCli({ operatorActor });
-    const response = await definitions.fetch(new Request("http://autodev.test/openapi.json"));
-    assert.equal(response.status, 200);
-    const specification = (await response.json()) as { readonly paths?: Record<string, unknown> };
+    const specification = await fetchApiSpecification(definitions);
     const operationPaths = Object.keys(specification.paths ?? {});
-    const operationNames = operationPaths.map((route) => route.slice(route.lastIndexOf("/") + 1)).sort();
+    const operationNames = operationPaths.map((route) => route.slice(route.lastIndexOf("/") + 1)).toSorted(NAME_COLLATOR.compare);
     const rootCommandsFromApi = [
-        ...new Set(operationPaths.map((route) => route.split("/").filter(Boolean)[0]).filter((name): name is string => name !== undefined))
-    ].sort();
-    assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-router-status"));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-runtime-status"));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-qualification-status"));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-model-catalog"));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-control-api-contract"));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, `/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, `/${CONTROL_API_TOOLS_OPERATION_NAME}`));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, `/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, `/${CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME}`));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-agents"));
-    assert.ok(Object.hasOwn(specification.paths ?? {}, "/get-hooks"));
-
-    const globalGoalOperations = [
-        "get-chatgpt-goal-status",
-        "list-chatgpt-goal-probes",
-        "get-chatgpt-goal-receipt",
-        "pause-chatgpt-goal",
-        "resume-chatgpt-goal",
-        "cancel-chatgpt-goal",
-        "archive-chatgpt-goal",
-        "reconcile-chatgpt-goal"
-    ];
+        ...new Set(
+            operationPaths
+                .map((route) => route.split("/").find((segment) => segment.length > 0))
+                .filter((name): name is string => name !== undefined)
+        )
+    ].toSorted(NAME_COLLATOR.compare);
+    assertOperatorApiInventory(specification);
     assert.deepEqual(
-        operationNames.filter((name) => globalGoalOperations.includes(name)),
-        globalGoalOperations.toSorted(),
+        operationNames.filter((name) => GLOBAL_GOAL_OPERATION_NAMES.includes(name)),
+        GLOBAL_GOAL_OPERATION_NAMES.toSorted(NAME_COLLATOR.compare),
         "the global goal API inventory is generated from the canonical Incur registry"
     );
 
     const commands = Cli.toCommands.get(definitions);
     assert.ok(commands);
-    const operatorTools = Mcp.collectTools(commands, []);
-    const operatorToolNames = new Set(operatorTools.map((tool) => tool.name));
-    const routerStatusTool = operatorTools.find((tool) => tool.name === "get-router-status");
-    const runtimeStatusTool = operatorTools.find((tool) => tool.name === "get-runtime-status");
-    const qualificationStatusTool = operatorTools.find((tool) => tool.name === "get-qualification-status");
-    const modelCatalogTool = operatorTools.find((tool) => tool.name === "get-model-catalog");
-    const controlApiContractTool = operatorTools.find((tool) => tool.name === "get-control-api-contract");
-    const evaluationsTool = operatorTools.find((tool) => tool.name === CONTROL_API_EVALUATIONS_OPERATION_NAME);
-    const toolsCatalogTool = operatorTools.find((tool) => tool.name === CONTROL_API_TOOLS_OPERATION_NAME);
-    const mcpCatalogTool = operatorTools.find((tool) => tool.name === CONTROL_API_MCP_CATALOG_OPERATION_NAME);
-    const agentsTool = operatorTools.find((tool) => tool.name === "get-agents");
-    const hooksTool = operatorTools.find((tool) => tool.name === "get-hooks");
-    const agentEnablementTool = operatorTools.find((tool) => tool.name === CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME);
-    assert.equal(routerStatusTool?.annotations?.readOnlyHint, true);
-    assert.equal(runtimeStatusTool?.annotations?.readOnlyHint, true);
-    assert.equal(qualificationStatusTool?.annotations?.readOnlyHint, true);
-    assert.deepEqual(qualificationStatusTool?.inputSchema.properties, {}, "the qualification operation has no MCP input parameters");
-    assert.equal(modelCatalogTool?.annotations?.readOnlyHint, true);
-    assert.deepEqual(modelCatalogTool?.inputSchema.properties, {}, "the model catalog operation has no MCP input parameters");
-    assert.equal(controlApiContractTool?.annotations?.readOnlyHint, true);
-    assert.deepEqual(controlApiContractTool?.inputSchema.properties, {}, "the API contract operation has no MCP input parameters");
-    assert.equal(evaluationsTool?.annotations?.readOnlyHint, true);
-    assert.deepEqual(evaluationsTool?.inputSchema.properties, {}, "the Evaluations operation has no MCP input parameters");
-    assert.equal(toolsCatalogTool?.annotations?.readOnlyHint, true);
-    assert.deepEqual(toolsCatalogTool?.inputSchema.properties, {}, "the tools catalog operation has no MCP input parameters");
-    assert.equal(mcpCatalogTool?.annotations?.readOnlyHint, true);
-    assert.deepEqual(mcpCatalogTool?.inputSchema.properties, {}, "the MCP catalog operation has no MCP input parameters");
-    assert.equal(agentsTool?.annotations?.readOnlyHint, true);
-    assert.deepEqual(agentsTool?.inputSchema.properties, {}, "the agents catalog operation has no MCP input parameters");
-    assert.equal(hooksTool?.annotations?.readOnlyHint, true);
-    assert.deepEqual(hooksTool?.inputSchema.properties, {}, "the hooks declaration operation has no MCP input parameters");
-    assert.deepEqual(Object.keys(agentEnablementTool?.inputSchema.properties ?? {}).sort(), ["enabled", "expectedRevision", "role"]);
-    assert.equal(agentEnablementTool?.annotations?.readOnlyHint, false, "Agent enablement remains an operator mutation");
-    for (const name of globalGoalOperations) assert.ok(operatorToolNames.has(name), `operator MCP exposes ${name}`);
-    const goalMutationNames = globalGoalOperations.filter((name) =>
-        ["pause-chatgpt-goal", "resume-chatgpt-goal", "cancel-chatgpt-goal", "archive-chatgpt-goal", "reconcile-chatgpt-goal"].includes(name)
-    );
+    assertOperatorToolInventory(Mcp.collectTools(commands, []));
+
     const viewerCommands = Cli.toCommands.get(createAutoDevelopmentCli({ environment: process.env }));
     assert.ok(viewerCommands);
     const viewerToolNames = new Set(Mcp.collectTools(viewerCommands, []).map((tool) => tool.name));
-    for (const name of globalGoalOperations.filter((name) => !goalMutationNames.includes(name))) {
-        assert.ok(viewerToolNames.has(name), `viewer MCP exposes read operation ${name}`);
-    }
-    assert.ok(viewerToolNames.has("get-runtime-status"), "viewer MCP exposes the canonical runtime status read");
-    assert.ok(viewerToolNames.has("get-qualification-status"), "viewer MCP exposes the canonical qualification status read");
-    assert.ok(viewerToolNames.has("get-model-catalog"), "viewer MCP exposes the canonical model catalog read");
-    assert.ok(viewerToolNames.has("get-control-api-contract"), "viewer MCP exposes the canonical API contract read");
-    assert.ok(viewerToolNames.has(CONTROL_API_EVALUATIONS_OPERATION_NAME), "viewer MCP exposes the canonical Evaluations read");
-    assert.ok(viewerToolNames.has(CONTROL_API_TOOLS_OPERATION_NAME), "viewer MCP exposes the canonical Tools catalog read");
-    assert.ok(viewerToolNames.has(CONTROL_API_MCP_CATALOG_OPERATION_NAME), "viewer MCP exposes the canonical MCP catalog read");
-    assert.ok(viewerToolNames.has("get-agents"), "viewer MCP exposes the canonical Agents catalog read");
-    assert.ok(viewerToolNames.has("get-hooks"), "viewer MCP exposes the canonical Hooks declaration read");
-    assert.ok(!viewerToolNames.has(CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME), "viewer MCP hides Agent enablement mutation");
-    for (const name of goalMutationNames) assert.ok(!viewerToolNames.has(name), `viewer MCP hides mutation ${name}`);
+    assertViewerToolInventory(viewerToolNames);
 
     const help = await captureCli([], process.env, operatorActor);
     assert.deepEqual(

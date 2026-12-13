@@ -212,7 +212,9 @@ Write the release notes.
         const read = () => {
             const result = h.readPrompt("ship-notes");
             assert.equal(result.status, "found");
-            if (result.status !== "found") return undefined;
+            if (result.status !== "found") {
+                throw new Error(`expected the ship-notes prompt to be found, received ${result.status}`);
+            }
             return { revision: result.detail.revision, status: result.detail.reconciliation.status };
         };
         const projected = read();

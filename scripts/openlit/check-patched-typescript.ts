@@ -1,16 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import path from "node:path";
 
-const worktree = resolve(process.argv[2] ?? ".");
+const TYPESCRIPT_FILE_PATTERN = /\.(?:[cm]?ts|tsx)$/u;
+
+const worktree = path.resolve(process.argv[2] ?? ".");
 
 // git apply leaves new files untracked and reports deleted tracked files as modified.
 const changedPaths = execFileSync("git", ["ls-files", "--modified", "--others", "-z"], {
     cwd: worktree,
-    encoding: "utf8"
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024
 }).split("\0");
-const files = Array.from(new Set(changedPaths.filter((path) => /\.(?:[cm]?ts|tsx)$/u.test(path))), (path) => join(worktree, path))
-    .filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile());
+const files = Array.from(new Set(changedPaths.filter((changedPath) => TYPESCRIPT_FILE_PATTERN.test(changedPath))), (changedPath) =>
+    path.join(worktree, changedPath)
+).filter((filePath) => lstatSync(filePath, { throwIfNoEntry: false })?.isFile());
 
 if (files.length > 0) {
     const { default: ts } = await import("typescript");
@@ -25,15 +29,15 @@ if (files.length > 0) {
 
     for (const diagnostic of diagnostics) {
         const file = diagnostic.file;
-        const path = file ? relative(worktree, file.fileName) : "TypeScript";
+        const relativePath = file ? path.relative(worktree, file.fileName) : "TypeScript";
         const position = file && diagnostic.start !== undefined ? file.getLineAndCharacterOfPosition(diagnostic.start) : undefined;
-        const location = position ? `${path}:${position.line + 1}:${position.character + 1}` : path;
-        console.error(`${location}: TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`);
+        const location = position ? `${relativePath}:${position.line + 1}:${position.character + 1}` : relativePath;
+        process.stderr.write(`${location}: TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}\n`);
     }
 
     if (diagnostics.length > 0) {
         process.exitCode = 1;
     } else {
-        console.log(`==> Patched TypeScript syntax checked (${files.length} files)`);
+        process.stdout.write(`==> Patched TypeScript syntax checked (${files.length} files)\n`);
     }
 }

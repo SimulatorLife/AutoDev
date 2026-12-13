@@ -206,6 +206,7 @@ pnpm run test:host
 Additional architecture and operational documentation:
 
 - [`docs/README.md`](docs/README.md) — Documentation index and writing rules
+- [`docs/releases.md`](docs/releases.md) — Automated versioning and GitHub release process
 - [`docs/autodev-console-target-state.md`](docs/autodev-console-target-state.md) — Canonical product, configuration, architecture, and security target state
 - [`docs/autodev-console-migration.md`](docs/autodev-console-migration.md) — Implementation status and qualification evidence
 - [`docs/local-setup.md`](docs/local-setup.md) — Host services, ports, environment variables, and OpenLIT telemetry setup
