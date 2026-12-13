@@ -543,6 +543,7 @@ function AgentModelRow({
     readonly returnTo: string;
 }): React.JSX.Element {
     const disabledReason = roleModelDisabledReason(provider, subagent, discovery);
+    const roleLink = React.createElement(EntityLink, { href: agentDetailHref(entry.role), className: "wrap-anywhere" }, entry.role);
     return React.createElement(
         "form",
         {
@@ -574,7 +575,7 @@ function AgentModelRow({
                 title: `The ${entry.role} agent's model. Auto runs its tier's model; priority and reasoning effort follow the Subagent role.`,
                 "data-agent-model-label": entry.role
             },
-            React.createElement(EntityLink, { href: agentDetailHref(entry.role), className: "wrap-anywhere" }, entry.role)
+            roleLink
         ),
         React.createElement(AutoSubmitSelectField, {
             id: `select-agent-model-${provider}-${entry.role}`,

@@ -846,6 +846,29 @@ function evaluationPromptLink(prompt: string): React.ReactElement {
 function renderResultDetail(evaluation: EvaluationResult, nav: EvaluationsNav): React.JSX.Element {
     const prompt = reportedPrompt(evaluation);
     const traceValue = drawerTraceValue(evaluation, nav);
+    // The four detail values are built here rather than inside the drawer's own
+    // element tree: a value's own contents are already a call, and nesting that
+    // call inside the drawer, the grid and the value would bury the value's
+    // content three levels deep.
+    const roleValue = React.createElement(
+        DetailValue,
+        { key: "role", label: "Target role" },
+        React.createElement(EntityLink, { href: agentDetailHref(evaluation.agentRole) }, evaluation.agentRole)
+    );
+    const modelValue = React.createElement(DetailValue, { key: "model", label: "Model" }, evaluation.model);
+    const promptValue = React.createElement(DetailValue, { key: "prompt", label: "Prompt" }, prompt ? evaluationPromptLink(prompt) : NO_PROMPT_LABEL);
+    const traceDetailValue = React.createElement(
+        DetailValue,
+        {
+            key: "trace",
+            label: "Trace span",
+            // The span id is a machine value with no natural break, so it keeps
+            // the drawer's own monospace treatment rather than the cell treatment
+            // the history table uses.
+            valueClassName: null
+        },
+        traceValue
+    );
     return React.createElement(
         DetailDrawer,
         {
@@ -859,29 +882,7 @@ function renderResultDetail(evaluation: EvaluationResult, nav: EvaluationsNav): 
             anchorId: EVALUATIONS_DETAIL_ANCHOR_ID,
             dataAttributes: { "data-feature": "evaluation-detail" }
         },
-        React.createElement(
-            DetailGrid,
-            { columns: 4 },
-            React.createElement(
-                DetailValue,
-                { key: "role", label: "Target role" },
-                React.createElement(EntityLink, { href: agentDetailHref(evaluation.agentRole) }, evaluation.agentRole)
-            ),
-            React.createElement(DetailValue, { key: "model", label: "Model" }, evaluation.model),
-            React.createElement(DetailValue, { key: "prompt", label: "Prompt" }, prompt ? evaluationPromptLink(prompt) : NO_PROMPT_LABEL),
-            React.createElement(
-                DetailValue,
-                {
-                    key: "trace",
-                    label: "Trace span",
-                    // The span id is a machine value with no natural break, so it keeps
-                    // the drawer's own monospace treatment rather than the cell treatment
-                    // the history table uses.
-                    valueClassName: null
-                },
-                traceValue
-            )
-        ),
+        React.createElement(DetailGrid, { columns: 4 }, roleValue, modelValue, promptValue, traceDetailValue),
         React.createElement(
             "div",
             { className: "flex flex-col gap-2" },

@@ -1600,48 +1600,46 @@ export async function fetchWorkspacePlaytestApproval(
           };
 }
 
-export function postWorkspacePlaytestApproval(
+export async function postWorkspacePlaytestApproval(
     workspaceId: string,
     payload: WorkspacePlaytestApprovalApproveSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
     const body: WorkspacePlaytestApprovalApproveInput = { ...payload, workspaceId };
-    return fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
+    const result = await fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
         (client, signal) => client.POST("/approve-workspace-playtest", { body, signal }),
         config,
         { ...options, maxRetries: 0 }
-    ).then((result) =>
-        result.kind !== "ok" || result.data.workspaceId === workspaceId
-            ? result
-            : {
-                  kind: INVALID_RESPONSE_KIND,
-                  code: "autodev_control_api_invalid_workspace_playtest_approval",
-                  message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
-              }
     );
+    return result.kind !== "ok" || result.data.workspaceId === workspaceId
+        ? result
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_workspace_playtest_approval",
+              message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
+          };
 }
 
-export function postWorkspacePlaytestRevocation(
+export async function postWorkspacePlaytestRevocation(
     workspaceId: string,
     payload: WorkspacePlaytestApprovalRevokeSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
     const body: WorkspacePlaytestApprovalRevokeInput = { ...payload, workspaceId };
-    return fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
+    const result = await fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
         (client, signal) => client.POST("/revoke-workspace-playtest", { body, signal }),
         config,
         { ...options, maxRetries: 0 }
-    ).then((result) =>
-        result.kind !== "ok" || result.data.workspaceId === workspaceId
-            ? result
-            : {
-                  kind: INVALID_RESPONSE_KIND,
-                  code: "autodev_control_api_invalid_workspace_playtest_approval",
-                  message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
-              }
     );
+    return result.kind !== "ok" || result.data.workspaceId === workspaceId
+        ? result
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_workspace_playtest_approval",
+              message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
+          };
 }
 
 export async function fetchWorkspaceVisualPlaytestTargets(
@@ -1664,48 +1662,46 @@ export async function fetchWorkspaceVisualPlaytestTargets(
           };
 }
 
-export function postWorkspaceVisualPlaytestTarget(
+export async function postWorkspaceVisualPlaytestTarget(
     workspaceId: string,
     payload: WorkspaceVisualPlaytestTargetApproveSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
     const body: WorkspaceVisualPlaytestTargetApproveInput = { ...payload, workspaceId };
-    return fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
+    const result = await fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
         (client, signal) => client.POST("/approve-workspace-visual-playtest-target", { body, signal }),
         config,
         { ...options, maxRetries: 0 }
-    ).then((result) =>
-        result.kind !== "ok" || result.data.workspaceId === workspaceId
-            ? result
-            : {
-                  kind: INVALID_RESPONSE_KIND,
-                  code: "autodev_control_api_invalid_workspace_visual_targets",
-                  message: "AutoDev Control API returned an incompatible Workspace visual targets response."
-              }
     );
+    return result.kind !== "ok" || result.data.workspaceId === workspaceId
+        ? result
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_workspace_visual_targets",
+              message: "AutoDev Control API returned an incompatible Workspace visual targets response."
+          };
 }
 
-export function postWorkspaceVisualPlaytestTargetRevocation(
+export async function postWorkspaceVisualPlaytestTargetRevocation(
     workspaceId: string,
     payload: WorkspaceVisualPlaytestTargetRevokeSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
     const body: WorkspaceVisualPlaytestTargetRevokeInput = { ...payload, workspaceId };
-    return fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
+    const result = await fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
         (client, signal) => client.POST("/revoke-workspace-visual-playtest-target", { body, signal }),
         config,
         { ...options, maxRetries: 0 }
-    ).then((result) =>
-        result.kind !== "ok" || result.data.workspaceId === workspaceId
-            ? result
-            : {
-                  kind: INVALID_RESPONSE_KIND,
-                  code: "autodev_control_api_invalid_workspace_visual_targets",
-                  message: "AutoDev Control API returned an incompatible Workspace visual targets response."
-              }
     );
+    return result.kind !== "ok" || result.data.workspaceId === workspaceId
+        ? result
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: "autodev_control_api_invalid_workspace_visual_targets",
+              message: "AutoDev Control API returned an incompatible Workspace visual targets response."
+          };
 }
 
 type GetGithubWorkflowsOperation = AutoDevelopmentOperations["getGetGithubWorkflows"];

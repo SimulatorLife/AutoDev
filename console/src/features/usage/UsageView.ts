@@ -1002,7 +1002,7 @@ function renderAgentLaunchMetrics(metrics: UsageAgentLaunchMetrics): React.JSX.E
     const unavailableMessage =
         metrics.status === "unavailable"
             ? "Agent launch counters are unavailable for this time range."
-            : metrics.status === "not-observed"
+            : metrics.status === NOT_OBSERVED_STATUS
               ? "No agent launch events were observed in this time range."
               : null;
     const preSelectionUnavailableText = metrics.preSelectionApplicable
@@ -1200,7 +1200,7 @@ function renderGitChangeMetrics(metrics: UsageGitChangeMetrics): React.JSX.Eleme
     const unavailableMessage =
         metrics.status === "unavailable"
             ? "Git change metrics are unavailable for this time range."
-            : metrics.status === "not-observed"
+            : metrics.status === NOT_OBSERVED_STATUS
               ? "No source-confirmed AutoDev commits were observed in this time range."
               : null;
     const commitsOverTimeChart = usageBarChartPanel(
@@ -1530,15 +1530,6 @@ function renderProviderHopMetrics(metrics: UsageMetricsData): React.JSX.Element 
     return React.createElement("div", null, heading, content);
 }
 
-/**
-The usage state of a server no source observed a call for.
-
-A source that did not answer leaves the server unobserved, not unused:
-only the durable evidence can say that a server nobody called made no
-calls at all.
-*/
-const MCP_USAGE_NOT_OBSERVED = "not-observed";
-
 interface UsageMcpServerRow {
     readonly name: string;
     readonly configured: boolean;
@@ -1566,7 +1557,7 @@ interface UsageMcpServerRow {
         | "not-exposed"
         | "observed-unconfigured"
         | "stale"
-        | typeof MCP_USAGE_NOT_OBSERVED;
+        | typeof NOT_OBSERVED_STATUS;
     /**
     The calls the durable telemetry observed in the selected range, or
     null when the durable source did not answer for this server.
@@ -1674,7 +1665,7 @@ function unobservedMcpRow(
         usedByRoles: rolesWhenRead(durableEvidence, durableEvidence.roles),
         enabled: server.enabled,
         defaultState: mcpDefaultState(server, "Enabled", "Disabled"),
-        usageState: MCP_USAGE_NOT_OBSERVED,
+        usageState: NOT_OBSERVED_STATUS,
         rangeToolCalls: durableEvidence.calls,
         rangeToolCallsPartial: durableEvidence.partial,
         toolCalls: null,
@@ -1701,7 +1692,7 @@ function mcpUsageState(
     if (hasActivity) return failures > 0 ? "used-with-errors" : "used";
     if (server.enabled === false) return "disabled";
     if (server.roles.length === 0) return "not-exposed";
-    return durableEvidence.calls === null ? MCP_USAGE_NOT_OBSERVED : "no-calls-observed";
+    return durableEvidence.calls === null ? NOT_OBSERVED_STATUS : "no-calls-observed";
 }
 
 function buildUsageMcpRows(
@@ -1782,7 +1773,7 @@ const MCP_USAGE_BADGE_DESCRIPTORS: Readonly<
         label: "Observed (unconfigured)"
     },
     stale: { status: "unavailable", label: "Stale" },
-    [MCP_USAGE_NOT_OBSERVED]: { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
+    [NOT_OBSERVED_STATUS]: { status: NOT_OBSERVED_STATUS, label: NOT_OBSERVED_LABEL }
 };
 
 function mcpUsageBadge(state: UsageMcpServerRow["usageState"]): React.JSX.Element {
@@ -2318,21 +2309,41 @@ function renderSkillActivity(metrics: UsageMetricsData): React.JSX.Element {
     );
 }
 
+/**
+The key one server/tool pair is counted under.
+
+JSON keeps the pair unambiguous when a server name or a tool name contains
+the separator a plain concatenation would have used.
+*/
+function mcpToolPairKey(server: string, tool: string): string {
+    return JSON.stringify([server, tool]);
+}
+
+/**
+One collator for the MCP tool activity order.
+
+`localeCompare` builds an `Intl.Collator` on every call, and this table
+sorts once per render; hoisting it keeps the ordering identical and the
+allocation out of the comparison.
+*/
+const MCP_TOOL_ACTIVITY_COLLATOR = new Intl.Collator();
+
 function mcpToolActivityRows(metrics: UsageMetricsData): readonly UsageMcpToolActivityRow[] {
     const calls = metrics.mcpToolCallsByServerAndTool;
     const errors = metrics.mcpToolErrorsByServerAndTool;
     const callsByPair = new Map<string, UsageMcpToolCallCount>();
     const errorsByPair = new Map<string, UsageMcpToolErrorCount>();
     const pairs = new Map<string, { readonly server: string; readonly tool: string }>();
-    const pairKey = (server: string, tool: string): string => JSON.stringify([server, tool]);
+    const callRows = calls ?? [];
+    const errorRows = errors ?? [];
 
-    for (const row of calls ?? []) {
-        const key = pairKey(row.server, row.tool);
+    for (const row of callRows) {
+        const key = mcpToolPairKey(row.server, row.tool);
         callsByPair.set(key, row);
         pairs.set(key, { server: row.server, tool: row.tool });
     }
-    for (const row of errors ?? []) {
-        const key = pairKey(row.server, row.tool);
+    for (const row of errorRows) {
+        const key = mcpToolPairKey(row.server, row.tool);
         errorsByPair.set(key, row);
         pairs.set(key, { server: row.server, tool: row.tool });
     }
@@ -2352,13 +2363,17 @@ function mcpToolActivityRows(metrics: UsageMetricsData): readonly UsageMcpToolAc
         };
     }).sort((left, right) => {
         const callsDifference = (right.calls ?? -1) - (left.calls ?? -1);
-        return callsDifference || left.server.localeCompare(right.server) || left.tool.localeCompare(right.tool);
+        return (
+            callsDifference ||
+            MCP_TOOL_ACTIVITY_COLLATOR.compare(left.server, right.server) ||
+            MCP_TOOL_ACTIVITY_COLLATOR.compare(left.tool, right.tool)
+        );
     });
 }
 
-function formatCountWithPartial(value: number | null, partial: boolean): string {
+function formatCountWithPartial(value: number | null, isPartial: boolean): string {
     const count = formatCount(value);
-    return value === null || !partial ? count : `≥ ${count}`;
+    return value === null || !isPartial ? count : `≥ ${count}`;
 }
 
 function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
@@ -2442,7 +2457,8 @@ function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
     return React.createElement(
         "section",
         {
-            "data-mcp-tool-breakdown": isCallsObserved || isErrorsObserved ? (callsPartial || errorsPartial ? "partial" : "observed") : "not-observed"
+            "data-mcp-tool-breakdown":
+                isCallsObserved || isErrorsObserved ? (callsPartial || errorsPartial ? "partial" : "observed") : NOT_OBSERVED_STATUS
         },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Calls by server and backend tool"),
         React.createElement("p", { className: `${MUTED_META_CLASS} mb-3` }, `${callNote} ${errorNote}`),

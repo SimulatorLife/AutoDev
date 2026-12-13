@@ -54,7 +54,7 @@ function scopeAttributionLinks(
     formatSessionId?: (sessionId: string) => string
 ): React.ReactElement {
     const sessionLabel = sessionId === null ? NOT_OBSERVED_LABEL : formatSessionId ? formatSessionId(sessionId) : sessionId;
-    const sessionHref = sessionId !== null && sessionId.length > 0 && formatSessionId === undefined ? usageSessionEntryHref(sessionId) : undefined;
+    const sessionHref = formatSessionId === undefined && sessionId !== null && sessionId.length > 0 ? usageSessionEntryHref(sessionId) : undefined;
     const workspaceHref = workspace !== null && isWorkspaceId(workspace) ? workspacePath(workspace) : undefined;
     return React.createElement(
         React.Fragment,
@@ -421,8 +421,9 @@ export function McpPendingActivity({
                       className: FLEX_COLUMN_DETAILS_CLASS,
                       "aria-label": "Pending invocation scopes"
                   },
-                  ...scopes.map((scope) =>
-                      React.createElement(
+                  ...scopes.map((scope) => {
+                      const toolLink = React.createElement(EntityLink, { href: mcpToolPath(scope.server, scope.tool) }, scope.tool);
+                      return React.createElement(
                           "li",
                           {
                               key: JSON.stringify([scope.tool, scope.role, scope.workspace, scope.sessionId]),
@@ -431,12 +432,12 @@ export function McpPendingActivity({
                           React.createElement(
                               React.Fragment,
                               null,
-                              React.createElement(EntityLink, { href: mcpToolPath(scope.server, scope.tool) }, scope.tool),
+                              toolLink,
                               ` — ${scope.count} pending; `,
                               scopeAttributionLinks(scope.role, scope.workspace, scope.sessionId)
                           )
-                      )
-                  )
+                      );
+                  })
               )
             : null
     );

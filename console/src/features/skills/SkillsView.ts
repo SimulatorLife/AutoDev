@@ -396,14 +396,14 @@ export function SkillsView({
                             ? NOT_OBSERVED_LABEL
                             : "No roles assigned",
                     testId: "skill-roles",
-                    renderItem: (role) =>
+                    renderItem: (agentRole) =>
                         React.createElement(
                             Chip,
                             {
-                                href: agentDetailHref(role),
-                                label: `Open agent role ${role} for skill ${skill.name}`
+                                href: agentDetailHref(agentRole),
+                                label: `Open agent role ${agentRole} for skill ${skill.name}`
                             },
-                            role
+                            agentRole
                         )
                 });
             },

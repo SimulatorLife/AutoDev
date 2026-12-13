@@ -58,7 +58,7 @@ Update Runtime-owned Agent enablement under the shared router mutation queue.
 The revision check, mutation, persistence and rollback stay in one serialized
 turn so a failed write cannot overwrite another router update.
 */
-export async function updateAgentEnablement(
+export function updateAgentEnablement(
     options: ControlApiAgentEnablementUpdateOptions,
     actor: string
 ): Promise<ControlApiAgentEnablementPatchResponse> {

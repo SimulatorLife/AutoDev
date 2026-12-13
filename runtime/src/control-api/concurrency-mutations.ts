@@ -5,7 +5,8 @@ import {
     CONTROL_API_OPERATIONS_PATH,
     type ControlApiConcurrencyUpdateOptions,
     type ControlApiConcurrencyUpdateResponse,
-    controlApiConcurrencyUpdateResponseSchema} from "@simulatorlife/autodev-core";
+    controlApiConcurrencyUpdateResponseSchema
+} from "@simulatorlife/autodev-core";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
@@ -43,10 +44,7 @@ Apply one revision-fenced concurrency update and report what the Router now
 enforces. The operation validates inputs and operator access; this service
 owns the serialized mutation, persistence rollback, reconciliation and audit.
 */
-export async function updateRuntimeConcurrency(
-    options: ControlApiConcurrencyUpdateOptions,
-    actor: string
-): Promise<ControlApiConcurrencyUpdateResponse> {
+export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOptions, actor: string): Promise<ControlApiConcurrencyUpdateResponse> {
     const manager = getDefaultConcurrencyManager();
     const nextLimit = options.resetToConfigFile === true ? undefined : (options.maxConcurrentThreadsPerSession ?? null);
     const expectedRevision = options.revision;

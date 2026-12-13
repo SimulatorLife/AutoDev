@@ -1,6 +1,8 @@
 // Generated from Incur's OpenAPI document. Do not edit directly.
 
-export type JsonValue = import("@simulatorlife/autodev-core").PlaytestJsonValue;
+import type { PlaytestJsonValue } from "@simulatorlife/autodev-core";
+
+export type JsonValue = PlaytestJsonValue;
 export interface paths {
     "/get-chatgpt-tunnel-status": {
         parameters: {
@@ -8639,7 +8641,8 @@ export interface operations {
                     name: string;
                     expectedRevision: string;
                     launch:
-                        string | {
+                        | string
+                        | {
                               command?: string | null;
                               args?: string[] | null;
                               cwd?: string | null;

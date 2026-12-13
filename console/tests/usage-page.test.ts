@@ -69,10 +69,10 @@ function requestUrl(input: RequestInfo | URL): string {
 }
 
 function isControlOperationRequest(url: string, operation: string, query: Readonly<Record<string, string>> = {}): boolean {
-    const requestUrl = new URL(url);
+    const parsedUrl = new URL(url);
     return (
-        requestUrl.pathname === `/control/operations/${operation}` &&
-        Object.entries(query).every(([key, value]) => requestUrl.searchParams.get(key) === value)
+        parsedUrl.pathname === `/control/operations/${operation}` &&
+        Object.entries(query).every(([key, value]) => parsedUrl.searchParams.get(key) === value)
     );
 }
 

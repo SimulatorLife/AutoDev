@@ -387,47 +387,6 @@ export class PlaytestAdapterClient {
     /**
   Detach listeners and fail-closed all in-flight requests.
   */
-    close(): void {
-        if (this.state === "failClosed") return;
-        this.detachTransport();
-        this.failClosed("Caller closed the client.", undefined);
-    }
-
-    /**
-  Read-only access to the negotiated capability advertisement.
-  */
-    getCapabilities(): PlaytestCapabilityAdvertisement | null {
-        return this.capabilities;
-    }
-
-    /**
-  All diagnostics captured so far. The list is append-only.
-  */
-    getDiagnostics(): readonly PlaytestAdapterDiagnostic[] {
-        return this.diagnostics;
-    }
-
-    /**
-  Stderr lines preserved (most recent at the end).
-  */
-    getStderrTail(): readonly string[] {
-        return this.stderrTail;
-    }
-
-    /**
-  Incomplete trailing stdout bytes retained on EOF for partial-evidence storage.
-  */
-    getUnterminatedLineBytes(): Buffer {
-        return this.lineFramer.pendingLine();
-    }
-
-    /**
-  Current effective state.
-  */
-    getState(): "init" | "capabilities" | "ready" | "failClosed" {
-        return this.state;
-    }
-
     /**
   True once the transport has failed closed; reads a fresh value every call.
   */
@@ -435,231 +394,6 @@ export class PlaytestAdapterClient {
         const state: "init" | "capabilities" | "ready" | "failClosed" = this.state;
         return state === "failClosed";
     }
-
-    /**
-  Add a notification listener; returns the unsubscribe function.
-  */
-    onNotification(listener: PlaytestAdapterListener): () => void {
-        this.listeners.add(listener);
-        return () => this.listeners.delete(listener);
-    }
-
-    /**
-  Perform the initial capability negotiation. Must be called before any
-  other method. The caller's deadline is reduced by any lower advertised
-  `resetReplayTimeoutMs` so a misbehaving adapter cannot extend its
-  own timeouts beyond the Core defaults.
-  */
-    async negotiateCapabilities(deadlineMs: number = DEFAULT_ORDINARY_TIMEOUT_MS): Promise<PlaytestCapabilityAdvertisement> {
-        if (this.state !== "init") {
-            throw new TypeError(`Capability negotiation is only valid in the 'init' state; current state is '${this.state}'.`);
-        }
-        this.state = "capabilities";
-        const effectiveDeadline = Math.min(deadlineMs, DEFAULT_ORDINARY_TIMEOUT_MS);
-        const response = await this.sendRequest("game.capabilities", { protocolVersion: PLAYTESTS_PROTOCOL_VERSION }, effectiveDeadline);
-        if (!response.ok) {
-            this.state = "failClosed";
-            throw new PlaytestAdapterProtocolError(`Capability negotiation failed: ${response.message}`, response.code, response.data);
-        }
-        const capabilities = response.result as PlaytestCapabilityAdvertisement;
-        try {
-            assertCapabilitySchemaHashes(capabilities);
-        } catch (error) {
-            this.state = "failClosed";
-            const reason = error instanceof TypeError ? error.message : String(error);
-            this.recordDiagnostic({
-                kind: "malformed",
-                message: "Capability schema hash verification failed: " + reason,
-                at: this.now()
-            });
-            throw new PlaytestAdapterProtocolError(
-                "Capability schema hash verification failed: " + reason,
-                PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.unsupportedCapability,
-                { category: "schema-hash-mismatch", retryable: false }
-            );
-        }
-        this.capabilities = capabilities;
-        this.quotas = narrowQuotas(capabilities.quotas);
-        this.optionalOperations = new Set(capabilities.optionalOperations);
-        this.state = "ready";
-        return capabilities;
-    }
-
-    /**
-  Issue a typed `game.step` request. The caller passes the
-  `expectedRevision` observed on the matching `game.observe`; the client
-  records it on the wire and the response's `revision` must match before
-  the call resolves as success. A revision mismatch resolves as a typed
-  `staleRevision` rejection without any retry.
-  */
-    step(parameters: PlaytestStepParameters): Promise<PlaytestAdapterCallResult> {
-        return this.call(GAME_STEP_METHOD, {
-            episodeId: parameters.episodeId,
-            actionId: parameters.actionId,
-            expectedRevision: parameters.expectedRevision
-        });
-    }
-
-    /**
-  Issue a request against any method (mandatory or optional). Methods
-  declared unsupported by the adapter are rejected locally with the
-  `unsupportedCapability` code without going on the wire.
-  */
-    call(
-        method: PlaytestAdapterMethod,
-        parameters: Readonly<Record<string, unknown>> = {},
-        options: { readonly deadlineMs?: number } = {}
-    ): Promise<PlaytestAdapterCallResult> {
-        if (this.state !== "ready") {
-            return Promise.resolve(
-                this.transportErrorResult(
-                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.unsupportedCapability,
-                    `Method '${method}' requires the 'ready' state; current state is '${this.state}'.`,
-                    "infrastructure"
-                )
-            );
-        }
-        if (!PLAYTESTS_ADAPTER_METHODS.includes(method)) {
-            return Promise.resolve(
-                this.transportErrorResult(
-                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.unsupportedCapability,
-                    `Method '${method}' is not part of the v1 method vocabulary.`,
-                    "infrastructure"
-                )
-            );
-        }
-        if (OPTIONAL_VOCABULARY.has(method) && !this.optionalOperations.has(method)) {
-            this.recordDiagnostic({
-                kind: "unsupported-capability",
-                message: `Adapter did not advertise optional method '${method}'.`,
-                at: this.now()
-            });
-            return Promise.resolve(
-                this.transportErrorResult(
-                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.unsupportedCapability,
-                    `Adapter did not advertise optional method '${method}'.`,
-                    "unsupported-capability"
-                )
-            );
-        }
-        if (
-            EPISODE_START_METHODS.has(method) &&
-            (this.resetInFlight ||
-                this.inflight.values().some((entry) => EPISODE_START_METHODS.has(entry.method) || entry.method === GAME_STEP_METHOD))
-        ) {
-            return Promise.resolve(
-                this.transportErrorResult(
-                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.quota,
-                    "Episode initialization cannot race an in-flight step or another initialization.",
-                    QUEUE_FULL_DISPOSITION
-                )
-            );
-        }
-        if (method === GAME_STEP_METHOD && this.resetInFlight) {
-            return Promise.resolve(
-                this.transportErrorResult(
-                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.quota,
-                    "game.step cannot race an in-flight episode initialization.",
-                    QUEUE_FULL_DISPOSITION
-                )
-            );
-        }
-        if (REVISION_BOUND_METHODS.has(method)) {
-            if (parameters.expectedRevision === undefined) {
-                return Promise.resolve(
-                    this.transportErrorResult(
-                        PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.staleRevision,
-                        `Method '${method}' requires an expectedRevision parameter.`,
-                        "stale-revision"
-                    )
-                );
-            }
-            if (!isBoundedRevision(parameters.expectedRevision)) {
-                return Promise.resolve(
-                    this.transportErrorResult(
-                        PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.illegalAction,
-                        `Method '${method}' received a non-integer or out-of-range expectedRevision.`,
-                        "malformed"
-                    )
-                );
-            }
-        }
-        const deadline = options.deadlineMs ?? this.defaultDeadlineFor(method);
-        if (!EPISODE_START_METHODS.has(method)) {
-            return this.sendRequest(method, parameters, deadline);
-        }
-        this.resetInFlight = true;
-        return (async () => {
-            try {
-                return await this.sendRequest(method, parameters, deadline);
-            } finally {
-                this.resetInFlight = false;
-            }
-        })();
-    }
-
-    /**
-  Cancel an in-flight request. The named id is the only id the server may
-  identify in the response; the local disposition of the original request
-  is kept as `unknown` until the original request resolves. A late
-  response to a canceled id is recorded as a diagnostic and never
-  completes a new request - ids are never reused.
-  */
-    async cancel(inflightId: string): Promise<PlaytestAdapterCallResult> {
-        assertBoundedId(inflightId);
-        if (this.state === "failClosed") {
-            return this.transportErrorResult(
-                PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.engineFailure,
-                "Client is fail-closed; cancel cannot be issued.",
-                "transport-failed"
-            );
-        }
-        const inflight = this.inflight.get(inflightId);
-        if (!inflight) {
-            return this.transportErrorResult(
-                PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.illegalAction,
-                `No in-flight request with id '${inflightId}'.`,
-                "infrastructure"
-            );
-        }
-        if (inflight.cancelRequested) {
-            return {
-                ok: false,
-                id: inflightId,
-                code: PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.cancelled,
-                message: "Cancellation is already pending for this request.",
-                disposition: "unknown"
-            };
-        }
-        inflight.cancelRequested = true;
-        this.canceledIds.add(inflightId);
-        const response = await this.sendRequest("game.cancel", { requestId: inflightId }, CANCEL_GRACE_MS);
-        if (this.state === "ready" && this.inflight.has(inflightId)) {
-            // Wait up to CANCEL_GRACE_MS for the original to resolve on its own.
-            await this.waitForInflight(inflightId, CANCEL_GRACE_MS);
-        }
-        return response;
-    }
-
-    /**
-  Request protocol-level cancellation for every currently active operation.
-  The caller must terminate the sandbox if any request remains unresolved or
-  if the process must not continue after cancellation.
-  */
-    async cancelInflightRequests(): Promise<PlaytestAdapterCancellationReport> {
-        const requestIds = this.inflight
-            .values()
-            .filter((entry) => entry.method !== "game.cancel")
-            .map((entry) => entry.id)
-            .toArray();
-        const results = await Promise.all(requestIds.map((id) => this.cancel(id)));
-        return {
-            results,
-            unresolvedRequestIds: requestIds.filter((id) => this.inflight.has(id))
-        };
-    }
-
-    // -- private ---------------------------------------------------------------
 
     private attachTransport(): void {
         this.stdoutOff = attachReadable(this.streams.stdout, (chunk: Buffer) => this.onStdoutChunk(chunk));
@@ -734,7 +468,7 @@ export class PlaytestAdapterClient {
         if (this.isFailClosed()) return;
         let lines: readonly Buffer[];
         try {
-            lines = this.lineFramer.push(chunk);
+            lines = this.lineFramer.pushLines(chunk);
         } catch (error) {
             const isOversized = error instanceof JsonLineFrameError;
             this.recordDiagnostic({
@@ -1127,7 +861,7 @@ export class PlaytestAdapterClient {
                 }
             }
         }
-        for (const inflight of this.inflight.values()) {
+        for (const inflight of Array.from(this.inflight.values())) {
             this.inflight.delete(inflight.id);
             this.progressByRequest.delete(inflight.id);
             const result: PlaytestAdapterCallResult = inflight.cancelRequested
@@ -1259,20 +993,22 @@ export class PlaytestAdapterClient {
                     at: this.now(),
                     id
                 });
-                if (this.inflight.has(id)) {
-                    const target = this.inflight.get(id);
-                    this.inflight.delete(id);
-                    if (target && !target.settled) {
-                        target.settled = true;
-                        target.listener(
-                            this.transportErrorResult(
-                                PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.engineFailure,
-                                `stdin write failed: ${error.message}`,
-                                "infrastructure"
-                            )
-                        );
-                    }
+                if (!this.inflight.has(id)) {
+                    return;
                 }
+                const target = this.inflight.get(id);
+                this.inflight.delete(id);
+                if (!target || target.settled) {
+                    return;
+                }
+                target.settled = true;
+                target.listener(
+                    this.transportErrorResult(
+                        PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.engineFailure,
+                        `stdin write failed: ${error.message}`,
+                        "infrastructure"
+                    )
+                );
             });
             if (written === false) {
                 // Honour backpressure by waiting for the drain event; the call to
@@ -1344,6 +1080,272 @@ export class PlaytestAdapterClient {
             disposition
         };
     }
+
+    close(): void {
+        if (this.state === "failClosed") return;
+        this.detachTransport();
+        this.failClosed("Caller closed the client.", undefined);
+    }
+
+    /**
+  Read-only access to the negotiated capability advertisement.
+  */
+    getCapabilities(): PlaytestCapabilityAdvertisement | null {
+        return this.capabilities;
+    }
+
+    /**
+  All diagnostics captured so far. The list is append-only.
+  */
+    getDiagnostics(): readonly PlaytestAdapterDiagnostic[] {
+        return this.diagnostics;
+    }
+
+    /**
+  Stderr lines preserved (most recent at the end).
+  */
+    getStderrTail(): readonly string[] {
+        return this.stderrTail;
+    }
+
+    /**
+  Incomplete trailing stdout bytes retained on EOF for partial-evidence storage.
+  */
+    getUnterminatedLineBytes(): Buffer {
+        return this.lineFramer.pendingLine();
+    }
+
+    /**
+  Current effective state.
+  */
+    getState(): "init" | "capabilities" | "ready" | "failClosed" {
+        return this.state;
+    }
+
+    /**
+  Add a notification listener; returns the unsubscribe function.
+  */
+    onNotification(listener: PlaytestAdapterListener): () => void {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    }
+
+    /**
+  Perform the initial capability negotiation. Must be called before any
+  other method. The caller's deadline is reduced by any lower advertised
+  `resetReplayTimeoutMs` so a misbehaving adapter cannot extend its
+  own timeouts beyond the Core defaults.
+  */
+    async negotiateCapabilities(deadlineMs: number = DEFAULT_ORDINARY_TIMEOUT_MS): Promise<PlaytestCapabilityAdvertisement> {
+        if (this.state !== "init") {
+            throw new TypeError(`Capability negotiation is only valid in the 'init' state; current state is '${this.state}'.`);
+        }
+        this.state = "capabilities";
+        const effectiveDeadline = Math.min(deadlineMs, DEFAULT_ORDINARY_TIMEOUT_MS);
+        const response = await this.sendRequest("game.capabilities", { protocolVersion: PLAYTESTS_PROTOCOL_VERSION }, effectiveDeadline);
+        if (!response.ok) {
+            this.state = "failClosed";
+            throw new PlaytestAdapterProtocolError(`Capability negotiation failed: ${response.message}`, response.code, response.data);
+        }
+        const capabilities = response.result as PlaytestCapabilityAdvertisement;
+        try {
+            assertCapabilitySchemaHashes(capabilities);
+        } catch (error) {
+            this.state = "failClosed";
+            const reason = error instanceof TypeError ? error.message : String(error);
+            this.recordDiagnostic({
+                kind: "malformed",
+                message: "Capability schema hash verification failed: " + reason,
+                at: this.now()
+            });
+            throw new PlaytestAdapterProtocolError(
+                "Capability schema hash verification failed: " + reason,
+                PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.unsupportedCapability,
+                { category: "schema-hash-mismatch", retryable: false }
+            );
+        }
+        this.capabilities = capabilities;
+        this.quotas = narrowQuotas(capabilities.quotas);
+        this.optionalOperations = new Set(capabilities.optionalOperations);
+        this.state = "ready";
+        return capabilities;
+    }
+
+    /**
+  Issue a typed `game.step` request. The caller passes the
+  `expectedRevision` observed on the matching `game.observe`; the client
+  records it on the wire and the response's `revision` must match before
+  the call resolves as success. A revision mismatch resolves as a typed
+  `staleRevision` rejection without any retry.
+  */
+    step(parameters: PlaytestStepParameters): Promise<PlaytestAdapterCallResult> {
+        return this.call(GAME_STEP_METHOD, {
+            episodeId: parameters.episodeId,
+            actionId: parameters.actionId,
+            expectedRevision: parameters.expectedRevision
+        });
+    }
+
+    /**
+  Issue a request against any method (mandatory or optional). Methods
+  declared unsupported by the adapter are rejected locally with the
+  `unsupportedCapability` code without going on the wire.
+  */
+    call(
+        method: PlaytestAdapterMethod,
+        parameters: Readonly<Record<string, unknown>>,
+        options: { readonly deadlineMs?: number } = {}
+    ): Promise<PlaytestAdapterCallResult> {
+        if (this.state !== "ready") {
+            return Promise.resolve(
+                this.transportErrorResult(
+                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.unsupportedCapability,
+                    `Method '${method}' requires the 'ready' state; current state is '${this.state}'.`,
+                    "infrastructure"
+                )
+            );
+        }
+        if (!PLAYTESTS_ADAPTER_METHODS.includes(method)) {
+            return Promise.resolve(
+                this.transportErrorResult(
+                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.unsupportedCapability,
+                    `Method '${method}' is not part of the v1 method vocabulary.`,
+                    "infrastructure"
+                )
+            );
+        }
+        if (OPTIONAL_VOCABULARY.has(method) && !this.optionalOperations.has(method)) {
+            this.recordDiagnostic({
+                kind: "unsupported-capability",
+                message: `Adapter did not advertise optional method '${method}'.`,
+                at: this.now()
+            });
+            return Promise.resolve(
+                this.transportErrorResult(
+                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.unsupportedCapability,
+                    `Adapter did not advertise optional method '${method}'.`,
+                    "unsupported-capability"
+                )
+            );
+        }
+        if (
+            EPISODE_START_METHODS.has(method) &&
+            (this.resetInFlight ||
+                this.inflight.values().some((entry) => EPISODE_START_METHODS.has(entry.method) || entry.method === GAME_STEP_METHOD))
+        ) {
+            return Promise.resolve(
+                this.transportErrorResult(
+                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.quota,
+                    "Episode initialization cannot race an in-flight step or another initialization.",
+                    QUEUE_FULL_DISPOSITION
+                )
+            );
+        }
+        if (method === GAME_STEP_METHOD && this.resetInFlight) {
+            return Promise.resolve(
+                this.transportErrorResult(
+                    PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.quota,
+                    "game.step cannot race an in-flight episode initialization.",
+                    QUEUE_FULL_DISPOSITION
+                )
+            );
+        }
+        if (REVISION_BOUND_METHODS.has(method)) {
+            if (parameters.expectedRevision === undefined) {
+                return Promise.resolve(
+                    this.transportErrorResult(
+                        PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.staleRevision,
+                        `Method '${method}' requires an expectedRevision parameter.`,
+                        "stale-revision"
+                    )
+                );
+            }
+            if (!isBoundedRevision(parameters.expectedRevision)) {
+                return Promise.resolve(
+                    this.transportErrorResult(
+                        PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.illegalAction,
+                        `Method '${method}' received a non-integer or out-of-range expectedRevision.`,
+                        "malformed"
+                    )
+                );
+            }
+        }
+        const deadline = options.deadlineMs ?? this.defaultDeadlineFor(method);
+        if (!EPISODE_START_METHODS.has(method)) {
+            return this.sendRequest(method, parameters, deadline);
+        }
+        this.resetInFlight = true;
+        return (async () => {
+            try {
+                return await this.sendRequest(method, parameters, deadline);
+            } finally {
+                this.resetInFlight = false;
+            }
+        })();
+    }
+
+    /**
+  Cancel an in-flight request. The named id is the only id the server may
+  identify in the response; the local disposition of the original request
+  is kept as `unknown` until the original request resolves. A late
+  response to a canceled id is recorded as a diagnostic and never
+  completes a new request - ids are never reused.
+  */
+    async cancel(inflightId: string): Promise<PlaytestAdapterCallResult> {
+        assertBoundedId(inflightId);
+        if (this.state === "failClosed") {
+            return this.transportErrorResult(
+                PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.engineFailure,
+                "Client is fail-closed; cancel cannot be issued.",
+                "transport-failed"
+            );
+        }
+        const inflight = this.inflight.get(inflightId);
+        if (!inflight) {
+            return this.transportErrorResult(
+                PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.illegalAction,
+                `No in-flight request with id '${inflightId}'.`,
+                "infrastructure"
+            );
+        }
+        if (inflight.cancelRequested) {
+            return {
+                ok: false,
+                id: inflightId,
+                code: PLAYTESTS_ADAPTER_APPLICATION_ERROR_CODES.cancelled,
+                message: "Cancellation is already pending for this request.",
+                disposition: "unknown"
+            };
+        }
+        inflight.cancelRequested = true;
+        this.canceledIds.add(inflightId);
+        const response = await this.sendRequest("game.cancel", { requestId: inflightId }, CANCEL_GRACE_MS);
+        if (this.state === "ready" && this.inflight.has(inflightId)) {
+            // Wait up to CANCEL_GRACE_MS for the original to resolve on its own.
+            await this.waitForInflight(inflightId, CANCEL_GRACE_MS);
+        }
+        return response;
+    }
+
+    /**
+  Request protocol-level cancellation for every currently active operation.
+  The caller must terminate the sandbox if any request remains unresolved or
+  if the process must not continue after cancellation.
+  */
+    async cancelInflightRequests(): Promise<PlaytestAdapterCancellationReport> {
+        const requestIds = this.inflight
+            .values()
+            .filter((entry) => entry.method !== "game.cancel")
+            .map((entry) => entry.id)
+            .toArray();
+        const results = await Promise.all(requestIds.map((id) => this.cancel(id)));
+        return {
+            results,
+            unresolvedRequestIds: requestIds.filter((id) => this.inflight.has(id))
+        };
+    }
+
+    // -- private ---------------------------------------------------------------
 }
 
 function narrowQuotas(advertised: PlaytestAdapterQuotas): PlaytestAdapterQuotas {

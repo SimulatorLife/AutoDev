@@ -294,7 +294,7 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
         async getCapabilities(session, workspaceId): Promise<PlaytestRunCapabilities> {
             const envelope = record(await request("POST", PLAYTESTING_OPERATIONS_PATH + "/capabilities", session, { workspaceId }));
             const data = record(envelope?.data);
-            if (envelope?.ok !== true || !data || data.workspaceId !== workspaceId) {
+            if (!data || envelope?.ok !== true || data.workspaceId !== workspaceId) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incompatible playtest response.");
             }
             const response = assertResponse<ControlApiPlaytestingCapabilitiesResponse>(
@@ -433,7 +433,7 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
         async listActiveRuns(session, workspaceId) {
             const envelope = record(await request("POST", PLAYTESTING_OPERATIONS_PATH + "/activeRuns", session, { workspaceId }));
             const data = record(envelope?.data);
-            if (envelope?.ok !== true || !data || (data.workspaceId !== undefined && data.workspaceId !== workspaceId)) {
+            if (!data || envelope?.ok !== true || (data.workspaceId !== undefined && data.workspaceId !== workspaceId)) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incompatible playtest response.");
             }
             const response = assertResponse<ControlApiPlaytestingActiveRunsResponse>(

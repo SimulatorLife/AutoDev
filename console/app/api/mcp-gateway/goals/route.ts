@@ -1,6 +1,6 @@
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { type ChatgptGoalOperationMutation,readControlApiConfig, updateChatgptGoal } from "../../../../src/lib/server/control-api.ts";
+import { type ChatgptGoalOperationMutation, readControlApiConfig, updateChatgptGoal } from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../src/lib/server/mutation-rejection.ts";
 
@@ -28,30 +28,40 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     let mutation: ChatgptGoalOperationMutation;
-    if (action === "pause" || action === "resume" || action === "cancel") {
-        if (form.size !== 3) return redirectGoal("failed");
-        mutation = { action, body: { recordKey, expectedRevision } };
-    } else if (action === "clear") {
-        const reason = form.get("reason")?.trim();
-        if (!reason || reason.length > 300 || form.size !== 4 || form.getAll("reason").length !== 1) {
+    switch (action) {
+        case "pause":
+        case "resume":
+        case "cancel": {
+            if (form.size !== 3) return redirectGoal("failed");
+            mutation = { action, body: { recordKey, expectedRevision } };
+            break;
+        }
+        case "clear": {
+            const reason = form.get("reason")?.trim();
+            if (!reason || reason.length > 300 || form.size !== 4 || form.getAll("reason").length !== 1) {
+                return redirectGoal("failed");
+            }
+            mutation = { action, body: { recordKey, expectedRevision, reason } };
+            break;
+        }
+        case "reconcile_ambiguous": {
+            const dispatchId = (form.get("dispatchId") ?? "").trim();
+            const outcome = form.get("outcome");
+            if (
+                form.size !== 5 ||
+                form.getAll("dispatchId").length !== 1 ||
+                form.getAll("outcome").length !== 1 ||
+                !UUID_PATTERN.test(dispatchId) ||
+                (outcome !== "acknowledged" && outcome !== "cancelled")
+            ) {
+                return redirectGoal("failed");
+            }
+            mutation = { action, body: { recordKey, expectedRevision, dispatchId, outcome } };
+            break;
+        }
+        default: {
             return redirectGoal("failed");
         }
-        mutation = { action, body: { recordKey, expectedRevision, reason } };
-    } else if (action === "reconcile_ambiguous") {
-        const dispatchId = (form.get("dispatchId") ?? "").trim();
-        const outcome = form.get("outcome");
-        if (
-            form.size !== 5 ||
-            form.getAll("dispatchId").length !== 1 ||
-            form.getAll("outcome").length !== 1 ||
-            !UUID_PATTERN.test(dispatchId) ||
-            (outcome !== "acknowledged" && outcome !== "cancelled")
-        ) {
-            return redirectGoal("failed");
-        }
-        mutation = { action, body: { recordKey, expectedRevision, dispatchId, outcome } };
-    } else {
-        return redirectGoal("failed");
     }
 
     const config = readControlApiConfig();

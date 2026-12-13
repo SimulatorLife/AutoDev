@@ -366,6 +366,7 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
 
     const conversationSpan = React.createElement("span", { className: "font-mono text-sm" }, goal.conversationKey ?? "Unattributed");
     const workspaceSpan = React.createElement("span", { className: "break-all font-mono text-sm" }, goal.workspace ?? "Not bound");
+    const roleValue = goal.role ? React.createElement(EntityLink, { href: agentDetailHref(goal.role) }, goal.role) : NOT_OBSERVED_VALUE;
 
     return React.createElement(
         DetailGrid,
@@ -373,11 +374,7 @@ function goalDetailGrid(goal: ChatgptGoalOperatorView): React.ReactElement {
         React.createElement(DetailValue, { label: "Conversation" }, conversationSpan),
         React.createElement(DetailValue, { label: "Workspace" }, workspaceSpan),
         goal.objective && goal.objective !== goal.title ? React.createElement(DetailValue, { label: "Original objective" }, goal.objective) : null,
-        React.createElement(
-            DetailValue,
-            { label: "Role" },
-            goal.role ? React.createElement(EntityLink, { href: agentDetailHref(goal.role) }, goal.role) : NOT_OBSERVED_VALUE
-        ),
+        React.createElement(DetailValue, { label: "Role" }, roleValue),
         React.createElement(DetailValue, { label: "Reported progress" }, progressText),
         React.createElement(DetailValue, { label: "Continuation budget" }, budgetText),
         goal.liveness === undefined ? null : React.createElement(DetailValue, { label: "Continuation liveness" }, formatLiveness(goal)),
@@ -466,10 +463,11 @@ function probeTimestamp(timestamp: string | null | undefined): React.ReactNode {
 function diagnosticProbeCard(probe: ChatgptGoalProbeEvidence): React.ReactElement {
     const deadline = probe.reportExpiresAt ?? probe.expiresAt;
     const ambiguity = probe.widgetBridgeAmbiguity;
+    const roleValue = React.createElement(EntityLink, { href: agentDetailHref(probe.role) }, probe.role);
     const details = React.createElement(
         DetailGrid,
         { columns: 2 },
-        React.createElement(DetailValue, { label: "Role" }, React.createElement(EntityLink, { href: agentDetailHref(probe.role) }, probe.role)),
+        React.createElement(DetailValue, { label: "Role" }, roleValue),
         React.createElement(DetailValue, { label: "Issued" }, probeTimestamp(probe.issuedAt)),
         React.createElement(DetailValue, { label: "Widget claim" }, probeTimestamp(probe.claimedAt)),
         React.createElement(DetailValue, { label: probe.claimedAt ? "Report deadline" : "Permit expiry" }, probeTimestamp(deadline)),
@@ -542,6 +540,7 @@ function turnLifecycleLabel(decision: ChatgptGoalBrowserTabView["lastDecision"])
 function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
     const decision = tab.lastDecision;
     const recoveryDetail = tab.recovery ? React.createElement(DetailValue, { label: "Recovery" }, recoveryDescription(tab.recovery)) : null;
+    const roleValue = tab.role ? React.createElement(EntityLink, { href: agentDetailHref(tab.role) }, tab.role) : PROBE_NOT_RECORDED;
     const details = React.createElement(
         DetailGrid,
         { columns: 2 },
@@ -553,11 +552,7 @@ function browserTabCard(tab: ChatgptGoalBrowserTabView): React.ReactElement {
                 { label: "Goal activation" },
                 tab.activation.outcome ? `${tab.activation.state}: ${tab.activation.outcome}` : tab.activation.state
             ),
-        React.createElement(
-            DetailValue,
-            { label: "Role" },
-            tab.role ? React.createElement(EntityLink, { href: agentDetailHref(tab.role) }, tab.role) : PROBE_NOT_RECORDED
-        ),
+        React.createElement(DetailValue, { label: "Role" }, roleValue),
         React.createElement(DetailValue, { label: "Conversation digest" }, tab.conversationKey ?? "Unverified"),
         React.createElement(DetailValue, { label: "Verified" }, probeTimestamp(tab.verifiedAt)),
         React.createElement(DetailValue, { label: "Turn lifecycle" }, turnLifecycleLabel(decision)),

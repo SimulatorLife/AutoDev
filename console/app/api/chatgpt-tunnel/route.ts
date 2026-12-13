@@ -15,7 +15,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!isSameOriginMutation(request)) return redirectTunnel("failed");
     const form = await readStrictUrlEncodedFormBody(request, 32_768);
     if (!form) return redirectTunnel("failed");
-    const entries = [...form.entries()];
+    const entries = form.entries().toArray();
     if (new Set(entries.map(([key]) => key)).size !== entries.length) return redirectTunnel("failed");
     const mutation = chatgptTunnelMutationSchema.safeParse(Object.fromEntries(entries));
     if (!mutation.success) return redirectTunnel("failed");

@@ -68,11 +68,11 @@ async function withMockedFetch<T>(
     process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
     const sent: Sent[] = [];
     const fetchMock1 = mock.method(globalThis, "fetch", (async (input: string | URL | Request, init?: RequestInit) => {
-        const request = input instanceof Request ? input : new Request(input, init);
+        const capturedRequest = input instanceof Request ? input : new Request(input, init);
         sent.push({
-            url: request.url,
-            method: request.method,
-            body: await request.clone().text()
+            url: capturedRequest.url,
+            method: capturedRequest.method,
+            body: await capturedRequest.clone().text()
         });
         return respond();
     }) as typeof fetch);

@@ -253,6 +253,14 @@ Three explicit cases:
   roles under a "Configured tool allowlist" section so it is clearly
   distinct from the (unobserved) live tool inventory.
 */
+function configuredToolLink(tool: ToolCatalogItem): React.ReactElement {
+    return React.createElement(
+        EntityLink,
+        { href: tool.server ? mcpToolPath(tool.server, tool.name) : undefined, className: "font-semibold" },
+        tool.name
+    );
+}
+
 function ConfiguredToolAllowlist({ configuredTools }: { readonly configuredTools: readonly ToolCatalogItem[] | null }): React.JSX.Element {
     if (configuredTools === null) {
         return React.createElement(
@@ -310,11 +318,7 @@ function ConfiguredToolAllowlist({ configuredTools }: { readonly configuredTools
                 React.createElement(
                     "div",
                     { className: "flex flex-wrap items-center gap-2" },
-                    React.createElement(
-                        EntityLink,
-                        { href: tool.server ? mcpToolPath(tool.server, tool.name) : undefined, className: "font-semibold" },
-                        tool.name
-                    ),
+                    configuredToolLink(tool),
                     React.createElement(
                         "span",
                         {
@@ -361,12 +365,13 @@ function ObservedActivity({
         });
     }
     const averageDurationText = `${String(Math.round(observation.averageDurationMs))} ms`;
+    const observedRoleNames = observation.roles.map((role) => role.role);
     const summaryList = React.createElement(
         "dl",
         { className: "grid grid-cols-1 gap-2 sm:grid-cols-2" },
         React.createElement(FieldBox, { label: "Observed calls" }, String(observation.toolCalls)),
         React.createElement(FieldBox, { label: "Average call duration" }, averageDurationText),
-        React.createElement(FieldBox, { label: "Roles observed" }, roleNameLinks(observation.roles.map((role) => role.role)))
+        React.createElement(FieldBox, { label: "Roles observed" }, roleNameLinks(observedRoleNames))
     );
     const roleList =
         observation.roles.length === 0

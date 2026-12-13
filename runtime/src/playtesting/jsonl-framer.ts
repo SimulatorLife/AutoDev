@@ -63,7 +63,7 @@ export class JsonLineFramer {
         this.length = 0;
     }
 
-    push(chunk: Buffer): readonly Buffer[] {
+    pushLines(chunk: Buffer): readonly Buffer[] {
         const lines: Buffer[] = [];
         let offset = 0;
         while (offset < chunk.length) {

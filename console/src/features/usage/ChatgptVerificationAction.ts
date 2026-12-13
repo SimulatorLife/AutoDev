@@ -7,8 +7,20 @@ import { CALLOUT_ERROR_CLASS } from "../../components/layout/Callout.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import type { ManualChatgptConversationVerificationResult } from "../../lib/server/control-api.ts";
 
+/**
+The verification challenge the Console's same-origin route returns.
+
+The route proxies the Runtime's manual challenge verbatim, and this panel is a
+client component that reads that route's JSON payload. The feature layer does
+not depend on the server layer, so the panel states the challenge fields it
+renders here instead of reaching for the Control API's server-side types.
+*/
+export interface ChatgptVerificationChallenge {
+    readonly browserConversationId: string;
+    readonly expiresAt: string;
+    readonly prompt: string;
+}
 
 export interface ChatgptVerificationActionProperties {
     readonly conversationUuid: string;
@@ -20,7 +32,7 @@ challenge for an unresolved ChatGPT conversation UUID. Never enrolls the tab for
 `/goal` continuation or grants workspace/browser permissions.
 */
 export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificationActionProperties): React.JSX.Element {
-    type VerificationChallengeResult = ManualChatgptConversationVerificationResult;
+    type VerificationChallengeResult = ChatgptVerificationChallenge;
     const [pending, setPending] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
     const [challenge, setChallenge] = React.useState<VerificationChallengeResult | null>(null);

@@ -11,7 +11,8 @@ import {
     updateProviderLimits,
     updateProviderRouting,
     type WorkspacePlaytestApprovalApproveSubmission,
-    type WorkspacePlaytestApprovalRevokeSubmission} from "../src/lib/server/control-api.ts";
+    type WorkspacePlaytestApprovalRevokeSubmission
+} from "../src/lib/server/control-api.ts";
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",
@@ -21,6 +22,16 @@ const CONFIG = {
 type CapturedRequest = {
     readonly request: Request;
 };
+
+/**
+Order two request paths the way the default string order does, without relying
+on the implicit string conversion of `Array#sort`.
+*/
+function compareRequestPaths(left: string, right: string): number {
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return 0;
+}
 
 function stubFetch(data: unknown): { readonly fetchImpl: typeof fetch; readonly requests: CapturedRequest[] } {
     const requests: CapturedRequest[] = [];
@@ -121,17 +132,17 @@ test("provider and workspace mutations reject responses outside their operation 
     assert.equal(api.requests.length, 5);
     assert.equal(workspaceApi.requests.length, 2);
     assert.deepEqual(
-        api.requests.map(({ request }) => new URL(request.url).pathname).sort(),
+        api.requests.map(({ request }) => new URL(request.url).pathname).sort(compareRequestPaths),
         [
             "/control/operations/refresh-provider",
             "/control/operations/reset-provider-settings",
             "/control/operations/update-provider-host",
             "/control/operations/update-provider-limits",
             "/control/operations/update-provider-routing"
-        ].sort()
+        ].sort(compareRequestPaths)
     );
     assert.deepEqual(
-        workspaceApi.requests.map(({ request }) => new URL(request.url).pathname).sort(),
-        ["/control/operations/approve-workspace-playtest", "/control/operations/revoke-workspace-playtest"].sort()
+        workspaceApi.requests.map(({ request }) => new URL(request.url).pathname).sort(compareRequestPaths),
+        ["/control/operations/approve-workspace-playtest", "/control/operations/revoke-workspace-playtest"].sort(compareRequestPaths)
     );
 });

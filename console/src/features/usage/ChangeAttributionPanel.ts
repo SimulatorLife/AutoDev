@@ -51,18 +51,18 @@ function formatCount(value: number): string {
     return COUNT_FORMATTER.format(value);
 }
 
-function formatCoverageCount(value: number, partial: boolean): string {
-    return `${partial ? "≥ " : ""}${formatCount(value)}`;
+function formatCoverageCount(value: number, isPartial: boolean): string {
+    return `${isPartial ? "≥ " : ""}${formatCount(value)}`;
 }
 
-function withCoverageLowerBound(value: React.ReactNode, partial: boolean): React.ReactNode {
-    return partial ? React.createElement("span", null, "≥ ", value) : value;
+function withCoverageLowerBound(value: React.ReactNode, isPartial: boolean): React.ReactNode {
+    return isPartial ? React.createElement("span", null, "≥ ", value) : value;
 }
 
 /**
 The line totals, in the colours a diff's lines are read in.
 */
-function formatLineTotals(counts: ChangeAttributionScopeCounts, partial: boolean): { readonly value: React.ReactNode; readonly detail: string } {
+function formatLineTotals(counts: ChangeAttributionScopeCounts, isPartial: boolean): { readonly value: React.ReactNode; readonly detail: string } {
     if (counts.lineMeasurementStatus === "complete" && counts.linesAdded !== null && counts.linesRemoved !== null) {
         return {
             value: withCoverageLowerBound(
@@ -73,7 +73,7 @@ function formatLineTotals(counts: ChangeAttributionScopeCounts, partial: boolean
                     ],
                     separator: " / "
                 }),
-                partial
+                isPartial
             ),
             detail: "Complete text line measurement"
         };
@@ -121,12 +121,12 @@ function lineageHref(range: string, customRange: UsageCustomRange | undefined, k
     return `/usage?${parameters.toString()}`;
 }
 
-function renderScopeSummaryRow(label: string, counts: ChangeAttributionScopeCounts, partial: boolean): React.JSX.Element {
-    const lines = formatLineTotals(counts, partial);
-    const commitsText = `${formatCoverageCount(counts.commits, partial)} commits`;
-    const filesText = `${formatCoverageCount(counts.distinctFilesTouched, partial)} distinct files`;
-    const eventsText = `${formatCoverageCount(counts.mutationEvents, partial)} events`;
-    const commitSplitText = `Committed: ${formatCoverageCount(counts.committedFilesChanged, partial)} · Uncommitted: ${formatCoverageCount(counts.uncommittedFilesTouched, partial)}`;
+function renderScopeSummaryRow(label: string, counts: ChangeAttributionScopeCounts, isPartial: boolean): React.JSX.Element {
+    const lines = formatLineTotals(counts, isPartial);
+    const commitsText = `${formatCoverageCount(counts.commits, isPartial)} commits`;
+    const filesText = `${formatCoverageCount(counts.distinctFilesTouched, isPartial)} distinct files`;
+    const eventsText = `${formatCoverageCount(counts.mutationEvents, isPartial)} events`;
+    const commitSplitText = `Committed: ${formatCoverageCount(counts.committedFilesChanged, isPartial)} · Uncommitted: ${formatCoverageCount(counts.uncommittedFilesTouched, isPartial)}`;
     const metrics = React.createElement(
         "div",
         { className: "flex flex-wrap items-center gap-3 text-fg-secondary" },
@@ -252,10 +252,12 @@ function renderPanelHeader(title: string, report: SessionChangeAttributionReport
     );
 }
 
-function renderStatCards(totals: ChangeAttributionScopeCounts, partial: boolean): React.JSX.Element {
-    const lineSummary = formatLineTotals(totals, partial);
+function renderStatCards(totals: ChangeAttributionScopeCounts, isPartial: boolean): React.JSX.Element {
+    const lineSummary = formatLineTotals(totals, isPartial);
     const commitsSubtitle =
-        totals.partialCommits > 0 ? `${formatCoverageCount(totals.partialCommits, partial)} partial commit diffs` : "Distinct commit objects created";
+        totals.partialCommits > 0
+            ? `${formatCoverageCount(totals.partialCommits, isPartial)} partial commit diffs`
+            : "Distinct commit objects created";
     const breakdownValue = withCoverageLowerBound(
         React.createElement(DiffCounts, {
             parts: [
@@ -265,19 +267,19 @@ function renderStatCards(totals: ChangeAttributionScopeCounts, partial: boolean)
                 { value: totals.filesRenamed, tone: "renamed", label: "Renamed files" }
             ]
         }),
-        partial
+        isPartial
     );
-    const committedValue = `${formatCoverageCount(totals.committedFilesChanged, partial)} / ${formatCoverageCount(totals.uncommittedFilesTouched, partial)}`;
+    const committedValue = `${formatCoverageCount(totals.committedFilesChanged, isPartial)} / ${formatCoverageCount(totals.uncommittedFilesTouched, isPartial)}`;
 
     const commitsCard = React.createElement(StatCard, {
         title: "Commits",
-        value: formatCoverageCount(totals.commits, partial),
+        value: formatCoverageCount(totals.commits, isPartial),
         subtitle: commitsSubtitle
     });
     const filesCard = React.createElement(StatCard, {
         title: "Distinct files touched",
-        value: formatCoverageCount(totals.distinctFilesTouched, partial),
-        subtitle: `${formatCoverageCount(totals.mutationEvents, partial)} verified mutation events`
+        value: formatCoverageCount(totals.distinctFilesTouched, isPartial),
+        subtitle: `${formatCoverageCount(totals.mutationEvents, isPartial)} verified mutation events`
     });
     const breakdownCard = React.createElement(StatCard, {
         title: "File breakdown",
@@ -298,13 +300,13 @@ function renderStatCards(totals: ChangeAttributionScopeCounts, partial: boolean)
     return React.createElement(StatGrid, null, commitsCard, filesCard, breakdownCard, linesCard, commitSplitCard);
 }
 
-function renderLineageRows(report: SessionChangeAttributionReport, partial: boolean): React.JSX.Element {
+function renderLineageRows(report: SessionChangeAttributionReport, isPartial: boolean): React.JSX.Element {
     return React.createElement(
         "div",
         { className: "flex flex-col gap-2" },
-        renderScopeSummaryRow("Direct (this scope only)", report.direct, partial),
-        renderScopeSummaryRow("Delegated (verified descendants)", report.delegated, partial),
-        renderScopeSummaryRow("Inclusive (deduplicated union)", report.inclusive, partial)
+        renderScopeSummaryRow("Direct (this scope only)", report.direct, isPartial),
+        renderScopeSummaryRow("Delegated (verified descendants)", report.delegated, isPartial),
+        renderScopeSummaryRow("Inclusive (deduplicated union)", report.inclusive, isPartial)
     );
 }
 

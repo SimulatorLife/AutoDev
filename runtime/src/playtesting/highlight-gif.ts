@@ -27,6 +27,16 @@ const MAX_GIF_WIDTH = 480;
 const MAX_GIF_HEIGHT = 360;
 const DEFAULT_FRAME_DELAY_MS = 650;
 const MIN_FRAMES_PER_CLIP = 2;
+/**
+Bytes per pixel for each PNG colour type; an unknown colour type has none.
+*/
+const PNG_BYTES_PER_PIXEL_BY_COLOR_TYPE: Readonly<Record<number, number>> = {
+    0: 1,
+    2: 3,
+    3: 1,
+    4: 2,
+    6: 4
+};
 
 export interface DecodedRgbaImage {
     readonly width: number;
@@ -68,22 +78,44 @@ function readUint32BE(bytes: Uint8Array, offset: number): number {
 Decode an 8-bit non-interlaced PNG buffer (grayscale, RGB, palette, grayscale+alpha, or RGBA)
 into RGBA pixel bytes. Returns `null` if the PNG is unsupported or malformed.
 */
-export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
-    if (bytes.length < 33) return null;
-    for (const [index, element] of PNG_SIGNATURE.entries()) {
-        if (bytes[index] !== element) return null;
-    }
+interface PngHeader {
+    readonly width: number;
+    readonly height: number;
+    readonly bitDepth: number;
+    readonly colorType: number;
+    readonly compression: number;
+    readonly filterMethod: number;
+    readonly interlace: number;
+}
 
-    let width = 0;
-    let height = 0;
-    let bitDepth = 0;
-    let colorType = 0;
-    let compression = 0;
-    let filterMethod = 0;
-    let interlace = 0;
+interface PngImageData {
+    readonly header: PngHeader;
+    readonly palette: Uint8Array | null;
+    readonly idatChunks: readonly Uint8Array[];
+}
+
+function readPngHeader(bytes: Uint8Array, dataStart: number, length: number): PngHeader | null {
+    if (length < 13) return null;
+    return {
+        width: readUint32BE(bytes, dataStart),
+        height: readUint32BE(bytes, dataStart + 4),
+        bitDepth: bytes[dataStart + 8]!,
+        colorType: bytes[dataStart + 9]!,
+        compression: bytes[dataStart + 10]!,
+        filterMethod: bytes[dataStart + 11]!,
+        interlace: bytes[dataStart + 12]!
+    };
+}
+
+/**
+The PNG chunks this decoder reads: the header, the optional palette and the
+compressed image data. Returns null when a chunk runs past the buffer or the
+header chunk is malformed.
+*/
+function readPngImageData(bytes: Uint8Array): PngImageData | null {
+    let header: PngHeader | null = null;
     let palette: Uint8Array | null = null;
     const idatChunks: Uint8Array[] = [];
-
     let offset = 8;
     while (offset + 12 <= bytes.length) {
         const length = readUint32BE(bytes, offset);
@@ -91,16 +123,10 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
         const dataStart = offset + 8;
         const dataEnd = dataStart + length;
         if (dataEnd + 4 > bytes.length) return null;
-
         if (type === "IHDR") {
-            if (length < 13) return null;
-            width = readUint32BE(bytes, dataStart);
-            height = readUint32BE(bytes, dataStart + 4);
-            bitDepth = bytes[dataStart + 8]!;
-            colorType = bytes[dataStart + 9]!;
-            compression = bytes[dataStart + 10]!;
-            filterMethod = bytes[dataStart + 11]!;
-            interlace = bytes[dataStart + 12]!;
+            const parsed = readPngHeader(bytes, dataStart, length);
+            if (parsed === null) return null;
+            header = parsed;
         } else if (type === "PLTE") {
             palette = bytes.subarray(dataStart, dataEnd);
         } else if (type === "IDAT") {
@@ -110,43 +136,59 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
         }
         offset = dataEnd + 4;
     }
+    if (header === null) return null;
+    return { header, palette, idatChunks };
+}
 
-    if (
-        bitDepth !== 8 ||
-        compression !== 0 ||
-        filterMethod !== 0 ||
-        interlace !== 0 ||
-        idatChunks.length === 0 ||
-        width <= 0 ||
-        height <= 0 ||
-        width > 4096 ||
-        height > 4096
-    ) {
-        return null;
-    }
+/**
+Only 8-bit, non-interlaced images with a supported colour type are decoded.
+*/
+function isSupportedPngImage(image: PngImageData): boolean {
+    const { header } = image;
+    return (
+        header.bitDepth === 8 &&
+        header.compression === 0 &&
+        header.filterMethod === 0 &&
+        header.interlace === 0 &&
+        image.idatChunks.length > 0 &&
+        header.width > 0 &&
+        header.height > 0 &&
+        header.width <= 4096 &&
+        header.height <= 4096
+    );
+}
 
-    const bytesPerPixel = colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0;
-    if (bytesPerPixel === 0) return null;
-    if (colorType === 3 && (!palette || palette.length < 3)) return null;
-
-    const totalIdat = idatChunks.reduce((sum, chunk) => sum + chunk.length, 0);
-    const compressed = new Uint8Array(totalIdat);
+function concatPngDataChunks(idatChunks: readonly Uint8Array[]): Uint8Array {
+    const total = idatChunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    const compressed = new Uint8Array(total);
     let writeOffset = 0;
     for (const chunk of idatChunks) {
         compressed.set(chunk, writeOffset);
         writeOffset += chunk.length;
     }
+    return compressed;
+}
 
-    let raw: Uint8Array;
-    try {
-        raw = inflateSync(compressed);
-    } catch {
-        return null;
-    }
+/**
+Applies one PNG scanline filter to a byte. Returns null for a filter type
+this decoder does not implement.
+*/
+function applyPngFilter(filterType: number, value: number, left: number, up: number, upLeft: number): number | null {
+    if (filterType === 0) return value;
+    if (filterType === 1) return (value + left) & 0xff;
+    if (filterType === 2) return (value + up) & 0xff;
+    if (filterType === 3) return (value + ((left + up) >> 1)) & 0xff;
+    if (filterType === 4) return (value + paethPredictor(left, up, upLeft)) & 0xff;
+    return null;
+}
 
+/**
+Reverses the per-scanline PNG filters. Returns null for a filter type this
+decoder does not implement.
+*/
+function unfilterPngScanlines(raw: Uint8Array, width: number, height: number, bytesPerPixel: number): Uint8Array | null {
     const stride = width * bytesPerPixel;
     if (raw.length < height * (stride + 1)) return null;
-
     const reconstructed = new Uint8Array(height * stride);
     for (let y = 0; y < height; y += 1) {
         const filterType = raw[y * (stride + 1)]!;
@@ -158,16 +200,18 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
             const left = x >= bytesPerPixel ? reconstructed[destinationRow + x - bytesPerPixel]! : 0;
             const up = y > 0 ? reconstructed[previousRow + x]! : 0;
             const upLeft = y > 0 && x >= bytesPerPixel ? reconstructed[previousRow + x - bytesPerPixel]! : 0;
-            let out = value;
-            if (filterType === 1) out = (value + left) & 0xff;
-            else if (filterType === 2) out = (value + up) & 0xff;
-            else if (filterType === 3) out = (value + ((left + up) >> 1)) & 0xff;
-            else if (filterType === 4) out = (value + paethPredictor(left, up, upLeft)) & 0xff;
-            else if (filterType !== 0) return null;
+            const out = applyPngFilter(filterType, value, left, up, upLeft);
+            if (out === null) return null;
             reconstructed[destinationRow + x] = out;
         }
     }
+    return reconstructed;
+}
 
+/**
+Expands the decoded scanlines into RGBA bytes for the image's colour type.
+*/
+function pngPixelsToRgba(reconstructed: Uint8Array, width: number, height: number, colorType: number, palette: Uint8Array | null): Uint8Array {
     const rgba = new Uint8Array(width * height * 4);
     for (let index = 0; index < width * height; index += 1) {
         const destination = index * 4;
@@ -197,15 +241,41 @@ export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
             rgba[destination + 2] = g;
             rgba[destination + 3] = reconstructed[source + 1]!;
         } else if (colorType === 3 && palette) {
-            const index_ = reconstructed[index]! * 3;
-            rgba[destination] = palette[index_] ?? 0;
-            rgba[destination + 1] = palette[index_ + 1] ?? 0;
-            rgba[destination + 2] = palette[index_ + 2] ?? 0;
+            const paletteIndex = reconstructed[index]! * 3;
+            rgba[destination] = palette[paletteIndex] ?? 0;
+            rgba[destination + 1] = palette[paletteIndex + 1] ?? 0;
+            rgba[destination + 2] = palette[paletteIndex + 2] ?? 0;
             rgba[destination + 3] = 255;
         }
     }
+    return rgba;
+}
 
-    return { width, height, rgba };
+export function decodePngRgba(bytes: Uint8Array): DecodedRgbaImage | null {
+    if (bytes.length < 33) return null;
+    for (const [index, element] of PNG_SIGNATURE.entries()) {
+        if (bytes[index] !== element) return null;
+    }
+
+    const image = readPngImageData(bytes);
+    if (image === null || !isSupportedPngImage(image)) return null;
+
+    const { width, height, colorType } = image.header;
+    const bytesPerPixel = PNG_BYTES_PER_PIXEL_BY_COLOR_TYPE[colorType] ?? 0;
+    if (bytesPerPixel === 0) return null;
+    if (colorType === 3 && (!image.palette || image.palette.length < 3)) return null;
+
+    let raw: Uint8Array;
+    try {
+        raw = inflateSync(concatPngDataChunks(image.idatChunks));
+    } catch {
+        return null;
+    }
+
+    const reconstructed = unfilterPngScanlines(raw, width, height, bytesPerPixel);
+    if (reconstructed === null) return null;
+
+    return { width, height, rgba: pngPixelsToRgba(reconstructed, width, height, colorType, image.palette) };
 }
 
 function resizeRgbaNearest(image: DecodedRgbaImage, targetWidth: number, targetHeight: number): DecodedRgbaImage {
@@ -338,19 +408,16 @@ export function encodeAnimatedGif(frames: readonly DecodedRgbaImage[], frameDela
     const height = Math.max(1, Math.round(first.height * scale));
     const delayCentiseconds = Math.max(2, Math.min(65_535, Math.round(frameDelayMs / 10)));
     const palette = buildGlobalPalette();
-    const chunks: Uint8Array[] = [];
-
-    // Header: GIF89a
-    chunks.push(Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]));
-
-    // Logical Screen Descriptor (Global Color Table flag = 1, 256 colors => 0xF7)
-    chunks.push(Uint8Array.from([width & 0xff, (width >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff, 0xf7, 0x00, 0x00]));
-
-    // Global Color Table (768 bytes)
-    chunks.push(palette);
-
-    // Netscape 2.0 Application Extension (infinite loop)
-    chunks.push(Uint8Array.from([0x21, 0xff, 0x0b, 0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2e, 0x30, 0x03, 0x01, 0x00, 0x00, 0x00]));
+    const chunks: Uint8Array[] = [
+        // Header: GIF89a
+        Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]),
+        // Logical Screen Descriptor (Global Color Table flag = 1, 256 colors => 0xF7)
+        Uint8Array.from([width & 0xff, (width >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff, 0xf7, 0x00, 0x00]),
+        // Global Color Table (768 bytes)
+        palette,
+        // Netscape 2.0 Application Extension (infinite loop)
+        Uint8Array.from([0x21, 0xff, 0x0b, 0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2e, 0x30, 0x03, 0x01, 0x00, 0x00, 0x00])
+    ];
 
     const minCodeSize = 8;
     for (const frame of frames) {
@@ -358,14 +425,14 @@ export function encodeAnimatedGif(frames: readonly DecodedRgbaImage[], frameDela
         const indexed = quantizeToPalette(fitted.rgba, width * height);
         const lzw = lzwEncode(indexed, minCodeSize);
 
-        // Graphic Control Extension
-        chunks.push(Uint8Array.from([0x21, 0xf9, 0x04, 0x00, delayCentiseconds & 0xff, (delayCentiseconds >> 8) & 0xff, 0x00, 0x00]));
-
-        // Image Descriptor
-        chunks.push(Uint8Array.from([0x2c, 0x00, 0x00, 0x00, 0x00, width & 0xff, (width >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff, 0x00]));
-
-        // LZW Minimum Code Size + Sub-blocks
-        chunks.push(Uint8Array.from([minCodeSize]));
+        chunks.push(
+            // Graphic Control Extension
+            Uint8Array.from([0x21, 0xf9, 0x04, 0x00, delayCentiseconds & 0xff, (delayCentiseconds >> 8) & 0xff, 0x00, 0x00]),
+            // Image Descriptor
+            Uint8Array.from([0x2c, 0x00, 0x00, 0x00, 0x00, width & 0xff, (width >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff, 0x00]),
+            // LZW Minimum Code Size
+            Uint8Array.from([minCodeSize])
+        );
         for (let pos = 0; pos < lzw.length; pos += 255) {
             const slice = lzw.subarray(pos, Math.min(pos + 255, lzw.length));
             chunks.push(Uint8Array.from([slice.length]), slice);
@@ -415,10 +482,10 @@ function windowAroundStep(frames: readonly OrderedFrame[], targetStep: number, m
     let nearestDistance = Infinity;
     for (const [index, frame] of frames.entries()) {
         const distance = Math.abs(frame!.step - targetStep);
-        if (!(distance < nearestDistance)) {
+        const isCloser = distance < nearestDistance;
+        if (!isCloser) {
             continue;
         }
-
         nearestDistance = distance;
         nearestIndex = index;
     }

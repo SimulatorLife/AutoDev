@@ -30,26 +30,27 @@ import { modelApiHostsFor } from "@simulatorlife/autodev-runtime/shared/model-ap
 
 import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
 import { providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
+import { createSourceSlot } from "../shared/source-slot.ts";
 import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
 import { findLatestAuditFor, getOperationHistory, historyForResource, latestAuditEvidence } from "./operation-audit.ts";
 import { controlApiProviderHealth } from "./provider-health.ts";
 import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 
-let providerQuotaAxiSource: (() => QuotaAxiReport | null) | null = null;
-let providerCliVersionSource: (() => ControlApiProviderVersionsResponse) | null = null;
+const providerQuotaAxiSource = createSourceSlot<() => QuotaAxiReport | null>();
+const providerCliVersionSource = createSourceSlot<() => ControlApiProviderVersionsResponse>();
 
 /**
 Publish quota-axi's report without reshaping its provider-owned fields.
 */
 export function setControlApiProviderQuotaAxiSource(source: (() => QuotaAxiReport | null) | null): void {
-    providerQuotaAxiSource = source;
+    providerQuotaAxiSource.current = source;
 }
 
 /**
 Register the Runtime-owned provider CLI version snapshot without starting a read.
 */
 export function setControlApiProviderCliVersionSource(source: (() => ControlApiProviderVersionsResponse) | null): void {
-    providerCliVersionSource = source;
+    providerCliVersionSource.current = source;
 }
 
 function providerRoleConvergence(provider: string, role: ProviderRole): ReconciliationStatus {
@@ -297,7 +298,7 @@ function providersView(now: number): ControlApiProvidersResponse {
     return {
         schema: CONTROL_API_PROVIDERS_SCHEMA_ID,
         orchestratorTier: "orchestrator",
-        quotaAxi: providerQuotaAxiSource?.() ?? null,
+        quotaAxi: providerQuotaAxiSource.current?.() ?? null,
         tiers: Object.entries(ROUTING_POLICY.effectiveScopeGroups()).map(([tier, groups]) => ({ tier, groups })),
         providers
     } satisfies ControlApiProvidersResponse;
@@ -323,7 +324,7 @@ function providerModelsView(): ControlApiProviderModelsResponse {
 }
 
 function providerVersionsView(): ControlApiProviderVersionsResponse {
-    const versions = providerCliVersionSource?.();
+    const versions = providerCliVersionSource.current?.();
     if (versions) return versions;
     const providers = ROUTING_POLICY.providerIds().map((provider) => ({
         provider,

@@ -52,6 +52,7 @@ function admissionsStatus(admissions: ExternalWorkspaceAdmissionsStatus | null):
 function bindingCard(binding: ExternalWorkspaceBindingView, revision: string): React.ReactElement {
     const conversationValue = React.createElement("span", { className: "font-mono text-sm" }, binding.conversationKey);
     const workspaceValue = React.createElement("span", { className: "break-all font-mono text-sm" }, binding.workspace);
+    const roleValue = React.createElement(EntityLink, { href: agentDetailHref(binding.role) }, binding.role);
     return React.createElement(
         "div",
         {
@@ -63,11 +64,7 @@ function bindingCard(binding: ExternalWorkspaceBindingView, revision: string): R
             DetailGrid,
             { columns: 3 },
             React.createElement(DetailValue, { label: "Conversation" }, conversationValue),
-            React.createElement(
-                DetailValue,
-                { label: "Role" },
-                React.createElement(EntityLink, { href: agentDetailHref(binding.role) }, binding.role)
-            ),
+            React.createElement(DetailValue, { label: "Role" }, roleValue),
             React.createElement(DetailValue, { label: "Admitted by" }, binding.admittedBy),
             React.createElement(DetailValue, { label: "Workspace", rowClassName: "sm:col-span-2" }, workspaceValue),
             React.createElement(DetailValue, { label: "Expires" }, binding.expiresAt)
@@ -146,6 +143,7 @@ function pendingApprovalForm(request: PendingExternalWorkspaceRequest, revision:
 
 function pendingCard(request: PendingExternalWorkspaceRequest, revision: string): React.ReactElement {
     const conversationValue = React.createElement("span", { className: "font-mono text-sm" }, request.conversationKey);
+    const roleValue = React.createElement(EntityLink, { href: agentDetailHref(request.role) }, request.role);
     return React.createElement(
         "div",
         {
@@ -157,11 +155,7 @@ function pendingCard(request: PendingExternalWorkspaceRequest, revision: string)
             DetailGrid,
             { columns: 3 },
             React.createElement(DetailValue, { label: "Pending conversation" }, conversationValue),
-            React.createElement(
-                DetailValue,
-                { label: "Role" },
-                React.createElement(EntityLink, { href: agentDetailHref(request.role) }, request.role)
-            ),
+            React.createElement(DetailValue, { label: "Role" }, roleValue),
             React.createElement(DetailValue, { label: "Last seen" }, request.lastSeenAt)
         ),
         pendingApprovalForm(request, revision)

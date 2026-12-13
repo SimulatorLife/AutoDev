@@ -234,6 +234,7 @@ export function readAgentDetail(role: string, repositoryRoot: string, environmen
     const promptPath = path.join(repositoryRoot, SUBAGENTS_SOURCE, role + ".md");
     const rolePrompt = readRolePrompt(role, promptPath);
     const record = agentRecordView(role, raw, rolePrompt.present);
+    const projectedRolePromptPath = rolePromptProjection(role, defaultCodexHomeForReconciliation(environment));
     return {
         status: "found",
         detail: controlApiAgentDetailResponseSchema.parse({
@@ -243,7 +244,7 @@ export function readAgentDetail(role: string, repositoryRoot: string, environmen
             systemPrompt: rolePrompt.content,
             reconciliation: promptReconciliationView({
                 name: role,
-                projectedPath: rolePromptProjection(role, defaultCodexHomeForReconciliation(environment)),
+                projectedPath: projectedRolePromptPath,
                 expectedRevision: rolePrompt.revision,
                 canonicalBody: rolePrompt.content
             })

@@ -4,12 +4,13 @@ import {
     type ControlApiModelEnablementUpdateOptions,
     type ControlApiModelPatchResponse,
     controlApiModelPatchResponseSchema,
-    isSelectableProviderModelDiscovery} from "@simulatorlife/autodev-core";
+    isSelectableProviderModelDiscovery
+} from "@simulatorlife/autodev-core";
 import { auditEnvelopesToHistory, boundReconciliationError } from "@simulatorlife/autodev-data";
 
 import { ROUTING_POLICY } from "../router/routing-state.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
-import { getControlApiProviderModelDiscoverySnapshot, MODEL_ENABLEMENT_AUDIT_ACTION,modelAuditEnvelopes, modelResource } from "./model-catalog.ts";
+import { getControlApiProviderModelDiscoverySnapshot, MODEL_ENABLEMENT_AUDIT_ACTION, modelAuditEnvelopes, modelResource } from "./model-catalog.ts";
 import { auditMutation } from "./operation-audit.ts";
 
 export class ModelEnablementMutationError extends Error {
@@ -57,7 +58,7 @@ function discoveryFor(provider: string) {
 Change one provider model's enablement under the shared Router mutation queue.
 Current discovery, mutation, persistence and rollback share one serialized turn.
 */
-export async function updateModelEnablement(options: ControlApiModelEnablementUpdateOptions, actor: string): Promise<ControlApiModelPatchResponse> {
+export function updateModelEnablement(options: ControlApiModelEnablementUpdateOptions, actor: string): Promise<ControlApiModelPatchResponse> {
     const { provider, model, enabled } = options;
     const resource = modelResource(provider, model);
 
@@ -90,6 +91,7 @@ export async function updateModelEnablement(options: ControlApiModelEnablementUp
             const desiredGeneration = `enabled=${enabled}`;
             const observedGeneration = observed === enabled ? desiredGeneration : null;
             const appliedAt = new Date().toISOString();
+            const modelAuditHistory = auditEnvelopesToHistory(modelAuditEnvelopes(resource));
             response = controlApiModelPatchResponseSchema.parse({
                 schema: CONTROL_API_MODEL_PATCH_SCHEMA_ID,
                 provider,
@@ -105,7 +107,7 @@ export async function updateModelEnablement(options: ControlApiModelEnablementUp
                         lastObservationAt: observedGeneration === null ? null : appliedAt,
                         lastError: boundReconciliationError(null)
                     },
-                    history: auditEnvelopesToHistory(modelAuditEnvelopes(resource)),
+                    history: modelAuditHistory,
                     hasObservation: observed === enabled
                 })
             });

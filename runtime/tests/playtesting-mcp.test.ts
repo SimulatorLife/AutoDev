@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -76,6 +76,12 @@ import {
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
 import { createPlaytestMcpServer, type PlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { fixturePlaytestMetricRegistry } from "./support/playtesting-metric-registry.ts";
+
+/**
+The repository root's manifest owns the version the Runtime reports.
+*/
+const repositoryVersion =
+    (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { readonly version?: string }).version ?? "unknown";
 
 const launchRequestCounter = { value: 0 };
 
@@ -1586,7 +1592,7 @@ test("playtest MCP server: playtest.run enforces role permissions, approval boun
         assert.equal(insertedBatches[1].measurementVersion, PLAYTESTS_MEASUREMENT_VERSION);
         assert.equal(insertedEpisodes[0]!.identity.environmentHash, capturedEnvironmentHash);
         assert.notEqual(capturedEnvironmentHash, FIXTURE_BUILD.configHash);
-        assert.equal(capturedRuntimeVersion, "0.1.0");
+        assert.equal(capturedRuntimeVersion, repositoryVersion);
         assert.equal(capturedMeasurementVersion, PLAYTESTS_MEASUREMENT_VERSION);
         assert.equal(insertedEpisodes.length, 2);
         assert.ok(insertedEpisodes.some((episode) => episode.identity.seed === "seed-exact-1"));

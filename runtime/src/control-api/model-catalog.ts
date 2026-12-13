@@ -16,6 +16,7 @@ import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-st
 import { claudeModelAlias } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { createSourceSlot } from "../shared/source-slot.ts";
 import { getOperationHistory, latestAuditEvidence } from "./operation-audit.ts";
 
 interface ModelCatalogReasoningInfo {
@@ -35,21 +36,21 @@ export const MODEL_ENABLEMENT_AUDIT_ACTION = "patch_model";
 export const MODEL_ENABLEMENT_AUDIT_RESOURCE = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME}`;
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
 
-let providerModelDiscoverySource: (() => ControlApiProviderModelsResponse) | null = null;
+const providerModelDiscoverySource = createSourceSlot<() => ControlApiProviderModelsResponse>();
 
 /**
 Register the Runtime-owned provider model discovery snapshot. The model
 catalog read consumes this snapshot without starting or refreshing discovery.
 */
 export function setControlApiProviderModelDiscoverySource(source: (() => ControlApiProviderModelsResponse) | null): void {
-    providerModelDiscoverySource = source;
+    providerModelDiscoverySource.current = source;
 }
 
 /**
 Read the current discovery snapshot without causing provider network activity.
 */
 export function getControlApiProviderModelDiscoverySnapshot(): ControlApiProviderModelsResponse | null {
-    return providerModelDiscoverySource?.() ?? null;
+    return providerModelDiscoverySource.current?.() ?? null;
 }
 
 /**

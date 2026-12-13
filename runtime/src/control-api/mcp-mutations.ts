@@ -5,7 +5,8 @@ import {
     CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
     type ControlApiMcpServerPatchOperationOptions,
     type ControlApiMcpServerPatchResponse,
-    controlApiMcpServerPatchResponseSchema} from "@simulatorlife/autodev-core";
+    controlApiMcpServerPatchResponseSchema
+} from "@simulatorlife/autodev-core";
 import { RuleSyncMcpConflictError, RuleSyncMcpValidationError, RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { ensureMcpGateway, materializeCurrentMcpConfig, readMcpGatewayState } from "@simulatorlife/autodev-runtime/platform";
 
@@ -54,7 +55,7 @@ function auditMcpMutation(
     });
 }
 
-async function reconcileGatewayAfterMcpWrite(options: {
+async function shouldReconcileGatewayAfterMcpWrite(options: {
     readonly repositoryRoot: string;
     readonly codexHome: string;
     readonly home: string;
@@ -119,7 +120,7 @@ export async function updateMcpServer(options: {
     }
 
     const applied = mcpAppliedState(options.repositoryRoot, options.codexHome);
-    const gatewayReconciled = await reconcileGatewayAfterMcpWrite({
+    const gatewayReconciled = await shouldReconcileGatewayAfterMcpWrite({
         repositoryRoot: options.repositoryRoot,
         codexHome: options.codexHome,
         home

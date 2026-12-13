@@ -3,6 +3,7 @@ Runtime-owned Playtest run control: approved run lifecycle, evidence and analyst
 */
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 
 import {
     aggregatePlaytestCrossSessionMetrics,
@@ -125,7 +126,7 @@ import type { PlaytestingReadRepository } from "../control-api/playtesting.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
+import { resolveRuntimePackageManifest, resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "./analyst-process.ts";
 import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult, PLAYTESTS_ARTIFACT_WINDOW_MEDIA_TYPE } from "./artifact-store.ts";
@@ -825,13 +826,23 @@ function approvalIsStillExact(
     }
 }
 
+/**
+The Runtime's own version.
+
+The repository root's manifest owns the version; the Runtime package manifest
+is the fallback for an installed tree that carries its own version.
+*/
 function currentRuntimeVersion(): string {
-    try {
-        const manifest = JSON.parse(readFileSync(resolveRuntimePackageManifest(import.meta.dirname), "utf8")) as { version?: unknown };
-        return typeof manifest.version === "string" && manifest.version.length > 0 ? manifest.version : "unknown";
-    } catch {
-        return "unknown";
+    const sourceRoot = resolveRuntimeSourceRoot(import.meta.dirname);
+    for (const manifestPath of [path.join(sourceRoot, "package.json"), resolveRuntimePackageManifest(import.meta.dirname)]) {
+        try {
+            const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: unknown };
+            if (typeof manifest.version === "string" && manifest.version.length > 0) return manifest.version;
+        } catch {
+            // The next manifest is the next answer.
+        }
     }
+    return "unknown";
 }
 
 export const RUNTIME_VERSION = currentRuntimeVersion();

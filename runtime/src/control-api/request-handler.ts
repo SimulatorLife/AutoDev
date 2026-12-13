@@ -1,12 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import {
-    CONTROL_API_OPERATIONS_PATH,
-    type ControlApiProviderModelDiscovery,
-    isSelectableProviderModelDiscovery,
-    LOCAL_CONTROL_API_ACTOR
-} from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, LOCAL_CONTROL_API_ACTOR } from "@simulatorlife/autodev-core";
 import {
     ConfigRepository,
     type EvaluationRepository,
@@ -16,19 +11,15 @@ import {
     WorkspacePlaytestApprovalRepository,
     type WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data";
-import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { createPlaytestingOperationOptions } from "../playtesting/mcp-main.ts";
-import { type PlaytestRunControl,PlaytestSessionContextError } from "../playtesting/run-control.ts";
+import { type PlaytestRunControl, PlaytestSessionContextError } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
-import { getControlApiProviderModelDiscoverySnapshot } from "./model-catalog.ts";
-import {
-    auditMutation,
-    type ControlApiRole} from "./operation-audit.ts";
+import { auditMutation, type ControlApiRole } from "./operation-audit.ts";
 import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import { didHandlePlaytestingControlApiRequest, doesWorkspaceExist, type PlaytestingControlRepository } from "./playtesting.ts";
 import { didHandlePlaytestingHumanStudyControlApiRequest, type PlaytestingHumanStudyRepository } from "./playtesting-human-studies.ts";
@@ -58,22 +49,6 @@ const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.
 
 const ACTOR_ID_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
 const CONTROL_VARY_HEADER = "Authorization, X-AutoDev-Actor";
-/**
-The audit reason for a request whose method the route does not accept.
-
-Named because it is one reason and it is written in one place: a reason
-spelled out at every call site is a reason the audit log can spell two
-ways.
-*/
-const AUDIT_REASON_METHOD_NOT_ALLOWED = "method_not_allowed";
-/**
-The methods a route that is read and written allows.
-
-Named because it is one answer -- what a route allows -- and it is written
-in four places.
-*/
-const ALLOWED_METHODS_READ_AND_PATCH = "GET, PATCH";
-
 /**
 Trusted host options for isolated Control API integration tests.
 */
@@ -216,38 +191,6 @@ function sendControlError(response: ServerResponse, status: number, code: string
         "cache-control": "no-store",
         vary: CONTROL_VARY_HEADER
     });
-}
-
-/**
-Live router evidence keyed by provider id.
-*/
-function providerDiscoveryFor(provider: string): ControlApiProviderModelDiscovery | null {
-    return getControlApiProviderModelDiscoverySnapshot()?.providers.find((entry) => entry.provider === provider)?.discovery ?? null;
-}
-
-function hasSelectableProviderModel(provider: string, model: string): boolean {
-    const discovery = providerDiscoveryFor(provider);
-    return (
-        isSelectableProviderModelDiscovery(discovery) &&
-        discovery.models.some((candidate) => candidate.id === model && candidate.routeability.status === "supported")
-    );
-}
-
-/**
-Whether an operator may choose `model` for a provider: the model it already
-has, or a routeable model with a current listing or declaration. Provider-role
-and agent-role assignments both choose a model this way.
-*/
-function isProviderModelChoice(provider: string, model: string, current: string | null): boolean {
-    return model === current || (ROUTING_POLICY.isModelAvailableForProvider(provider, model) && hasSelectableProviderModel(provider, model));
-}
-
-/**
-Whether the runtime currently serves this provider at all. Used by both
-provider-wide mutations to decide whether an applied change really landed.
-*/
-function isProviderIsKnown(provider: string): boolean {
-    return Object.hasOwn(ROUTING_POLICY.config.providers ?? {}, provider) || ROUTES.some((route) => route.provider === provider);
 }
 
 function isMethodChangesState(method: string): boolean {
@@ -407,30 +350,6 @@ function actorForControlRequest(request: IncomingMessage, response: ServerRespon
     return authorizeRequest(request, response, method, pathname);
 }
 
-/**
-The one answer to a request that used the wrong verb for a mutation route.
-
-Each mutation-only route repeated the same guard, and the copies had drifted:
-two of them only audited the rejection without answering it, so a GET
-against the provider limits or the provider enablement route left the caller
-with no response at all and no way to learn why. One rejection, so every
-mutation-only route audits the attempt, advertises the verb it accepts, and
-answers 405.
-*/
-function rejectUnsupportedMethod(
-    request: IncomingMessage,
-    response: ServerResponse,
-    method: string,
-    pathname: string,
-    actor: ControlApiActor,
-    allowed: "PATCH" | "POST",
-    message: string
-): void {
-    auditRejectedRequest(request, method, pathname, AUDIT_REASON_METHOD_NOT_ALLOWED, actor);
-    response.setHeader("allow", allowed);
-    sendControlError(response, 405, "autodev_control_api_method_not_allowed", message);
-}
-
 type CachedAutoDevelopmentCli = {
     readonly configuration: string;
     readonly cli: ReturnType<typeof createAutoDevelopmentCli>;
@@ -563,7 +482,7 @@ export async function didHandleControlApiRequest(
                     resource: record.resource ?? record.operation,
                     ...(record.workspaceId !== undefined && { workspaceId: record.workspaceId }),
                     outcome: record.outcome,
-                    changes: record.changes === undefined ? record.outcome === "ok" ? { operation: record.operation } : null : record.changes,
+                    changes: record.changes === undefined ? (record.outcome === "ok" ? { operation: record.operation } : null) : record.changes,
                     ...((record.reason ?? (record.outcome === "ok" ? undefined : record.outcome)) !== undefined && {
                         reason: record.reason ?? record.outcome
                     })

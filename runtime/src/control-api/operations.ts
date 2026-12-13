@@ -2,8 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 
 import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
-import type { z as IncurZod } from "incur";
-import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi } from "incur";
+import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, type z as IncurZod } from "incur";
 
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, type AutoDevelopmentOperationPolicyMetadata } from "../operations/policy-metadata.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
@@ -276,7 +275,7 @@ function mcpOperationPolicy(catalog: CanonicalOperationCatalog, method: string, 
     const operation = definition ? requestedName : undefined;
     return {
         operation: operation ?? "mcp",
-        mutation: routeMethod === undefined ? true : !isReadOnlyHttpMethod(routeMethod.toUpperCase()) && definition?.metadata?.readOnly !== true,
+        mutation: routeMethod === undefined || (!isReadOnlyHttpMethod(routeMethod.toUpperCase()) && definition?.metadata?.readOnly !== true),
         ...operationPolicyFields(definition),
         knownPath: true,
         isMethodSupported: true

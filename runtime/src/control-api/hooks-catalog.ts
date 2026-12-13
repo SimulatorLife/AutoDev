@@ -1,4 +1,4 @@
-import { CONTROL_API_HOOKS_SCHEMA_ID, type ControlApiHooksResponse,controlApiHooksResponseSchema } from "@simulatorlife/autodev-core";
+import { CONTROL_API_HOOKS_SCHEMA_ID, type ControlApiHooksResponse, controlApiHooksResponseSchema } from "@simulatorlife/autodev-core";
 import { RuleSyncRepository } from "@simulatorlife/autodev-data";
 
 /**

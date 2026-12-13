@@ -697,21 +697,6 @@ function hasValidCorePageRows(resource: "episodes" | "findings", page: { readonl
     }).success;
 }
 
-const playtestRunnableAssignmentOutputSchema = z.object({
-    scenarioId: nonEmptyStringSchema,
-    scenarioFamily: nonEmptyStringSchema,
-    policyId: nonEmptyStringSchema,
-    policyVersion: nonEmptyStringSchema,
-    cohort: nonEmptyStringSchema,
-    strategy: nonEmptyStringSchema,
-    maxStepsPerEpisode: z.number().int().positive()
-});
-
-const playtestAdmissibleSeedOutputSchema = z.object({
-    seed: nonEmptyStringSchema,
-    purpose: z.enum(["discovery", "confirmation", "regression"])
-});
-
 export const playtestCapabilitiesOutputSchema = controlApiPlaytestingCapabilitiesResponseSchema.unwrap().omit({ schema: true }).loose();
 
 export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> = controlApiPlaytestingRunStartedResponseSchema
@@ -735,8 +720,6 @@ export const playtestRunCancellationOutputSchema: z.ZodType<PlaytestRunCancellat
     .loose();
 
 export const playtestEpisodePageOutputSchema = controlApiPlaytestingPageResponseSchema("episodes");
-
-
 
 function isCanonicalBase64(value: string): boolean {
     return Buffer.from(value, "base64").toString("base64") === value;
@@ -1206,4 +1189,4 @@ export const playtestCohortMixShiftOutputSchema = z.object({
     nextCursor: readonlyArray(z.string().nullable())
 });
 
-export {controlApiPlaytestingEpisodeDetailResponseSchema as playtestEpisodeReadOutputSchema} from "@simulatorlife/autodev-core";
+export { controlApiPlaytestingEpisodeDetailResponseSchema as playtestEpisodeReadOutputSchema } from "@simulatorlife/autodev-core";

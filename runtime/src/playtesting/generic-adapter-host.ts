@@ -188,7 +188,7 @@ export async function startGenericAdapterHost(options: GenericAdapterHostOptions
     const queue = createSerialQueue();
     let queueFailure: { readonly error: unknown } | null = null;
     const onData = (chunk: Buffer): void => {
-        for (const line of framer.push(chunk)) {
+        for (const line of framer.pushLines(chunk)) {
             const pending = queue(() => handle(line.toString("utf8")));
             void pending.catch((error: unknown) => {
                 queueFailure ??= { error };

@@ -4,7 +4,8 @@ import {
     CONTROL_API_PERMISSIONS_SCHEMA_ID,
     type ControlApiPermissionPolicy,
     type ControlApiPermissionsResponse,
-    controlApiPermissionsResponseSchema} from "@simulatorlife/autodev-core";
+    controlApiPermissionsResponseSchema
+} from "@simulatorlife/autodev-core";
 import { ConfigRepository, readAppliedPermissionPolicyFile, readPermissionPolicySource } from "@simulatorlife/autodev-data";
 
 import { getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";

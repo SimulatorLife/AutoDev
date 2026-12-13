@@ -256,7 +256,8 @@ export function createPlaytestingOperationOptions({
         playtestRunControl,
         playtestRepository: overrides.playtestRepository ?? new PlaytestRepository(),
         get approvalRepository() {
-            return (approvalRepository ??= new WorkspacePlaytestApprovalRepository());
+            approvalRepository ??= new WorkspacePlaytestApprovalRepository();
+            return approvalRepository;
         },
         readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog()),
         ...(overrides.capabilityVisualTargetRepository !== undefined && {

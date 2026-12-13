@@ -63,7 +63,7 @@ function resolveChromiumExecutablePath(browserType: Pick<typeof chromium, "execu
     return null;
 }
 
-let cachedChromiumAvailability: boolean | null = null;
+const cachedChromiumAvailability: { value: boolean | null } = { value: null };
 
 /**
 Cached, no-launch check for whether a Playwright Chromium executable is
@@ -74,17 +74,17 @@ requests. Call {@link resetPlaytestVisualBrowserDriverAvailabilityCache}
 in tests that need to force re-resolution.
 */
 export function isPlaytestVisualBrowserDriverAvailable(browserType: Pick<typeof chromium, "executablePath"> = chromium): boolean {
-    if (cachedChromiumAvailability === null) {
-        cachedChromiumAvailability = resolveChromiumExecutablePath(browserType) !== null;
+    if (cachedChromiumAvailability.value === null) {
+        cachedChromiumAvailability.value = resolveChromiumExecutablePath(browserType) !== null;
     }
-    return cachedChromiumAvailability;
+    return cachedChromiumAvailability.value;
 }
 
 /**
 Test-only seam: forces the next availability check to re-resolve.
 */
 export function resetPlaytestVisualBrowserDriverAvailabilityCache(): void {
-    cachedChromiumAvailability = null;
+    cachedChromiumAvailability.value = null;
 }
 
 const CONTROL_SELECTOR =
@@ -437,6 +437,37 @@ The scan walks the text once. A chain too short to be a card number ends
 the walk over it instead of restarting it from every digit in it, so the
 scan stays linear in the length of the text.
 */
+function skipCardSeparators(text: string, from: number): number {
+    let next = from;
+    while (next < text.length && isCardSeparator(text.charCodeAt(next))) {
+        next += 1;
+    }
+    return next;
+}
+
+interface CardNumberRun {
+    readonly digits: number;
+    readonly end: number;
+}
+
+/**
+The digit chain that starts at `start`: how many digits it holds and where
+it ends, bounded by the maximum card-number length.
+*/
+function cardNumberRun(text: string, start: number): CardNumberRun {
+    let digits = 1;
+    let cursor = start + 1;
+    while (digits < CARD_NUMBER_MAX_DIGITS) {
+        const next = skipCardSeparators(text, cursor);
+        if (next >= text.length || !isDigitCharacter(text.charCodeAt(next))) {
+            return { digits, end: cursor };
+        }
+        digits += 1;
+        cursor = next + 1;
+    }
+    return { digits, end: cursor };
+}
+
 function cardNumberSpans(text: string): readonly TextSpan[] {
     const spans: TextSpan[] = [];
     let index = 0;
@@ -446,21 +477,9 @@ function cardNumberSpans(text: string): readonly TextSpan[] {
             continue;
         }
         const start = index;
-        let digits = 1;
-        let cursor = index + 1;
-        while (digits < CARD_NUMBER_MAX_DIGITS) {
-            let next = cursor;
-            while (next < text.length && isCardSeparator(text.charCodeAt(next))) {
-                next += 1;
-            }
-            if (next >= text.length || !isDigitCharacter(text.charCodeAt(next))) {
-                break;
-            }
-            digits += 1;
-            cursor = next + 1;
-        }
-        if (digits >= CARD_NUMBER_MIN_DIGITS) spans.push({ start, end: cursor });
-        index = cursor;
+        const run = cardNumberRun(text, start);
+        if (run.digits >= CARD_NUMBER_MIN_DIGITS) spans.push({ start, end: run.end });
+        index = run.end;
     }
     return spans;
 }

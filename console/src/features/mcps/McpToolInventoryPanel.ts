@@ -57,6 +57,7 @@ function annotationRows(tool: McpToolInventoryTool): React.ReactNode {
 }
 
 function toolCard(server: string, tool: McpToolInventoryTool): React.ReactElement {
+    const toolLink = React.createElement(EntityLink, { href: mcpToolPath(server, tool.name) }, tool.name);
     return React.createElement(
         "li",
         {
@@ -64,11 +65,7 @@ function toolCard(server: string, tool: McpToolInventoryTool): React.ReactElemen
             className: "flex min-w-0 flex-col gap-2 rounded border border-border p-3",
             "data-mcp-live-tool": tool.name
         },
-        React.createElement(
-            "h5",
-            { className: "break-words font-mono font-semibold" },
-            React.createElement(EntityLink, { href: mcpToolPath(server, tool.name) }, tool.name)
-        ),
+        React.createElement("h5", { className: "break-words font-mono font-semibold" }, toolLink),
         tool.description ? React.createElement("p", { className: MUTED_BODY_CLASS }, tool.description) : null,
         tool.descriptionTruncated
             ? React.createElement("p", { className: MUTED_META_CLASS }, "Description shortened to fit the response limit.")
@@ -95,6 +92,7 @@ function toolCard(server: string, tool: McpToolInventoryTool): React.ReactElemen
 function roleSection(server: string, role: McpToolInventoryRole): React.ReactElement {
     const badge = roleStatusBadge(role);
     const reason = discoveryReason(role.reason);
+    const roleLink = React.createElement(EntityLink, { href: agentDetailHref(role.role) }, role.role);
     return React.createElement(
         "section",
         {
@@ -107,11 +105,7 @@ function roleSection(server: string, role: McpToolInventoryRole): React.ReactEle
         React.createElement(
             "div",
             { className: "flex flex-wrap items-center gap-2" },
-            React.createElement(
-                "h4",
-                { className: "font-semibold" },
-                React.createElement(EntityLink, { href: agentDetailHref(role.role) }, role.role)
-            ),
+            React.createElement("h4", { className: "font-semibold" }, roleLink),
             badge
         ),
         reason ? React.createElement("p", { className: MUTED_BODY_CLASS }, reason) : null,
