@@ -471,7 +471,7 @@ export interface PlaytestRunOwner extends PlaytestRunControl, PlaytestAnalystRev
     shutdown(): Promise<void>;
 }
 
-export interface PlaytestingRepositoryOps extends PlaytestingReadRepository, Pick<PlaytestRepository, "listEpisodes"> {
+export interface PlaytestingRepositoryOps extends PlaytestingReadRepository, Pick<PlaytestRepository, "listEpisodes" | "getLatestReviewForEpisode"> {
     getBatch(workspaceId: string, batchId: string): Promise<PlaytestBatch | null>;
     insertBatch(batch: PlaytestBatch): Promise<void>;
     insertEpisode(episode: PlaytestEpisode): Promise<void>;
