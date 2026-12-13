@@ -197,7 +197,9 @@ function boundedVisualPlaytestProgressLimit(field: string, minimum: number, maxi
     });
 }
 
-/** Strict operator-authored no-progress thresholds for a visual target. */
+/**
+Strict operator-authored no-progress thresholds for a visual target.
+*/
 export const workspaceVisualPlaytestProgressPolicySchema = z.strictObject({
     maxUnchangedDecisions: boundedVisualPlaytestProgressLimit("maxUnchangedDecisions", 1, 10_000),
     maxUnchangedMs: boundedVisualPlaytestProgressLimit("maxUnchangedMs", 1, 3_600_000)

@@ -47,11 +47,7 @@ test("get-skills returns the declared skill through its canonical operation", as
         mkdirSync(skillDirectory, { recursive: true });
         mkdirSync(home, { recursive: true });
         mkdirSync(codexHome, { recursive: true });
-        writeFileSync(
-            join(skillDirectory, "SKILL.md"),
-            `---\nname: ${name}\ndescription: ${description}\n---\n\nFixture skill body.\n`,
-            "utf8"
-        );
+        writeFileSync(join(skillDirectory, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n\nFixture skill body.\n`, "utf8");
 
         process.env.HOME = home;
         process.env.CODEX_HOME = codexHome;

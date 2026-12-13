@@ -31,8 +31,8 @@ import { WorkspacePlaytestApprovalForm } from "./WorkspacePlaytestApprovalForm.t
 import { WorkspacePlaytestRevokeForm } from "./WorkspacePlaytestRevokeForm.ts";
 import { WorkspaceRequestCell, WorkspaceRequestTelemetryProvider } from "./WorkspaceRequestTelemetry.ts";
 import {
-    WorkspaceVisualPlaytestTargetManager,
     type ConsoleWorkspaceVisualPlaytestTargetApproval,
+    WorkspaceVisualPlaytestTargetManager,
     type WorkspaceVisualTargetUnavailable
 } from "./WorkspaceVisualPlaytestTargetManager.ts";
 

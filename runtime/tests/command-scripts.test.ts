@@ -7,6 +7,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { parseWorkspaceConfig, WORKSPACE_CONFIG_SCHEMA, type WorkspaceScriptEntry } from "@simulatorlife/autodev-core";
+
 import {
     RUN_SCRIPT_COMMAND_ID,
     runScriptAdvertisedDefinition,

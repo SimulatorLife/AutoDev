@@ -135,7 +135,9 @@ const METRIC_LOGICAL_REQUEST_COUNT = "autodev.router.logical_requests";
 const METRIC_LOGICAL_REQUEST_DURATION = "autodev.router.logical_request.duration";
 const METRIC_CACHE_READ_TOKENS = "autodev.gen_ai.cache_read.input_tokens";
 const METRIC_SKILL_EVENTS = "autodev.skill.events";
-/** Completed context compactions explicitly reported by an ACP agent. */
+/**
+Completed context compactions explicitly reported by an ACP agent.
+*/
 export const METRIC_CONTEXT_COMPACTIONS = "autodev.context.compactions";
 /**
 Agent launch attempts by stage: one point per stage an attempt reached.

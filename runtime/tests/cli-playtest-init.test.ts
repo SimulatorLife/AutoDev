@@ -14,7 +14,12 @@ import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { editWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 
 import { checkPlaytestIntegration, dispatchPlaytestCommand, initPlaytestIntegration, writePlaytestHashes } from "../src/cli/playtest.ts";
-import { doesObservationSchemaHashMatch, observationSchemaHash, playtestBenchmarkContentHash, playtestManifestHash } from "../src/playtesting/hash-chain.ts";
+import {
+    doesObservationSchemaHashMatch,
+    observationSchemaHash,
+    playtestBenchmarkContentHash,
+    playtestManifestHash
+} from "../src/playtesting/hash-chain.ts";
 
 const COLLATOR = new Intl.Collator("en");
 

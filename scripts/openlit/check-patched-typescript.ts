@@ -9,8 +9,7 @@ const changedPaths = execFileSync("git", ["ls-files", "--modified", "--others", 
     cwd: worktree,
     encoding: "utf8"
 }).split("\0");
-const files = [...new Set(changedPaths.filter((path) => /\.(?:[cm]?ts|tsx)$/u.test(path)))]
-    .map((path) => join(worktree, path))
+const files = Array.from(new Set(changedPaths.filter((path) => /\.(?:[cm]?ts|tsx)$/u.test(path))), (path) => join(worktree, path))
     .filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile());
 
 if (files.length > 0) {

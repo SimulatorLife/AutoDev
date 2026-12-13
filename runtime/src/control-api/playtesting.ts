@@ -140,14 +140,7 @@ record about an episode. It has its own response envelope.
 */
 export type PlaytestingReadRepository = Pick<
     PlaytestRepository,
-    | "listBatches"
-    | "listFindings"
-    | "listComparisons"
-    | "listBenchmarks"
-    | "listExperiments"
-    | "listHumanStudies"
-    | "getEpisode"
-    | "getBatch"
+    "listBatches" | "listFindings" | "listComparisons" | "listBenchmarks" | "listExperiments" | "listHumanStudies" | "getEpisode" | "getBatch"
 >;
 
 /**
@@ -736,12 +729,7 @@ function readDataResponse(
     route: ParsedRoute,
     query: PageRequest | WindowRequest,
     artifactStoreForWorkspace: (workspaceId: string) => PlaytestArtifactStore
-): Promise<
-    | ControlApiPlaytestingPageResponse<unknown>
-    | ControlApiPlaytestingWindowResponse
-    | ControlApiPlaytestingReviewsResponse
-    | null
-> {
+): Promise<ControlApiPlaytestingPageResponse<unknown> | ControlApiPlaytestingWindowResponse | ControlApiPlaytestingReviewsResponse | null> {
     if (route.resource === "reviews") {
         return "limit" in query ? readReviews(repository, query) : Promise.resolve(null);
     }

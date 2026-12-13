@@ -86,63 +86,63 @@ const CONFIG = {
 } as const;
 
 const RUBRIC = {
-        schemaVersion: 2,
-        workspaceId: "owner/fixture",
-        audience: "synthetic-fixture-only",
-        registryVersion: "approved-fixture-rubric-v1",
-        eventSchemaHash: playtestManifestHash(ADAPTER_BINDING.schemas.event),
-        defaults: defaultPlaytestRegistryDefaults(),
-        metricDefinitions: [
-            {
-                metricId: "legal-action-rejection",
-                version: 1,
-                mechanicKey: "action-execution",
-                aggregationWindow: "phase",
-                exposurePredicate: "fresh-legal-request-v1",
-                eventFields: ["action.offeredIds", "action.expectedRevision"],
-                evaluatorRef: "fixture/legal-action-rejection-v1",
-                evaluatorHash: "1".repeat(64),
-                numerator: "fresh advertised legal requests rejected by engine",
-                denominator: "all fresh advertised legal requests",
-                unit: "proportion",
-                polarity: "lower",
-                targetBand: [0, 0],
-                notObservable: ["missing-action-or-revision-events"]
-            }
-        ],
-        coverageRequirements: [
-            {
-                coverageMetricId: "legal-action-rejection",
-                mechanicKey: "action-execution",
-                phaseId: "tutorial",
-                scenarioFamily: "onboarding",
-                cohort: "exploratory",
-                policy: "random",
-                modality: "headless",
-                requiredOpportunities: 10,
-                requiredIndependentUnits: 1,
-                unsupportedReason: null
-            }
-        ],
-        dimensionRubrics: []
+    schemaVersion: 2,
+    workspaceId: "owner/fixture",
+    audience: "synthetic-fixture-only",
+    registryVersion: "approved-fixture-rubric-v1",
+    eventSchemaHash: playtestManifestHash(ADAPTER_BINDING.schemas.event),
+    defaults: defaultPlaytestRegistryDefaults(),
+    metricDefinitions: [
+        {
+            metricId: "legal-action-rejection",
+            version: 1,
+            mechanicKey: "action-execution",
+            aggregationWindow: "phase",
+            exposurePredicate: "fresh-legal-request-v1",
+            eventFields: ["action.offeredIds", "action.expectedRevision"],
+            evaluatorRef: "fixture/legal-action-rejection-v1",
+            evaluatorHash: "1".repeat(64),
+            numerator: "fresh advertised legal requests rejected by engine",
+            denominator: "all fresh advertised legal requests",
+            unit: "proportion",
+            polarity: "lower",
+            targetBand: [0, 0],
+            notObservable: ["missing-action-or-revision-events"]
+        }
+    ],
+    coverageRequirements: [
+        {
+            coverageMetricId: "legal-action-rejection",
+            mechanicKey: "action-execution",
+            phaseId: "tutorial",
+            scenarioFamily: "onboarding",
+            cohort: "exploratory",
+            policy: "random",
+            modality: "headless",
+            requiredOpportunities: 10,
+            requiredIndependentUnits: 1,
+            unsupportedReason: null
+        }
+    ],
+    dimensionRubrics: []
 };
 const OBSERVATION = {
-        schemaVersion: 1,
-        schemaHash: playtestManifestHash(OBSERVATION_SCHEMA),
-        mode: "headless",
-        cohort: "exploratory",
-        visibilityMode: "structured",
-        fields: [
-            {
-                fieldPath: "room",
-                unit: null,
-                displayRounding: null,
-                revelationTiming: "before-action",
-                playerRuleRef: "fixture/rules/room"
-            }
-        ],
-        uiEquivalence: "unverified",
-        conformanceFixtureHash: null
+    schemaVersion: 1,
+    schemaHash: playtestManifestHash(OBSERVATION_SCHEMA),
+    mode: "headless",
+    cohort: "exploratory",
+    visibilityMode: "structured",
+    fields: [
+        {
+            fieldPath: "room",
+            unit: null,
+            displayRounding: null,
+            revelationTiming: "before-action",
+            playerRuleRef: "fixture/rules/room"
+        }
+    ],
+    uiEquivalence: "unverified",
+    conformanceFixtureHash: null
 };
 
 function digest(bytes: Uint8Array | string): string {

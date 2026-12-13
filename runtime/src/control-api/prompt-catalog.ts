@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 import {
     buildReconciliationView,
     type ControlApiPromptDetailResponse,
+    type ControlApiPromptsResponse,
     type ControlApiPromptVersionResponse,
     type ControlApiPromptVersionsResponse,
-    type ControlApiPromptsResponse,
     type ReconciliationEvidence,
     type ReconciliationStatus
 } from "@simulatorlife/autodev-core";
@@ -23,8 +23,8 @@ import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-p
 import { parseRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { RUNTIME_SOURCE_LINK } from "@simulatorlife/autodev-runtime/platform";
 
-import { findLatestAuditFor, historyForResource } from "./operation-audit.ts";
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
+import { findLatestAuditFor, historyForResource } from "./operation-audit.ts";
 
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
 const PROMPT_RESOURCE_PATH = "/control/prompts";
@@ -56,7 +56,9 @@ function readRolePrompts(rolePromptsDirectory: string): Array<{ role: string; pa
     }
 }
 
-/** Read the repository-owned prompt collection. */
+/**
+Read the repository-owned prompt collection.
+*/
 export function readPromptsCatalog(repositoryRoot: string = DEFAULT_REPO_ROOT): ControlApiPromptsResponse {
     const commandState = new RuleSyncRepository(repositoryRoot).loadCommands();
     const commands =
@@ -96,12 +98,16 @@ function observeProjectedBody(projectedPath: string): { readonly body: string | 
     }
 }
 
-/** Return the active projection path for a RuleSync command. */
+/**
+Return the active projection path for a RuleSync command.
+*/
 function commandPromptProjection(name: string, codexHome: string): string {
     return path.join(codexHome, "prompts", `${name}.md`);
 }
 
-/** Return the installed projection path for a role prompt. */
+/**
+Return the installed projection path for a role prompt.
+*/
 export function rolePromptProjection(role: string, codexHome: string): string {
     return path.join(codexHome, RUNTIME_SOURCE_LINK, SUBAGENTS_SOURCE, `${role}.md`);
 }
@@ -111,7 +117,9 @@ function hashString(value: string | null | undefined): string | null {
     return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-/** Use a revision itself as the comparable desired generation. */
+/**
+Use a revision itself as the comparable desired generation.
+*/
 export function reconciliationGeneration(revision: string | null | undefined): string | null {
     return typeof revision === "string" && revision.length > 0 ? revision : null;
 }
@@ -156,7 +164,9 @@ function defaultHomeForReconciliation(environment: NodeJS.ProcessEnv): string {
     return environment.HOME?.trim() || homedir();
 }
 
-/** Resolve the Codex home from the operation's admitted Runtime environment. */
+/**
+Resolve the Codex home from the operation's admitted Runtime environment.
+*/
 export function defaultCodexHomeForReconciliation(environment: NodeJS.ProcessEnv = process.env): string {
     const home = defaultHomeForReconciliation(environment);
     return environment.CODEX_HOME?.trim() || path.join(home, ".codex");
@@ -244,7 +254,9 @@ export function readPromptDetail(
     return { status: "unknown" };
 }
 
-/** Read a bounded page of committed prompt versions. */
+/**
+Read a bounded page of committed prompt versions.
+*/
 export function readPromptVersions(
     name: string,
     page: RuleSyncCommandHistoryPage,
@@ -266,7 +278,9 @@ export function readPromptVersions(
     };
 }
 
-/** Read one immutable committed prompt version. */
+/**
+Read one immutable committed prompt version.
+*/
 export function readPromptVersion(
     name: string,
     versionHash: string,

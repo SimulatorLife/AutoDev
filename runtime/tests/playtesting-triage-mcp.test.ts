@@ -17,8 +17,8 @@ import test from "node:test";
 import { buildPlaytestFindingIdentity, type PlaytestFinding } from "@simulatorlife/autodev-core";
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 const WORKSPACE_ID = "owner/triage-fixture";
 

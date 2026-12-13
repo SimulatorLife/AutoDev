@@ -4,72 +4,70 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import {
+    assertWorkspacePlaytestApproval,
+    assertWorkspaceVisualPlaytestTargetApproval,
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CHANGE_ATTRIBUTION_PAGE_LIMIT,
+    CHATGPT_GOALS_CONTROL_PATH,
     type ChatgptConversationLookup,
     chatgptGoalOperatorMutationSchema,
     chatgptGoalProbeEvidenceListSchema,
     chatgptGoalsStatusSchema,
     chatgptTunnelMutationSchema,
     chatgptTunnelStatusSchema,
-    CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
-    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
     CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
-    CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
-    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
-    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
-    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
-    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
     CONTROL_API_AGENTS_OPERATION_NAME,
+    CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
+    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
+    CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
-    CHATGPT_GOALS_CONTROL_PATH,
-    CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
     CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
     CONTROL_API_HOOKS_OPERATION_NAME,
-    CONTROL_API_PERMISSIONS_OPERATION_NAME,
-    CONTROL_API_ROUTING_OPERATION_NAME,
-    CONTROL_API_PROMPTS_OPERATION_NAME,
-    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
-    CONTROL_API_SKILLS_OPERATION_NAME,
-    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_MCP_APPLIED_OPERATION_NAME,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
     CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
     CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
     CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME,
     CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
-    MCP_TOOL_INVENTORY_MAX_ROLES,
-    CONTROL_API_TOOLS_OPERATION_NAME,
-    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
     CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
     CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME,
-    controlApiProviderModelsResponseSchema,
-    controlApiProviderVersionsResponseSchema,
-    controlApiProvidersResponseSchema,
-    controlApiProviderCheckOptionsSchema,
-    controlApiProviderCheckResponseSchema,
-    controlApiProviderHostUpdateOptionsSchema,
-    controlApiProviderHostPatchResponseSchema,
-    controlApiProviderLimitsUpdateOptionsSchema,
-    controlApiProviderLimitsPatchResponseSchema,
-    controlApiProvidersResetRequestSchema,
-    controlApiProvidersResetResponseSchema,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
+    CONTROL_API_ROUTING_OPERATION_NAME,
+    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_TOOLS_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
     controlApiAgentDetailOptionsSchema,
     controlApiAgentDetailResponseSchema,
     controlApiAgentEnablementPatchResponseSchema,
     controlApiAgentEnablementUpdateOptionsSchema,
-    controlApiModelEnablementUpdateOptionsSchema,
-    controlApiModelPatchResponseSchema,
     controlApiAgentsResponseSchema,
-    controlApiContractResponseSchema,
     controlApiConcurrencyUpdateOptionsSchema,
     controlApiConcurrencyUpdateResponseSchema,
+    controlApiContractResponseSchema,
     controlApiEvaluationsResponseSchema,
     controlApiGithubManagedJobPatchResponseSchema,
     controlApiGithubManagedJobUpdateOptionsSchema,
@@ -78,62 +76,45 @@ import {
     controlApiGithubWorkflowEnablementUpdateOptionsSchema,
     controlApiHooksAppliedResponseSchema,
     controlApiHooksResponseSchema,
-    controlApiPermissionsResponseSchema,
-    controlApiRoutingResponseSchema,
-    controlApiPromptDetailResponseSchema,
-    controlApiPromptVersionResponseSchema,
-    controlApiPromptVersionsResponseSchema,
-    controlApiPromptsResponseSchema,
-    controlApiSkillContentResponseSchema,
-    controlApiSkillsResponseSchema,
     controlApiMcpAppliedResponseSchema,
-    type ControlApiMcpToolInventoryResponse,
-    controlApiMcpToolInventoryResponseSchema,
-    type ControlApiMcpsResponse,
-    type McpToolInventoryRole,
-    mcpToolInventoryOptionsSchema,
     controlApiMcpRuntimeResponseSchema,
     controlApiMcpServerPatchOperationOptionsSchema,
     controlApiMcpServerPatchResponseSchema,
+    type ControlApiMcpsResponse,
     controlApiMcpsResponseSchema,
+    type ControlApiMcpToolInventoryResponse,
+    controlApiMcpToolInventoryResponseSchema,
+    controlApiModelEnablementUpdateOptionsSchema,
+    controlApiModelPatchResponseSchema,
     controlApiModelsResponseSchema,
+    controlApiPermissionsResponseSchema,
+    controlApiPromptDetailResponseSchema,
+    controlApiPromptsResponseSchema,
+    controlApiPromptVersionResponseSchema,
+    controlApiPromptVersionsResponseSchema,
+    controlApiProviderCheckOptionsSchema,
+    controlApiProviderCheckResponseSchema,
+    controlApiProviderHostPatchResponseSchema,
+    controlApiProviderHostUpdateOptionsSchema,
+    controlApiProviderLimitsPatchResponseSchema,
+    controlApiProviderLimitsUpdateOptionsSchema,
+    controlApiProviderModelsResponseSchema,
     controlApiProviderRoutingUpdateResponseSchema,
+    controlApiProvidersResetRequestSchema,
+    controlApiProvidersResetResponseSchema,
+    controlApiProvidersResponseSchema,
+    controlApiProviderVersionsResponseSchema,
     controlApiQualificationResponseSchema,
+    controlApiRoutingResponseSchema,
     controlApiRuntimeResponseSchema,
+    controlApiSkillContentResponseSchema,
+    controlApiSkillsResponseSchema,
     controlApiToolsRequestSchema,
     controlApiToolsResponseSchema,
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspacePatchResponseSchema,
     controlApiWorkspacesResponseSchema,
-    CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
-    WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
-    WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
-    assertWorkspacePlaytestApproval,
-    assertWorkspaceVisualPlaytestTargetApproval,
-    type WorkspacePlaytestApproval,
-    type WorkspaceVisualPlaytestTargetApproval,
-    workspacePlaytestApprovalGetInputSchema,
-    workspacePlaytestApprovalGetOutputSchema,
-    workspacePlaytestApprovalApproveInputSchema,
-    workspacePlaytestApprovalApproveOutputSchema,
-    workspacePlaytestApprovalRevokeInputSchema,
-    workspacePlaytestApprovalRevokeOutputSchema,
-    workspaceVisualPlaytestTargetsListInputSchema,
-    workspaceVisualPlaytestTargetsListOutputSchema,
-    workspaceVisualPlaytestTargetApproveInputSchema,
-    workspaceVisualPlaytestTargetApproveOutputSchema,
-    workspaceVisualPlaytestTargetRevokeInputSchema,
-    workspaceVisualPlaytestTargetRevokeOutputSchema,
     delegatedTaskLookupSchema,
     exactGoalId,
     exactTaskId,
@@ -141,6 +122,9 @@ import {
     externalWorkspaceAdmissionInputSchema,
     externalWorkspaceAdmissionsStatusSchema,
     externalWorkspaceRevocationInputSchema,
+    MCP_TOOL_INVENTORY_MAX_ROLES,
+    mcpToolInventoryOptionsSchema,
+    type McpToolInventoryRole,
     parseChatgptConversationReference,
     recoveryDiagnosticsReportSchema,
     safeAutoDevelopmentSessionId,
@@ -157,40 +141,44 @@ import {
     sessionFleetScanResponseSchema,
     sessionHookDenialsResponseSchema,
     sessionRecentListResponseSchema,
+    WORKSPACE_PLAYTEST_APPROVAL_SCHEMA,
+    WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
     workspaceCatalogRemoveInputSchema,
+    workspaceCatalogUpdateInputSchema,
     workspaceCatalogUpsertInputSchema,
-    workspaceCatalogUpdateInputSchema
-} from "@simulatorlife/autodev-core";
+    type WorkspacePlaytestApproval,
+    workspacePlaytestApprovalApproveInputSchema,
+    workspacePlaytestApprovalApproveOutputSchema,
+    workspacePlaytestApprovalGetInputSchema,
+    workspacePlaytestApprovalGetOutputSchema,
+    workspacePlaytestApprovalRevokeInputSchema,
+    workspacePlaytestApprovalRevokeOutputSchema,
+    type WorkspaceVisualPlaytestTargetApproval,
+    workspaceVisualPlaytestTargetApproveInputSchema,
+    workspaceVisualPlaytestTargetApproveOutputSchema,
+    workspaceVisualPlaytestTargetRevokeInputSchema,
+    workspaceVisualPlaytestTargetRevokeOutputSchema,
+    workspaceVisualPlaytestTargetsListInputSchema,
+    workspaceVisualPlaytestTargetsListOutputSchema} from "@simulatorlife/autodev-core";
 import {
     EvaluationRepository,
     EvaluationSourceUnavailableError,
+    RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE,
+    RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE,
     WorkspaceCatalogConflictError,
     WorkspaceCatalogUnknownWorkspaceError,
-    WorkspaceCatalogValidationError,
-    RULE_SYNC_COMMAND_HISTORY_MAX_PAGE_SIZE,
-    RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE
-} from "@simulatorlife/autodev-data";
+    WorkspaceCatalogValidationError} from "@simulatorlife/autodev-data";
+import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 import {
     WorkspacePlaytestApprovalConflictError,
     WorkspacePlaytestApprovalRepository,
     WorkspaceVisualPlaytestTargetConflictError,
     WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data/workspaces";
-import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 import { chatgptTunnelStatus, dependencyEnvironment } from "@simulatorlife/autodev-runtime/platform";
 import { Cli, z } from "incur";
 
-import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
-import { runCommand } from "../shared/subprocess.ts";
-
-import {
-    CONCURRENCY_UPDATE_AUDIT_ACTION,
-    CONCURRENCY_UPDATE_AUDIT_RESOURCE,
-    ConcurrencyMutationError,
-    updateRuntimeConcurrency
-} from "../control-api/concurrency-mutations.ts";
 import { AgentEnablementMutationError, updateAgentEnablement } from "../control-api/agent-mutations.ts";
-import { ModelEnablementMutationError, updateModelEnablement } from "../control-api/model-mutations.ts";
 import {
     AGENT_ENABLEMENT_AUDIT_ACTION,
     AGENT_ENABLEMENT_AUDIT_RESOURCE,
@@ -198,25 +186,12 @@ import {
     readAgentDetail,
     readAgentsCatalog
 } from "../control-api/agents-catalog.ts";
-import { MODEL_ENABLEMENT_AUDIT_ACTION, MODEL_ENABLEMENT_AUDIT_RESOURCE, modelResource } from "../control-api/model-catalog.ts";
 import {
-    resetProviderSettings,
-    runProviderCheck,
-    updateProviderHost,
-    updateProviderLimits,
-    PROVIDER_CONTROL_AUDIT_ACTIONS,
-    providerControlOperationAuditResource
-} from "../control-api/provider-routing-mutations.ts";
-import {
-    defaultCodexHomeForReconciliation,
-    readPromptDetail,
-    readPromptVersion,
-    readPromptVersions,
-    readPromptsCatalog
-} from "../control-api/prompt-catalog.ts";
-import { readControlApiPermissionsView } from "../control-api/permissions-view.ts";
-import { readControlApiRoutingView } from "../control-api/routing-view.ts";
-import { readSkillContent, readSkillsCatalog } from "../control-api/skill-catalog.ts";
+    CONCURRENCY_UPDATE_AUDIT_ACTION,
+    CONCURRENCY_UPDATE_AUDIT_RESOURCE,
+    ConcurrencyMutationError,
+    updateRuntimeConcurrency
+} from "../control-api/concurrency-mutations.ts";
 import {
     GITHUB_CONTROL_AUDIT_RESOURCE,
     GITHUB_CONTROL_ERROR_STATUS,
@@ -226,23 +201,40 @@ import {
     updateGithubManagedJobPolicy,
     updateGithubWorkflowEnablement
 } from "../control-api/github.ts";
-import { readHooksCatalog } from "../control-api/hooks-catalog.ts";
 import { hooksAppliedView } from "../control-api/hooks-applied.ts";
-import { readMcpCatalog } from "../control-api/mcp-catalog.ts";
+import { readHooksCatalog } from "../control-api/hooks-catalog.ts";
 import { mcpAppliedView } from "../control-api/mcp-applied.ts";
-import { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
-import { mcpRuntimeView } from "../control-api/mcp-runtime.ts";
+import { readMcpCatalog } from "../control-api/mcp-catalog.ts";
 import {
     defaultMcpCodexHome,
-    McpServerMutationError,
     MCP_SERVER_MUTATION_AUDIT_ACTION,
     MCP_SERVER_MUTATION_AUDIT_RESOURCE,
     mcpServerMutationAuditResource,
+    McpServerMutationError,
     updateMcpServer
 } from "../control-api/mcp-mutations.ts";
+import { mcpRuntimeView } from "../control-api/mcp-runtime.ts";
+import { MODEL_ENABLEMENT_AUDIT_ACTION, MODEL_ENABLEMENT_AUDIT_RESOURCE, modelResource } from "../control-api/model-catalog.ts";
+import { ModelEnablementMutationError, updateModelEnablement } from "../control-api/model-mutations.ts";
 import { auditMutation } from "../control-api/operation-audit.ts";
+import { readControlApiPermissionsView } from "../control-api/permissions-view.ts";
+import {
+    defaultCodexHomeForReconciliation,
+    readPromptDetail,
+    readPromptsCatalog,
+    readPromptVersion,
+    readPromptVersions} from "../control-api/prompt-catalog.ts";
+import {
+    PROVIDER_CONTROL_AUDIT_ACTIONS,
+    providerControlOperationAuditResource,
+    resetProviderSettings,
+    runProviderCheck,
+    updateProviderHost,
+    updateProviderLimits} from "../control-api/provider-routing-mutations.ts";
 import { QualificationRunUnavailableError, qualificationView } from "../control-api/qualification.ts";
+import { readControlApiRoutingView } from "../control-api/routing-view.ts";
 import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
+import { readSkillContent, readSkillsCatalog } from "../control-api/skill-catalog.ts";
 import { compareSessionInvestigations } from "../mcp/autodev-investigation-compare.ts";
 import { type ChatgptBrowserTabDriver, createOpenCliChatgptTabDriver } from "../mcp/chatgpt-browser-turns.ts";
 import {
@@ -261,6 +253,7 @@ import {
 import { type ChatgptGoalOperatorAction, chatgptGoalOperatorClearReceiptSchema } from "../mcp/chatgpt-goals.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external-workspace-admission.ts";
 import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
+import { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
@@ -268,8 +261,9 @@ import { fetchRouterStatus } from "../router/status-client.ts";
 import { errorMessage } from "../shared/error-message.ts";
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { nativeSessionIdentity } from "../shared/native-session-observation.ts";
-import { ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD, providerControlCatalogRpcResponseSchema } from "../shared/provider-catalog-rpc.ts";
+import { ProviderRoutingMutationError, providerRoutingUpdateSchema } from "../shared/provider-routing-contract.ts";
+import { runCommand } from "../shared/subprocess.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { requestXacpxOrchestration, XacpxOrchestrationError } from "../xacpx/orchestration-client.ts";
 import {
@@ -278,18 +272,18 @@ import {
     readAutoDevelopmentDiagnostics,
     resolveAutoDevelopmentCodexHome
 } from "./autodev-diagnostics.ts";
+import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 import { readToolsCatalog } from "./tools-catalog.ts";
 import {
     applyWorkspaceCatalogRemoval,
-    applyWorkspaceCatalogUpsert,
     applyWorkspaceCatalogUpdate,
+    applyWorkspaceCatalogUpsert,
     readWorkspaceCatalog,
     WORKSPACE_CATALOG_AUDIT_RESOURCE,
     workspaceCatalogEntryAuditResource,
     workspaceCatalogRemovalResponse,
-    workspaceCatalogUpsertResponse,
-    workspaceCatalogUpdateResponse
-} from "./workspace-catalog.ts";
+    workspaceCatalogUpdateResponse,
+    workspaceCatalogUpsertResponse} from "./workspace-catalog.ts";
 import {
     manageWorkspaceCommandScripts,
     WorkspaceCommandScriptsError,
@@ -962,16 +956,10 @@ function workspacePlaytestingWorkspace(repositoryRoot: string, workspaceId: stri
     try {
         catalog = readWorkspaceCatalog(repositoryRoot);
     } catch {
-        throw new AutoDevelopmentDiagnosticsError(
-            "autodev_workspace_catalog_unavailable",
-            "The canonical workspace catalog is unavailable."
-        );
+        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_catalog_unavailable", "The canonical workspace catalog is unavailable.");
     }
     if (catalog.catalogStatus !== "valid") {
-        throw new AutoDevelopmentDiagnosticsError(
-            "autodev_workspace_catalog_unavailable",
-            "The canonical workspace catalog is unavailable."
-        );
+        throw new AutoDevelopmentDiagnosticsError("autodev_workspace_catalog_unavailable", "The canonical workspace catalog is unavailable.");
     }
     const workspace = catalog.workspaces.find((entry) => entry.id === workspaceId);
     if (workspace === undefined) {
@@ -1023,10 +1011,7 @@ function throwWorkspacePlaytestApprovalFailure(error: unknown, action: "approve"
             error.message
         );
     }
-    throw new AutoDevelopmentDiagnosticsError(
-        "autodev_workspace_playtesting_store_unavailable",
-        "Workspace approval storage is unavailable."
-    );
+    throw new AutoDevelopmentDiagnosticsError("autodev_workspace_playtesting_store_unavailable", "Workspace approval storage is unavailable.");
 }
 
 function throwWorkspaceVisualPlaytestTargetFailure(error: unknown): never {
@@ -1036,10 +1021,7 @@ function throwWorkspaceVisualPlaytestTargetFailure(error: unknown): never {
     if (error instanceof TypeError || error instanceof RangeError) {
         throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_invalid_body", error.message);
     }
-    throw new AutoDevelopmentDiagnosticsError(
-        "autodev_workspace_visual_target_store_unavailable",
-        "Visual target approval storage is unavailable."
-    );
+    throw new AutoDevelopmentDiagnosticsError("autodev_workspace_visual_target_store_unavailable", "Visual target approval storage is unavailable.");
 }
 
 function workspaceApprovalFailureReason(_status: number, errorCode: string | undefined): string | null {
@@ -1340,7 +1322,7 @@ export function createAutoDevelopmentCli({
                     resource: (input) => {
                         const provider = operationInputString(input, "provider");
                         const model = operationInputString(input, "model");
-                        return provider !== undefined && model !== undefined ? modelResource(provider, model) : MODEL_ENABLEMENT_AUDIT_RESOURCE;
+                        return provider === undefined || model === undefined ? MODEL_ENABLEMENT_AUDIT_RESOURCE : modelResource(provider, model);
                     },
                     changes: null,
                     recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, MODEL_ENABLEMENT_ERROR_STATUSES)
@@ -1523,11 +1505,7 @@ export function createAutoDevelopmentCli({
                         })
                     );
                     const observedRoles = roles.filter((role) => role.status !== "unavailable").length;
-                    const coverage = roles.every((role) => role.status === "observed")
-                        ? "complete"
-                        : observedRoles === 0
-                          ? "unavailable"
-                          : "partial";
+                    const coverage = roles.every((role) => role.status === "observed") ? "complete" : observedRoles === 0 ? "unavailable" : "partial";
                     return {
                         schema: CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,
                         server: options.server,
@@ -2453,8 +2431,8 @@ export function createAutoDevelopmentCli({
                         };
                         assertWorkspacePlaytestApproval(candidate);
                         approved = new WorkspacePlaytestApprovalRepository().approve(candidate, options.expectedRevision);
-                    } catch (failure) {
-                        throwWorkspacePlaytestApprovalFailure(failure, "approve");
+                    } catch (error_) {
+                        throwWorkspacePlaytestApprovalFailure(error_, "approve");
                     }
                     auditMutation({
                         actor,
@@ -2511,8 +2489,8 @@ export function createAutoDevelopmentCli({
                             actor,
                             options.reason.trim()
                         );
-                    } catch (failure) {
-                        throwWorkspacePlaytestApprovalFailure(failure, "revoke");
+                    } catch (error_) {
+                        throwWorkspacePlaytestApprovalFailure(error_, "revoke");
                     }
                     auditMutation({
                         actor,
@@ -2624,8 +2602,8 @@ export function createAutoDevelopmentCli({
                         };
                         assertWorkspaceVisualPlaytestTargetApproval(candidate);
                         saved = repository.approve(candidate, options.expectedRevision);
-                    } catch (failure) {
-                        throwWorkspaceVisualPlaytestTargetFailure(failure);
+                    } catch (error_) {
+                        throwWorkspaceVisualPlaytestTargetFailure(error_);
                     }
                     auditMutation({
                         actor,
@@ -2646,11 +2624,10 @@ export function createAutoDevelopmentCli({
                         }
                     });
                     return workspaceVisualPlaytestTargetApproveOutputSchema.parse(
-                        workspaceVisualPlaytestTargetsResponse(
-                            options.workspaceId,
-                            workspace.enabled,
-                            [...previousTargets.filter((target) => target.targetId !== saved.targetId), saved]
-                        )
+                        workspaceVisualPlaytestTargetsResponse(options.workspaceId, workspace.enabled, [
+                            ...previousTargets.filter((target) => target.targetId !== saved.targetId),
+                            saved
+                        ])
                     );
                 })
         })
@@ -2697,8 +2674,8 @@ export function createAutoDevelopmentCli({
                             actor,
                             options.reason.trim()
                         );
-                    } catch (failure) {
-                        throwWorkspaceVisualPlaytestTargetFailure(failure);
+                    } catch (error_) {
+                        throwWorkspaceVisualPlaytestTargetFailure(error_);
                     }
                     auditMutation({
                         actor,
@@ -2728,9 +2705,7 @@ export function createAutoDevelopmentCli({
                 maxRequestBodyBytes: 8192,
                 audit: {
                     action: (input) =>
-                        operationInputString(input, "action") === "revoke"
-                            ? "revoke_workspace_command_scripts"
-                            : "approve_workspace_command_scripts",
+                        operationInputString(input, "action") === "revoke" ? "revoke_workspace_command_scripts" : "approve_workspace_command_scripts",
                     resource: (input) => {
                         const workspaceId = operationInputString(input, "workspaceId");
                         return workspaceId ? `workspace-command-scripts:${workspaceId}` : "workspace-command-scripts";
@@ -2763,16 +2738,14 @@ export function createAutoDevelopmentCli({
                             resource: `workspace-command-scripts:${options.workspaceId}`,
                             outcome: "ok",
                             changes:
-                                result.action === "approve"
-                                    ? { scripts: result.scripts, approvedAt: result.approvedAt }
-                                    : { revoked: result.revoked }
+                                result.action === "approve" ? { scripts: result.scripts, approvedAt: result.approvedAt } : { revoked: result.revoked }
                         });
                         return result;
-                    } catch (failure) {
-                        if (failure instanceof WorkspaceCommandScriptsError) {
-                            throw new AutoDevelopmentDiagnosticsError(failure.code, failure.message);
+                    } catch (error_) {
+                        if (error_ instanceof WorkspaceCommandScriptsError) {
+                            throw new AutoDevelopmentDiagnosticsError(error_.code, error_.message);
                         }
-                        throw failure;
+                        throw error_;
                     }
                 })
         })

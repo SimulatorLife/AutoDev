@@ -1,9 +1,9 @@
 "use client";
 
 import * as Ariakit from "@ariakit/react";
-import { CANONICAL_NAV_GROUPS, type CanonicalNavSection, canonicalSectionPurpose } from "../../lib/navigation.ts";
 import React from "react";
 
+import { CANONICAL_NAV_GROUPS, type CanonicalNavSection, canonicalSectionPurpose } from "../../lib/navigation.ts";
 import { canonicalNavPath } from "../../lib/routes.ts";
 import { LoadingSpinner } from "../status/LoadingSpinner.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";

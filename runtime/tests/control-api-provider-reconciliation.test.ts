@@ -6,39 +6,37 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Parser, z } from "incur";
-
 import {
+    CONTROL_API_OPERATIONS_PATH,
+    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
     controlApiProviderCheckResponseSchema,
     controlApiProviderHostPatchResponseSchema,
     controlApiProviderLimitsPatchResponseSchema,
     controlApiProviderRolePatchResponseSchema,
-    controlApiProvidersResetResponseSchema,
-    CONTROL_API_OPERATIONS_PATH,
-    CONTROL_API_PROVIDERS_OPERATION_NAME,
-    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
-    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
-    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
-    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME
-} from "@simulatorlife/autodev-core";
+    controlApiProvidersResetResponseSchema} from "@simulatorlife/autodev-core";
+import { Parser, z } from "incur";
 
-import { didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
-import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { historyForResource, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
+import { modelApiView } from "../src/control-api/provider-catalog.ts";
 import {
-    ProviderRoutingMutationError,
     providerControlOperationAuditResource,
+    ProviderRoutingMutationError,
     setControlApiProviderCheckSource,
     updateProviderRoutingControl
 } from "../src/control-api/provider-routing-mutations.ts";
-import { modelApiView } from "../src/control-api/provider-catalog.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../src/operations/autodev.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
-import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { XacpxOrchestrationError } from "../src/xacpx/orchestration-client.ts";
+import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 const SERVICE_TOKEN = "provider-reconciliation-secret-token-0123456789abcdef";
@@ -617,16 +615,16 @@ test("provider operation admission preserves authorization, body bounds, statuse
     ROUTING_POLICY.updateProviderSettings(PROVIDER, { enabled: true });
     const baseline = ROUTING_POLICY.runtimeState();
     const events: string[] = [];
-    let failPersistence = false;
-    let failWorker = false;
+    let isFailPersistence = false;
+    let isFailWorker = false;
     const operation = providerOperationCli(events, {
         persistNow: async () => {
             events.push("persist");
-            if (failPersistence) throw new Error("persistence fixture failure");
+            if (isFailPersistence) throw new Error("persistence fixture failure");
             return true;
         },
         updateWorker: () => {
-            if (failWorker) throw new Error("worker fixture failure");
+            if (isFailWorker) throw new Error("worker fixture failure");
         }
     });
     const cli = operation.cli;
@@ -662,7 +660,7 @@ test("provider operation admission preserves authorization, body bounds, statuse
 
         ROUTING_POLICY.restoreRuntimeState(baseline);
         const beforePersistenceFailure = ROUTING_POLICY.runtimeState();
-        failPersistence = true;
+        isFailPersistence = true;
         events.length = 0;
         resetOperationHistoryForTests();
         const persistenceFailure = await runProviderOperationGateway(cli, roleUpdate);
@@ -674,8 +672,8 @@ test("provider operation admission preserves authorization, body bounds, statuse
         assert.equal(failedPersistenceAudit?.outcome, "error");
         assert.equal(failedPersistenceAudit?.reason, "persistence_failed");
 
-        failPersistence = false;
-        failWorker = true;
+        isFailPersistence = false;
+        isFailWorker = true;
         ROUTING_POLICY.restoreRuntimeState(baseline);
         events.length = 0;
         resetOperationHistoryForTests();

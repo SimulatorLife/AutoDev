@@ -28,8 +28,8 @@ import {
     type SessionDelegatedTaskEvidence,
     type SessionLinkedGoalAttemptEvidence,
     type SessionLinkedGoalEvidence,
-    type SessionLinkedGoalVerificationChecks,
     type SessionLinkedGoalsStatus,
+    type SessionLinkedGoalVerificationChecks,
     type SessionPeerRequestEvidence
 } from "@simulatorlife/autodev-core";
 
@@ -359,8 +359,7 @@ const GOAL_DISPATCH_MODES = new Set(["user_confirmed", "automatic"]);
 const GOAL_CHECK_OUTCOMES = ["passed", "failed", "pending", "interrupted", "unavailable", "unknown", "blocked"] as const;
 
 function parseLinkedGoalAttempt(value: unknown): SessionLinkedGoalAttemptEvidence | null {
-    if (!isRecord(value) || typeof value.status !== "string" || !GOAL_DISPATCH_STATUSES.has(value.status)) return null;
-    if (typeof value.mode !== "string" || !GOAL_DISPATCH_MODES.has(value.mode)) return null;
+    if (!isRecord(value) || typeof value.status !== "string" || !GOAL_DISPATCH_STATUSES.has(value.status) || typeof value.mode !== "string" || !GOAL_DISPATCH_MODES.has(value.mode)) return null;
     const requestedAt = safeIso(value.requestedAt);
     if (!requestedAt) return null;
     const deliveryEvidence =
@@ -381,16 +380,16 @@ function linkedGoalLatestAttempt(goal: Record<string, unknown>): {
     readonly observed: boolean | null;
     readonly attempt: SessionLinkedGoalAttemptEvidence | null;
 } {
-    const dispatchesObserved = Array.isArray(goal.recentDispatches);
-    const inFlightObserved = Object.hasOwn(goal, "inFlightDispatch");
-    if (!dispatchesObserved && !inFlightObserved) return { observed: null, attempt: null };
+    const isDispatchesObserved = Array.isArray(goal.recentDispatches);
+    const isInFlightObserved = Object.hasOwn(goal, "inFlightDispatch");
+    if (!isDispatchesObserved && !isInFlightObserved) return { observed: null, attempt: null };
 
     const rawAttempts: unknown[] = Array.isArray(goal.recentDispatches) ? [...goal.recentDispatches] : [];
-    if (inFlightObserved && goal.inFlightDispatch !== null && goal.inFlightDispatch !== undefined) {
+    if (isInFlightObserved && goal.inFlightDispatch !== null && goal.inFlightDispatch !== undefined) {
         rawAttempts.push(goal.inFlightDispatch);
     }
     const attempts = rawAttempts.map(parseLinkedGoalAttempt);
-    if (attempts.some((attempt) => attempt === null)) return { observed: null, attempt: null };
+    if (attempts.includes(null)) return { observed: null, attempt: null };
     const latest = attempts
         .filter((attempt): attempt is SessionLinkedGoalAttemptEvidence => attempt !== null)
         .toSorted((left, right) => compareStrings(left.requestedAt ?? "", right.requestedAt ?? ""))
@@ -402,7 +401,7 @@ function linkedGoalVerificationChecks(value: unknown): SessionLinkedGoalVerifica
     if (!Array.isArray(value) || value.length > 16) return null;
     const counts = Object.fromEntries(GOAL_CHECK_OUTCOMES.map((outcome) => [outcome, 0])) as Record<(typeof GOAL_CHECK_OUTCOMES)[number], number>;
     let staleCount = 0;
-    let staleObserved = true;
+    let isStaleObserved = true;
     for (const check of value) {
         if (
             !isRecord(check) ||
@@ -415,7 +414,7 @@ function linkedGoalVerificationChecks(value: unknown): SessionLinkedGoalVerifica
         if (typeof check.stale === "boolean") {
             if (check.stale) staleCount += 1;
         } else {
-            staleObserved = false;
+            isStaleObserved = false;
         }
     }
     return {
@@ -427,7 +426,7 @@ function linkedGoalVerificationChecks(value: unknown): SessionLinkedGoalVerifica
         unavailable: counts.unavailable,
         unknown: counts.unknown,
         blocked: counts.blocked,
-        stale: staleObserved ? staleCount : null
+        stale: isStaleObserved ? staleCount : null
     };
 }
 
@@ -483,21 +482,21 @@ export function readLinkedChatgptGoals(
     } catch {
         return { status: "unavailable", goals: [] };
     }
-    let partial = names.length > MAX_GOAL_FILES;
+    let isPartial = names.length > MAX_GOAL_FILES;
     const linked: SessionLinkedGoalEvidence[] = [];
     for (const name of names.slice(0, MAX_GOAL_FILES)) {
         const raw = readPrivateJsonFile(path.join(goalsDirectory, name), MAX_GOAL_FILE_BYTES);
         if (!isRecord(raw) || typeof raw.conversationDigest !== "string") {
-            partial = true;
+            isPartial = true;
             continue;
         }
         if (raw.conversationDigest !== expectedConversation) continue;
         const parsed = parseLinkedGoalFile(raw, expectedConversation, now);
         if (parsed) linked.push(parsed);
-        else partial = true;
+        else isPartial = true;
     }
     linked.sort((a, b) => compareStrings(b.updatedAt ?? "", a.updatedAt ?? ""));
-    return { status: partial ? "partial" : "observed", goals: linked };
+    return { status: isPartial ? "partial" : "observed", goals: linked };
 }
 
 function parseObservedTurnEntry(entry: unknown, digest: string): NativeObservedTurn | null {
@@ -538,22 +537,22 @@ export function readObservedChatgptTurns(
     const raw = readPrivateJsonFile(path.join(goalsDirectory, "browser-turn-history.json"), MAX_TURN_HISTORY_BYTES);
     if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.turns)) return { status: "unavailable", turns: [] };
     const turns: NativeObservedTurn[] = [];
-    let partial = false;
+    let isPartial = false;
     for (const entry of raw.turns) {
         if (!isRecord(entry)) {
-            partial = true;
+            isPartial = true;
             continue;
         }
         if (entry.conversationKey !== digest) {
-            if (typeof entry.conversationKey !== "string") partial = true;
+            if (typeof entry.conversationKey !== "string") isPartial = true;
             continue;
         }
         const parsed = parseObservedTurnEntry(entry, digest);
         if (parsed) turns.push(parsed);
-        else partial = true;
+        else isPartial = true;
     }
     return {
-        status: partial ? "partial" : "observed",
+        status: isPartial ? "partial" : "observed",
         turns: turns.sort((a, b) => compareStrings(a.startedAt, b.startedAt))
     };
 }

@@ -30,7 +30,12 @@ import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
-import { commitFixtureCheckout, isolatedPlaytestPreparer, readFixturePlaytestSection, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
+import {
+    commitFixtureCheckout,
+    isolatedPlaytestPreparer,
+    readFixturePlaytestSection,
+    writeFixtureWorkspaceConfig
+} from "./support/playtest-checkout.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 // Must match the sample fixture's bound rubric workspace; the loader checks it.

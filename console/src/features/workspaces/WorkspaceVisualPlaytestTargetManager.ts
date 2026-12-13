@@ -67,9 +67,7 @@ would never be reached.
 */
 function noProgressLimitLabel(target: ConsoleWorkspaceVisualPlaytestTargetApproval): string {
     const { progressPolicy, ...approval } = target;
-    const effective = playtestVisualProgressPolicy(
-        progressPolicy === undefined ? approval : { ...approval, progressPolicy }
-    );
+    const effective = playtestVisualProgressPolicy(progressPolicy === undefined ? approval : { ...approval, progressPolicy });
     if (effective === null) {
         return "Not set: the run ends on its own budgets";
     }

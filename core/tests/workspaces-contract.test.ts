@@ -4,15 +4,15 @@ import test from "node:test";
 import { z } from "zod";
 
 import {
+    CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
+    CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
-    CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
-    CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
     CONTROL_API_WORKSPACES_SCHEMA_ID,
     controlApiWorkspaceCatalogRemoveResponseSchema,
@@ -259,22 +259,13 @@ test("workspace playtesting operations define strict contracts and concrete resp
     assert.equal(workspacePlaytestApprovalGetInputSchema.safeParse({ workspaceId: "owner/repo/extra" }).success, false);
     assert.equal(workspaceVisualPlaytestTargetsListInputSchema.safeParse({ workspaceId: "owner repo" }).success, false);
     assert.equal(workspacePlaytestApprovalGetInputSchema.safeParse({ workspaceId: "owner/repo", extra: true }).success, false);
-    assert.equal(
-        workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, expectedRevision: 0 }).success,
-        false
-    );
+    assert.equal(workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, expectedRevision: 0 }).success, false);
     assert.equal(
         workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, adapterImageDigest: "node:latest" }).success,
         false
     );
-    assert.equal(
-        workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, checkoutRoot: "relative/path" }).success,
-        false
-    );
-    assert.equal(
-        workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, untrustedField: true }).success,
-        false
-    );
+    assert.equal(workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, checkoutRoot: "relative/path" }).success, false);
+    assert.equal(workspacePlaytestApprovalApproveInputSchema.safeParse({ ...playtestApprovalInput, untrustedField: true }).success, false);
     assert.equal(
         workspacePlaytestApprovalRevokeInputSchema.safeParse({
             workspaceId: "owner/repo",
@@ -291,10 +282,7 @@ test("workspace playtesting operations define strict contracts and concrete resp
         }).success,
         false
     );
-    assert.equal(
-        workspaceVisualPlaytestTargetApproveInputSchema.safeParse({ ...visualTargetInput, shellCommand: ["node"] }).success,
-        false
-    );
+    assert.equal(workspaceVisualPlaytestTargetApproveInputSchema.safeParse({ ...visualTargetInput, shellCommand: ["node"] }).success, false);
     assert.equal(
         workspaceVisualPlaytestTargetRevokeInputSchema.safeParse({
             workspaceId: "owner/repo",

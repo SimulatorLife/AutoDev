@@ -807,11 +807,7 @@ export function queryChangeAttribution(query: ChangeAttributionQuery): SessionCh
 
     const gaps = [...CHANGE_ATTRIBUTION_KNOWN_GAPS, ...ledger.extraGaps];
     const status: ChangeAttributionCoverage["status"] =
-        ledger.status === "unavailable"
-            ? "unavailable"
-            : ledger.status === "partial" || gaps.length > 0
-              ? "partial"
-              : "observed";
+        ledger.status === "unavailable" ? "unavailable" : ledger.status === "partial" || gaps.length > 0 ? "partial" : "observed";
     const coverage: ChangeAttributionCoverage = {
         status,
         capturedPaths: [...CHANGE_ATTRIBUTION_CAPTURED_PATHS],

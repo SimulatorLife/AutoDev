@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 import { CONTROL_API_MCP_RUNTIME_OPERATION_NAME } from "@simulatorlife/autodev-core";
+import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 import { NextRequest } from "next/server.js";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -1276,7 +1276,7 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
         );
         assert.match(observedMarkup, /data-session-native-tasks="sess-liv…4455">1 active<\/span>/u);
         assert.match(
-            observedMarkup.replace(/<[^>]+>/gu, ""),
+            observedMarkup.replaceAll(/<[^>]+>/gu, ""),
             /commands \/ test — 1 working \(last reported\); role: validator; workspace: owner\/repository; session: sess-liv…4455/u
         );
 

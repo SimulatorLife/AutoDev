@@ -71,10 +71,7 @@ test("the entity link and the action link keep different rest states", () => {
     // The difference between "this name opens that thing" and "this control
     // leaves here" is visible before the pointer arrives. A link that rested in
     // the accent on both roles would be one role written twice.
-    assert.ok(
-        !/(?:^|\s)text-accent(?:\s|$)/u.test(ENTITY_LINK_CLASS),
-        `the entity link must not rest in the accent, got ${ENTITY_LINK_CLASS}`
-    );
+    assert.ok(!/(?:^|\s)text-accent(?:\s|$)/u.test(ENTITY_LINK_CLASS), `the entity link must not rest in the accent, got ${ENTITY_LINK_CLASS}`);
     assert.match(ACTION_LINK_CLASS, /(?:^|\s)text-accent(?:\s|$)/u, "the action link rests in the accent");
 });
 

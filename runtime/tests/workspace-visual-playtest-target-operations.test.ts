@@ -8,10 +8,9 @@ import test from "node:test";
 
 import {
     CONTROL_API_OPERATIONS_PATH,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME
-} from "@simulatorlife/autodev-core";
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME} from "@simulatorlife/autodev-core";
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -115,17 +114,15 @@ async function call(
 ) {
     const requestBody = body === undefined ? undefined : { workspaceId: WORKSPACE_ID, ...body };
     const response = responseRecorder();
-    await didHandleControlApiRequest(
-        request(method, route, actor, requestBody),
-        response,
-        new URL(route, "http://127.0.0.1").pathname,
-        { repositoryRoot: root, codexHome: root }
-    );
+    await didHandleControlApiRequest(request(method, route, actor, requestBody), response, new URL(route, "http://127.0.0.1").pathname, {
+        repositoryRoot: root,
+        codexHome: root
+    });
     const envelope = JSON.parse(response.body || "{}") as Record<string, unknown>;
     return {
         status: response.statusCode,
         headers: response.headers,
-        body: typeof envelope.data === "object" && envelope.data !== null ? envelope.data as Record<string, unknown> : envelope
+        body: typeof envelope.data === "object" && envelope.data !== null ? (envelope.data as Record<string, unknown>) : envelope
     };
 }
 
@@ -156,7 +153,13 @@ test("visual target operations are operator-only, separate, revisioned, and revo
         assert.equal(saved.approvedBy, "workspace-operator");
         assert.equal(saved.sandboxProfile, "transient-browser-profile");
 
-        const viewerRead = await call(root, repository, "GET", `${LIST_TARGETS_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`, "workspace-viewer");
+        const viewerRead = await call(
+            root,
+            repository,
+            "GET",
+            `${LIST_TARGETS_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`,
+            "workspace-viewer"
+        );
         assert.equal(viewerRead.status, 200);
         assert.deepEqual(viewerRead.body.targets, targets);
 
@@ -189,17 +192,19 @@ test("visual target operations bind workspace scope and refuse unsafe URLs and u
     const environment_ = environment(root);
     const repository = new WorkspaceVisualPlaytestTargetRepository();
     try {
-        const unknownWorkspace = await call(
-            root,
-            repository,
-            "POST",
-            APPROVE_TARGET_PATH,
-            "workspace-operator",
-            { ...approvalBody(null), workspaceId: "other/game" }
-        );
+        const unknownWorkspace = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", {
+            ...approvalBody(null),
+            workspaceId: "other/game"
+        });
         assert.equal(unknownWorkspace.status, 404);
 
-        const query = await call(root, repository, "GET", `${LIST_TARGETS_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}&unexpected=value`, "workspace-viewer");
+        const query = await call(
+            root,
+            repository,
+            "GET",
+            `${LIST_TARGETS_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}&unexpected=value`,
+            "workspace-viewer"
+        );
         assert.equal(query.status, 400);
 
         const unsafeUrl = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", {

@@ -48,11 +48,11 @@ function workspaceFixture(): string {
 }
 
 async function connect(workspace: string, role: string, commandProfile?: string): Promise<{ client: Client; close: () => Promise<void> }> {
-    const args = [SERVER, "--role", role, "--workspace", workspace];
-    if (commandProfile) args.push("--command-profile", commandProfile);
+    const arguments_ = [SERVER, "--role", role, "--workspace", workspace];
+    if (commandProfile) arguments_.push("--command-profile", commandProfile);
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args,
+        args: arguments_,
         env: processEnvironment()
     });
     const client = new Client({ name: "commands-integration", version: "1.0.0" });

@@ -141,7 +141,10 @@ test("the playtest section holds every hand-authored manifest inline, each valid
     assert.equal(parsed.playtest?.benchmark, null);
     assert.equal(parsed.playtest?.conformance, null);
 
-    const withFixture = parseWorkspaceConfig({ schema: WORKSPACE_CONFIG_SCHEMA, playtest: { ...playtestSection(), conformance: { fixtureId: "ui-v1" } } });
+    const withFixture = parseWorkspaceConfig({
+        schema: WORKSPACE_CONFIG_SCHEMA,
+        playtest: { ...playtestSection(), conformance: { fixtureId: "ui-v1" } }
+    });
     assert.deepEqual(withFixture.playtest?.conformance, { fixtureId: "ui-v1" });
 });
 
@@ -153,7 +156,10 @@ test("the playtest section refuses unknown or missing entries and names the fail
     const binding = playtestSection().binding as Record<string, unknown>;
     assert.throws(() => parse({ ...playtestSection(), binding: { ...binding, bindings: {} } }), /^TypeError: playtest\.binding: .*reset binding/u);
     const gameConfig = playtestSection().config as Record<string, unknown>;
-    assert.throws(() => parse({ ...playtestSection(), config: { ...gameConfig, schemaVersion: 2 } }), /playtest\.config: Playtest schemaVersion must be 1/u);
+    assert.throws(
+        () => parse({ ...playtestSection(), config: { ...gameConfig, schemaVersion: 2 } }),
+        /playtest\.config: Playtest schemaVersion must be 1/u
+    );
     assert.throws(() => parse({ ...playtestSection(), rubric: { schemaVersion: 1 } }), /playtest\.rubric: /u);
     assert.throws(() => parse({ ...playtestSection(), conformance: [] }), /playtest\.conformance: /u);
 });

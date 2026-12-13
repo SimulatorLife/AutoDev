@@ -151,7 +151,9 @@ const workspaceCatalogEntryShape = {
     visibility: z.enum(["public", "private", "local"]).optional()
 } as const;
 
-/** One fully validated workspace entry in the canonical catalog. */
+/**
+One fully validated workspace entry in the canonical catalog.
+*/
 export const workspaceCatalogEntrySchema = z
     .object({
         id: z
@@ -178,7 +180,9 @@ export const workspaceCatalogEntrySchema = z
     .strict()
     .readonly();
 
-/** Canonical workspace entry fields and defaults for a catalog upsert. */
+/**
+Canonical workspace entry fields and defaults for a catalog upsert.
+*/
 export const workspaceCatalogEntryInputSchema = z
     .object(workspaceCatalogEntryShape)
     .strict()
@@ -197,7 +201,7 @@ export const workspaceCatalogEntryInputSchema = z
         return {
             ...entry,
             kind,
-            ...(entry.visibility !== undefined ? {} : kind === "local" ? { visibility: "local" as const } : {})
+            ...(entry.visibility === undefined && (kind === "local" ? { visibility: "local" as const } : {}))
         };
     });
 
@@ -228,18 +232,13 @@ const nullableWorkspaceOperationRevisionSchema = workspaceOperationRevisionSchem
 function boundedApprovalText(maximum: number) {
     return z
         .string()
-        .refine(
-            (value) => value.trim().length > 0 && value.length <= maximum && !hasControlCharacters(value),
-            { error: "Text must be non-empty, bounded, and free of control characters." }
-        )
+        .refine((value) => value.trim().length > 0 && value.length <= maximum && !hasControlCharacters(value), {
+            error: "Text must be non-empty, bounded, and free of control characters."
+        })
         .trim();
 }
 
-const workspacePlaytestApprovalCommandSchema = z
-    .array(boundedApprovalText(4096))
-    .min(1)
-    .max(128)
-    .readonly();
+const workspacePlaytestApprovalCommandSchema = z.array(boundedApprovalText(4096)).min(1).max(128).readonly();
 
 const workspacePlaytestApprovalNameListSchema = z
     .array(boundedApprovalText(4096))
@@ -318,7 +317,10 @@ export const workspaceVisualPlaytestTargetApproveInputSchema = z
         workspaceId: workspaceOperationIdSchema,
         expectedRevision: nullableWorkspaceOperationRevisionSchema,
         targetId: workspaceOperationTargetIdSchema,
-        name: z.string().max(160).refine((value) => isBoundedText(value, 160), { error: "Visual target name is invalid." }),
+        name: z
+            .string()
+            .max(160)
+            .refine((value) => isBoundedText(value, 160), { error: "Visual target name is invalid." }),
         entryUrl: z.string().max(2048).url(),
         allowedOrigins: z.array(z.string().max(512).url()).min(1).max(16).readonly(),
         inputCapabilities: z
@@ -368,8 +370,15 @@ export const workspaceVisualPlaytestTargetRevokeInputSchema = z.strictObject({
     workspaceId: workspaceOperationIdSchema,
     targetId: workspaceOperationTargetIdSchema,
     expectedRevision: workspaceOperationRevisionSchema,
-    approvalId: z.string().max(128).refine((value) => isBoundedText(value, 128), { error: "Visual target approval id is invalid." }),
-    reason: z.string().max(1024).refine((value) => isBoundedText(value, 1024), { error: "Visual target revocation reason is invalid." }).trim()
+    approvalId: z
+        .string()
+        .max(128)
+        .refine((value) => isBoundedText(value, 128), { error: "Visual target approval id is invalid." }),
+    reason: z
+        .string()
+        .max(1024)
+        .refine((value) => isBoundedText(value, 1024), { error: "Visual target revocation reason is invalid." })
+        .trim()
 });
 
 export const controlApiWorkspaceCatalogUpsertResponseSchema = z

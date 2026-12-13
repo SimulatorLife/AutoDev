@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { readControlApiProviderVersionsView, setControlApiProviderCliVersionSource } from "../src/control-api/provider-catalog.ts";
 import { ProviderCliVersionService } from "../src/providers/cli-versions.ts";
+
 interface ProviderVersionEntry {
     readonly provider: string;
     readonly cli: {

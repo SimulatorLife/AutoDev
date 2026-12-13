@@ -628,4 +628,5 @@ export {
     workspaceVisualPlaytestTargetRevokeOutputSchema,
     type WorkspaceVisualPlaytestTargetsListInput,
     workspaceVisualPlaytestTargetsListInputSchema,
-    workspaceVisualPlaytestTargetsListOutputSchema} from "./workspaces.ts";
+    workspaceVisualPlaytestTargetsListOutputSchema
+} from "./workspaces.ts";

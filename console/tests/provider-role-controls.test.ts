@@ -7,8 +7,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { POST as postAgentModel } from "../app/api/providers/[provider]/agents/[role]/route.ts";
-import { POST as postProviderEnabled } from "../app/api/providers/[provider]/route.ts";
 import { POST } from "../app/api/providers/[provider]/roles/[role]/route.ts";
+import { POST as postProviderEnabled } from "../app/api/providers/[provider]/route.ts";
 import { NOT_OBSERVED_LABEL } from "../src/components/status/StatusBadge.ts";
 import type { ProviderModelDiscoveryState } from "../src/features/providers/provider-model-discovery.ts";
 import { ProviderRoleControls } from "../src/features/providers/ProviderRoleControls.ts";

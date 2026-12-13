@@ -36,11 +36,7 @@ function withWorkspaceCatalogFile<T>(catalogPath: string, run: () => T): T {
 
 function writeCatalog(catalogPath: string, workspaces: readonly unknown[]): void {
     mkdirSync(path.dirname(catalogPath), { recursive: true });
-    writeFileSync(
-        catalogPath,
-        `${JSON.stringify({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces }, null, 2)}\n`,
-        "utf8"
-    );
+    writeFileSync(catalogPath, `${JSON.stringify({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces }, null, 2)}\n`, "utf8");
 }
 
 function writeBundle(root: string, bundle: unknown): string {

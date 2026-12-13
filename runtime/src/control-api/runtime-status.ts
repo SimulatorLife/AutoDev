@@ -1,9 +1,8 @@
 import {
     CONTROL_API_RUNTIME_SCHEMA_ID,
-    RUNTIME_OBSERVATION_SIGNAL_INVENTORY,
+    type ControlApiRuntimeResponse,
     controlApiRuntimeResponseSchema,
-    type ControlApiRuntimeResponse
-} from "@simulatorlife/autodev-core";
+    RUNTIME_OBSERVATION_SIGNAL_INVENTORY} from "@simulatorlife/autodev-core";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 

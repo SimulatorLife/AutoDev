@@ -39,7 +39,9 @@ function boundedPlaytestLimit(field: string, minimum: number, maximum: number): 
     });
 }
 
-/** Strict resource budget accepted in a Workspaces-owned adapter approval. */
+/**
+Strict resource budget accepted in a Workspaces-owned adapter approval.
+*/
 export const workspacePlaytestLimitsSchema = z.strictObject({
     cpuCores: z.number().refine((amount) => Number.isFinite(amount) && amount > 0 && amount <= 16, {
         error: "Playtest resource limit cpuCores is out of range."

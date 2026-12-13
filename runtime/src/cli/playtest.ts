@@ -32,7 +32,12 @@ import {
     WORKSPACE_PLAYTEST_REQUIRED_KEYS
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
-import { editWorkspaceConfig, readWorkspaceConfig, readWorkspaceConfigDocument, type WorkspaceConfigEdit } from "@simulatorlife/autodev-data/workspaces";
+import {
+    editWorkspaceConfig,
+    readWorkspaceConfig,
+    readWorkspaceConfigDocument,
+    type WorkspaceConfigEdit
+} from "@simulatorlife/autodev-data/workspaces";
 
 import {
     derivedBenchmarkDigests,
@@ -226,7 +231,12 @@ function checkGameConfig(value: unknown, problems: PlaytestCheckProblem[]): void
     try {
         assertPlaytestGameConfig(value);
     } catch (error) {
-        problems.push({ severity: "error", code: "invalid-config", section, message: `${section} is not a valid playtest configuration: ${errorMessage(error)}` });
+        problems.push({
+            severity: "error",
+            code: "invalid-config",
+            section,
+            message: `${section} is not a valid playtest configuration: ${errorMessage(error)}`
+        });
     }
     const config = isPlainRecord(value) ? value : {};
     const adapter = config.adapter;
@@ -256,7 +266,12 @@ function checkAdapterBinding(value: unknown, problems: PlaytestCheckProblem[]): 
     const section = sectionName("binding");
     const resolution = resolvePlaytestAdapterBinding(value);
     if (resolution.kind === "rejected") {
-        problems.push({ severity: "error", code: "invalid-binding", section, message: `${section} is not a usable adapter binding: ${resolution.message}` });
+        problems.push({
+            severity: "error",
+            code: "invalid-binding",
+            section,
+            message: `${section} is not a usable adapter binding: ${resolution.message}`
+        });
         return null;
     }
     const binding = value as PlaytestAdapterBinding;
@@ -318,7 +333,12 @@ function checkMetricRegistry(value: unknown, problems: PlaytestCheckProblem[]): 
     if (value === undefined) return;
     const section = sectionName("rubric");
     if (!isPlainRecord(value) || value.schemaVersion !== 2 || !Array.isArray(value.metricDefinitions)) {
-        problems.push({ severity: "error", code: "invalid-rubric", section, message: `${section} must be a v2 metric registry with a metricDefinitions array.` });
+        problems.push({
+            severity: "error",
+            code: "invalid-rubric",
+            section,
+            message: `${section} must be a v2 metric registry with a metricDefinitions array.`
+        });
         return;
     }
     if (value.metricDefinitions.length === 0 && Object.keys(value).length === 2) {
@@ -333,7 +353,12 @@ function checkMetricRegistry(value: unknown, problems: PlaytestCheckProblem[]): 
     try {
         expandPlaytestRegistry(value);
     } catch (error) {
-        problems.push({ severity: "error", code: "invalid-rubric", section, message: `${section} is not a valid v2 metric registry: ${errorMessage(error)}` });
+        problems.push({
+            severity: "error",
+            code: "invalid-rubric",
+            section,
+            message: `${section} is not a valid v2 metric registry: ${errorMessage(error)}`
+        });
     }
 }
 
@@ -621,7 +646,9 @@ function reportScaffold(checkoutRoot: string, arguments_: readonly string[]): nu
     // by this one command rather than by `init` plus a second run.
     const status = initPlaytestIntegration(root, { binding: scaffoldBinding({ factory, entry }) });
     if (status !== 0) return status;
-    writeLine(`generated ${entry} with ${String(PLAYTESTS_SCAFFOLD_BODY_COUNT)} throwing bodies; replace each one, then run "autodev playtest conformance".`);
+    writeLine(
+        `generated ${entry} with ${String(PLAYTESTS_SCAFFOLD_BODY_COUNT)} throwing bodies; replace each one, then run "autodev playtest conformance".`
+    );
     return 0;
 }
 

@@ -58,7 +58,6 @@ import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { PlaytestSandboxUnavailableError, type PreparedPlaytestSandbox } from "../src/playtesting/docker-sandbox.ts";
 import type { PlaytestEpisodeRunOptions } from "../src/playtesting/episode-runner.ts";
 import { type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
-import { createPlaytestMcpServer, type PlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import {
     assertPlaytestStdioSessionBinding,
     playtestMcpSessionProvider,
@@ -75,6 +74,7 @@ import {
     type PlaytestRunOwner
 } from "../src/playtesting/run-control.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
+import { createPlaytestMcpServer, type PlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { fixturePlaytestMetricRegistry } from "./support/playtesting-metric-registry.ts";
 
 const launchRequestCounter = { value: 0 };

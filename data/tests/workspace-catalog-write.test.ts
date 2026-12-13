@@ -173,7 +173,7 @@ test("an upsert rejects an invalid workspace entry without changing the catalog"
                 catalogPath,
                 {
                     id: "SimulatorLife/New-Workspace",
-                    baseBranch: "   ",
+                    baseBranch: ' '.repeat(3),
                     enabled: true,
                     agentRoles: null
                 },

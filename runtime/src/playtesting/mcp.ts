@@ -60,18 +60,18 @@ import {
 } from "@simulatorlife/autodev-core";
 import { Cli, z } from "incur";
 
-import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
 import {
-    projectPlaytestingCapabilities,
     type PlaytestingRunControlActor,
-    type PlaytestingRunControlApiOptions
-} from "../control-api/playtesting-run-control.ts";
+    type PlaytestingRunControlApiOptions,
+    projectPlaytestingCapabilities} from "../control-api/playtesting-run-control.ts";
+import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
 import { standardizePlaytestCohorts } from "./cohort-standardization-run.ts";
 import { preparePlaytestSandbox } from "./docker-sandbox.ts";
+import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
 import { playtestBranchLaunchRequestSchema, playtestLaunchRequestSchema } from "./launch-request-schema.ts";
 import {
     playtestActiveRunsOutputSchema,
@@ -96,7 +96,6 @@ import {
     playtestSessionReviewOutputSchema,
     playtestWindowReadOutputSchema
 } from "./operation-output-schemas.ts";
-import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
 import { derivePlaytestPolicyValidity } from "./policy-validity-run.ts";
 import {
     ANALYSIS_READER_ROLES,
@@ -111,7 +110,6 @@ import {
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
     playtestMcpErrorDetails,
-    PlaytestSessionContextError,
     type PlaytestMcpSession,
     PlaytestMcpUnavailableError,
     PlaytestMcpValidationError,
@@ -119,6 +117,7 @@ import {
     PlaytestReviewNarrativeValidationError,
     type PlaytestRunControl,
     type PlaytestRunControlOptions,
+    PlaytestSessionContextError,
     readPreparedReviewPacket,
     requiredRunRepository,
     REVIEWER_ROLE,
@@ -1355,8 +1354,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
 
     // 5. playtest.readWindow
     const playtestStepIndexSchema = z.preprocess(
-        (value) =>
-            typeof value === "number" || (typeof value === "string" && value.trim().length > 0) ? value : Number.NaN,
+        (value) => (typeof value === "number" || (typeof value === "string" && value.trim().length > 0) ? value : NaN),
         z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
     );
     cli.command("readWindow", {

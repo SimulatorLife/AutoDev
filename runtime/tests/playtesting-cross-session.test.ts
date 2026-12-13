@@ -4,8 +4,8 @@ import test from "node:test";
 import { compareStrings, type PlaytestBatch, type PlaytestEpisode } from "@simulatorlife/autodev-core";
 
 import { type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
-import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 const WORKSPACE_ID = "owner/game";
 

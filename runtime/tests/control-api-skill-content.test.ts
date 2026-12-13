@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { readPromptDetail } from "../src/control-api/prompt-catalog.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { readPromptDetail } from "../src/control-api/prompt-catalog.ts";
 import { readSkillContent } from "../src/control-api/skill-catalog.ts";
 import { reloadExecutionContract } from "../src/shared/execution-contract.ts";
 

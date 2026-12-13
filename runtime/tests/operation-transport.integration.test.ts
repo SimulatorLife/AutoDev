@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,6 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CONTROL_API_CONTRACT, CONTROL_API_CONTRACT_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { Cli, Openapi, z } from "incur";
+
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -33,10 +34,12 @@ async function startLoopbackServer(dispatch: LoopbackDispatcher): Promise<Loopba
         const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
         void Promise.resolve(dispatch(request, response, pathname))
             .then((handled) => {
-                if (!handled && !response.headersSent) {
-                    response.writeHead(404);
-                    response.end();
+                if (handled || response.headersSent) {
+                    return;
                 }
+
+                response.writeHead(404);
+                response.end();
             })
             .catch((error: unknown) => {
                 response.destroy(error instanceof Error ? error : undefined);

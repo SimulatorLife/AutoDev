@@ -10,8 +10,9 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
-import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
+
 import { ProviderCooldowns } from "../src/router/cooldown/index.ts";
+import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
 import { loadRoutingConfig } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";
@@ -297,7 +298,7 @@ test("concurrent worker cooldown changes preserve newer provider failures", asyn
     });
     const cooldownsA = new ProviderCooldowns();
     const cooldownsB = new ProviderCooldowns();
-    let applySyncOnB = true;
+    let isApplySyncOnB = true;
     const clientA = new SharedRouterStateClient({
         socketPath: server.socketPath,
         generationId: "cooldown-a",
@@ -307,7 +308,7 @@ test("concurrent worker cooldown changes preserve newer provider failures", asyn
         socketPath: server.socketPath,
         generationId: "cooldown-b",
         onSync: (snapshot) => {
-            if (applySyncOnB) cooldownsB.restoreSyncState(snapshot.cooldowns);
+            if (isApplySyncOnB) cooldownsB.restoreSyncState(snapshot.cooldowns);
         }
     });
 
@@ -325,7 +326,7 @@ test("concurrent worker cooldown changes preserve newer provider failures", asyn
 
         // Keep B on its initial view so its independent update arrives stale,
         // after A has already published the Lattice 502 cooldown.
-        applySyncOnB = false;
+        isApplySyncOnB = false;
         cooldownsA.cooldownProvider("lattice", { failureClass: "unavailable" });
         assert.ok(updateA);
         await updateA;

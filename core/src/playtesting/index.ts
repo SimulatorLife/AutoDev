@@ -11,7 +11,6 @@ module implements.
 export * from "./adapter-binding.ts";
 export * from "./analysis-cost.ts";
 export * from "./artifacts.ts";
-export * from "./episode-schema.ts";
 export * from "./batch-run.ts";
 export * from "./benchmark.ts";
 export * from "./branching.ts";
@@ -28,6 +27,7 @@ export * from "./cross-session-metric-aggregation.ts";
 export * from "./cross-session-synthesis.ts";
 export * from "./diagnostic-corpus.ts";
 export * from "./discovery-evidence-packet.ts";
+export * from "./episode-schema.ts";
 export * from "./evaluators.ts";
 export * from "./evidence.ts";
 export * from "./evidence-packet.ts";

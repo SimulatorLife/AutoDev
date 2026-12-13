@@ -33,17 +33,17 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
 import { readControlApiProviderCatalogSnapshot } from "../control-api/provider-catalog.ts";
-import {
-    PROVIDER_CONTROL_CATALOG_RPC_METHOD,
-    providerControlCatalogRpcRequestSchema,
-    providerControlCatalogRpcResponseSchema
-} from "../shared/provider-catalog-rpc.ts";
 import { verifiedOpencliSettlement } from "../providers/opencli-role.ts";
 import { AllocationUnavailableError } from "../router/routing.ts";
 import { operatorCodexHome } from "../shared/codex-login.ts";
 import { MAX_DELEGATION_OPERATION_TASKS, verifyDelegationContext, type XacpxTaskProvenance } from "../shared/execution-context.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import { readLocalAdmission } from "../shared/local-admission.ts";
+import {
+    PROVIDER_CONTROL_CATALOG_RPC_METHOD,
+    providerControlCatalogRpcRequestSchema,
+    providerControlCatalogRpcResponseSchema
+} from "../shared/provider-catalog-rpc.ts";
 import {
     ProviderRoutingMutationError,
     type ProviderRoutingUpdateRequest,

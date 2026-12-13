@@ -45,9 +45,9 @@ import {
     controlApiPlaytestingRunStatusResponseSchema,
     controlApiPlaytestingWindowResponseSchema
 } from "../src/control-api/playtesting.ts";
-import { PLAYTESTS_EPISODE_SCHEMA } from "../src/playtesting/types.ts";
-import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrief.ts";
 import { playtestEpisodeSchema } from "../src/playtesting/episode-schema.ts";
+import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrief.ts";
+import { PLAYTESTS_EPISODE_SCHEMA } from "../src/playtesting/types.ts";
 
 test("playtesting preflight contracts validate readiness and visual mode capabilities", () => {
     assert.equal(
@@ -543,14 +543,8 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
     const parsedEpisode = playtestEpisodeSchema.safeParse(episodeRecord);
     assert.equal(parsedEpisode.success, true, parsedEpisode.success ? undefined : JSON.stringify(parsedEpisode.error.issues));
     if (parsedEpisode.success) {
-        assert.equal(
-            (parsedEpisode.data.executionProvenance as unknown as Record<string, unknown>).provenanceRevision,
-            2
-        );
-        assert.equal(
-            (parsedEpisode.data.executionProvenance.source as unknown as Record<string, unknown>).runtimeTarget,
-            "adapter-1"
-        );
+        assert.equal((parsedEpisode.data.executionProvenance as unknown as Record<string, unknown>).provenanceRevision, 2);
+        assert.equal((parsedEpisode.data.executionProvenance.source as unknown as Record<string, unknown>).runtimeTarget, "adapter-1");
         assert.equal((parsedEpisode.data.identity as unknown as Record<string, unknown>).runtimePlatform, "fixture");
     }
     assert.equal(

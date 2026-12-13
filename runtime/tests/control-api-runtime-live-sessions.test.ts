@@ -6,8 +6,8 @@ import test from "node:test";
 import { CONTROL_API_CONTRACT } from "@simulatorlife/autodev-core";
 
 import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
-import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { setControlApiLiveSessionsSource } from "../src/control-api/live-agent-source.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { UsageTracker } from "../src/router/usage.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
 

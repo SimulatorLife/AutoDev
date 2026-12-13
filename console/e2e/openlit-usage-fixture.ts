@@ -13,8 +13,9 @@ Four scopes answer with a failure instead of a snapshot, one for each way
 the Usage contract says a read can fail, so the page's failure paths can
 be reached at all rather than only described.
 */
-import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 import { createServer, type ServerResponse } from "node:http";
+
+import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 
 const PORT = Number(process.env.AUTODEV_OPENLIT_USAGE_FIXTURE_PORT ?? 4312);
 const WORKSPACE_ID = "fixture/game";

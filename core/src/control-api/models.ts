@@ -6,7 +6,9 @@ import { enablementWithConvergenceSchema, reconciliationViewSchema } from "./sha
 export const CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME = "update-model-enablement" as const;
 export const CONTROL_API_MODEL_ENABLEMENT_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
-/** The single operation contract for changing one discovered model’s enablement. */
+/**
+The single operation contract for changing one discovered model’s enablement.
+*/
 export const controlApiModelEnablementUpdateOptionsSchema = z
     .object({
         provider: z

@@ -235,9 +235,9 @@ test("model-API discovery registers the routeable listing with the MiniMax Code 
     // A key MiniMax Code itself writes into its config survives AutoDev's reconciliation.
     writeFileSync(config, "provider: custom_provider\n");
     const operatorConfig = join(home, ".minimax", "config.yaml");
-    const env = { HOME: home, AUTODEV_HOME: autodevHome, AUTODEV_REPO_ROOT: REPOSITORY_ROOT, LATTICE_API_KEY: "fixture-secret" };
+    const environment = { HOME: home, AUTODEV_HOME: autodevHome, AUTODEV_REPO_ROOT: REPOSITORY_ROOT, LATTICE_API_KEY: "fixture-secret" };
     let ids = ["gemma-4-12b", "fresh-chat-model", "embeddings-gemma2-multimodal"];
-    const adapter = modelApiModelAdapter(latticeRoute(), env, async () => Response.json({ data: ids.map((id) => ({ id })) }));
+    const adapter = modelApiModelAdapter(latticeRoute(), environment, async () => Response.json({ data: ids.map((id) => ({ id })) }));
     const signal = new AbortController().signal;
     assert.equal(adapter.exhaustive, true);
     assert.deepEqual(
@@ -267,8 +267,8 @@ test("model-API discovery registers the routeable listing with the MiniMax Code 
 test("model-API discovery fails while the host profile is not installed", async (t) => {
     const home = mkdtempSync(join(tmpdir(), "autodev-model-api-discovery-"));
     t.after(() => rmSync(home, { recursive: true, force: true }));
-    const env = { HOME: home, AUTODEV_HOME: join(home, ".autodev"), AUTODEV_REPO_ROOT: REPOSITORY_ROOT, LATTICE_API_KEY: "fixture-secret" };
-    const adapter = modelApiModelAdapter(latticeRoute(), env, async () => Response.json({ data: [{ id: "gemma-4-12b" }] }));
+    const environment = { HOME: home, AUTODEV_HOME: join(home, ".autodev"), AUTODEV_REPO_ROOT: REPOSITORY_ROOT, LATTICE_API_KEY: "fixture-secret" };
+    const adapter = modelApiModelAdapter(latticeRoute(), environment, async () => Response.json({ data: [{ id: "gemma-4-12b" }] }));
     await assert.rejects(adapter.discover(new AbortController().signal), /run the AutoDev installer/u);
 });
 

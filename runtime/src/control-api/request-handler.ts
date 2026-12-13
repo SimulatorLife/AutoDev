@@ -1,60 +1,35 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { homedir } from "node:os";
-import path from "node:path";
 
 import {
-    buildReconciliationView,
-    type ControlApiMcpAppliedServer,
-    type ControlApiMcpDeclaredServer,
     CONTROL_API_OPERATIONS_PATH,
     type ControlApiProviderModelDiscovery,
-    isAntigravityProvider,
     isSelectableProviderModelDiscovery,
-    LOCAL_CONTROL_API_ACTOR,
-    PROVIDER_ROLES,
-    type ProviderRole,
-    type ProviderRoleAssignment,
-    type ReconciliationDiff,
-    type ReconciliationEvidence,
-    type ReconciliationView
+    LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 import {
-    auditEnvelopesToHistory,
     ConfigRepository,
     type EvaluationRepository,
     getDefaultRestrictedHumanResponseRepository,
     PlaytestRepository,
     type RestrictedHumanResponseRepository,
-    RuleSyncRepository,
     WorkspacePlaytestApprovalRepository,
     type WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data";
-import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
-import { readInstalledMcpGatewayConfig } from "@simulatorlife/autodev-runtime/platform";
-import { controlApiProviderHealth } from "./provider-health.ts";
-import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
-import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { claudeModelAlias } from "@simulatorlife/autodev-runtime/shared/provider-model-ids";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { MCP_SERVER_COMMANDS, WEB_FETCH_TOOL, WEB_SEARCH_TOOL } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { PlaytestSessionContextError, type PlaytestRunControl } from "../playtesting/run-control.ts";
+import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { createPlaytestingOperationOptions } from "../playtesting/mcp-main.ts";
+import { type PlaytestRunControl,PlaytestSessionContextError } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
+import { getControlApiProviderModelDiscoverySnapshot } from "./model-catalog.ts";
 import {
-    declaredDelegatedRoleNames,
-    getDefaultExecutionContract,
-    hasRoleContract,
-    isExecutionContractObserved
-} from "../shared/execution-contract.ts";
-import { mcpGatewayDirectory } from "../shared/local-admission.ts";
-import { compareStrings } from "../shared/sorting.ts";
-import { readControlApiJsonObject } from "./json-request-body.ts";
+    auditMutation,
+    type ControlApiRole} from "./operation-audit.ts";
+import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import { didHandlePlaytestingControlApiRequest, doesWorkspaceExist, type PlaytestingControlRepository } from "./playtesting.ts";
 import { didHandlePlaytestingHumanStudyControlApiRequest, type PlaytestingHumanStudyRepository } from "./playtesting-human-studies.ts";
 import {
@@ -63,18 +38,7 @@ import {
     PLAYTEST_PROCESS_SESSION_HEADER,
     resolvePlaytestingSessionContext
 } from "./playtesting-run-control.ts";
-import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
-import { getControlApiProviderModelDiscoverySnapshot, providerCatalogPath } from "./model-catalog.ts";
-import { createAutoDevelopmentCli } from "../operations/autodev.ts";
-import { providerMutationReconciliation } from "./provider-reconciliation.ts";
-import {
-    auditMutation,
-    findLatestAuditFor,
-    getOperationHistory,
-    historyForResource,
-    latestAuditEvidence,
-    type ControlApiRole
-} from "./operation-audit.ts";
+import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 
 export const CONTROL_API_BASE = "/control";
 export const CONTROL_API_PATHS = {
@@ -540,7 +504,7 @@ function controlApiOperationsCli(
     };
     if (!coordinatorSession || requestOptions.evaluationRepository !== undefined) return createAutoDevelopmentCli(options);
 
-    const configuration = createHash("sha256")
+    const config = createHash("sha256")
         .update(
             JSON.stringify([
                 environment.AUTODEV_AGENT_ROLE ?? "",
@@ -556,10 +520,10 @@ function controlApiOperationsCli(
         )
         .digest("hex");
     const cached = autoDevelopmentCliByCoordinator.get(coordinatorSession);
-    if (cached?.configuration === configuration) return cached.cli;
+    if (cached?.configuration === config) return cached.cli;
 
     const cli = createAutoDevelopmentCli(options);
-    autoDevelopmentCliByCoordinator.set(coordinatorSession, { configuration, cli });
+    autoDevelopmentCliByCoordinator.set(coordinatorSession, { configuration: config, cli });
     return cli;
 }
 
@@ -599,7 +563,7 @@ export async function didHandleControlApiRequest(
                     resource: record.resource ?? record.operation,
                     ...(record.workspaceId !== undefined && { workspaceId: record.workspaceId }),
                     outcome: record.outcome,
-                    changes: record.changes !== undefined ? record.changes : record.outcome === "ok" ? { operation: record.operation } : null,
+                    changes: record.changes === undefined ? record.outcome === "ok" ? { operation: record.operation } : null : record.changes,
                     ...((record.reason ?? (record.outcome === "ok" ? undefined : record.outcome)) !== undefined && {
                         reason: record.reason ?? record.outcome
                     })

@@ -23,17 +23,16 @@ never claims a mutation succeeded before receiving the Runtime response.
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { type ControlRefusalReason, withControlFailure, withControlRefusal } from "../../../../../../../src/lib/control-failure.ts";
+import { isWorkspaceId, isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../../../src/lib/routes.ts";
 import {
     fetchWorkspacePlaytestApproval,
     postWorkspacePlaytestRevocation,
     readControlApiConfig,
-    type WorkspacePlaytestApprovalRevokeSubmission,
-    type WorkspacePlaytestApprovalResponse
-} from "../../../../../../../src/lib/server/control-api.ts";
+    type WorkspacePlaytestApprovalResponse,
+    type WorkspacePlaytestApprovalRevokeSubmission} from "../../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../../../src/lib/server/mutation-rejection.ts";
 import { workspacePlaytestingRefusalFor } from "../../../../../../../src/lib/server/workspace-playtesting-refusal.ts";
-import { isWorkspaceId, isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../../../src/lib/routes.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

@@ -269,4 +269,3 @@ test("a hook event opens the page that holds it", () => {
 
     assert.ok(markup.includes('href="/hooks/preToolUse"'), "the event opens its own page");
 });
-

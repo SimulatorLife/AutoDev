@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex
 import { hooksAppliedView } from "../src/control-api/hooks-applied.ts";
 import { readHooksCatalog } from "../src/control-api/hooks-catalog.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { errorCode, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";
 
 const SERVICE_TOKEN = "h".repeat(64);

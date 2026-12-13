@@ -9,9 +9,8 @@ import { fileURLToPath } from "node:url";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { CONTROL_API_OPERATIONS_PATH, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
-import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
-import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { createChatgptSessionObserver } from "../src/mcp/chatgpt-session-observation.ts";
 import { admitExternalWorkspace, revokeExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
@@ -30,6 +29,7 @@ import {
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
 import { issueSessionGrant } from "../src/mcp/session-grant.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { probeNativeTaskListing } from "../src/platform/mcp-gateway-task-listing.ts";
 import { readLocalAdmission } from "../src/shared/local-admission.ts";
 import type { NativeSessionObservation } from "../src/shared/native-session-observation.ts";

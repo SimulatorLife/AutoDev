@@ -10,22 +10,21 @@ import {
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     controlApiPlaytestingActiveRunsResponseSchema,
     controlApiPlaytestingCapabilitiesResponseSchema,
-    controlApiPlaytestingEpisodeDetailResponseSchema,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingRunCancellationResponseSchema,
     controlApiPlaytestingRunRequestLookupResponseSchema,
     controlApiPlaytestingRunStartedResponseSchema,
     controlApiPlaytestingRunStatusResponseSchema,
+    PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
     playtestArtifactReferenceSchema,
+    type PlaytestComparison,
+    type PlaytestEvidencePacket,
     playtestExecutionProvenanceSchema,
+    type PlaytestFinding,
+    playtestJsonValueSchema as jsonValueSchema,
     playtestNumericResultSchema,
     playtestPlayerDebriefSchema,
     playtestProvenanceSchema,
-    PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
-    type PlaytestComparison,
-    type PlaytestEvidencePacket,
-    type PlaytestFinding,
-    playtestJsonValueSchema as jsonValueSchema,
     PLAYTESTS_COHORT_STANDARDIZATION_SCHEMA,
     PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_COMPATIBILITY_MODES,
@@ -713,10 +712,7 @@ const playtestAdmissibleSeedOutputSchema = z.object({
     purpose: z.enum(["discovery", "confirmation", "regression"])
 });
 
-export const playtestCapabilitiesOutputSchema = controlApiPlaytestingCapabilitiesResponseSchema
-    .unwrap()
-    .omit({ schema: true })
-    .loose();
+export const playtestCapabilitiesOutputSchema = controlApiPlaytestingCapabilitiesResponseSchema.unwrap().omit({ schema: true }).loose();
 
 export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> = controlApiPlaytestingRunStartedResponseSchema
     .unwrap()
@@ -740,7 +736,7 @@ export const playtestRunCancellationOutputSchema: z.ZodType<PlaytestRunCancellat
 
 export const playtestEpisodePageOutputSchema = controlApiPlaytestingPageResponseSchema("episodes");
 
-export const playtestEpisodeReadOutputSchema = controlApiPlaytestingEpisodeDetailResponseSchema;
+
 
 function isCanonicalBase64(value: string): boolean {
     return Buffer.from(value, "base64").toString("base64") === value;
@@ -1209,3 +1205,5 @@ export const playtestCohortMixShiftOutputSchema = z.object({
     scoredEpisodes: readonlyArray(nonNegativeIntegerSchema),
     nextCursor: readonlyArray(z.string().nullable())
 });
+
+export {controlApiPlaytestingEpisodeDetailResponseSchema as playtestEpisodeReadOutputSchema} from "@simulatorlife/autodev-core";

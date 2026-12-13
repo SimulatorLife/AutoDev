@@ -9,8 +9,8 @@ import {
     APPROVAL_POLICIES,
     type ChatgptTunnelStatus,
     compareStrings,
-    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
     CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
+    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
     CONTROL_API_TOOLS_OPERATION_NAME,
@@ -38,7 +38,6 @@ import { NextRequest } from "next/server.js";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { CANONICAL_NAV_GROUPS, CANONICAL_NAVIGATION, type CanonicalNavSection } from "../src/lib/navigation.ts";
 import * as chatgptTunnelRoute from "../app/api/chatgpt-tunnel/route.ts";
 import * as mcpServerRoute from "../app/api/mcps/[name]/route.ts";
 import * as modelRoute from "../app/api/models/[provider]/[model]/route.ts";
@@ -170,6 +169,7 @@ import {
 } from "../src/index.ts";
 import { CONSOLE_BUILD_DIST_DIR, CONSOLE_DEV_DIST_DIR, consoleDistributionDirectory } from "../src/lib/build-output.ts";
 import { CONTROL_REFUSAL_REASONS, readControlRefusal } from "../src/lib/control-failure.ts";
+import { CANONICAL_NAV_GROUPS, CANONICAL_NAVIGATION, type CanonicalNavSection } from "../src/lib/navigation.ts";
 import { canonicalNavPath, canonicalSectionFromPath } from "../src/lib/routes.ts";
 import {
     CONTROL_API_PATHS,
@@ -17523,10 +17523,7 @@ test("ChatGPT tunnel Console route enforces same-origin and forwards valid mutat
             );
             assert.equal(disabled.headers.get("location"), "/mcps?tunnel=ok");
             assert.equal(requests.length, 1);
-            assert.equal(
-                new URL(requests[0]!.url).pathname,
-                "/control/operations/" + CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME
-            );
+            assert.equal(new URL(requests[0]!.url).pathname, "/control/operations/" + CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME);
             assert.equal(requests[0]!.method, "POST");
             assert.deepEqual(requests[0]!.body, {
                 action: "disable",

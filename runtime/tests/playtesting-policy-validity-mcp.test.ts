@@ -45,7 +45,13 @@ import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data
 import { loadApprovedPlaytestDefinition } from "../src/playtesting/approved-config.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
-import { commitFixtureCheckout, isolatedPlaytestPreparer, PLAYTEST_FIXTURE_ROOT, readFixturePlaytestSection, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
+import {
+    commitFixtureCheckout,
+    isolatedPlaytestPreparer,
+    PLAYTEST_FIXTURE_ROOT,
+    readFixturePlaytestSection,
+    writeFixtureWorkspaceConfig
+} from "./support/playtest-checkout.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 const WORKSPACE_ID = "owner/fixture";

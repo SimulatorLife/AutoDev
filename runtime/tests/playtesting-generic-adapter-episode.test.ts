@@ -30,11 +30,7 @@ import {
 
 import { PlaytestAdapterClient } from "../src/playtesting/adapter-client.ts";
 import { buildDockerRunArguments, type PreparedPlaytestSandbox } from "../src/playtesting/docker-sandbox.ts";
-import {
-    createEntryLoader,
-    PLAYTESTS_ADAPTER_CHECKOUT_ROOT,
-    PLAYTESTS_ADAPTER_CHECKOUT_ROOT_ENV
-} from "../src/playtesting/generic-adapter-main.ts";
+import { createEntryLoader, PLAYTESTS_ADAPTER_CHECKOUT_ROOT, PLAYTESTS_ADAPTER_CHECKOUT_ROOT_ENV } from "../src/playtesting/generic-adapter-main.ts";
 import { withObservationSchemaHash } from "../src/playtesting/hash-chain.ts";
 import { withLocalSocket } from "./support/local-socket.ts";
 

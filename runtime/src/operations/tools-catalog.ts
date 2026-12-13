@@ -17,9 +17,9 @@ export function readToolsCatalog(repositoryRoot: string) {
     const catalog = new ToolCatalogAdapter({ repositoryRoot }).fromMcpState(mcpState, executionContract.roles ?? {});
     const hasRulesyncTools = catalog.tools.some((tool) => tool.sourceAuthority === "rulesync-mcp" || tool.sourceAuthority === "rulesync-plugin");
     const coverage =
-        catalog.validity !== "valid" ? "unknown" : catalog.tools.length === 0 ? "unavailable" : hasRulesyncTools ? "complete" : "partial";
+        catalog.validity === "valid" ? catalog.tools.length === 0 ? "unavailable" : hasRulesyncTools ? "complete" : "partial" : "unknown";
 
-    const response = controlApiToolsResponseSchema.parse({
+    return controlApiToolsResponseSchema.parse({
         schema: CONTROL_API_TOOLS_SCHEMA_ID,
         source: catalog.source,
         readOnly: true,
@@ -30,6 +30,4 @@ export function readToolsCatalog(repositoryRoot: string) {
         tools: catalog.tools,
         usageLink: "/usage"
     });
-
-    return response;
 }

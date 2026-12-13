@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { Cli, Mcp } from "incur";
 
 import { createPlaytestingOperationsCli, type PlaytestMcpOptions } from "../../src/playtesting/mcp.ts";
-import { RUNTIME_VERSION, type PlaytestRunControl } from "../../src/playtesting/run-control.ts";
+import { type PlaytestRunControl,RUNTIME_VERSION } from "../../src/playtesting/run-control.ts";
 
 const requireFromIncur = createRequire(import.meta.resolve("incur"));
 const mcpServerModule: Parameters<typeof Mcp.createServer>[0] = requireFromIncur("@modelcontextprotocol/server");

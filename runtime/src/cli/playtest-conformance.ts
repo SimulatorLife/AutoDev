@@ -21,7 +21,12 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 
-import { type PlaytestAdapterBinding, type PlaytestBindableMethod, type PlaytestJsonSchema, WORKSPACE_CONFIG_FILE } from "@simulatorlife/autodev-core";
+import {
+    type PlaytestAdapterBinding,
+    type PlaytestBindableMethod,
+    type PlaytestJsonSchema,
+    WORKSPACE_CONFIG_FILE
+} from "@simulatorlife/autodev-core";
 
 import { PlaytestAdapterClient } from "../playtesting/adapter-client.ts";
 import { resolveEntryModule } from "../playtesting/entry-module-boundary.ts";

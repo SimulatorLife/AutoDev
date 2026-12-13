@@ -1,4 +1,5 @@
 import { isRecord } from "@simulatorlife/autodev-core";
+
 import { PROVIDER_CONTROL_CATALOG_RPC_METHOD } from "./provider-catalog-rpc.ts";
 
 /**

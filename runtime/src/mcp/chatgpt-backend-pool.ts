@@ -157,12 +157,12 @@ import {
     createWorkspaceControlServer,
     goalControlCallKind,
     goalControlCorrelationId,
+    type InspectWorkspaceScopeActivity,
     nominatedWorkspacePaths,
     requestContinuationOutputSchema,
     settleEnrolledGoalRegistration,
     WORKSPACE_CONTROL_SERVER,
     WORKSPACE_CONTROL_TOOLS,
-    type InspectWorkspaceScopeActivity,
     type WorkspaceControl,
     type WorkspaceScopeActivity
 } from "./workspace-control.ts";
@@ -4590,9 +4590,9 @@ function admitted(
             // external route is forwarded to the backend.
             // Nor is a caller-supplied execution context: only the gateway
             // issues one, below, for an admitted delegation.
-            const attributionContext = !isExternal
-                ? verifySessionAttributionContext(admission.secret, meta[MCP_ATTRIBUTION_CONTEXT_META_KEY], meta[SESSION_GRANT_META_KEY])
-                : null;
+            const attributionContext = isExternal
+                ? null
+                : verifySessionAttributionContext(admission.secret, meta[MCP_ATTRIBUTION_CONTEXT_META_KEY], meta[SESSION_GRANT_META_KEY]);
             const {
                 [SESSION_GRANT_META_KEY]: _grant,
                 [EXECUTION_CONTEXT_META_KEY]: _context,

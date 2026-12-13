@@ -222,12 +222,12 @@ test("Codex attachments and gateway logs are separate read-only MCP roots", () =
         process.env.HOME = home;
 
         const arguments_ = filesystemDirectoryArguments(workspace, workspace, home, codexHome);
-        const readOnly = arguments_.flatMap((argument, index) => (arguments_[index - 1] === "--read-only-dir" ? [argument] : []));
-        assert.ok(readOnly.includes(logs));
-        assert.ok(readOnly.includes(attachments));
-        assert.ok(!readOnly.includes(gateway));
-        assert.ok(!readOnly.includes(path.join(home, ".codex")));
-        assert.ok(!readOnly.includes(path.join(root, "codex-home")));
+        const readOnly = new Set(arguments_.flatMap((argument, index) => (arguments_[index - 1] === "--read-only-dir" ? [argument] : [])));
+        assert.ok(readOnly.has(logs));
+        assert.ok(readOnly.has(attachments));
+        assert.ok(!readOnly.has(gateway));
+        assert.ok(!readOnly.has(path.join(home, ".codex")));
+        assert.ok(!readOnly.has(path.join(root, "codex-home")));
     } finally {
         if (savedHome === undefined) delete process.env.HOME;
         else process.env.HOME = savedHome;

@@ -17,7 +17,9 @@ The contract revision the Runtime and the Console must agree on.
 export const CONTROL_API_TOOLS_SCHEMA_ID = "autodev-control-tools-v2" as const;
 export const CONTROL_API_TOOLS_OPERATION_NAME = "get-tools-catalog" as const;
 
-/** The catalog read takes no caller-selected workspace or projection options. */
+/**
+The catalog read takes no caller-selected workspace or projection options.
+*/
 export const controlApiToolsRequestSchema = z.object({}).strict();
 export type ControlApiToolsRequest = z.infer<typeof controlApiToolsRequestSchema>;
 
@@ -67,5 +69,7 @@ export const controlApiToolsResponseSchema = z
     .strict()
     .readonly();
 
-/** The response type is inferred from the complete Zod contract. */
+/**
+The response type is inferred from the complete Zod contract.
+*/
 export type ControlApiToolsResponse = z.infer<typeof controlApiToolsResponseSchema>;

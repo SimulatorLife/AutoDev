@@ -16,7 +16,6 @@ import {
 import type { Metadata } from "next";
 import React from "react";
 
-import type { CanonicalNavSection } from "../../src/lib/navigation.ts";
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
 import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
@@ -29,15 +28,15 @@ import {
     type SessionChildUsageEntry,
     type SessionChildUsageSummary,
     type SessionDiagnosticsFailure,
-    type SessionLinkedGoalMcpUsageEntry,
-    type SessionLinkedGoalMcpUsageSummary,
     SessionDiagnosticsView,
-    type SessionDiagnosticsViewState
-} from "../../src/features/usage/SessionDiagnosticsView.ts";
+    type SessionDiagnosticsViewState,
+    type SessionLinkedGoalMcpUsageEntry,
+    type SessionLinkedGoalMcpUsageSummary} from "../../src/features/usage/SessionDiagnosticsView.ts";
 import { windowedSpanEvidence } from "../../src/features/usage/task-window.ts";
 import { ACTIVE_SESSIONS_REFRESH_SCOPE, DASHBOARD_REFRESH_SCOPE } from "../../src/features/usage/usage-api.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView, type UsageViewProperties } from "../../src/features/usage/UsageView.ts";
+import type { CanonicalNavSection } from "../../src/lib/navigation.ts";
 import { sessionDetailScope, taskDetailScope, usageScopeHref, usageSessionHref } from "../../src/lib/routes.ts";
 import {
     type ControlApiConfig,
@@ -470,20 +469,27 @@ function goalChangesHref(goalId: string, selection: UsageFilterSelection, offset
 
 function goalMcpUsageFailure(result: Exclude<ConsoleGoalMcpUsageResult, { readonly kind: "ok" }>): string {
     switch (result.kind) {
-        case "not-configured":
+        case "not-configured": {
             return "OpenLIT Usage is not configured for this Console.";
-        case "unavailable":
+        }
+        case "unavailable": {
             return "OpenLIT could not read the goal MCP call summary.";
-        case "unauthorized":
+        }
+        case "unauthorized": {
             return "OpenLIT did not authorize the goal MCP call read.";
-        case "http-error":
+        }
+        case "http-error": {
             return `OpenLIT returned HTTP ${result.status} for the goal MCP call read.`;
-        case "invalid-goal-id":
+        }
+        case "invalid-goal-id": {
             return "The goal ID did not pass exact UUID validation.";
-        case "invalid-session-id":
+        }
+        case "invalid-session-id": {
             return "The session ID did not pass AutoDev session identity validation.";
-        case "invalid-response":
+        }
+        case "invalid-response": {
             return "OpenLIT returned data outside the fixed goal usage contract.";
+        }
     }
 }
 
@@ -539,8 +545,8 @@ async function loadFleetChangeAttribution(
             role: state.selection.values.agent,
             provider: state.selection.values.provider,
             model: state.selection.values.model,
-            ...(window.since !== undefined ? { since: window.since } : {}),
-            ...(window.until !== undefined ? { until: window.until } : {}),
+            ...((window.since !== undefined) && { since: window.since }),
+            ...((window.until !== undefined) && { until: window.until }),
             offset: state.changesOffset
         },
         config

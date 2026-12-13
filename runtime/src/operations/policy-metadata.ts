@@ -18,7 +18,9 @@ export interface AutoDevelopmentOperationPolicyMetadata {
     readonly audit?: AutoDevelopmentOperationAuditPolicyMetadata;
 }
 
-/** Gateway policy metadata stays attached to canonical Incur input schemas. */
+/**
+Gateway policy metadata stays attached to canonical Incur input schemas.
+*/
 export const AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA = z.registry<AutoDevelopmentOperationPolicyMetadata>();
 
 export function registerAutoDevelopmentOperationPolicy<Schema extends z.ZodType>(

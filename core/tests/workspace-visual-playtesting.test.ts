@@ -3,8 +3,8 @@ import test from "node:test";
 
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
-    workspaceVisualPlaytestLimitsSchema,
     WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
+    workspaceVisualPlaytestLimitsSchema,
     type WorkspaceVisualPlaytestTargetApproval
 } from "../src/workspaces/visual-playtesting.ts";
 

@@ -21,17 +21,14 @@ import {
 } from "../playtesting/artifacts.ts";
 import { assertPlaytestCoverageManifest } from "../playtesting/coverage.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
-import {
-    playtestEpisodeSchema,
-    playtestNumericResultSchema,
-    playtestProvenanceSchema
-} from "../playtesting/episode-schema.ts";
+import { playtestEpisodeSchema, playtestNumericResultSchema, playtestProvenanceSchema } from "../playtesting/episode-schema.ts";
 import { PLAYTESTS_FINDING_IDENTITY_SCHEMA } from "../playtesting/finding-identity.ts";
 import type { PlaytestHumanPreferenceCounts, PlaytestPreferenceSensitivityDecision } from "../playtesting/human-preference.ts";
 import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
 import { playtestEvidenceLocatorSchema } from "../playtesting/protocol.ts";
 import type { PlaytestArtifactReference } from "../playtesting/protocol-types.ts";
 import {
+    PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
     type PlaytestComparison,
     type PlaytestFinding,
     type PlaytestNumericInterval,
@@ -40,6 +37,8 @@ import {
     PLAYTESTS_BATCH_SCHEMA_V2,
     PLAYTESTS_BATCH_SCHEMA_V3,
     PLAYTESTS_COMPARISON_SCHEMA,
+    PLAYTESTS_COVERAGE_MODALITIES,
+    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA_V1,
     PLAYTESTS_EPISODE_SCHEMA_V2,
@@ -47,13 +46,10 @@ import {
     PLAYTESTS_EPISODE_SCHEMA_V4,
     PLAYTESTS_EPISODE_SCHEMA_V5,
     PLAYTESTS_EPISODE_SCHEMA_V6,
-    PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
-    PLAYTESTS_COVERAGE_MODALITIES,
-    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_FINDING_STATUSES,
     PLAYTESTS_MISSING_REASONS,
-    PLAYTESTS_SEVERITIES,
     PLAYTESTS_SESSION_REVIEW_SCHEMA,
+    PLAYTESTS_SEVERITIES,
     PLAYTESTS_VERIFICATION_STAGES,
     type PlaytestSessionReference
 } from "../playtesting/types.ts";

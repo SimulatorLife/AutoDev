@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CONTROL_API_QUALIFICATION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { autodevStateHome } from "../src/shared/autodev-home.ts";
 import { QUALIFICATION_UNINSTALLED_GENERATION } from "../src/qualification/generation.ts";
 import { qualificationRunFile, writeQualificationRun } from "../src/qualification/store.ts";
+import { autodevStateHome } from "../src/shared/autodev-home.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -180,7 +180,7 @@ test("direct MCP schemas keep strict input validation for empty and nonempty ope
             const cliInvocation = await cliResult(cli, [...operation.argv]);
             assert.notEqual(cliInvocation.status, 0, `${operation.name} CLI rejects unknown arguments`);
 
-            const httpResponse = await cli.fetch(new Request(`http://autodev.test${operation.route}`));
+            const httpResponse = await cli.fetch(new Request(`https://autodev.test${operation.route}`));
             assert.equal(httpResponse.status, 400, `${operation.name} HTTP rejects unknown arguments`);
 
             const tool = toolList.result?.tools?.find((candidate) => candidate.name === operation.name);

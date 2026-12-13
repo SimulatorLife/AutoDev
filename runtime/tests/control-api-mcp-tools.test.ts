@@ -172,12 +172,7 @@ test("Control API keeps unavailable, unknown-server, invalid-input, and read-onl
         assert.equal(invalid.status, 400);
         assert.equal(discoveryCalls, 0);
 
-        const unauthenticated = await h.call(
-            "GET",
-            MCP_TOOL_INVENTORY_OPERATION_PATH + "?server=lsp",
-            OPERATOR_ACTOR,
-            null
-        );
+        const unauthenticated = await h.call("GET", MCP_TOOL_INVENTORY_OPERATION_PATH + "?server=lsp", OPERATOR_ACTOR, null);
         assert.equal(unauthenticated.status, 401);
         assert.equal(discoveryCalls, 0);
 

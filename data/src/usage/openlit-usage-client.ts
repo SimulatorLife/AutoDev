@@ -720,7 +720,6 @@ function parseSessionToolCallRow(value: unknown): UsageSessionToolCallRow | null
     return { server, tool: value.tool, calls, errors };
 }
 
-
 function parseSessionSkillReadRow(value: unknown): UsageSessionSkillReadRow | null {
     if (!isRecord(value) || Object.keys(value).length !== 3) return null;
     const reads = sessionNumber(value.reads, true);
@@ -819,7 +818,7 @@ function parseOpenLITGoalUsage(value: unknown): ParsedGoalUsage | null {
     if (!isRecord(value) || value.schema !== GOAL_USAGE_SCHEMA || (value.status !== "observed" && value.status !== "unavailable")) return null;
     const keys = new Set(Object.keys(value));
     const expectedKeys = value.status === "unavailable" ? UNAVAILABLE_GOAL_USAGE_KEYS : GOAL_USAGE_RESPONSE_KEYS;
-    if (keys.size !== expectedKeys.size || [...keys].some((key) => !expectedKeys.has(key))) return null;
+    if (keys.size !== expectedKeys.size || !keys.isSubsetOf(expectedKeys)) return null;
     if (value.status === "unavailable") return { status: "unavailable" };
     if (typeof value.partial !== "boolean") return null;
     const calls = sessionNumber(value.calls, true);
@@ -1372,8 +1371,7 @@ function gitCommitTimeSeriesForWidget(
     commits: number
 ): { readonly rows: readonly UsageTimeBucketCount[] | null; readonly partial: boolean } {
     if (!widget?.querySucceeded) return { rows: null, partial: false };
-    if (widget.partial) return { rows: null, partial: true };
-    if (widget.xAxis !== "bucket" || widget.yAxis !== "count" || widget.rows.length !== USAGE_GIT_COMMIT_TIME_BUCKET_COUNT) {
+    if (widget.partial || widget.xAxis !== "bucket" || widget.yAxis !== "count" || widget.rows.length !== USAGE_GIT_COMMIT_TIME_BUCKET_COUNT) {
         return { rows: null, partial: true };
     }
 
@@ -1388,16 +1386,7 @@ function gitCommitTimeSeriesForWidget(
         const bucketTime = Date.parse(bucket);
         if (!Number.isFinite(bucketTime)) return { rows: null, partial: true };
         const canonicalBucket = new Date(bucketTime).toISOString();
-        if (
-            canonicalBucket !== bucket ||
-            !Number.isSafeInteger(count) ||
-            count === null ||
-            count < 0 ||
-            bucket <= previousBucket
-        ) {
-            return { rows: null, partial: true };
-        }
-        if (total > Number.MAX_SAFE_INTEGER - count) return { rows: null, partial: true };
+        if (canonicalBucket !== bucket || !Number.isSafeInteger(count) || count === null || count < 0 || bucket <= previousBucket || (total > Number.MAX_SAFE_INTEGER - count)) return { rows: null, partial: true };
         total += count;
         previousBucket = bucket;
         rows.push({ bucket, count });
@@ -1988,8 +1977,7 @@ function toUsageSnapshot(
         requestsByWorkspace: workspaceRequestBreakdown(widgets.get("requests-by-workspace"), logicalRequests),
         agentLaunches: agentLaunchMetrics(widgets, selection),
         attemptsByProvider: attempts === null ? null : attempts.map(({ name, count }) => ({ provider: name, count })),
-        attemptsByModel:
-            isServedModelObserved && attemptsByModel !== null ? attemptsByModel.map(({ name, count }) => ({ model: name, count })) : null,
+        attemptsByModel: isServedModelObserved && attemptsByModel !== null ? attemptsByModel.map(({ name, count }) => ({ model: name, count })) : null
     };
     const filterOptions: UsageFilterOptions = {
         workspace: observedFilterOptions(response, "workspace"),

@@ -9,7 +9,6 @@ import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { MUTED_BODY_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import type { ManualChatgptConversationVerificationResult } from "../../lib/server/control-api.ts";
 
-type VerificationChallengeResult = ManualChatgptConversationVerificationResult;
 
 export interface ChatgptVerificationActionProperties {
     readonly conversationUuid: string;
@@ -21,6 +20,7 @@ challenge for an unresolved ChatGPT conversation UUID. Never enrolls the tab for
 `/goal` continuation or grants workspace/browser permissions.
 */
 export function ChatgptVerificationAction({ conversationUuid }: ChatgptVerificationActionProperties): React.JSX.Element {
+    type VerificationChallengeResult = ManualChatgptConversationVerificationResult;
     const [pending, setPending] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
     const [challenge, setChallenge] = React.useState<VerificationChallengeResult | null>(null);

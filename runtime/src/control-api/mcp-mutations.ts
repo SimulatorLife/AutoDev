@@ -3,15 +3,14 @@ import path from "node:path";
 
 import {
     CONTROL_API_MCP_SERVER_PATCH_SCHEMA_ID,
-    controlApiMcpServerPatchResponseSchema,
     type ControlApiMcpServerPatchOperationOptions,
-    type ControlApiMcpServerPatchResponse
-} from "@simulatorlife/autodev-core";
+    type ControlApiMcpServerPatchResponse,
+    controlApiMcpServerPatchResponseSchema} from "@simulatorlife/autodev-core";
 import { RuleSyncMcpConflictError, RuleSyncMcpValidationError, RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { ensureMcpGateway, materializeCurrentMcpConfig, readMcpGatewayState } from "@simulatorlife/autodev-runtime/platform";
 
-import { auditMutation } from "./operation-audit.ts";
 import { MCP_APPLIED_TARGET, mcpAppliedState, publicMcpLaunch } from "./mcp-applied.ts";
+import { auditMutation } from "./operation-audit.ts";
 
 export const MCP_SERVER_MUTATION_AUDIT_RESOURCE = "/control/mcps";
 export const MCP_SERVER_MUTATION_AUDIT_ACTION = "update_rule_sync_mcp_declaration";

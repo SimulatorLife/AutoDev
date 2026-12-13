@@ -14,27 +14,27 @@ import {
     CONTROL_API_CONTRACT,
     CONTROL_API_CONTRACT_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
-    CONTROL_API_HOOKS_OPERATION_NAME,
     CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
-    CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,
+    CONTROL_API_HOOKS_OPERATION_NAME,
+    CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_MCP_APPLIED_OPERATION_NAME,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
     CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
     CONTROL_API_MODELS_SCHEMA_ID,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
-    CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
-    controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
     type ControlApiHooksAppliedResponse,
     type ControlApiHooksResponse,
+    controlApiPlaytestingEpisodeDetailResponseSchema,
     isRecord,
     PENDING_NOT_APPLIED_EXPLANATION,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -62,7 +62,6 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
-
 import { canonicalSource, moveCanonicalSource, resetCanonicalSources } from "./canonical-source-fixture.ts";
 import { fixtureTaskLookup, GOALS_FIXTURE } from "./execution-lookup-fixture.ts";
 import {
@@ -2780,13 +2779,7 @@ function didRespondSyntheticEpisodeDetailOperation(response: ServerResponse, url
 
     const episodeId = url.searchParams.get("episodeId");
     if (!episodeId || episodeId.length > 256) {
-        sendOperationFailure(
-            response,
-            "playtest.readEpisode",
-            "autodev_control_invalid_operation_input",
-            "A valid episodeId is required.",
-            400
-        );
+        sendOperationFailure(response, "playtest.readEpisode", "autodev_control_invalid_operation_input", "A valid episodeId is required.", 400);
         return true;
     }
     const detail = syntheticEpisodeDetail(episodeId);
@@ -5133,8 +5126,7 @@ read-only guard would otherwise reject with a bare 405 -- which reads as a
 route that does not exist.
 */
 async function didHandleSyntheticMutationRoutes(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    if (
-        (await didHandleSyntheticWorkspaceApproval(request, response, url.pathname)) ||
+    if ((await didHandleSyntheticWorkspaceApproval(request, response, url.pathname)) ||
         (await didHandleSyntheticAnalysisMutation(request, response, url)) ||
         (await didHandleSyntheticRunMutation(request, response, url)) ||
         didHandleSyntheticReadinessInitialization(request, response, url) ||
@@ -5143,11 +5135,7 @@ async function didHandleSyntheticMutationRoutes(request: IncomingMessage, respon
         (await didHandleProviderRoleMutation(request, response, url)) ||
         (await didHandleAgentModelMutation(request, response, url)) ||
         didConfigureProviderRoleFixture(request, response, url) ||
-        (await didHandleMcpDeclarationWrite(response, request, url))
-    ) {
-        return true;
-    }
-    if (await didHandleWorkspaceConfigWrite(request, response, url)) {
+        (await didHandleMcpDeclarationWrite(response, request, url)) || (await didHandleWorkspaceConfigWrite(request, response, url))) {
         return true;
     }
     return didConfigureAgentEnablementFixture(request, response, url);
@@ -5166,15 +5154,18 @@ function didRespondOperation(url: URL, response: ServerResponse): boolean {
     const operation = url.pathname.slice(operationPrefix.length);
     let data: Record<string, unknown>;
     switch (operation) {
-        case "list-recent-sessions":
+        case "list-recent-sessions": {
             data = recentSessionsResponse();
             break;
-        case "get-recent-session-scan":
+        }
+        case "get-recent-session-scan": {
             data = fleetScanResponse();
             break;
-        case "list-hook-denials":
+        }
+        case "list-hook-denials": {
             data = hookDenialsResponse();
             break;
+        }
         case CONTROL_API_MCP_RUNTIME_OPERATION_NAME: {
             const isStale = runtimeState.mcp === "stale";
             data = {
@@ -5218,7 +5209,7 @@ function didRespondOperation(url: URL, response: ServerResponse): boolean {
             };
             break;
         }
-        case CONTROL_API_MCP_APPLIED_OPERATION_NAME:
+        case CONTROL_API_MCP_APPLIED_OPERATION_NAME: {
             data = {
                 schema: "autodev-control-mcp-applied-v3",
                 source: "/codex/provider-runtime/mcp-servers.json",
@@ -5241,6 +5232,7 @@ function didRespondOperation(url: URL, response: ServerResponse): boolean {
                 }
             };
             break;
+        }
         case CONTROL_API_HOOKS_OPERATION_NAME: {
             const body: ControlApiHooksResponse = {
                 schema: CONTROL_API_HOOKS_SCHEMA_ID,
@@ -5288,8 +5280,9 @@ function didRespondOperation(url: URL, response: ServerResponse): boolean {
             data = requested === DIAGNOSTICS_SESSION_ID ? report : { ...report, found: false, requestedId: requested, threads: [] };
             break;
         }
-        default:
+        default: {
             return false;
+        }
     }
 
     sendOperationSuccess(response, operation, data);

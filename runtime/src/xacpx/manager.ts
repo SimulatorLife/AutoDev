@@ -2021,7 +2021,7 @@ export class XacpxSessionManager {
                 let ticket: ExecutorTicket | undefined;
                 let isRunnerInvoked = false;
                 let isTicketSettled = false;
-                let releaseProvisionalPin = false;
+                let isReleaseProvisionalPin = false;
                 isExecutorStarted = true;
                 recordLaunch("started", plan.session);
                 try {
@@ -2071,7 +2071,7 @@ export class XacpxSessionManager {
                                     : "rejected_before_start"
                             );
                             isTicketSettled = true;
-                            releaseProvisionalPin = isProvisional;
+                            isReleaseProvisionalPin = isProvisional;
                         } catch (settlementError) {
                             opencli.uncertain = true;
                             opencli.cleanupUncertain = true;
@@ -2092,7 +2092,7 @@ export class XacpxSessionManager {
                                 error.settlementReason ?? (isOpencliCancelled ? "cancelled" : "provider_failed")
                             );
                             isTicketSettled = true;
-                            releaseProvisionalPin = canReleasePin;
+                            isReleaseProvisionalPin = canReleasePin;
                         } catch (settlementError) {
                             opencli.uncertain = true;
                             opencli.cleanupUncertain = true;
@@ -2109,7 +2109,7 @@ export class XacpxSessionManager {
                     opencli.active = null;
                     // A provisional pin is removable only after this attempt's
                     // verified settlement and active handle release.
-                    if (releaseProvisionalPin) this.clearPinnedSession(request.sessionId);
+                    if (isReleaseProvisionalPin) this.clearPinnedSession(request.sessionId);
                     settle();
                 }
                 COOLDOWNS.clearAfterSuccess(plan.session.provider, plan.session.model);

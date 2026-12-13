@@ -2,10 +2,9 @@ import path from "node:path";
 
 import {
     CONTROL_API_PERMISSIONS_SCHEMA_ID,
-    controlApiPermissionsResponseSchema,
     type ControlApiPermissionPolicy,
-    type ControlApiPermissionsResponse
-} from "@simulatorlife/autodev-core";
+    type ControlApiPermissionsResponse,
+    controlApiPermissionsResponseSchema} from "@simulatorlife/autodev-core";
 import { ConfigRepository, readAppliedPermissionPolicyFile, readPermissionPolicySource } from "@simulatorlife/autodev-data";
 
 import { getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";

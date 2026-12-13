@@ -1,5 +1,4 @@
 import { SpanStatusCode } from "@opentelemetry/api";
-
 import { auditEnvelopesToHistory } from "@simulatorlife/autodev-data";
 
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";

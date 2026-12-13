@@ -518,16 +518,14 @@ export async function probeSupergateway(
         probeConfiguredSupergateway(executable, configFile, config, poolConfig, environment, reportPhase, xacpxCatalogueSocket);
     if (Object.values(poolConfig.servers).some((spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_XACPX)) {
         reportPhase("prepare XACPX discovery coordinator");
-        const probedWithDiscovery = await withXacpxDiscoveryProbe(
+        return await withXacpxDiscoveryProbe(
             environment.AUTODEV_XACPX_WORKSPACE || process.cwd(),
             environment.AUTODEV_REPO_ROOT || process.cwd(),
             environment,
             (probe) => run(probe.XACPX_ORCHESTRATION_SOCKET)
         );
-        return probedWithDiscovery;
     }
-    const probed = await run();
-    return probed;
+    return await run();
 }
 
 async function diagnoseMissingBackends(

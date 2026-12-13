@@ -72,7 +72,9 @@ export type UsageWidgetId =
     | "skill-events-by-event"
     | "estimated-cost";
 
-/** The fixed number of bounded buckets in the Git commit time series. */
+/**
+The fixed number of bounded buckets in the Git commit time series.
+*/
 export const USAGE_GIT_COMMIT_TIME_BUCKET_COUNT = 12;
 
 /**
@@ -208,7 +210,9 @@ export interface UsageAgentLaunchSummary {
     readonly started: number | null;
     readonly failedBeforeStart: number | null;
     readonly resolved: number | null;
-    /** In-window stage difference; this is not a live active-pending count. */
+    /**
+    In-window stage difference; this is not a live active-pending count.
+    */
     readonly unresolvedInRange: number | null;
     readonly launchSuccessRatePercent: number | null;
     readonly succeeded: number | null;
@@ -249,9 +253,13 @@ export interface UsageGitChangeMetrics {
   True when one or more bounded category queries may be truncated.
   */
     readonly breakdownsPartial: boolean;
-    /** Source-confirmed commit counter deltas grouped into the selected range's time buckets. */
+    /**
+    Source-confirmed commit counter deltas grouped into the selected range's time buckets.
+    */
     readonly commitsOverTime: readonly UsageTimeBucketCount[] | null;
-    /** True when the bucket query was partial or did not reconcile with the range total. */
+    /**
+    True when the bucket query was partial or did not reconcile with the range total.
+    */
     readonly commitsOverTimePartial: boolean;
     readonly commits: number | null;
     readonly filesChanged: number | null;
@@ -461,13 +469,21 @@ export interface UsageMetricsData {
     while a server missing from an incomplete one is simply not reported.
     */
     readonly mcpCallsByServerPartial: boolean;
-    /** MCP calls grouped by the gateway-verified server and backend tool. */
+    /**
+    MCP calls grouped by the gateway-verified server and backend tool.
+    */
     readonly mcpToolCallsByServerAndTool: readonly UsageMcpToolCallCount[] | null;
-    /** True when canonical tool identity is missing or the grouped result truncates. */
+    /**
+    True when canonical tool identity is missing or the grouped result truncates.
+    */
     readonly mcpToolCallsByServerAndToolPartial: boolean;
-    /** MCP call failures grouped by the gateway-verified server and backend tool. */
+    /**
+    MCP call failures grouped by the gateway-verified server and backend tool.
+    */
     readonly mcpToolErrorsByServerAndTool: readonly UsageMcpToolErrorCount[] | null;
-    /** True when error identity is missing or the grouped result truncates. */
+    /**
+    True when error identity is missing or the grouped result truncates.
+    */
     readonly mcpToolErrorsByServerAndToolPartial: boolean;
     readonly failedAttempts: number | null;
     readonly attemptErrorsByProvider: readonly { readonly provider: string; readonly count: number }[] | null;

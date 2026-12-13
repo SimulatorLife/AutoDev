@@ -4,6 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "@simulatorlife/autodev-core";
+
 import { CANONICAL_NAVIGATION } from "../console/src/lib/navigation.ts";
 
 const repositoryRoot = new URL("../", import.meta.url);

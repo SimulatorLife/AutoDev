@@ -6,12 +6,12 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { Cli, Mcp } from "incur";
 import { CONTROL_API_OPERATIONS_PATH, WORKSPACE_CONFIG_SCHEMA } from "@simulatorlife/autodev-core";
 import { WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
+import { Cli, Mcp } from "incur";
 
-import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
 const TOKEN = "s".repeat(64);
@@ -35,7 +35,7 @@ test("workspace script approval contract is generated into the operator HTTP and
 
     const viewerCommands = Cli.toCommands.get(createAutoDevelopmentCli());
     assert.ok(viewerCommands);
-    assert.ok(!Mcp.collectTools(viewerCommands, []).some((candidate) => candidate.name === OPERATION_NAME));
+    assert.ok(Mcp.collectTools(viewerCommands, []).every((candidate) => candidate.name !== OPERATION_NAME));
 });
 
 function request(method: string, actor: string, body: Record<string, unknown>): IncomingMessage {
@@ -72,12 +72,10 @@ function configureControlApi(root: string): () => void {
 
 async function call(root: string, actor: string, body: Record<string, unknown>) {
     const response = responseRecorder();
-    await didHandleControlApiRequest(
-        request("POST", actor, body),
-        response,
-        new URL(OPERATION_PATH, "http://127.0.0.1").pathname,
-        { repositoryRoot: root, codexHome: root }
-    );
+    await didHandleControlApiRequest(request("POST", actor, body), response, new URL(OPERATION_PATH, "http://127.0.0.1").pathname, {
+        repositoryRoot: root,
+        codexHome: root
+    });
     const envelope = JSON.parse(response.body || "{}") as {
         readonly data?: Record<string, unknown>;
         readonly error?: Record<string, unknown>;
@@ -108,17 +106,14 @@ test("workspace script approval returns the same operation result through CLI, M
     try {
         const chunks: string[] = [];
         let status = 0;
-        await cli.serve(
-            [OPERATION_NAME, "--action", "approve", "--workspace-id", WORKSPACE_ID, "--checkout-path", checkout, "--json"],
-            {
-                exit: (code) => {
-                    status = code;
-                },
-                stdout: (chunk) => {
-                    chunks.push(chunk);
-                }
+        await cli.serve([OPERATION_NAME, "--action", "approve", "--workspace-id", WORKSPACE_ID, "--checkout-path", checkout, "--json"], {
+            exit: (code) => {
+                status = code;
+            },
+            stdout: (chunk) => {
+                chunks.push(chunk);
             }
-        );
+        });
         assert.equal(status, 0);
         const cliEnvelope = JSON.parse(chunks.join("")) as {
             readonly ok?: boolean;

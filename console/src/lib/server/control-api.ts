@@ -23,11 +23,11 @@ import {
     type ChatgptTunnelMutation,
     type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
-    CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
-    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
     CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_AGENTS_OPERATION_NAME,
+    CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
+    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
     CONTROL_API_CONCURRENCY_SCHEMA_ID,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
@@ -684,8 +684,6 @@ export type PlaytestingEpisodeReadQuery = PlaytestingReadEpisodeOperation["param
     readonly workspaceId: string;
 };
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
-type McpToolInventoryOperation = AutoDevelopmentOperations["getGetMcpToolInventory"];
-type McpToolInventoryOperationResponse = McpToolInventoryOperation["responses"][200]["content"]["application/json"]["data"];
 type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgentEnablement"];
 export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
 type ModelEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateModelEnablement"];
@@ -716,7 +714,8 @@ export type WorkspacePlaytestApprovalApproveInput = WorkspacePlaytestApprovalApp
 export type WorkspacePlaytestApprovalApproveSubmission = Omit<WorkspacePlaytestApprovalApproveInput, "workspaceId">;
 export type WorkspacePlaytestApprovalRevokeInput = WorkspacePlaytestApprovalRevokeOperation["requestBody"]["content"]["application/json"];
 export type WorkspacePlaytestApprovalRevokeSubmission = Omit<WorkspacePlaytestApprovalRevokeInput, "workspaceId">;
-export type WorkspaceVisualPlaytestTargetsResponse = WorkspaceVisualPlaytestTargetsListOperation["responses"][200]["content"]["application/json"]["data"];
+export type WorkspaceVisualPlaytestTargetsResponse =
+    WorkspaceVisualPlaytestTargetsListOperation["responses"][200]["content"]["application/json"]["data"];
 export type WorkspaceVisualPlaytestTargetApproveInput = WorkspaceVisualPlaytestTargetApproveOperation["requestBody"]["content"]["application/json"];
 export type WorkspaceVisualPlaytestTargetApproveSubmission = Omit<WorkspaceVisualPlaytestTargetApproveInput, "workspaceId">;
 export type WorkspaceVisualPlaytestTargetRevokeInput = WorkspaceVisualPlaytestTargetRevokeOperation["requestBody"]["content"]["application/json"];
@@ -1156,6 +1155,8 @@ export async function fetchMcpToolInventory(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiMcpToolInventoryResponse>> {
+    type McpToolInventoryOperation = AutoDevelopmentOperations["getGetMcpToolInventory"];
+    type McpToolInventoryOperationResponse = McpToolInventoryOperation["responses"][200]["content"]["application/json"]["data"];
     const result = await fetchIncurOperation<McpToolInventoryOperationResponse>(
         (client, signal) =>
             client.GET(`/${CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME}`, {
@@ -1237,9 +1238,8 @@ export async function updateRuntimeConcurrency(
 ): Promise<ControlApiResult<ControlApiConcurrencyUpdateResponse>> {
     type RuntimeConcurrencyUpdateOperation = AutoDevelopmentOperations["patchUpdateRuntimeConcurrency"];
     const body: NonNullable<RuntimeConcurrencyUpdateOperation["requestBody"]>["content"]["application/json"] = request;
-    const result = await fetchIncurOperation<
-        RuntimeConcurrencyUpdateOperation["responses"][200]["content"]["application/json"]["data"]
-    >((client, signal) => client.PATCH("/update-runtime-concurrency", { body, signal }),
+    const result = await fetchIncurOperation<RuntimeConcurrencyUpdateOperation["responses"][200]["content"]["application/json"]["data"]>(
+        (client, signal) => client.PATCH("/update-runtime-concurrency", { body, signal }),
         config,
         { ...options, maxRetries: 0 }
     );

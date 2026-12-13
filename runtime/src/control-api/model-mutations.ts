@@ -1,17 +1,16 @@
 import {
     buildReconciliationView,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
-    controlApiModelPatchResponseSchema,
-    isSelectableProviderModelDiscovery,
     type ControlApiModelEnablementUpdateOptions,
-    type ControlApiModelPatchResponse
-} from "@simulatorlife/autodev-core";
+    type ControlApiModelPatchResponse,
+    controlApiModelPatchResponseSchema,
+    isSelectableProviderModelDiscovery} from "@simulatorlife/autodev-core";
 import { auditEnvelopesToHistory, boundReconciliationError } from "@simulatorlife/autodev-data";
 
-import { getControlApiProviderModelDiscoverySnapshot, modelAuditEnvelopes, modelResource, MODEL_ENABLEMENT_AUDIT_ACTION } from "./model-catalog.ts";
-import { auditMutation } from "./operation-audit.ts";
-import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
 import { ROUTING_POLICY } from "../router/routing-state.ts";
+import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
+import { getControlApiProviderModelDiscoverySnapshot, MODEL_ENABLEMENT_AUDIT_ACTION,modelAuditEnvelopes, modelResource } from "./model-catalog.ts";
+import { auditMutation } from "./operation-audit.ts";
 
 export class ModelEnablementMutationError extends Error {
     readonly code: string;
@@ -66,7 +65,7 @@ export async function updateModelEnablement(options: ControlApiModelEnablementUp
         const discovery = discoveryFor(provider);
         const reported = discovery && discovery.status !== "unavailable" ? discovery.models.find((candidate) => candidate.id === model) : undefined;
         const isAvailable = ROUTING_POLICY.isModelAvailableForProvider(provider, model);
-        if (!(isAvailable && isSelectableProviderModelDiscovery(discovery) && reported?.routeability.status === "supported")) {
+        if (!isAvailable || !isSelectableProviderModelDiscovery(discovery) || reported?.routeability.status !== "supported") {
             const isRouteableId = ROUTING_POLICY.modelRouteability(provider, model).status === "supported";
             if (isAvailable || reported || (isRouteableId && discovery !== null && !isSelectableProviderModelDiscovery(discovery))) {
                 auditModelEnablement(actor, resource, "error", { enabled }, "model_not_currently_routeable");

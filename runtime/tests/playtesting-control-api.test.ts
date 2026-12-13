@@ -17,10 +17,6 @@ import {
     type PlaytestComparison,
     type PlaytestEpisode,
     type PlaytestLaunchRequest,
-    PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
-    PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
-    PLAYTESTS_EPISODE_SCHEMA,
-    playtestVisualEpisodeRecordId,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
 import {
@@ -41,17 +37,17 @@ import {
 import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { PlaytestSandboxUnavailableError } from "../src/playtesting/docker-sandbox.ts";
+import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
 import { isOneJevLocalVisualPolicyAvailable, resetOneJevLocalPolicyAvailabilityCache } from "../src/playtesting/onejev-local-policy.ts";
 import {
     type PlaytestAnalystReviewDispatch,
     type PlaytestAnalystReviewRun,
     type PlaytestCrossSessionPacket,
-    type PlaytestMcpSession,
     PlaytestMcpConflictError,
+    type PlaytestMcpSession,
     type PlaytestRunCapabilities,
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
-import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
 import { isSmartDirectVisualPolicyAvailable } from "../src/playtesting/smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "../src/playtesting/visual-browser-driver.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";

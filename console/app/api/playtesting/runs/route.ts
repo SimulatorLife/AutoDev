@@ -2,7 +2,6 @@
 Server-only, typed Playtesting batch request; Runtime owns approval and execution.
 */
 import {
-    workspaceVisualPlaytestLimitsSchema,
     hasControlCharacters,
     isPlaytestVisualPolicyId,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -11,8 +10,8 @@ import {
     PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES,
     PLAYTESTS_MAX_BATCH_ASSIGNMENTS,
     type PlaytestVisualPolicyId,
-    type WorkspaceVisualPlaytestLimits
-} from "@simulatorlife/autodev-core";
+    type WorkspaceVisualPlaytestLimits,
+    workspaceVisualPlaytestLimitsSchema} from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { controlApiReadResponse, jsonErrorResponse } from "../../../../src/lib/server/api-response.ts";

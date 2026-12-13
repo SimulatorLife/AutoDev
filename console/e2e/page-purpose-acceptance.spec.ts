@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { type CanonicalNavSection, canonicalSectionPurpose } from "../src/lib/navigation.ts";
 
+import { type CanonicalNavSection, canonicalSectionPurpose } from "../src/lib/navigation.ts";
 import { CANONICAL_ROUTES, DETAIL_ROUTES, waitForPageContent } from "./acceptance-helpers.ts";
 
 /**

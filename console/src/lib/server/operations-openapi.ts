@@ -8639,7 +8639,7 @@ export interface operations {
                     name: string;
                     expectedRevision: string;
                     launch:
-                        | {
+                        string | {
                               command?: string | null;
                               args?: string[] | null;
                               cwd?: string | null;
@@ -8648,8 +8648,7 @@ export interface operations {
                               httpHeaders?: {
                                   [key: string]: string;
                               } | null;
-                          }
-                        | string;
+                          };
                 };
             };
         };

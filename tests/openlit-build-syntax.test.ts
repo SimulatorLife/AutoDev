@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const dockerImageId = `sha256:${"a".repeat(64)}`;
 
-function gitFixture(repository: string, ...args: string[]): string {
-    const result = spawnSync("git", args, { cwd: repository, encoding: "utf8" });
+function gitFixture(repository: string, ...arguments_: string[]): string {
+    const result = spawnSync("git", arguments_, { cwd: repository, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
 }

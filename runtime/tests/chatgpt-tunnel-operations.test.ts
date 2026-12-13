@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
     CHATGPT_TUNNEL_SCHEMA_ID,
+    type ChatgptTunnelStatus,
     CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
     CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
-    CONTROL_API_OPERATIONS_PATH,
-    type ChatgptTunnelStatus
-} from "@simulatorlife/autodev-core";
-import { Cli, Openapi } from "incur";
+    CONTROL_API_OPERATIONS_PATH} from "@simulatorlife/autodev-core";
+import type { Cli} from "incur";
+import { Openapi } from "incur";
 
 import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -149,13 +149,7 @@ async function withControlApiConfig<T>(run: () => Promise<T>): Promise<T> {
     }
 }
 
-async function requestGateway(
-    method: string,
-    operation: string,
-    actor: string,
-    dependencies: TunnelDependencies,
-    body?: Record<string, unknown>
-) {
+async function requestGateway(method: string, operation: string, actor: string, dependencies: TunnelDependencies, body?: Record<string, unknown>) {
     const pathname = CONTROL_API_OPERATIONS_PATH + "/" + operation;
     const request = makeRequest(method, pathname, body);
     Object.assign(request.headers, {
@@ -253,13 +247,7 @@ test("ChatGPT tunnel operations derive their CLI, MCP, OpenAPI, and authenticate
     for (const call of commandCalls) {
         assert.deepEqual(call, {
             command: process.execPath,
-            arguments: [
-                path.join(CODEX_HOME, "src/platform/chatgpt-tunnel-install.ts"),
-                "control",
-                REPOSITORY_ROOT,
-                HOME_DIRECTORY,
-                CODEX_HOME
-            ],
+            arguments: [path.join(CODEX_HOME, "src/platform/chatgpt-tunnel-install.ts"), "control", REPOSITORY_ROOT, HOME_DIRECTORY, CODEX_HOME],
             input: JSON.stringify(MUTATION),
             timeoutMs: 240_000,
             stdio: "ignore"

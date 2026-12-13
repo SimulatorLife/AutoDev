@@ -6,14 +6,13 @@ import { z } from "zod";
 
 import {
     assertPlaytestHighlightClips,
-    PLAYTESTS_GAME_OUTCOMES,
     PLAYTEST_HIGHLIGHT_MEDIA_TYPE,
     PLAYTEST_HIGHLIGHT_REASONS,
-    PLAYTESTS_REPLAY_STATUSES,
     type PlaytestBranchLineage,
     type PlaytestEpisode,
-    type PlaytestHighlightClip
-} from "./artifacts.ts";
+    type PlaytestHighlightClip,
+    PLAYTESTS_GAME_OUTCOMES,
+    PLAYTESTS_REPLAY_STATUSES} from "./artifacts.ts";
 import {
     assertPlaytestEpisodeIdentityForMode,
     assertPlaytestEpisodeModeFacts,
@@ -41,12 +40,11 @@ import {
 import { playtestEvidenceLocatorSchema } from "./protocol.ts";
 import type { PlaytestArtifactReference } from "./protocol-types.ts";
 import {
+    type PlaytestNumericResult,
+    type PlaytestProvenance,
     PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_EPISODE_TERMINATION_REASONS,
-    PLAYTESTS_MISSING_REASONS,
-    type PlaytestNumericResult,
-    type PlaytestProvenance
-} from "./types.ts";
+    PLAYTESTS_MISSING_REASONS} from "./types.ts";
 
 const nonEmptyStringSchema = z.string().refine((value) => value.trim().length > 0);
 const nonNegativeIntegerSchema = z.number().int().nonnegative();

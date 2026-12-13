@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess,spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -379,7 +379,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     gateway.stdout?.on("data", recordLog);
     gateway.stderr?.on("data", recordLog);
 
-    let ready = false;
+    let isReady = false;
     for (let attempt = 0; attempt < 100; attempt++) {
         if (gateway.exitCode !== null || gateway.signalCode !== null) {
             throw new Error(`Supergateway exited before readiness: ${logs}`);
@@ -389,7 +389,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
                 signal: AbortSignal.timeout(1000)
             });
             if (response.ok) {
-                ready = true;
+                isReady = true;
                 break;
             }
         } catch {
@@ -397,7 +397,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         }
         await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    assert.ok(ready, `Supergateway did not become ready on port ${port}: ${logs}`);
+    assert.ok(isReady, `Supergateway did not become ready on port ${port}: ${logs}`);
 
     const [publishedSurface] = Object.values(parsedConfig.mcpServers);
     assert.ok(publishedSurface && "mcpServers" in publishedSurface);

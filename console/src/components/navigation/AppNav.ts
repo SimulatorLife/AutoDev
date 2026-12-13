@@ -1,8 +1,8 @@
 "use client";
 
-import { CANONICAL_NAV_GROUPS, type CanonicalNavGroup, type CanonicalNavGroupId, type CanonicalNavSection } from "../../lib/navigation.ts";
 import React from "react";
 
+import { CANONICAL_NAV_GROUPS, type CanonicalNavGroup, type CanonicalNavGroupId, type CanonicalNavSection } from "../../lib/navigation.ts";
 import { canonicalNavPath } from "../../lib/routes.ts";
 import { Button } from "../forms/Button.ts";
 import { Icon, navIcon } from "../icons/Icon.ts";

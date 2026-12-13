@@ -1,9 +1,9 @@
 "use client";
 
-import type { CanonicalNavSection } from "../../lib/navigation.ts";
 import { usePathname } from "next/navigation.js";
 import React from "react";
 
+import type { CanonicalNavSection } from "../../lib/navigation.ts";
 import { canonicalNavPath, canonicalSectionFromPath } from "../../lib/routes.ts";
 import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from "../forms/Button.ts";
 import { AppNav } from "../navigation/AppNav.ts";

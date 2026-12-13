@@ -7,7 +7,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseWorkspaceConfig, WORKSPACE_CONFIG_FILE, type WorkspacePlaytestApproval, type WorkspacePlaytestSection } from "@simulatorlife/autodev-core";
+import {
+    parseWorkspaceConfig,
+    WORKSPACE_CONFIG_FILE,
+    type WorkspacePlaytestApproval,
+    type WorkspacePlaytestSection
+} from "@simulatorlife/autodev-core";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 
 import { type PreparedPlaytestSandbox, preparePlaytestSandbox } from "../../src/playtesting/docker-sandbox.ts";
@@ -37,7 +42,10 @@ export function readFixturePlaytestSection(): WorkspacePlaytestSection {
 /**
 Write the fixture `autodev.jsonc` into a checkout, optionally edited first.
 */
-export function writeFixtureWorkspaceConfig(root: string, edit: (config: ReturnType<typeof readFixtureWorkspaceConfigObject>) => void = () => {}): void {
+export function writeFixtureWorkspaceConfig(
+    root: string,
+    edit: (config: ReturnType<typeof readFixtureWorkspaceConfigObject>) => void = () => {}
+): void {
     const config = readFixtureWorkspaceConfigObject();
     edit(config);
     writeFileSync(path.join(root, WORKSPACE_CONFIG_FILE), JSON.stringify(config, null, 2) + "\n");

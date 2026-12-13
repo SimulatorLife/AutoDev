@@ -548,10 +548,12 @@ test("Playtesting episode detail preserves generated operation failures", async 
             )) as typeof fetch
     });
     assert.equal(unavailable.kind, "http-error");
-    if (unavailable.kind === "http-error") {
-        assert.equal(unavailable.status, 503);
-        assert.equal(unavailable.code, "autodev_control_playtesting_visual_assignment_unavailable");
+    if (unavailable.kind !== "http-error") {
+        return;
     }
+
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.code, "autodev_control_playtesting_visual_assignment_unavailable");
 });
 
 test("Playtesting window fetch validates the exact episode, artifact, and step range", async () => {

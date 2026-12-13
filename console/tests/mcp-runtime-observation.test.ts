@@ -10,8 +10,8 @@ import { RecoveryBlockersPanel } from "../src/features/mcps/RecoveryBlockersPane
 import {
     McpCommandSchedulerEvidence,
     McpNativeTaskEvidence,
-    McpObservedTools,
     mcpNativeTasksLabel,
+    McpObservedTools,
     McpPendingActivity,
     mcpPendingCallsLabel,
     McpServerNativeTaskActivity

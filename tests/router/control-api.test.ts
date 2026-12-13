@@ -2,23 +2,18 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { Writable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Writable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import {
-    CONTROL_API_AGENTS_SCHEMA_ID,
     CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENTS_SCHEMA_ID,
     CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
-    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
-    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
-    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
-    CONTROL_API_PROVIDERS_OPERATION_NAME,
-    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
@@ -26,15 +21,20 @@ import {
     CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
     CONTROL_API_PERMISSIONS_SCHEMA_ID,
-    CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
-    CONTROL_API_SKILLS_OPERATION_NAME,
-    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
-    CONTROL_API_TOOLS_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
     CONTROL_API_ROUTING_OPERATION_NAME,
     CONTROL_API_ROUTING_SCHEMA_ID,
+    CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_TOOLS_OPERATION_NAME,
     controlApiAllocationSchema,
     controlApiModelsResponseSchema,
     type ControlApiProviderHealth,
@@ -49,22 +49,9 @@ import {
 import { GithubActionsAdapter, RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { parseRuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { CONTROL_API_PATHS, type ControlApiRequestOptions, didHandleControlApiRequest } from "@simulatorlife/autodev-runtime/control-api";
-import {
-    ProviderRoutingMutationError,
-    setControlApiProviderCheckSource,
-    updateProviderRoutingControl
-} from "../../runtime/src/control-api/provider-routing-mutations.ts";
-import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../../runtime/src/operations/autodev.ts";
-import { XacpxOrchestrationError } from "../../runtime/src/xacpx/orchestration-client.ts";
-import { setControlApiProviderHealthSource } from "@simulatorlife/autodev-runtime/control-api/provider-health";
 import { githubWorkflowsView, setGithubActionsAdapterForTests } from "@simulatorlife/autodev-runtime/control-api/github";
 import { setControlApiLiveAgentCountsSource } from "@simulatorlife/autodev-runtime/control-api/live-agent-source";
-import { readControlApiModelCatalog, setControlApiProviderModelDiscoverySource } from "../../runtime/src/control-api/model-catalog.ts";
-import {
-    readControlApiProviderModelsView,
-    readControlApiProvidersView,
-    setControlApiProviderQuotaAxiSource
-} from "../../runtime/src/control-api/provider-catalog.ts";
+import { setControlApiProviderHealthSource } from "@simulatorlife/autodev-runtime/control-api/provider-health";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 import { type RouterPersistence, setDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
@@ -75,7 +62,20 @@ import {
     setExecutionContractForTests
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 
+import { readControlApiModelCatalog, setControlApiProviderModelDiscoverySource } from "../../runtime/src/control-api/model-catalog.ts";
+import {
+    readControlApiProviderModelsView,
+    readControlApiProvidersView,
+    setControlApiProviderQuotaAxiSource
+} from "../../runtime/src/control-api/provider-catalog.ts";
+import {
+    ProviderRoutingMutationError,
+    setControlApiProviderCheckSource,
+    updateProviderRoutingControl
+} from "../../runtime/src/control-api/provider-routing-mutations.ts";
+import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../../runtime/src/operations/autodev.ts";
 import { ProviderModelDiscoveryService } from "../../runtime/src/providers/model-discovery.ts";
+import { XacpxOrchestrationError } from "../../runtime/src/xacpx/orchestration-client.ts";
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 
 // Disabling a role is a priority, not a boolean: `disabled` is a member of

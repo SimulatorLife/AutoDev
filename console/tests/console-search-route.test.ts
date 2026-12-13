@@ -48,16 +48,14 @@ async function withSearchRoute(
 test("console search API identifies partial failures and returns the available canonical source", async () => {
     const { response, requests } = await withSearchRoute("search-test-token", (url) =>
         Response.json(
-            url.endsWith("/control/operations/get-model-catalog")
-                ? {
+            ({
                       ok: true,
-                      data: {
+                      data: url.endsWith("/control/operations/get-model-catalog") ? {
                           schema: "autodev-control-models-v2",
                           source: "fixture",
                           models: []
-                      }
-                  }
-                : { ok: true, data: { schema: "unrecognized" } }
+                      } : { schema: "unrecognized" }
+                  })
         )
     );
     assert.equal(response.status, 200);

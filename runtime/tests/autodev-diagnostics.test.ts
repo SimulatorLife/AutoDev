@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,9 +11,9 @@ import {
     type SessionDiagnosticsReport
 } from "@simulatorlife/autodev-core";
 
-import { AutoDevelopmentDiagnosticsError, readAutoDevelopmentDiagnostics } from "../src/operations/autodev-diagnostics.ts";
-import type { AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
 import { compareSessionInvestigations } from "../src/mcp/autodev-investigation-compare.ts";
+import type { AutoDevelopmentDiagnosticsQuery } from "../src/operations/autodev.ts";
+import { AutoDevelopmentDiagnosticsError, readAutoDevelopmentDiagnostics } from "../src/operations/autodev-diagnostics.ts";
 
 const SESSION_ID = "01a0ba14-d54c-78f2-9367-3f80e9a8f75f";
 

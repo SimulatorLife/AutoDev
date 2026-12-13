@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 
 import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
-import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, z as IncurZod } from "incur";
+import type { z as IncurZod } from "incur";
+import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi } from "incur";
 
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, type AutoDevelopmentOperationPolicyMetadata } from "../operations/policy-metadata.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
@@ -425,8 +426,8 @@ function shouldRejectViewerMutation(
     policy: OperationPolicy,
     audit: AutoDevelopmentOperationsRouteOptions["audit"]
 ): boolean {
-    const operatorRequired = policy.requiredRole === "operator";
-    if (actor.role !== "viewer" || (!operatorRequired && !policy.mutation)) return false;
+    const isOperatorRequired = policy.requiredRole === "operator";
+    if (actor.role !== "viewer" || (!isOperatorRequired && !policy.mutation)) return false;
     const auditPolicy = policy.audit;
     const resource = operationAuditResource(policy, undefined);
     const workspaceId = auditPolicy?.workspaceId?.(undefined);
@@ -440,7 +441,7 @@ function shouldRejectViewerMutation(
         ...(changes !== undefined && { changes }),
         ...(workspaceId !== undefined && { workspaceId }),
         ...(resource !== null && { resource }),
-        ...(operatorRequired && { reason: auditPolicy?.failureReason?.(403, "autodev_control_api_forbidden") ?? "operator_required" })
+        ...(isOperatorRequired && { reason: auditPolicy?.failureReason?.(403, "autodev_control_api_forbidden") ?? "operator_required" })
     });
     sendOperationError(response, 403, "autodev_control_api_forbidden", "An operator role is required to run this operation.");
     return true;

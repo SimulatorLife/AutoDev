@@ -49,7 +49,7 @@ function render(
             diagnosticsFailure: null,
             spans,
             spansFailure: null,
-            ...(goalMcpUsage !== undefined ? { goalMcpUsage } : {}),
+            ...((goalMcpUsage !== undefined) && { goalMcpUsage }),
             spanHrefFor: () => "/usage"
         })
     );
@@ -578,14 +578,14 @@ test("native turn rows leave an unreported duration not observed", () => {
     const turnPosition = markup.indexOf(turnKey);
     const rowStart = markup.lastIndexOf("<tr", turnPosition);
     const rowEnd = markup.indexOf("</tr>", turnPosition);
-    assert.ok(rowStart >= 0 && rowEnd > rowStart);
+    assert.ok(rowStart !== -1 && rowEnd > rowStart);
     const row = markup.slice(rowStart, rowEnd);
     const cells = row
         .split(/<td[^>]*>/u)
         .slice(1)
         .map((cell) => {
             const cellEnd = cell.indexOf("</td>");
-            return cellEnd < 0 ? "" : cell.slice(0, cellEnd);
+            return cellEnd === -1 ? "" : cell.slice(0, cellEnd);
         });
     assert.match(cells[3] ?? "", /Not observed/u);
     assert.doesNotMatch(row, /nulls/u);
@@ -688,14 +688,14 @@ test("SessionDiagnosticsView distinguishes unavailable, empty and partial linked
     const goalPosition = partial.indexOf(goalId);
     const rowStart = partial.lastIndexOf("<tr", goalPosition);
     const rowEnd = partial.indexOf("</tr>", goalPosition);
-    assert.ok(rowStart >= 0 && rowEnd > rowStart);
+    assert.ok(rowStart !== -1 && rowEnd > rowStart);
     const goalRow = partial.slice(rowStart, rowEnd);
     const cells = goalRow
         .split(/<td[^>]*>/u)
         .slice(1)
         .map((cell) => {
             const cellEnd = cell.indexOf("</td>");
-            return cellEnd < 0 ? "" : cell.slice(0, cellEnd);
+            return cellEnd === -1 ? "" : cell.slice(0, cellEnd);
         });
     assert.equal(cells.length, 8);
     for (const cell of cells.slice(1)) assert.match(cell, /Not observed/u);
@@ -872,7 +872,7 @@ test("SessionDiagnosticsView keeps native turn coverage and measured duration st
     const turnPosition = missingDuration.indexOf("turn-missing-duration");
     const rowStart = missingDuration.lastIndexOf("<tr", turnPosition);
     const rowEnd = missingDuration.indexOf("</tr>", turnPosition);
-    assert.ok(rowStart >= 0 && rowEnd > rowStart);
+    assert.ok(rowStart !== -1 && rowEnd > rowStart);
     const turnRow = missingDuration.slice(rowStart, rowEnd);
     assert.match(turnRow, /Not observed/u);
     assert.doesNotMatch(turnRow, />0s</u);

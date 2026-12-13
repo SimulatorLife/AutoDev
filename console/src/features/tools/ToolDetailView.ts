@@ -183,13 +183,7 @@ function roleExposure(tool: ToolCatalogItem): React.JSX.Element {
     );
 }
 
-export function ToolDetailView({
-    tool,
-    coverage,
-    validity,
-    executionContractObserved,
-    usagePanel
-}: ToolDetailViewProperties): React.JSX.Element {
+export function ToolDetailView({ tool, coverage, validity, executionContractObserved, usagePanel }: ToolDetailViewProperties): React.JSX.Element {
     // The detail page is the one place the wire name is the whole subject: it is
     // the page's identity and the thing the URL addresses, so it is shown in full
     // rather than elided the way the list cell does beside its Source column.

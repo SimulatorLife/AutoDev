@@ -40,8 +40,8 @@ import {
     setTelemetryExporter,
     setTelemetryMetricExporterForTest
 } from "../src/router/telemetry.ts";
-import { AcpCompactionCollector, type AcpCompactionUpdate } from "../src/xacpx/compaction.ts";
 import { workspaceTelemetryKey } from "../src/telemetry/workspace-identity.ts";
+import { AcpCompactionCollector, type AcpCompactionUpdate } from "../src/xacpx/compaction.ts";
 import { XACPX_TURN_OBSERVATION } from "../src/xacpx/http.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 

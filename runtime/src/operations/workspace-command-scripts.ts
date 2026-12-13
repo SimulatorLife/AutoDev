@@ -7,18 +7,16 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { z } from "incur";
-
 import {
     WORKSPACE_CONFIG_FILE,
+    workspaceCatalogRemoveInputSchema,
     type WorkspaceCommandScriptsApproval,
     type WorkspaceCommandsSection,
     type WorkspaceScriptStatus,
-    workspaceScriptStatuses,
-    workspaceCatalogRemoveInputSchema
-} from "@simulatorlife/autodev-core";
+    workspaceScriptStatuses} from "@simulatorlife/autodev-core";
 import { ConfigRepository, readRepositoryWorkspaceId, readWorkspaceConfig } from "@simulatorlife/autodev-data";
 import { defaultWorkspaceCommandScriptsApprovalRoot, WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
+import { z } from "incur";
 
 const workspaceIdSchema = workspaceCatalogRemoveInputSchema.shape.workspaceId;
 
@@ -78,12 +76,7 @@ function approvalsRepository(environment: NodeJS.ProcessEnv): WorkspaceCommandSc
 Resolve the checkout using the operator's explicit path, the local catalog, or
 the current directory when it identifies the requested workspace.
 */
-function resolveCheckout(
-    repositoryRoot: string,
-    environment: NodeJS.ProcessEnv,
-    workspaceId: string,
-    checkoutPath: string | undefined
-): string {
+function resolveCheckout(repositoryRoot: string, environment: NodeJS.ProcessEnv, workspaceId: string, checkoutPath: string | undefined): string {
     if (checkoutPath !== undefined) {
         try {
             return realpathSync(checkoutPath);
@@ -148,17 +141,11 @@ function manifestScripts(checkout: string): ReadonlySet<string> | null {
         const parsed = JSON.parse(readFileSync(manifest, "utf8")) as { scripts?: Record<string, unknown> };
         return new Set(Object.keys(parsed.scripts ?? {}));
     } catch {
-        throw new WorkspaceCommandScriptsError(
-            "autodev_workspace_command_scripts_manifest_invalid",
-            `${manifest} is invalid.`
-        );
+        throw new WorkspaceCommandScriptsError("autodev_workspace_command_scripts_manifest_invalid", `${manifest} is invalid.`);
     }
 }
 
-function readApproval(
-    repository: WorkspaceCommandScriptsApprovalRepository,
-    workspaceId: string
-): WorkspaceCommandScriptsApproval | null {
+function readApproval(repository: WorkspaceCommandScriptsApprovalRepository, workspaceId: string): WorkspaceCommandScriptsApproval | null {
     try {
         return repository.read(workspaceId);
     } catch {
@@ -193,16 +180,16 @@ export function manageWorkspaceCommandScripts(
 ): WorkspaceCommandScriptsResult {
     const repository = approvalsRepository(environment);
     if (input.action === "revoke") {
-        let revoked: boolean;
+        let isRevoked: boolean;
         try {
-            revoked = repository.revoke(input.workspaceId);
+            isRevoked = repository.revoke(input.workspaceId);
         } catch {
             throw new WorkspaceCommandScriptsError(
                 "autodev_workspace_command_scripts_store_unavailable",
                 "Workspace command script approval storage is unavailable."
             );
         }
-        return { action: "revoke", workspaceId: input.workspaceId, revoked };
+        return { action: "revoke", workspaceId: input.workspaceId, revoked: isRevoked };
     }
 
     const checkout = resolveCheckout(repositoryRoot, environment, input.workspaceId, input.checkoutPath);

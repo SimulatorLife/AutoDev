@@ -14,6 +14,15 @@ import {
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     controlApiPlaytestingEpisodeDetailResponseSchema,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+    type PlaytestAdapterAssignmentManifest,
+    playtestAssignmentManifestHashInput,
+    type PlaytestBatch,
+    type PlaytestBatchAssignment,
+    type PlaytestComparison,
+    playtestCoverageManifestHashInput,
+    playtestCoveragePlanForRegistry,
+    type PlaytestEpisode,
+    type PlaytestLaunchRequest,
     PLAYTESTS_ASSIGNMENT_MANIFEST_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_COMPARISON_SCHEMA,
@@ -21,34 +30,25 @@ import {
     PLAYTESTS_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_MEASUREMENT_VERSION,
     PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
-    playtestAssignmentManifestHashInput,
-    playtestCoverageManifestHashInput,
-    playtestCoveragePlanForRegistry,
-    type PlaytestAdapterAssignmentManifest,
-    type PlaytestBatch,
-    type PlaytestBatchAssignment,
-    type PlaytestComparison,
-    type PlaytestEpisode,
-    type PlaytestLaunchRequest,
     type WorkspacePlaytestApproval
 } from "@simulatorlife/autodev-core";
 import { Cli, Mcp, Openapi } from "incur";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestingOperationsCli, type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
 import { playtestEpisodeReadOutputSchema } from "../src/playtesting/operation-output-schemas.ts";
 import { type PlaytestingRepositoryOps, type PlaytestMcpSession, type PlaytestRunControl } from "../src/playtesting/run-control.ts";
+import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import {
     commitFixtureCheckout,
     isolatedPlaytestPreparer,
     readFixturePlaytestSection,
     writeFixtureWorkspaceConfig
 } from "./support/playtest-checkout.ts";
-import { fixturePlaytestMetricRegistry } from "./support/playtesting-metric-registry.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { fixturePlaytestMetricRegistry } from "./support/playtesting-metric-registry.ts";
 
 const WORKSPACE_ID = "owner/fixture";
 const TRUSTED_ACTOR = "playtesting-parity-operator";
@@ -326,7 +326,9 @@ function makeReviewFixtures(artifacts: PlaytestArtifactStore): {
             coverageManifest,
             crossSessionCandidates: [],
             crossSessionSelectionSeed: "selection-" + episode.episodeId,
-            crossSessionInventoryHash: createHash("sha256").update("inventory-" + episode.episodeId).digest("hex"),
+            crossSessionInventoryHash: createHash("sha256")
+                .update("inventory-" + episode.episodeId)
+                .digest("hex"),
             rubricHash: FIXTURE_RUBRIC_HASH,
             measurementVersion: PLAYTESTS_MEASUREMENT_VERSION,
             traceHash: traceReference.sha256,
@@ -651,8 +653,8 @@ function makeDiscoveryFixtures(artifacts: PlaytestArtifactStore): {
 }
 
 function makeWorkspaceApproval(checkoutRoot: string): WorkspacePlaytestApproval {
-    const configuration = readFixturePlaytestSection().config;
-    const budget = configuration.budget;
+    const config = readFixturePlaytestSection().config;
+    const budget = config.budget;
     return {
         schema: "autodev-workspace-playtest-approval-v2",
         revision: 1,
@@ -663,9 +665,9 @@ function makeWorkspaceApproval(checkoutRoot: string): WorkspacePlaytestApproval 
         checkoutRoot,
         adapterImageDigest: "sha256:" + "c".repeat(64),
         workingDirectory: ".",
-        adapterCommand: [...configuration.adapter.command],
-        allowedScenarios: [...configuration.scenarios],
-        allowedPolicies: [...configuration.policies],
+        adapterCommand: [...config.adapter.command],
+        allowedScenarios: [...config.scenarios],
+        allowedPolicies: [...config.policies],
         limits: {
             cpuCores: 2,
             memoryBytes: 512 * 1024 * 1024,
@@ -675,7 +677,7 @@ function makeWorkspaceApproval(checkoutRoot: string): WorkspacePlaytestApproval 
             workerCount: budget.workers,
             episodeCount: budget.episodes,
             maxStepsPerEpisode: budget.maxStepsPerEpisode,
-            critiqueCount: configuration.analysis.maxReviewedSessions
+            critiqueCount: config.analysis.maxReviewedSessions
         },
         retentionDays: 30,
         issueReporting: "review",
@@ -690,14 +692,16 @@ function normalizePlaytestingParityResult(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(normalizePlaytestingParityResult);
     if (typeof value !== "object" || value === null) return value;
     const record = value as Record<string, unknown>;
-    const normalized = Object.fromEntries(Object.entries(record).map(([key, entry]) => [
-        key,
-        key === "createdAt" || key === "generatedAt"
-            ? "<operation timestamp>"
-            : key === "synthesisId" || key === "validityId"
-                ? "<generated identifier>"
-                : normalizePlaytestingParityResult(entry)
-    ]));
+    const normalized = Object.fromEntries(
+        Object.entries(record).map(([key, entry]) => [
+            key,
+            key === "createdAt" || key === "generatedAt"
+                ? "<operation timestamp>"
+                : key === "synthesisId" || key === "validityId"
+                  ? "<generated identifier>"
+                  : normalizePlaytestingParityResult(entry)
+        ])
+    );
     if (record.kind === "policy-validity" && typeof record.id === "string") normalized.id = "<generated identifier>";
     return normalized;
 }
@@ -792,18 +796,10 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         readonly actor: string;
         readonly role: string;
     }> = [];
-    const recordAuthority = (
-        operation: string,
-        session: { readonly actor: string; readonly role: string },
-        workspaceId: string
-    ): void => {
+    const recordAuthority = (operation: string, session: { readonly actor: string; readonly role: string }, workspaceId: string): void => {
         authorityCalls.push({ operation, workspaceId, actor: session.actor, role: session.role });
     };
-    const recordControlCall = (
-        operation: string,
-        session: { readonly actor: string; readonly role: string },
-        workspaceId: string
-    ): void => {
+    const recordControlCall = (operation: string, session: { readonly actor: string; readonly role: string }, workspaceId: string): void => {
         controlCalls.push({ operation, workspaceId, actor: session.actor, role: session.role });
     };
     const playtestRepository = {
@@ -818,8 +814,8 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         },
         listFindings: async () => ({ rows: [], total: 0, nextCursor: null }),
         listComparisons: async (filters: Readonly<Record<string, unknown>>) => {
-            const matches = filters.benchmarkId === comparison.benchmarkId && filters.experimentId === comparison.experimentId;
-            return { rows: matches ? [comparison] : [], total: matches ? 1 : 0, nextCursor: null };
+            const isMatches = filters.benchmarkId === comparison.benchmarkId && filters.experimentId === comparison.experimentId;
+            return { rows: isMatches ? [comparison] : [], total: isMatches ? 1 : 0, nextCursor: null };
         },
         getEpisode: async (_workspaceId: string, episodeId: string) => episodes.get(episodeId) ?? null,
         getBatch: async (_workspaceId: string, batchId: string) => batches.get(batchId) ?? null,
@@ -854,7 +850,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     };
     const sessionProvider = { current: () => currentSession };
     const approvalRepository = {
-        read: (workspaceId: string) => workspaceId === WORKSPACE_ID ? approved : null
+        read: (workspaceId: string) => (workspaceId === WORKSPACE_ID ? approved : null)
     } as unknown as NonNullable<PlaytestMcpOptions["approvalRepository"]>;
     const playtestRunControl = {
         listActiveRuns: async (session: PlaytestMcpSession, workspaceId: string) => {
@@ -884,11 +880,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             recordControlCall("decideComparison", session, workspaceId);
             return comparison;
         },
-        prepareCrossSessionReview: async (
-            session: PlaytestMcpSession,
-            workspaceId: string,
-            episodeIds: readonly string[]
-        ) => {
+        prepareCrossSessionReview: async (session: PlaytestMcpSession, workspaceId: string, episodeIds: readonly string[]) => {
             recordControlCall("prepareCrossSessionReview", session, workspaceId);
             return {
                 packets: [],
@@ -901,11 +893,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
                 budget: []
             };
         },
-        lookupRunByRequest: async (
-            session: PlaytestMcpSession,
-            workspaceId: string,
-            requestId: string
-        ) => {
+        lookupRunByRequest: async (session: PlaytestMcpSession, workspaceId: string, requestId: string) => {
             recordAuthority("lookupRequest", session, workspaceId);
             return {
                 requestId,
@@ -941,15 +929,17 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             unsupportedApprovedPolicies: [],
             configurationStatus: "validated" as const,
             maxBatchAssignments: 1,
-            runnableAssignments: [{
-                scenarioId: "tutorial",
-                scenarioFamily: "tutorial",
-                policyId: "random",
-                policyVersion: "1",
-                cohort: "fixture",
-                strategy: "random",
-                maxStepsPerEpisode: 1
-            }],
+            runnableAssignments: [
+                {
+                    scenarioId: "tutorial",
+                    scenarioFamily: "tutorial",
+                    policyId: "random",
+                    policyVersion: "1",
+                    cohort: "fixture",
+                    strategy: "random",
+                    maxStepsPerEpisode: 1
+                }
+            ],
             admissibleSeeds: null,
             policyProfiles: [{ policyId: "random", version: "1", cohort: "fixture", strategy: "random" }],
             limits: approved.limits,
@@ -1136,9 +1126,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         workspaceId: WORKSPACE_ID,
         episodeId: DISCOVERY_EPISODE_ID
     });
-    const discoveryPreparationError = discoveryPreparationResult.content
-        .map((block) => block.text)
-        .join("\n");
+    const discoveryPreparationError = discoveryPreparationResult.content.map((block) => block.text).join("\n");
     assert.notEqual(
         discoveryPreparationResult.isError,
         true,
@@ -1162,18 +1150,22 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         packetArtifactId: discoveryPreparation.packetArtifact.artifactId,
         packetSha256: discoveryPreparation.packetArtifact.sha256,
         chronologicalSummary: "The visible stage choice remained on the race setup screen.",
-        observations: [{
-            hypothesisId: "observation-operation-parity",
-            status: "hypothesis",
-            text: "The race setup displayed a selectable Stage 1 button.",
-            evidenceRefs: [discoveryEvidence]
-        }],
-        interpretations: [{
-            hypothesisId: "interpretation-operation-parity",
-            status: "not-observed",
-            text: "The selected stage did not visibly advance to the race.",
-            evidenceRefs: [discoveryEvidence]
-        }],
+        observations: [
+            {
+                hypothesisId: "observation-operation-parity",
+                status: "hypothesis",
+                text: "The race setup displayed a selectable Stage 1 button.",
+                evidenceRefs: [discoveryEvidence]
+            }
+        ],
+        interpretations: [
+            {
+                hypothesisId: "interpretation-operation-parity",
+                status: "not-observed",
+                text: "The selected stage did not visibly advance to the race.",
+                evidenceRefs: [discoveryEvidence]
+            }
+        ],
         alternativeExplanations: [],
         experiments: []
     };
@@ -1328,8 +1320,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             input: discoveryReviewInput,
             role: "playtest-analyst",
             session: discoverySession,
-            cliProtocolException:
-                "Incur's native argv parser collects array values as strings and does not decode nested evidence objects."
+            cliProtocolException: "Incur's native argv parser collects array values as strings and does not decode nested evidence objects."
         },
         {
             command: "submitReview",
@@ -1359,29 +1350,29 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             },
             role: "playtest-analyst",
             session: confirmatorySession,
-            cliProtocolException:
-                "Incur's native argv parser collects array values as strings and does not decode nested evidence objects."
+            cliProtocolException: "Incur's native argv parser collects array values as strings and does not decode nested evidence objects."
         },
         {
             command: "submitCrossSessionSynthesis",
             mcpName: "playtest.submitCrossSessionSynthesis",
             input: {
                 summary: "Both selected sessions record the same fixture event.",
-                claims: [{
-                    kind: "pattern",
-                    text: "The same event is present in both selected sessions.",
-                    evidenceRefs: reviewFixtures.packets.map(({ episode, packet }) => ({
-                        episodeId: episode.episodeId,
-                        packetId: packet.packetId,
-                        locator: { kind: "episode", id: episode.episodeId }
-                    }))
-                }],
+                claims: [
+                    {
+                        kind: "pattern",
+                        text: "The same event is present in both selected sessions.",
+                        evidenceRefs: reviewFixtures.packets.map(({ episode, packet }) => ({
+                            episodeId: episode.episodeId,
+                            packetId: packet.packetId,
+                            locator: { kind: "episode", id: episode.episodeId }
+                        }))
+                    }
+                ],
                 experiments: []
             },
             role: "playtest-analyst",
             session: confirmatorySession,
-            cliProtocolException:
-                "Incur's native argv parser collects array values as strings and does not decode nested evidence objects."
+            cliProtocolException: "Incur's native argv parser collects array values as strings and does not decode nested evidence objects."
         },
         {
             command: "policyValidity",
@@ -1404,7 +1395,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     const operationNamesInParityCases = [...new Set(requiredInputOperations.map((operation) => operation.mcpName))].sort(
         OPERATION_NAME_COLLATOR.compare
     );
-    const requiredInputFixtureExceptions: readonly string[] = [];
+    const requiredInputFixtureExceptions: ReadonlySet<string> = new Set();
     const cliProtocolExceptions = [
         "playtest.run",
         "playtest.branch",
@@ -1421,8 +1412,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         "only the object-valued launch and evidence operations use the documented Incur CLI encoding exception"
     );
     const globalInputSchema = Cli.toGlobals.get(playtestingCli)?.schema as
-        | { readonly safeParse?: (value: unknown) => { readonly success: boolean } }
-        | undefined;
+        { readonly safeParse?: (value: unknown) => { readonly success: boolean } } | undefined;
     const requiredMcpToolNames = canonicalMcpTools
         .filter((tool) => {
             const command = (tool as unknown as { readonly command: Record<string, unknown> }).command;
@@ -1435,7 +1425,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         .map((tool) => tool.name)
         .sort(OPERATION_NAME_COLLATOR.compare);
     assert.equal(
-        operationNamesInParityCases.filter((name) => requiredInputFixtureExceptions.includes(name)).length,
+        operationNamesInParityCases.filter((name) => requiredInputFixtureExceptions.has(name)).length,
         0,
         "required-input operation cases and protocol-specific exceptions do not overlap"
     );
@@ -1456,7 +1446,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     const latestReviewSchemaStart = readEpisodeOpenApi.indexOf(JSON.stringify("latestReview"));
     const latestDiscoveryReviewSchemaStart = readEpisodeOpenApi.indexOf(JSON.stringify("latestDiscoveryReview"));
     const visualAssignmentSchemaStart = readEpisodeOpenApi.indexOf(JSON.stringify("visualAssignment"));
-    assert.ok(latestReviewSchemaStart >= 0 && latestDiscoveryReviewSchemaStart > latestReviewSchemaStart);
+    assert.ok(latestReviewSchemaStart !== -1 && latestDiscoveryReviewSchemaStart > latestReviewSchemaStart);
     assert.ok(visualAssignmentSchemaStart > latestDiscoveryReviewSchemaStart);
 
     const latestReviewSchema = readEpisodeOpenApi.slice(latestReviewSchemaStart, latestDiscoveryReviewSchemaStart);
@@ -1544,7 +1534,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             currentSession = { ...currentSession, role: operation.role, ...operation.session };
             try {
                 const cliArguments = Object.entries(operation.input).flatMap(([name, value]) => {
-                    const flag = "--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase());
+                    const flag = "--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase());
                     if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
                         return value.flatMap((entry) => [flag, entry]);
                     }
@@ -1660,11 +1650,11 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         requiredInputOperations.flatMap((operation) =>
             operation.authorityCall
                 ? Array.from({ length: 3 }, () => ({
-                        operation: operation.authorityCall,
-                        workspaceId: WORKSPACE_ID,
-                        actor: TRUSTED_ACTOR,
-                        role: operation.role
-                    }))
+                      operation: operation.authorityCall,
+                      workspaceId: WORKSPACE_ID,
+                      actor: TRUSTED_ACTOR,
+                      role: operation.role
+                  }))
                 : []
         ),
         "launch lookup, wait, and cancellation preserve their authorized runtime actor on every surface"
@@ -1674,11 +1664,11 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         requiredInputOperations.flatMap((operation) =>
             operation.controlCall
                 ? Array.from({ length: operation.cliProtocolException ? 2 : 3 }, () => ({
-                        operation: operation.controlCall,
-                        workspaceId: WORKSPACE_ID,
-                        actor: TRUSTED_ACTOR,
-                        role: operation.role
-                    }))
+                      operation: operation.controlCall,
+                      workspaceId: WORKSPACE_ID,
+                      actor: TRUSTED_ACTOR,
+                      role: operation.role
+                  }))
                 : []
         ),
         "run, branch, comparison decisions, and cross-session preparation reach the same run-control seam on every surface"

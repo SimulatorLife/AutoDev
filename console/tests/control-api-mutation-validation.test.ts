@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-    type WorkspacePlaytestApprovalApproveSubmission,
-    type WorkspacePlaytestApprovalRevokeSubmission,
     postWorkspacePlaytestApproval,
     postWorkspacePlaytestRevocation,
     refreshProvider,
@@ -11,8 +9,9 @@ import {
     updateModelEnablement,
     updateProviderHost,
     updateProviderLimits,
-    updateProviderRouting
-} from "../src/lib/server/control-api.ts";
+    updateProviderRouting,
+    type WorkspacePlaytestApprovalApproveSubmission,
+    type WorkspacePlaytestApprovalRevokeSubmission} from "../src/lib/server/control-api.ts";
 
 const CONFIG = {
     baseUrl: "http://127.0.0.1:4101",

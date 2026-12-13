@@ -1,16 +1,16 @@
 import {
     buildReconciliationView,
     CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
-    controlApiAgentEnablementPatchResponseSchema,
     type ControlApiAgentEnablementPatchResponse,
+    controlApiAgentEnablementPatchResponseSchema,
     type ControlApiAgentEnablementUpdateOptions
 } from "@simulatorlife/autodev-core";
 
+import { ROUTING_POLICY } from "../router/routing-state.ts";
+import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
+import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
 import { AGENT_ENABLEMENT_AUDIT_ACTION, agentAuditResource, agentEnablementRevision, agentEnablementView } from "./agents-catalog.ts";
 import { auditMutation, historyForResource } from "./operation-audit.ts";
-import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
-import { ROUTING_POLICY } from "../router/routing-state.ts";
-import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
 
 export class AgentEnablementMutationError extends Error {
     readonly code: string;
@@ -89,7 +89,7 @@ export async function updateAgentEnablement(
             throw mutationFailure("autodev_control_api_agent_enablement_conflict", "Agent state changed after it was read; reload and retry.");
         }
 
-        const previous = enabled === true;
+        const isPrevious = enabled === true;
         let response: ControlApiAgentEnablementPatchResponse;
         try {
             if (!ROUTING_POLICY.setAgentEnabled(role, options.enabled)) throw new Error("Agent has no configured router alias.");
@@ -108,7 +108,7 @@ export async function updateAgentEnablement(
                 schema: CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
                 role,
                 enabled: options.enabled,
-                previous,
+                previous: isPrevious,
                 revision,
                 actor,
                 reconciliation: buildReconciliationView({
@@ -127,15 +127,15 @@ export async function updateAgentEnablement(
             await persistRoutingPolicy();
         } catch {
             try {
-                ROUTING_POLICY.setAgentEnabled(role, previous);
+                ROUTING_POLICY.setAgentEnabled(role, isPrevious);
             } catch {
                 // Preserve the original failure; the audit record below captures it.
             }
-            auditAgentEnablement(actor, role, "error", { enabled: options.enabled, previous }, "persistence_failed");
+            auditAgentEnablement(actor, role, "error", { enabled: options.enabled, previous: isPrevious }, "persistence_failed");
             throw mutationFailure("autodev_control_api_persistence_failed", "Agent change could not be persisted.");
         }
 
-        auditAgentEnablement(actor, role, "ok", { enabled: options.enabled, previous }, undefined, response);
+        auditAgentEnablement(actor, role, "ok", { enabled: options.enabled, previous: isPrevious }, undefined, response);
         return response;
     });
 }

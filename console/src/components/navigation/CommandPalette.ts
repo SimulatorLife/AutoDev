@@ -1,8 +1,8 @@
 "use client";
 
-import type { CanonicalNavSection } from "../../lib/navigation.ts";
 import React from "react";
 
+import type { CanonicalNavSection } from "../../lib/navigation.ts";
 import { Icon } from "../icons/Icon.ts";
 import type * as CommandPaletteDialogExports from "./CommandPaletteDialog.ts";
 

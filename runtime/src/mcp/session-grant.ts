@@ -106,9 +106,9 @@ export function issueSessionAttributionContext(
     if (!grant || grant.runtimeSession !== true) return null;
     const provider = typeof context.provider === "string" ? context.provider.trim() : "";
     const model = typeof context.model === "string" ? context.model.trim() : "";
-    const invalidProvider = context.provider != null && (provider.length === 0 || provider.length > ATTRIBUTION_VALUE_MAX_LENGTH);
-    const invalidModel = context.model != null && (model.length === 0 || model.length > ATTRIBUTION_VALUE_MAX_LENGTH);
-    if (invalidProvider || invalidModel) return null;
+    const isInvalidProvider = context.provider != null && (provider.length === 0 || provider.length > ATTRIBUTION_VALUE_MAX_LENGTH);
+    const isInvalidModel = context.model != null && (model.length === 0 || model.length > ATTRIBUTION_VALUE_MAX_LENGTH);
+    if (isInvalidProvider || isInvalidModel) return null;
     if (!provider && !model) return null;
     return issueSignedToken(secret, ATTRIBUTION_CONTEXT_VERSION, attributionContextSchema, {
         grantDigest: digestGrant(grantToken),

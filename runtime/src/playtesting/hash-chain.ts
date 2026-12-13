@@ -37,11 +37,7 @@ is the canonical JSON of its own section: comments, formatting and every
 other section (`commands` included) leave a batch's identity unchanged.
 `check`, `--write-hashes` and the approved-config loader all derive them here.
 */
-export function playtestSectionDigests(section: {
-    readonly config: unknown;
-    readonly rubric: unknown;
-    readonly conformance: unknown;
-}): {
+export function playtestSectionDigests(section: { readonly config: unknown; readonly rubric: unknown; readonly conformance: unknown }): {
     readonly configHash: string;
     readonly rubricHash: string;
     readonly conformanceFixtureHash: string | null;

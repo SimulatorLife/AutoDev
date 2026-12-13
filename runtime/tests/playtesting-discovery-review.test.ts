@@ -26,8 +26,8 @@ import type { WorkspaceCatalogRead } from "@simulatorlife/autodev-data";
 import type { PlaytestAnalystProcess, PlaytestAnalystProcessInput, PlaytestAnalystProcessResult } from "../src/playtesting/analyst-process.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { preparePlaytestDiscoveryEvidencePacket } from "../src/playtesting/discovery-review.ts";
-import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 const WORKSPACE = "SimulatorLife/RacingGame";
 const BATCH_ID = "batch-0123456789abcdef-rest";

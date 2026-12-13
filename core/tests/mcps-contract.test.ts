@@ -3,6 +3,11 @@ import test from "node:test";
 
 import type { z } from "zod";
 
+import type {
+    mcpApprovedCatalogueSchema,
+    mcpServerTransportSchema,
+    mcpTargetOverrideSchema
+} from "../src/control-api/mcps.ts";
 import {
     CHATGPT_TUNNEL_SCHEMA_ID,
     chatgptTunnelMutationSchema,
@@ -14,10 +19,7 @@ import {
     controlApiMcpAppliedResponseSchema,
     controlApiMcpRuntimeResponseSchema,
     controlApiMcpServerPatchRequestSchema,
-    controlApiMcpsResponseSchema,
-    mcpApprovedCatalogueSchema,
-    mcpServerTransportSchema,
-    mcpTargetOverrideSchema
+    controlApiMcpsResponseSchema
 } from "../src/control-api/mcps.ts";
 import type { McpServerApprovedCatalogue, McpServerTransport, McpTargetOverride } from "../src/mcps/types.ts";
 

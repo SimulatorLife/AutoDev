@@ -112,17 +112,15 @@ async function call(
     assert.equal(repository.rootDirectory(), path.join(root, "workspaces", "playtesting-approvals"));
     const requestBody = body === undefined ? undefined : { workspaceId: WORKSPACE_ID, ...body };
     const response = responseRecorder();
-    await didHandleControlApiRequest(
-        request(method, route, actor, requestBody),
-        response,
-        new URL(route, "http://127.0.0.1").pathname,
-        { repositoryRoot: root, codexHome: root }
-    );
+    await didHandleControlApiRequest(request(method, route, actor, requestBody), response, new URL(route, "http://127.0.0.1").pathname, {
+        repositoryRoot: root,
+        codexHome: root
+    });
     const envelope = JSON.parse(response.body || "{}") as Record<string, unknown>;
     return {
         status: response.statusCode,
         headers: response.headers,
-        body: typeof envelope.data === "object" && envelope.data !== null ? envelope.data as Record<string, unknown> : envelope
+        body: typeof envelope.data === "object" && envelope.data !== null ? (envelope.data as Record<string, unknown>) : envelope
     };
 }
 

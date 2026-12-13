@@ -81,8 +81,8 @@ import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { chatgptTunnelMutationSchema } from "../src/shared/core-contract.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
-import { MCP_SERVER_AUTODEV } from "../src/shared/tool-names.ts";
 import { localAdmissionPaths } from "../src/shared/local-admission.ts";
+import { MCP_SERVER_AUTODEV } from "../src/shared/tool-names.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-path.ts";
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
@@ -1532,21 +1532,23 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
             runtimeSources,
             supergatewaySources,
             running,
-            gatewayDeps: fixtureGatewayDeps
+            gatewayDeps: fixtureGatewayDependencies
         } = serviceFixture(root);
         const runtimeLink = path.join(codexHome, "src");
         const alternateRuntimeSource = path.join(root, "alternate-runtime");
         mkdirSync(alternateRuntimeSource);
-        let advancedRuntimeLink = false;
-        const gatewayDeps: McpGatewayDependencies = {
-            ...fixtureGatewayDeps,
+        let isAdvancedRuntimeLink = false;
+        const gatewayDependencies: McpGatewayDependencies = {
+            ...fixtureGatewayDependencies,
             run: (command, arguments_, options) => {
-                fixtureGatewayDeps.run!(command, arguments_, options);
-                if (!advancedRuntimeLink && arguments_[0]?.endsWith("chatgpt-supergateway-probe.ts")) {
-                    rmSync(runtimeLink);
-                    symlinkSync(alternateRuntimeSource, runtimeLink);
-                    advancedRuntimeLink = true;
+                fixtureGatewayDependencies.run!(command, arguments_, options);
+                if (isAdvancedRuntimeLink || !arguments_[0]?.endsWith("chatgpt-supergateway-probe.ts")) {
+                    return;
                 }
+
+                rmSync(runtimeLink);
+                symlinkSync(alternateRuntimeSource, runtimeLink);
+                isAdvancedRuntimeLink = true;
             }
         };
         const directory = path.join(codexHome, "mcp-gateway");
@@ -1557,7 +1559,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
             PATH: "/bin",
             AUTODEV_MCP_GATEWAY_WORKSPACE: workspace
         };
-        const first = await ensureMcpGateway(paths, environment, undefined, gatewayDeps);
+        const first = await ensureMcpGateway(paths, environment, undefined, gatewayDependencies);
         assert.equal(first.mcpPort, 3312);
         assert.equal(first.workspace, workspace);
         assert.equal(first.role, "orchestrator");
@@ -1568,7 +1570,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.ok(supergatewaySources.every((source) => source === runtimeSource));
         assert.ok(runtimeSources.length > 0);
         assert.ok(runtimeSources.every((source) => source === runtimeSource));
-        assert.equal(advancedRuntimeLink, true);
+        assert.equal(isAdvancedRuntimeLink, true);
         assert.ok(
             readFileSync(plistFile, "utf8").includes(path.join(runtimeSource, "cli", "mcp-gateway-service.ts")),
             "candidate LaunchAgent stays on the generation that ran its preflight"
@@ -1624,12 +1626,12 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         assert.ok(first.grants.filesystem!.includes("write_file"));
         assert.ok(first.grants.xacpx!.includes("delegate_request"));
         assert.match(first.policyFile, /\.rulesync\/permissions\.jsonc$/u);
-        assert.equal(await isMcpGatewayReady(paths, gatewayDeps), true);
+        assert.equal(await isMcpGatewayReady(paths, gatewayDependencies), true);
         assert.equal(
             await isMcpGatewayReady(paths, {
-                ...gatewayDeps,
+                ...gatewayDependencies,
                 launchValues: () => ({
-                    ...gatewayDeps.launchValues(paths),
+                    ...gatewayDependencies.launchValues(paths),
                     nodeBin: path.join(root, "new-supported-node")
                 })
             }),
@@ -1640,7 +1642,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // A second reconcile with an unchanged policy restarts nothing.
         const count = events.length;
         const unchanged = privateRead(stateFile);
-        await ensureMcpGateway(paths, { HOME: paths.home, PATH: "/bin" }, undefined, gatewayDeps);
+        await ensureMcpGateway(paths, { HOME: paths.home, PATH: "/bin" }, undefined, gatewayDependencies);
         assert.equal(events.length, count);
         assert.equal(privateRead(stateFile), unchanged);
 
@@ -1650,7 +1652,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // approval is a policy input: it re-reviews the grants.
         const approvedHomes: string[] = [];
         const approved = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
-            ...gatewayDeps,
+            ...gatewayDependencies,
             commandCatalogue: (runtimeHome) => {
                 approvedHomes.push(runtimeHome);
                 return "sha256:approved-fixture";
@@ -1675,10 +1677,10 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // lacks. The gateway grants only what the Commands backend serves, so
         // its preflight matches the backend instead of failing the install.
         const pending = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
-            ...gatewayDeps,
+            ...gatewayDependencies,
             commandCatalogue: () => "sha256:previously-approved-fixture",
             discoverTools: async (server, ...rest) =>
-                server === "commands" ? ["git_status", "test", "not_in_role_contract"] : gatewayDeps.discoverTools!(server, ...rest)
+                server === "commands" ? ["git_status", "test", "not_in_role_contract"] : gatewayDependencies.discoverTools!(server, ...rest)
         });
         assert.deepEqual(pending.grants.commands, ["git_status", "test"]);
 
@@ -1686,12 +1688,12 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // no xacpx) with GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY available admits the
         // exact smart-role MCP servers.
         const smart = await ensureMcpGateway(paths, { HOME: paths.home, AUTODEV_MCP_GATEWAY_ROLE: "smart" }, undefined, {
-            ...gatewayDeps,
+            ...gatewayDependencies,
             hasSecret: (name) => name === "CONTEXT7_API_KEY" || name === "GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY",
             discoverTools: async (server, ...rest) =>
                 server === "googleDeveloperKnowledge"
                     ? ["search_documents", "get_documents", "answer_query"]
-                    : gatewayDeps.discoverTools!(server, ...rest)
+                    : gatewayDependencies.discoverTools!(server, ...rest)
         });
         assert.equal(smart.role, "smart");
         assert.equal(smart.grants.xacpx, undefined);
@@ -1705,10 +1707,10 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         const before = readFileSync(plistFile, "utf8");
         await assert.rejects(
             ensureMcpGateway(paths, { HOME: paths.home, AUTODEV_MCP_GATEWAY_ROLE: "orchestrator" }, undefined, {
-                ...gatewayDeps,
+                ...gatewayDependencies,
                 run: (command, arguments_, options) => {
                     if (arguments_.at(-1) === "--checkConfig") throw new Error("fixture config rejected");
-                    gatewayDeps.run(command, arguments_, options);
+                    gatewayDependencies.run(command, arguments_, options);
                 }
             }),
             /MCP gateway setup failed \(supergateway config check\): fixture config rejected; previous service configuration retained\. The candidate failed before service restart; this error is from the current attempt\./u
@@ -1721,7 +1723,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         const drainCount = events.length;
         await assert.rejects(
             ensureMcpGateway(paths, { HOME: paths.home, AUTODEV_MCP_GATEWAY_ROLE: "orchestrator" }, undefined, {
-                ...gatewayDeps,
+                ...gatewayDependencies,
                 drainCommands: async () => {
                     throw new Error("fixture commands did not settle");
                 }
@@ -1736,7 +1738,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         // /readyz alone is insufficient: a live gateway with an omitted
         // upstream must fail qualification and preserve the prior generation.
         const inventoryFailure = {
-            ...gatewayDeps,
+            ...gatewayDependencies,
             verifyPublishedInventory: async () => {
                 throw new Error("fixture live inventory omitted XACPX");
             }
@@ -1759,7 +1761,7 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
                     HOME: paths.home,
                     AUTODEV_CHATGPT_TUNNEL_API_KEY: "never-forwarded"
                 },
-                { spawnProcess, backend: gatewayDeps.backend, discoveryProbe: withXacpxDiscoveryProbe }
+                { spawnProcess, backend: gatewayDependencies.backend, discoveryProbe: withXacpxDiscoveryProbe }
             ),
             1,
             "an unexpected Supergateway exit fails the job so launchd restarts it"
@@ -1777,12 +1779,12 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
         const discovered: string[] = [];
         const recordingDiscovery: NonNullable<McpGatewayDependencies["discoverTools"]> = async (server, ...rest) => {
             discovered.push(server);
-            return server === "github" ? ["get_me", "search_repositories"] : gatewayDeps.discoverTools!(server, ...rest);
+            return server === "github" ? ["get_me", "search_repositories"] : gatewayDependencies.discoverTools!(server, ...rest);
         };
-        const withoutToken = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, { ...gatewayDeps, discoverTools: recordingDiscovery });
+        const withoutToken = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, { ...gatewayDependencies, discoverTools: recordingDiscovery });
         assert.ok(!discovered.includes("github"), discovered.join(", "));
         const withToken = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
-            ...gatewayDeps,
+            ...gatewayDependencies,
             hasSecret: (name) => name === "CONTEXT7_API_KEY" || name === "AUTODEV_GITHUB_TOKEN",
             discoverTools: recordingDiscovery
         });
@@ -1804,16 +1806,16 @@ test("gateway AutoDev inventory discovery repairs stale reviews and retains the 
 
         const requiredTools = roleContract("orchestrator").mcpTools?.[MCP_SERVER_AUTODEV] ?? [];
         assert.deepEqual(requiredTools, ["list-model-providers", "update-provider-routing"]);
-        let discoveredAutoDev = 0;
-        let autoDevDiscoveryEnvironment: NodeJS.ProcessEnv | undefined;
-        let autoDevTools: readonly string[] = requiredTools;
+        let discoveredAutoDevelopment = 0;
+        let autoDevelopmentDiscoveryEnvironment: NodeJS.ProcessEnv | undefined;
+        let autoDevelopmentTools: readonly string[] = requiredTools;
         const dependencies: McpGatewayDependencies = {
             ...gatewayDeps,
             discoverTools: async (server, ...rest) => {
                 if (server === MCP_SERVER_AUTODEV) {
-                    discoveredAutoDev += 1;
-                    autoDevDiscoveryEnvironment = rest[4];
-                    return [...autoDevTools];
+                    discoveredAutoDevelopment += 1;
+                    autoDevelopmentDiscoveryEnvironment = rest[4];
+                    return [...autoDevelopmentTools];
                 }
                 return gatewayDeps.discoverTools!(server, ...rest);
             }
@@ -1826,9 +1828,9 @@ test("gateway AutoDev inventory discovery repairs stale reviews and retains the 
         };
         const first = await ensureMcpGateway(paths, environment, undefined, dependencies);
         assert.deepEqual(first.reviewed[MCP_SERVER_AUTODEV], requiredTools);
-        assert.equal(discoveredAutoDev, 1, "the AutoDev operation server must be discovered on the first review");
+        assert.equal(discoveredAutoDevelopment, 1, "the AutoDev operation server must be discovered on the first review");
         assert.equal(
-            autoDevDiscoveryEnvironment?.AUTODEV_DISABLE_KEYCHAIN,
+            autoDevelopmentDiscoveryEnvironment?.AUTODEV_DISABLE_KEYCHAIN,
             "1",
             "install-time AutoDev tools/list must not prompt for or read operator Keychain credentials"
         );
@@ -1845,13 +1847,13 @@ test("gateway AutoDev inventory discovery repairs stale reviews and retains the 
         const plistFile = path.join(paths.home, "Library", "LaunchAgents", MCP_GATEWAY_LABEL + ".plist");
         const activePlist = readFileSync(plistFile, "utf8");
         const eventCount = events.length;
-        autoDevTools = [];
+        autoDevelopmentTools = [];
 
         await assert.rejects(
             ensureMcpGateway(paths, environment, undefined, dependencies),
             /required AutoDev operation inventory is incomplete.*list-model-providers.*update-provider-routing/u
         );
-        assert.equal(discoveredAutoDev, 2, "an incomplete cached AutoDev review must force rediscovery");
+        assert.equal(discoveredAutoDevelopment, 2, "an incomplete cached AutoDev review must force rediscovery");
         assert.equal(events.length, eventCount, "a failed AutoDev review must not restart the gateway");
         assert.equal(readMcpGatewayState(codexHome)?.generation, first.generation);
         assert.equal(privateRead(stateFile), staleStateText);

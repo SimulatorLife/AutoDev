@@ -11,7 +11,6 @@ import { PLAYTEST_LAUNCH_REQUEST_SCHEMA, type PlaytestLaunchRequest } from "@sim
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestControlApiRunClient, playtestControlApiRunClientFromEnvironment } from "../src/playtesting/control-api-run-control-client.ts";
-import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import {
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
@@ -20,6 +19,7 @@ import {
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
+import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 const nextLaunchRequestId = (() => {
     let launchRequestCounter = 0;

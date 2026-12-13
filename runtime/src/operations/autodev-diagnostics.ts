@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { exactTaskId, safeAutoDevelopmentSessionId, type DelegatedTaskLookup } from "@simulatorlife/autodev-core";
+import { type DelegatedTaskLookup,exactTaskId, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import {
     buildSessionDiagnosticsReport,
     hookDenialsResponse,
@@ -132,13 +132,17 @@ export async function readAutoDevelopmentDiagnostics(
                 ...(routerStatus !== null && { routerStatus })
             });
         }
-        case "recent":
+        case "recent": {
             return listRecentSessionsResponse(rolloutRoots(root), query.limit, routerLog, root);
-        case "scan":
+        }
+        case "scan": {
             return scanRecentSessions({ codexHome: root, routerLog, limit: query.limit });
-        case "hooks":
+        }
+        case "hooks": {
             return hookDenialsResponse(root, query.sinceDays);
-        default:
+        }
+        default: {
             throw new Error("Unsupported AutoDev diagnostics query.");
+        }
     }
 }

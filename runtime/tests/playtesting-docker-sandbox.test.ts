@@ -127,36 +127,36 @@ function fixtureRubric(): string {
 
 function configFor(): Record<string, unknown> {
     return {
-            schemaVersion: 1,
-            adapter: {
-                transport: "stdio-jsonl",
-                command: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND]
+        schemaVersion: 1,
+        adapter: {
+            transport: "stdio-jsonl",
+            command: [...PLAYTESTS_GENERIC_ADAPTER_COMMAND]
+        },
+        modes: ["headless"],
+        scenarios: ["default"],
+        scenarioFamilies: { default: "default" },
+        policies: ["heuristic"],
+        budget: {
+            episodes: 10,
+            maxStepsPerEpisode: 100,
+            workers: 1,
+            wallTimeMinutes: 1
+        },
+        analysis: {
+            critic: "auto",
+            maxReviewedSessions: 0,
+            reviewSelection: {
+                surveillanceSessions: 0,
+                discoverySessions: 0,
+                discoverySignal: null
             },
-            modes: ["headless"],
-            scenarios: ["default"],
-            scenarioFamilies: { default: "default" },
-            policies: ["heuristic"],
-            budget: {
-                episodes: 10,
-                maxStepsPerEpisode: 100,
-                workers: 1,
-                wallTimeMinutes: 1
-            },
-            analysis: {
-                critic: "auto",
-                maxReviewedSessions: 0,
-                reviewSelection: {
-                    surveillanceSessions: 0,
-                    discoverySessions: 0,
-                    discoverySignal: null
-                },
-                visualCapture: "off",
-                counterfactuals: "off",
-                understandingProbes: "off",
-                learningCohorts: "off",
-                humanCalibration: "off"
-            },
-            reporting: { githubIssues: "disabled" }
+            visualCapture: "off",
+            counterfactuals: "off",
+            understandingProbes: "off",
+            learningCohorts: "off",
+            humanCalibration: "off"
+        },
+        reporting: { githubIssues: "disabled" }
     };
 }
 
@@ -209,7 +209,10 @@ function repository(): {
         },
         rubric: JSON.parse(fixtureRubric()) as unknown
     };
-    writeFileSync(path.join(root, "autodev.jsonc"), `// Fixture game.\n${JSON.stringify({ schema: "autodev-workspace-config-v1", playtest }, null, 2)}\n`);
+    writeFileSync(
+        path.join(root, "autodev.jsonc"),
+        `// Fixture game.\n${JSON.stringify({ schema: "autodev-workspace-config-v1", playtest }, null, 2)}\n`
+    );
     mkdirSync(path.join(root, "src"));
     writeFileSync(path.join(root, ADAPTER_MODULE), "export function createGame() { return {}; }\n");
     execFileSync("git", ["init", "--quiet", root]);
@@ -309,7 +312,10 @@ test("sandbox snapshots the checkout's latest commit with its own config hash", 
         assert.equal(path.basename(prepared.checkoutRoot), sha);
         assert.equal(prepared.workingDirectory, prepared.checkoutRoot);
         assert.deepEqual(prepared.command, PLAYTESTS_GENERIC_ADAPTER_COMMAND);
-        assert.equal(readFileSync(path.join(prepared.checkoutRoot, "autodev.jsonc"), "utf8"), readFileSync(path.join(fixture.root, "autodev.jsonc"), "utf8"));
+        assert.equal(
+            readFileSync(path.join(prepared.checkoutRoot, "autodev.jsonc"), "utf8"),
+            readFileSync(path.join(fixture.root, "autodev.jsonc"), "utf8")
+        );
     } finally {
         fixture.cleanup();
     }
@@ -354,18 +360,12 @@ test("uncommitted, untracked, and ignored files never reach the build snapshot",
         commitAll(fixture.root, "ignore local secret files");
         writeFileSync(path.join(fixture.root, ".env"), "API_SECRET=no\n");
         writeFileSync(path.join(fixture.root, "untracked.txt"), "no\n");
-        writeFileSync(
-            path.join(fixture.root, ADAPTER_MODULE),
-            "export function createGame() { throw new Error('in progress'); }\n"
-        );
+        writeFileSync(path.join(fixture.root, ADAPTER_MODULE), "export function createGame() { throw new Error('in progress'); }\n");
         const prepared = prepare(approval(fixture.root));
         assert.equal(prepared.build.buildSha, headSha(fixture.root));
         assert.equal(existsSync(path.join(prepared.checkoutRoot, ".env")), false);
         assert.equal(existsSync(path.join(prepared.checkoutRoot, "untracked.txt")), false);
-        assert.equal(
-            readFileSync(path.join(prepared.checkoutRoot, ADAPTER_MODULE), "utf8"),
-            "export function createGame() { return {}; }\n"
-        );
+        assert.equal(readFileSync(path.join(prepared.checkoutRoot, ADAPTER_MODULE), "utf8"), "export function createGame() { return {}; }\n");
         // The operator's own index and working tree are untouched.
         assert.equal(
             execFileSync("git", ["-C", fixture.root, "status", "--porcelain"], {

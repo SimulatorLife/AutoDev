@@ -2,52 +2,53 @@ import {
     buildReconciliationView,
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PROVIDER_AGENT_MODEL_PATCH_SCHEMA_ID,
-    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
+    CONTROL_API_PROVIDER_ENABLED_PATCH_SCHEMA_ID,
     CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID,
     CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME,
     CONTROL_API_PROVIDER_LIMITS_PATCH_SCHEMA_ID,
     CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME,
+    CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME,
+    CONTROL_API_PROVIDER_ROLE_PATCH_SCHEMA_ID,
     CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
     CONTROL_API_PROVIDERS_RESET_SCHEMA_ID,
-    CONTROL_API_PROVIDER_ENABLED_PATCH_SCHEMA_ID,
-    CONTROL_API_PROVIDER_ROLE_PATCH_SCHEMA_ID,
+    type ControlApiProviderAgentModelPatchResponse,
     controlApiProviderAgentModelPatchResponseSchema,
+    type ControlApiProviderCheckOptions,
+    type ControlApiProviderCheckResponse,
     controlApiProviderCheckResponseSchema,
+    type ControlApiProviderEnabledPatchResponse,
     controlApiProviderEnabledPatchResponseSchema,
+    type ControlApiProviderHostPatchResponse,
     controlApiProviderHostPatchResponseSchema,
+    type ControlApiProviderHostUpdateOptions,
+    type ControlApiProviderLimitsPatchResponse,
     controlApiProviderLimitsPatchResponseSchema,
+    type ControlApiProviderLimitsUpdateOptions,
+    type ControlApiProviderRolePatchResponse,
     controlApiProviderRolePatchResponseSchema,
+    type ControlApiProvidersResetRequest,
+    type ControlApiProvidersResetResponse,
     controlApiProvidersResetResponseSchema,
     isAntigravityProvider,
     isSelectableProviderModelDiscovery,
-    type ControlApiProviderAgentModelPatchResponse,
-    type ControlApiProviderCheckResponse,
-    type ControlApiProviderEnabledPatchResponse,
-    type ControlApiProviderHostPatchResponse,
-    type ControlApiProviderLimitsPatchResponse,
-    type ControlApiProvidersResetRequest,
-    type ControlApiProvidersResetResponse,
-    type ControlApiProviderLimitsUpdateOptions,
-    type ControlApiProviderHostUpdateOptions,
-    type ControlApiProviderCheckOptions,
-    type ControlApiProviderRolePatchResponse,
     type ProviderRole,
     type ProviderRoleAssignment
 } from "@simulatorlife/autodev-core";
-import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
-import { auditMutation, historyForResource } from "./operation-audit.ts";
-import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
-import { providerMutationReconciliation } from "./provider-reconciliation.ts";
-import { modelApiView } from "./provider-catalog.ts";
+
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
-import { hasRoleContract } from "../shared/execution-contract.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
+import { hasRoleContract } from "../shared/execution-contract.ts";
 import {
     ProviderRoutingMutationError,
     type ProviderRoutingUpdateRequest,
     providerRoutingUpdateSchema,
     type ProviderRoutingUpdateSettings
 } from "../shared/provider-routing-contract.ts";
+import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
+import { auditMutation, historyForResource } from "./operation-audit.ts";
+import { modelApiView } from "./provider-catalog.ts";
+import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
+import { providerMutationReconciliation } from "./provider-reconciliation.ts";
 
 export { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";
 
@@ -71,8 +72,8 @@ const EMPTY_REASONING_EFFORTS: ReadonlySet<unknown> = new Set([undefined, null, 
 const PROVIDER_ROLE_PRIORITIES: ReadonlySet<unknown> = new Set([1, 2, 3, "auto", "disabled"]);
 
 /**
- * Bind the canonical mutation to the live Router's inventory and persistence owner.
- */
+Bind the canonical mutation to the live Router's inventory and persistence owner.
+*/
 export function createProviderRoutingRpcHandler(readInventory: (role: string) => unknown) {
     return async (request: ProviderRoutingUpdateRequest): Promise<unknown> => {
         const result = await updateProviderRoutingControl({ provider: request.provider, ...request.update }, request.operatorActor, () =>
@@ -177,7 +178,7 @@ function recordMutation(
         outcome,
         changes,
         ...(options.reason !== undefined && { reason: options.reason }),
-        ...(options.reconciliation ?? {})
+        ...options.reconciliation
     });
 }
 
@@ -257,7 +258,7 @@ async function updateProviderRole<T>(
 
     const fixedEffort = isAntigravityProvider(provider) ? modelEffort(assignedModel ?? "") : null;
     const effectiveReasoningEffort = fixedEffort ?? reasoningEffort ?? modelInfo?.defaultLevel ?? null;
-    const reasoningEffortInForce = fixedEffort === null || reasoningEffort === null || reasoningEffort === effectiveReasoningEffort;
+    const isReasoningEffortInForce = fixedEffort === null || reasoningEffort === null || reasoningEffort === effectiveReasoningEffort;
 
     if (ROUTING_POLICY.isProviderDisabled(provider)) {
         audit("denied", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }) }, "provider_disabled");
@@ -283,8 +284,8 @@ async function updateProviderRole<T>(
     }
 
     const snapshot = ROUTING_POLICY.runtimeState();
-    const clearsAssignment = priority === "auto" && model === null && reasoningEffort === null;
-    if (clearsAssignment) {
+    const isClearsAssignment = priority === "auto" && model === null && reasoningEffort === null;
+    if (isClearsAssignment) {
         ROUTING_POLICY.clearProviderAssignment(provider, role);
     } else {
         const update: ProviderRoutingUpdateSettings = { scope: role, priority, model, reasoningEffort };
@@ -343,7 +344,7 @@ async function updateProviderRole<T>(
             model,
             reasoningEffort,
             effectiveReasoningEffort,
-            reasoningEffortInForce,
+            reasoningEffortInForce: isReasoningEffortInForce,
             supportedReasoningLevels,
             previous,
             actor,
@@ -438,7 +439,7 @@ async function updateProviderEnabled<T>(
 ): Promise<ProviderRoutingMutationResult<T>> {
     const provider = request.provider.toLowerCase();
     const resource = providerResource(request.provider);
-    const disabled = !request.enabled;
+    const isDisabled = !request.enabled;
     const audit = (
         outcome: "ok" | "denied" | "error",
         changes: Record<string, unknown> | null,
@@ -465,26 +466,26 @@ async function updateProviderEnabled<T>(
         await persistRoutingPolicy();
     } catch {
         restorePolicy(snapshot);
-        audit("error", { disabled, previous }, "persistence_failed");
+        audit("error", { disabled: isDisabled, previous }, "persistence_failed");
         throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider enablement change could not be persisted.");
     }
 
     try {
         await updateLiveRouting();
     } catch {
-        audit("error", { disabled, previous }, "live_routing_update_failed");
+        audit("error", { disabled: isDisabled, previous }, "live_routing_update_failed");
         throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider enablement was persisted but live Router state could not be updated.");
     }
-    const isObserved = ROUTING_POLICY.isProviderDisabled(provider) === disabled;
-    const reconciliation = providerMutationReconciliation(resource, "disabled=" + (disabled ? "true" : "false"), isObserved);
-    audit("ok", { disabled, previous }, undefined, reconciliation.audit);
+    const isObserved = ROUTING_POLICY.isProviderDisabled(provider) === isDisabled;
+    const reconciliation = providerMutationReconciliation(resource, "disabled=" + (isDisabled ? "true" : "false"), isObserved);
+    audit("ok", { disabled: isDisabled, previous }, undefined, reconciliation.audit);
 
     return {
         kind: "provider-enabled",
         data: controlApiProviderEnabledPatchResponseSchema.parse({
             schema: CONTROL_API_PROVIDER_ENABLED_PATCH_SCHEMA_ID,
             provider,
-            disabled,
+            disabled: isDisabled,
             previous,
             actor,
             reconciliation: reconciliation.view
@@ -510,12 +511,12 @@ export async function updateProviderRoutingControl<T>(
     // Zod's output type permits explicit undefined for optional fields. Drop those
     // keys before handing the update to the exact-optional Runtime policy contract.
     const update: ProviderRoutingUpdateSettings = {
-        ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
-        ...(parsed.data.scope !== undefined ? { scope: parsed.data.scope } : {}),
-        ...(parsed.data.agentRole !== undefined ? { agentRole: parsed.data.agentRole } : {}),
-        ...(parsed.data.priority !== undefined ? { priority: parsed.data.priority } : {}),
-        ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
-        ...(parsed.data.reasoningEffort !== undefined ? { reasoningEffort: parsed.data.reasoningEffort } : {})
+        ...((parsed.data.enabled !== undefined) && { enabled: parsed.data.enabled }),
+        ...((parsed.data.scope !== undefined) && { scope: parsed.data.scope }),
+        ...((parsed.data.agentRole !== undefined) && { agentRole: parsed.data.agentRole }),
+        ...((parsed.data.priority !== undefined) && { priority: parsed.data.priority }),
+        ...((parsed.data.model !== undefined) && { model: parsed.data.model }),
+        ...((parsed.data.reasoningEffort !== undefined) && { reasoningEffort: parsed.data.reasoningEffort })
     };
     const request: ProviderRoutingRequest = { provider, ...update };
     const actor = operatorActor?.trim() ?? "";
@@ -693,8 +694,8 @@ export async function updateProviderLimits(
         }
 
         const applied = ROUTING_POLICY.limitsFor(provider) ?? null;
-        const observed = applied?.perSession === next.perSession && applied?.acrossSessions === next.acrossSessions;
-        const reconciliation = providerMutationReconciliation(resource, `limits=${JSON.stringify(next)}`, observed);
+        const isObserved = applied?.perSession === next.perSession && applied?.acrossSessions === next.acrossSessions;
+        const reconciliation = providerMutationReconciliation(resource, `limits=${JSON.stringify(next)}`, isObserved);
         auditProviderControl(actor, "patch_provider_limits", resource, "ok", { ...next, previous }, undefined, reconciliation.audit);
         return controlApiProviderLimitsPatchResponseSchema.parse({
             schema: CONTROL_API_PROVIDER_LIMITS_PATCH_SCHEMA_ID,

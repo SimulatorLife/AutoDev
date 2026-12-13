@@ -3,46 +3,45 @@ import path from "node:path";
 
 import {
     buildReconciliationView,
-    controlApiWorkspaceCatalogRemoveResponseSchema,
-    controlApiWorkspaceCatalogUpsertResponseSchema,
-    controlApiWorkspacePatchResponseSchema,
-    controlApiWorkspacesResponseSchema,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
-    type ControlApiWorkspacePatchResponse,
-    type ControlApiWorkspacesResponse,
     type ControlApiLiveAgentCounts,
+    controlApiWorkspaceCatalogRemoveResponseSchema,
+    controlApiWorkspaceCatalogUpsertResponseSchema,
+    type ControlApiWorkspacePatchResponse,
+    controlApiWorkspacePatchResponseSchema,
+    type ControlApiWorkspacesResponse,
+    controlApiWorkspacesResponseSchema,
     type ReconciliationDiff,
     type ReconciliationEvidence,
     type ReconciliationView,
-    workspaceConfigHealth,
-    type WorkspaceRuntimeAvailability,
+    workspaceCatalogEntryInputSchema,
+    workspaceCatalogEntrySchema,
     type WorkspaceCatalogRemoveInput,
     type WorkspaceCatalogUpdateInput,
     type WorkspaceCatalogUpsertInput,
-    workspaceCatalogEntryInputSchema,
-    workspaceCatalogEntrySchema
-} from "@simulatorlife/autodev-core";
+    workspaceConfigHealth,
+    type WorkspaceRuntimeAvailability} from "@simulatorlife/autodev-core";
 import {
+    boundReconciliationError,
     ConfigRepository,
-    WorkspaceCatalogValidationError,
     reconcileDiffSummary,
     reconcileDiffWithIdentifier,
-    boundReconciliationError,
     removeWorkspaceCatalogEntry,
     updateWorkspaceCatalogEntry,
     upsertWorkspaceCatalogEntry,
     type WorkspaceCatalogEntry,
     type WorkspaceCatalogField,
+    WorkspaceCatalogValidationError,
     type WorkspaceCatalogWrite
 } from "@simulatorlife/autodev-data";
+
+import { readControlApiLiveAgentCounts } from "../control-api/live-agent-source.ts";
+import { getOperationHistory, historyForResource, latestAuditEvidence } from "../control-api/operation-audit.ts";
 import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
 import { detectWorkspaceCommandProfile } from "../mcp/commands-main.ts";
-import { runCommandSync } from "../shared/subprocess.ts";
-
-import { getOperationHistory, historyForResource, latestAuditEvidence } from "../control-api/operation-audit.ts";
-import { readControlApiLiveAgentCounts } from "../control-api/live-agent-source.ts";
 import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
+import { runCommandSync } from "../shared/subprocess.ts";
 
 export const WORKSPACE_CATALOG_AUDIT_RESOURCE = "/control/workspaces";
 
@@ -184,19 +183,19 @@ export function resolveWorkspaceCatalogEntryDefaults(repositoryRoot: string, inp
     const validated = workspaceCatalogEntrySchema.parse({
         ...entry,
         baseBranch: entry.baseBranch ?? (entry.localPath === undefined ? "main" : workspaceBaseBranch(repositoryRoot, entry.localPath)),
-        ...(entry.commandProfile === undefined && detected !== undefined ? { commandProfile: detected.commandProfile } : {}),
-        ...(entry.validationProfile === undefined && detected !== undefined ? { validationProfile: detected.validationProfile } : {})
+        ...(entry.commandProfile === undefined && detected !== undefined && { commandProfile: detected.commandProfile }),
+        ...(entry.validationProfile === undefined && detected !== undefined && { validationProfile: detected.validationProfile })
     });
     return {
         id: validated.id,
         baseBranch: validated.baseBranch,
         enabled: validated.enabled,
         agentRoles: validated.agentRoles,
-        ...(validated.kind !== undefined ? { kind: validated.kind } : {}),
-        ...(validated.localPath !== undefined ? { localPath: validated.localPath } : {}),
-        ...(validated.commandProfile !== undefined ? { commandProfile: validated.commandProfile } : {}),
-        ...(validated.validationProfile !== undefined ? { validationProfile: validated.validationProfile } : {}),
-        ...(validated.visibility !== undefined ? { visibility: validated.visibility } : {})
+        ...((validated.kind !== undefined) && { kind: validated.kind }),
+        ...((validated.localPath !== undefined) && { localPath: validated.localPath }),
+        ...((validated.commandProfile !== undefined) && { commandProfile: validated.commandProfile }),
+        ...((validated.validationProfile !== undefined) && { validationProfile: validated.validationProfile }),
+        ...((validated.visibility !== undefined) && { visibility: validated.visibility })
     };
 }
 

@@ -2066,13 +2066,13 @@ test("the installed catalogue separates universal git commands from reusable too
         "delete_file",
         "delete_directory"
     ]);
-    for (const [id, expectedArgs] of [
+    for (const [id, expectedArguments] of [
         ["delete_file", ["--", { each: "paths" }]],
         ["delete_directory", ["-r", "--", { each: "paths" }]]
     ] as const) {
         const definition = parsed.commands[id]!;
         assert.equal(definition.executable, "rm");
-        assert.deepEqual(definition.args, expectedArgs);
+        assert.deepEqual(definition.args, expectedArguments);
         assert.deepEqual(definition.parameters, {});
         assert.equal(definition.executionClass, "workspace_mutation");
         assert.equal(definition.concurrency, "exclusive");

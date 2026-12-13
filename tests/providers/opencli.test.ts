@@ -49,7 +49,7 @@ test("opencli health server reports liveliness, browser errors, and discovered m
         const modelsJson = (await modelsResp.json()) as {
             data: { id: string }[];
         };
-        assert.ok(!modelsJson.data.some((entry) => entry.id === "opencli-gemini-3.1-pro"));
+        assert.ok(modelsJson.data.every((entry) => entry.id !== "opencli-gemini-3.1-pro"));
         assert.ok(modelsJson.data.some((entry) => entry.id === "opencli-chatgpt-balanced"));
 
         isBrowserReady = false;

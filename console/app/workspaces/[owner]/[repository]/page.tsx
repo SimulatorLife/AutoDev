@@ -6,6 +6,7 @@ import { ResourceUnavailable } from "../../../../src/components/status/ResourceU
 import { workspaceSaveOutcomeFromQuery } from "../../../../src/features/workspaces/config.ts";
 import { WorkspaceDetailView } from "../../../../src/features/workspaces/WorkspaceDetailView.ts";
 import { isControlFailure, readControlRefusal } from "../../../../src/lib/control-failure.ts";
+import { isWorkspaceId } from "../../../../src/lib/routes.ts";
 import { editorBaseRevisionFromQuery } from "../../../../src/lib/server/canonical-source.ts";
 import {
     controlApiFailureCode,
@@ -13,7 +14,6 @@ import {
     fetchWorkspaces,
     fetchWorkspaceVisualPlaytestTargets
 } from "../../../../src/lib/server/control-api.ts";
-import { isWorkspaceId } from "../../../../src/lib/routes.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../../../_console.ts";
 
 export const dynamic = "force-dynamic";

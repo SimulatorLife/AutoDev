@@ -7,9 +7,9 @@ import path from "node:path";
 import test from "node:test";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../src/operations/autodev-diagnostics.ts";
 import { createBrowserEnrollmentStore } from "../src/mcp/chatgpt-browser-enrollments.ts";
 import { createChatgptConversationAliasStore } from "../src/mcp/chatgpt-conversation-aliases.ts";
+import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../src/operations/autodev-diagnostics.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";

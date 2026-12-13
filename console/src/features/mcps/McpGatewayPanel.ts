@@ -86,11 +86,7 @@ function gatewayDetails(gateway: ControlApiMcpGateway, grants: readonly React.Re
     // the heading over the grants -- and both are the same agent. The elements
     // are built here rather than inside the grid so that neither the link nor
     // the heading is nested deeper than the call-nesting limit allows.
-    const primaryRoleValue = React.createElement(
-        DetailValue,
-        { label: "Primary role" },
-        gateway.role ? roleLink(gateway.role) : NOT_OBSERVED_VALUE
-    );
+    const primaryRoleValue = React.createElement(DetailValue, { label: "Primary role" }, gateway.role ? roleLink(gateway.role) : NOT_OBSERVED_VALUE);
     const grantsHeading = React.createElement(
         "h3",
         { className: SECTION_HEADING_CLASS },

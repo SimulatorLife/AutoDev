@@ -3,18 +3,16 @@ import {
     CONTROL_API_CONCURRENCY_SCHEMA_ID,
     CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
     CONTROL_API_OPERATIONS_PATH,
-    controlApiConcurrencyUpdateResponseSchema,
     type ControlApiConcurrencyUpdateOptions,
-    type ControlApiConcurrencyUpdateResponse
-} from "@simulatorlife/autodev-core";
+    type ControlApiConcurrencyUpdateResponse,
+    controlApiConcurrencyUpdateResponseSchema} from "@simulatorlife/autodev-core";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 
-import { auditMutation, historyForResource } from "./operation-audit.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
+import { auditMutation, historyForResource } from "./operation-audit.ts";
 
 export const CONCURRENCY_UPDATE_AUDIT_ACTION = "patch_runtime_concurrency";
-export const CONCURRENCY_UPDATE_AUDIT_RESOURCE =
-    `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`;
+export const CONCURRENCY_UPDATE_AUDIT_RESOURCE = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`;
 
 export type ConcurrencyMutationErrorCode = "autodev_control_api_conflict" | "autodev_control_api_persistence_failed";
 
@@ -56,7 +54,7 @@ export async function updateRuntimeConcurrency(
     return serializeRouterStateMutation(async () => {
         const previousStatus = manager.concurrencyStatus();
         const previousLimit = previousStatus.effectivePerSessionLimit;
-        const hadStoredLimit = previousStatus.configSource === "stored_override";
+        const isHadStoredLimit = previousStatus.configSource === "stored_override";
         const isRemote = manager.hasSharedMutator;
         const mutationResult =
             nextLimit === undefined
@@ -90,10 +88,7 @@ export async function updateRuntimeConcurrency(
                 changes: { nextLimit, previousLimit },
                 reason: "persistence_failed"
             });
-            throw new ConcurrencyMutationError(
-                "autodev_control_api_persistence_failed",
-                "Concurrency limit change could not be persisted."
-            );
+            throw new ConcurrencyMutationError("autodev_control_api_persistence_failed", "Concurrency limit change could not be persisted.");
         }
 
         if (!isRemote) {
@@ -102,7 +97,7 @@ export async function updateRuntimeConcurrency(
             } catch {
                 // Restore whether an override existed, not just the effective
                 // limit: the effective value may have come from the config file.
-                if (hadStoredLimit) {
+                if (isHadStoredLimit) {
                     manager.setMaxConcurrentThreadsPerSession(previousLimit);
                 } else {
                     manager.clearStoredLimit();
@@ -117,10 +112,7 @@ export async function updateRuntimeConcurrency(
                     changes: { nextLimit, previousLimit },
                     reason: "persistence_failed"
                 });
-                throw new ConcurrencyMutationError(
-                    "autodev_control_api_persistence_failed",
-                    "Concurrency limit change could not be persisted."
-                );
+                throw new ConcurrencyMutationError("autodev_control_api_persistence_failed", "Concurrency limit change could not be persisted.");
             }
         }
 

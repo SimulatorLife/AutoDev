@@ -63,7 +63,11 @@ export function keychainAccount(environment: NodeJS.ProcessEnv = process.env): s
 
 export function isKeychainAvailable(environment: NodeJS.ProcessEnv, dependencies: KeychainDependencies = {}): boolean {
     if (environment[AUTODEV_DISABLE_KEYCHAIN_ENV] === "1") return false;
-    if (environment[AUTODEV_DISABLE_KEYCHAIN_ENV] !== "0" && !environment.AUTODEV_KEYCHAIN_FILE?.trim() && process.env[AUTODEV_DISABLE_KEYCHAIN_ENV] === "1") {
+    if (
+        environment[AUTODEV_DISABLE_KEYCHAIN_ENV] !== "0" &&
+        !environment.AUTODEV_KEYCHAIN_FILE?.trim() &&
+        process.env[AUTODEV_DISABLE_KEYCHAIN_ENV] === "1"
+    ) {
         return false;
     }
     return (dependencies.platform ?? process.platform) === "darwin";

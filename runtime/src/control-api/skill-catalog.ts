@@ -24,12 +24,12 @@ import {
 import { installedSkillMatch } from "@simulatorlife/autodev-runtime/platform";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 
-import { configuredRoleExposure } from "./role-exposure.ts";
+import { executionContractFile, getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";
+import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { EXECUTION_CONTRACT_SOURCE } from "./agents-catalog.ts";
 import { findLatestAuditFor, historyForResource } from "./operation-audit.ts";
 import { reconciliationGeneration } from "./prompt-catalog.ts";
-import { executionContractFile, getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";
-import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
+import { configuredRoleExposure } from "./role-exposure.ts";
 
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
 const SKILL_CONTENT_RESOURCE_PATH = "/control/skills";
@@ -48,18 +48,18 @@ function assignableRoles(): string[] {
     return Object.keys(roles).sort((left, right) => CONTROL_API_COLLATOR.compare(left, right));
 }
 
-/** Read workspace ids from the catalog that is authoritative for this install. */
+/**
+Read workspace ids from the catalog that is authoritative for this install.
+*/
 function configuredWorkspaceIds(repositoryRoot: string): readonly string[] | undefined {
     const catalog = new ConfigRepository(repositoryRoot).readWorkspaceCatalog();
     return catalog.status === "valid" ? catalog.workspaces.map((workspace) => workspace.id) : undefined;
 }
 
-/** Read live install scopes rather than reusing a stale catalog projection. */
-function liveSkillScopes(
-    names: readonly string[],
-    repositoryRoot: string,
-    environment: NodeJS.ProcessEnv
-): ReadonlyMap<string, SkillScopeFacts> {
+/**
+Read live install scopes rather than reusing a stale catalog projection.
+*/
+function liveSkillScopes(names: readonly string[], repositoryRoot: string, environment: NodeJS.ProcessEnv): ReadonlyMap<string, SkillScopeFacts> {
     const home = environment.HOME?.trim() || homedir();
     return resolveSkillScopes(names, {
         roots: {
@@ -130,7 +130,9 @@ function skillReconciliationView(arguments_: {
     });
 }
 
-/** Read the Runtime-owned skill catalog, usage observations and install scopes. */
+/**
+Read the Runtime-owned skill catalog, usage observations and install scopes.
+*/
 export function readSkillsCatalog(
     repositoryRoot: string = DEFAULT_REPO_ROOT,
     environment: NodeJS.ProcessEnv = process.env
@@ -143,7 +145,11 @@ export function readSkillsCatalog(
     const rolesBySkill = new Map(assignments.map(({ name, roles }) => [name, roles]));
     const catalogNames = new Set([...catalog.skills.map((skill) => skill.name), ...curated.names]);
     const contractFile = executionContractFile();
-    const scopes = liveSkillScopes(catalog.skills.map((skill) => skill.name), repositoryRoot, environment);
+    const scopes = liveSkillScopes(
+        catalog.skills.map((skill) => skill.name),
+        repositoryRoot,
+        environment
+    );
     const usage = observedSkillUsage();
     return {
         schema: "autodev-control-skills-v2",
@@ -190,7 +196,9 @@ function skillContentReadError(error: unknown): Omit<Extract<SkillContentReadRes
     return null;
 }
 
-/** Read one canonical RuleSync skill and its live installed-source observation. */
+/**
+Read one canonical RuleSync skill and its live installed-source observation.
+*/
 export function readSkillContent(
     name: string,
     repositoryRoot: string = DEFAULT_REPO_ROOT,

@@ -75,7 +75,7 @@ test("createKeyedSerialQueue serializes each key while independent keys proceed"
     const { promise: hold, resolve: release } = Promise.withResolvers<void>();
     const firstStarted = Promise.withResolvers<void>();
     const events: string[] = [];
-    let secondStarted = false;
+    let isSecondStarted = false;
 
     const first = serialize("same", async () => {
         events.push("first:start");
@@ -87,7 +87,7 @@ test("createKeyedSerialQueue serializes each key while independent keys proceed"
     await firstStarted.promise;
 
     const second = serialize("same", async () => {
-        secondStarted = true;
+        isSecondStarted = true;
         events.push("second");
         return "second";
     });
@@ -97,7 +97,7 @@ test("createKeyedSerialQueue serializes each key while independent keys proceed"
     });
 
     assert.equal(await independent, "other");
-    assert.equal(secondStarted, false);
+    assert.equal(isSecondStarted, false);
     release();
 
     assert.deepEqual(await Promise.all([first, second]), ["first", "second"]);
@@ -109,7 +109,7 @@ test("createKeyedSerialQueue reports a failed operation and continues that key",
     const failure = new Error("repository write failed");
 
     await assert.rejects(
-        serialize("finding", async () => Promise.reject(failure)),
+        serialize("finding", async () => { throw failure; }),
         (error) => error === failure
     );
     assert.equal(await serialize("finding", async () => "next revision"), "next revision");

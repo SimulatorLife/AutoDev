@@ -159,8 +159,8 @@ test("removed provider and hook commands are absent from help and rejected", asy
     }
 
     const help = output.join("\n");
-    assert.doesNotMatch(help, /^  provider(?: |$)/mu);
-    assert.doesNotMatch(help, /^  hook(?: |$)/mu);
+    assert.doesNotMatch(help, /^ {2}provider(?: |$)/mu);
+    assert.doesNotMatch(help, /^ {2}hook(?: |$)/mu);
     for (const leaf of ["claude", "mcode", "copilot", "antigravity"]) {
         assert.throws(() => runMain(["provider", leaf]), /unsupported command: provider/u);
     }

@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 import { CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { getControlApiProviderModelDiscoverySnapshot, setControlApiProviderModelDiscoverySource } from "../src/control-api/model-catalog.ts";
-import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { setDefaultPersistenceManager, type RouterPersistence } from "../src/router/persistence/index.ts";
+import { type RouterPersistence,setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
@@ -16,10 +16,10 @@ const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const MODEL = "gpt-6-luna";
 const SERVICE_TOKEN = "model-enablement-test-service-token";
 
-async function runCli(cli: ReturnType<typeof createAutoDevelopmentCli>, args: string[]): Promise<{ exitCode: number; output: string }> {
+async function runCli(cli: ReturnType<typeof createAutoDevelopmentCli>, arguments_: string[]): Promise<{ exitCode: number; output: string }> {
     const chunks: string[] = [];
     let exitCode = 0;
-    await cli.serve(args, {
+    await cli.serve(arguments_, {
         exit: (code) => {
             exitCode = code;
         },

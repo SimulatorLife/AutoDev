@@ -1446,8 +1446,8 @@ function providerHopBreakdownPanel(
                       label,
                       ...(displayLabelForName === undefined
                           ? href === undefined
-                            ? {}
-                            : { displayLabel: React.createElement(EntityLink, { href }, label) }
+                              ? {}
+                              : { displayLabel: React.createElement(EntityLink, { href }, label) }
                           : { displayLabel: displayLabelForName(item.name) }),
                       value: item.count,
                       valueText: formatCount(item.count)
@@ -2338,23 +2338,22 @@ function mcpToolActivityRows(metrics: UsageMetricsData): readonly UsageMcpToolAc
     }
 
     return Array.from(pairs, ([key, pair]) => {
-            const callRow = callsByPair.get(key);
-            const errorRow = errorsByPair.get(key);
-            const callCount = calls === null ? null : (callRow?.calls ?? (metrics.mcpToolCallsByServerAndToolPartial ? null : 0));
-            const errorCount = errors === null ? null : (errorRow?.errors ?? (metrics.mcpToolErrorsByServerAndToolPartial ? null : 0));
-            return {
-                ...pair,
-                calls: callCount,
-                errors: errorCount,
-                p95DurationMs: metrics.mcpToolCallsByServerAndToolPartial ? null : (callRow?.p95DurationMs ?? null),
-                callsPartial: callCount !== null && metrics.mcpToolCallsByServerAndToolPartial,
-                errorsPartial: errorCount !== null && metrics.mcpToolErrorsByServerAndToolPartial
-            };
-        })
-        .sort((left, right) => {
-            const callsDifference = (right.calls ?? -1) - (left.calls ?? -1);
-            return callsDifference || left.server.localeCompare(right.server) || left.tool.localeCompare(right.tool);
-        });
+        const callRow = callsByPair.get(key);
+        const errorRow = errorsByPair.get(key);
+        const callCount = calls === null ? null : (callRow?.calls ?? (metrics.mcpToolCallsByServerAndToolPartial ? null : 0));
+        const errorCount = errors === null ? null : (errorRow?.errors ?? (metrics.mcpToolErrorsByServerAndToolPartial ? null : 0));
+        return {
+            ...pair,
+            calls: callCount,
+            errors: errorCount,
+            p95DurationMs: metrics.mcpToolCallsByServerAndToolPartial ? null : (callRow?.p95DurationMs ?? null),
+            callsPartial: callCount !== null && metrics.mcpToolCallsByServerAndToolPartial,
+            errorsPartial: errorCount !== null && metrics.mcpToolErrorsByServerAndToolPartial
+        };
+    }).sort((left, right) => {
+        const callsDifference = (right.calls ?? -1) - (left.calls ?? -1);
+        return callsDifference || left.server.localeCompare(right.server) || left.tool.localeCompare(right.tool);
+    });
 }
 
 function formatCountWithPartial(value: number | null, partial: boolean): string {
@@ -2425,24 +2424,26 @@ function renderMcpToolBreakdown(metrics: UsageMetricsData): React.JSX.Element {
         emptyMessage:
             isCallsObserved || isErrorsObserved
                 ? callsPartial || errorsPartial
-                  ? "No verified server/tool rows are available; the source remains partial."
-                  : "No MCP tool calls were observed in this range."
+                    ? "No verified server/tool rows are available; the source remains partial."
+                    : "No MCP tool calls were observed in this range."
                 : "Per-tool telemetry was not observed.",
         label: "MCP calls, errors, and P95 by server and backend tool"
     };
     const callNote = isCallsObserved
         ? callsPartial
-          ? "Call counts marked ≥ are lower bounds; per-tool P95 is unobserved until call coverage is complete."
-          : "Calls use the exact admitted server/tool pair; P95 is gateway span round-trip duration."
+            ? "Call counts marked ≥ are lower bounds; per-tool P95 is unobserved until call coverage is complete."
+            : "Calls use the exact admitted server/tool pair; P95 is gateway span round-trip duration."
         : "The per-tool call breakdown was not observed.";
     const errorNote = isErrorsObserved
         ? errorsPartial
-          ? "Error counts marked ≥ are lower bounds."
-          : "Errors are grouped by the same admitted server/tool pair."
+            ? "Error counts marked ≥ are lower bounds."
+            : "Errors are grouped by the same admitted server/tool pair."
         : "The per-tool error breakdown was not observed.";
     return React.createElement(
         "section",
-        { "data-mcp-tool-breakdown": isCallsObserved || isErrorsObserved ? (callsPartial || errorsPartial ? "partial" : "observed") : "not-observed" },
+        {
+            "data-mcp-tool-breakdown": isCallsObserved || isErrorsObserved ? (callsPartial || errorsPartial ? "partial" : "observed") : "not-observed"
+        },
         React.createElement("h3", { className: SECTION_HEADING_CLASS }, "Calls by server and backend tool"),
         React.createElement("p", { className: `${MUTED_META_CLASS} mb-3` }, `${callNote} ${errorNote}`),
         React.createElement(DataTable<UsageMcpToolActivityRow>, tableProperties)

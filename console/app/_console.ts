@@ -5,13 +5,13 @@ Server-only. Imports `./src/lib/server/...` and `./src/components/...`.
 Must never be imported from any client component.
 */
 
-import { type CanonicalNavSection, canonicalSectionPurpose } from "../src/lib/navigation.ts";
 import React from "react";
 
 import { AppShell } from "../src/components/layout/AppShell.ts";
 import { HydrationMarker } from "../src/components/layout/HydrationMarker.ts";
 import type { BreadcrumbsProperties } from "../src/components/navigation/Breadcrumbs.ts";
 import { ResourceUnavailable } from "../src/components/status/ResourceUnavailable.ts";
+import { type CanonicalNavSection, canonicalSectionPurpose } from "../src/lib/navigation.ts";
 import { canonicalSectionFromPath } from "../src/lib/routes.ts";
 import { type ControlApiConfig, readControlApiConfig } from "../src/lib/server/control-api.ts";
 

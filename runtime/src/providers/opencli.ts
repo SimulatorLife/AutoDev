@@ -1045,7 +1045,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
 
     async function close(): Promise<void> {
         discoveryShutdown.abort();
-        const pending: Promise<void>[] = [...modelRefreshes.values()].map(async (refresh) => {
+        const pending: Promise<void>[] = Array.from(modelRefreshes.values(), async (refresh) => {
             try {
                 await refresh;
             } catch {

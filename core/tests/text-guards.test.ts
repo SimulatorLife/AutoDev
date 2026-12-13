@@ -15,8 +15,8 @@ test("isBoundedText rejects blank text, control characters, and non-strings", ()
     assert.equal(isBoundedText(""), false);
     assert.equal(isBoundedText("  \t  "), false);
     assert.equal(isBoundedText("line\nbreak"), false);
-    assert.equal(isBoundedText("nul\u0000character"), false);
-    assert.equal(isBoundedText("delete\u007f"), false);
+    assert.equal(isBoundedText("nul\0character"), false);
+    assert.equal(isBoundedText("delete\u{7F}"), false);
     assert.equal(isBoundedText(null), false);
     assert.equal(isBoundedText(12), false);
 });

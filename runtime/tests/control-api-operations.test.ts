@@ -1,57 +1,52 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import test from "node:test";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
     CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
-    CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME,
-    CONTROL_API_MCP_APPLIED_OPERATION_NAME,
-    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
-    CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
-    CONTROL_API_HOOKS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_SCHEMA_ID,
+    CONTROL_API_HOOKS_APPLIED_OPERATION_NAME,
+    CONTROL_API_HOOKS_OPERATION_NAME,
+    CONTROL_API_MCP_APPLIED_OPERATION_NAME,
+    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
-    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
     CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_ROUTING_OPERATION_NAME,
-    CONTROL_API_PROMPTS_OPERATION_NAME,
-    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
-    CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
     controlApiAgentEnablementPatchResponseSchema
 } from "@simulatorlife/autodev-core";
 import { EvaluationSourceUnavailableError } from "@simulatorlife/autodev-data";
 import { Cli, Openapi, z } from "incur";
 
-import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
-import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { agentEnablementView } from "../src/control-api/agents-catalog.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import {
-    CHATGPT_GOAL_OPERATOR_OPERATION_NAMES,
-    GITHUB_CONTROL_OPERATION_NAMES,
-    PROVIDER_ROUTING_OPERATION_NAME,
-    createAutoDevelopmentCli
-} from "../src/operations/autodev.ts";
+    createAutoDevelopmentCli} from "../src/operations/autodev.ts";
 import {
     AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA,
     type AutoDevelopmentOperationPolicyMetadata,
     registerAutoDevelopmentOperationPolicy
 } from "../src/operations/policy-metadata.ts";
+import { type RouterPersistence,setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
-import { ROUTING_POLICY } from "../src/router/routing-state.ts";
-import { setDefaultPersistenceManager, type RouterPersistence } from "../src/router/persistence/index.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { createScriptedAcpManager } from "./support/xacpx-ipc.ts";
 
@@ -384,7 +379,7 @@ test("prompt and skill reads return the same canonical data through CLI, MCP, an
         let exitCode = 0;
         const arguments_ = [name];
         for (const [key, value] of Object.entries(options)) {
-            const flag = key.replace(/[A-Z]/gu, (character) => "-" + character.toLowerCase());
+            const flag = key.replaceAll(/[A-Z]/gu, (character) => "-" + character.toLowerCase());
             arguments_.push("--" + flag, String(value));
         }
         arguments_.push("--json");
@@ -476,10 +471,10 @@ test("canonical read operations match across CLI, MCP, and the authenticated gat
             };
             const cli = createAutoDevelopmentCli({ environment });
 
-            const runCli = async (operation: string, args: readonly string[]): Promise<unknown> => {
+            const runCli = async (operation: string, arguments_: readonly string[]): Promise<unknown> => {
                 const chunks: string[] = [];
                 let exitCode = 0;
-                await cli.serve([operation, ...args, "--json"], {
+                await cli.serve([operation, ...arguments_, "--json"], {
                     exit: (code) => {
                         exitCode = code;
                     },
@@ -492,7 +487,7 @@ test("canonical read operations match across CLI, MCP, and the authenticated gat
                 return envelope.ok === true ? envelope.data : envelope;
             };
 
-            const runMcp = async (operation: string, args: Readonly<Record<string, unknown>>): Promise<unknown> => {
+            const runMcp = async (operation: string, arguments_: Readonly<Record<string, unknown>>): Promise<unknown> => {
                 const response = await cli.fetch(
                     new Request("http://autodev.test/mcp", {
                         method: "POST",
@@ -501,7 +496,7 @@ test("canonical read operations match across CLI, MCP, and the authenticated gat
                             jsonrpc: "2.0",
                             id: 1,
                             method: "tools/call",
-                            params: { name: operation, arguments: args }
+                            params: { name: operation, arguments: arguments_ }
                         })
                     })
                 );
@@ -793,7 +788,7 @@ test("viewers can POST a schema-marked read-only operation even when its MCP hin
         params: { name: "compare-session-investigations", arguments: { beforeSessionId: "before" } }
     });
     const mcpResponse = responseRecorder();
-    let mcpWasFetched = false;
+    let isMcpWasFetched = false;
     await didHandleAutoDevelopmentOperationsRequest(
         mcpIncoming,
         mcpResponse,
@@ -802,13 +797,13 @@ test("viewers can POST a schema-marked read-only operation even when its MCP hin
         {
             cli: readOnlyPostCli,
             fetch: async () => {
-                mcpWasFetched = true;
+                isMcpWasFetched = true;
                 return Response.json({ ok: true });
             }
         }
     );
     assert.equal(mcpResponse.statusCode, 200, mcpResponse.body);
-    assert.equal(mcpWasFetched, true);
+    assert.equal(isMcpWasFetched, true);
 });
 
 test("viewer MCP tool calls use canonical methods and operator metadata", async () => {
@@ -1291,7 +1286,7 @@ test("Incur handlers can stop cooperatively from the Control API request signal"
     const route = CONTROL_API_OPERATIONS_PATH + "/wait-for-disconnect";
     const requestStarted = Promise.withResolvers<void>();
     const handlerStopped = Promise.withResolvers<void>();
-    let handlerObservedAbort = false;
+    let isHandlerObservedAbort = false;
     const cli = Cli.create("operations").command("wait-for-disconnect", {
         description: "Wait for the HTTP request to abort.",
         options: z.object({}).strict(),
@@ -1303,8 +1298,8 @@ test("Incur handlers can stop cooperatively from the Control API request signal"
             if (request.signal.aborted) handlerStopped.resolve();
             else request.signal.addEventListener("abort", () => handlerStopped.resolve(), { once: true });
             await handlerStopped.promise;
-            handlerObservedAbort = request.signal.aborted;
-            return { aborted: handlerObservedAbort };
+            isHandlerObservedAbort = request.signal.aborted;
+            return { aborted: isHandlerObservedAbort };
         }
     });
     const openApiPath = Openapi.fromCli(cli).paths?.["/wait-for-disconnect"];
@@ -1325,7 +1320,7 @@ test("Incur handlers can stop cooperatively from the Control API request signal"
     response.emit("close");
     await pending;
 
-    assert.equal(handlerObservedAbort, true);
+    assert.equal(isHandlerObservedAbort, true);
     assert.equal(response.statusCode, 0, "the gateway never writes an aborted operation to a disconnected client");
 });
 

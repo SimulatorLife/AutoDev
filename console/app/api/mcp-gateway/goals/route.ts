@@ -1,6 +1,6 @@
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { readControlApiConfig, updateChatgptGoal, type ChatgptGoalOperationMutation } from "../../../../src/lib/server/control-api.ts";
+import { type ChatgptGoalOperationMutation,readControlApiConfig, updateChatgptGoal } from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../src/lib/server/mutation-rejection.ts";
 

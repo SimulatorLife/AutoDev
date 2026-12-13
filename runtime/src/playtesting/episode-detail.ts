@@ -1,7 +1,7 @@
 import {
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
-    controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiPlaytestingEpisodeDetailResponse,
+    controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiPlaytestingVisualAssignment,
     type PlaytestBatch,
     type PlaytestEpisode,
@@ -30,29 +30,18 @@ export class PlaytestVisualAssignmentMismatchError extends PlaytestSessionContex
     }
 }
 
-function resolveVisualAssignment(
-    batch: PlaytestBatch | null,
-    episode: PlaytestEpisode,
-    workspaceId: string
-): ControlApiPlaytestingVisualAssignment {
+function resolveVisualAssignment(batch: PlaytestBatch | null, episode: PlaytestEpisode, workspaceId: string): ControlApiPlaytestingVisualAssignment {
     if (batch === null) {
-        throw new PlaytestVisualAssignmentUnavailableError(
-            "The episode's visual assignment manifest batch could not be read."
-        );
+        throw new PlaytestVisualAssignmentUnavailableError("The episode's visual assignment manifest batch could not be read.");
     }
-    if (
-        batch.executionMode !== "autonomous-visual" ||
-        batch.workspaceId !== workspaceId ||
-        batch.batchId !== episode.batchId
-    ) {
+    if (batch.executionMode !== "autonomous-visual" || batch.workspaceId !== workspaceId || batch.batchId !== episode.batchId) {
         throw new PlaytestVisualAssignmentMismatchError(
             "The episode's visual batch does not match the requested workspace, batch, or execution mode."
         );
     }
     const manifest = batch.assignmentInventory.manifest;
     const assignmentId = episode.assignmentId;
-    const assignment =
-        assignmentId === null ? undefined : manifest.assignments.find((entry) => entry.assignmentId === assignmentId);
+    const assignment = assignmentId === null ? undefined : manifest.assignments.find((entry) => entry.assignmentId === assignmentId);
     const provenance = episode.executionProvenance;
     if (
         assignmentId === null ||
@@ -64,9 +53,7 @@ function resolveVisualAssignment(
         provenance.source.targetId !== manifest.targetId ||
         provenance.source.targetOrigin !== manifest.targetOrigin
     ) {
-        throw new PlaytestVisualAssignmentMismatchError(
-            "The episode's visual assignment manifest does not match its recorded identity."
-        );
+        throw new PlaytestVisualAssignmentMismatchError("The episode's visual assignment manifest does not match its recorded identity.");
     }
     return {
         targetId: manifest.targetId,

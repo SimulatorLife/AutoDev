@@ -89,7 +89,7 @@ function turnState(
 }
 
 test("each browser evaluation rechecks submission authority and never retries a revoked claim", () => {
-    let authorized = true;
+    let isAuthorized = true;
     const evaluations: string[] = [];
     const page = {
         evaluate(_code: string): unknown {
@@ -103,9 +103,9 @@ test("each browser evaluation rechecks submission authority and never retries a 
             assert.fail("native click must not be used");
         }
     };
-    const scoped = oneShotPage(page, BROWSER_A, () => authorized);
+    const scoped = oneShotPage(page, BROWSER_A, () => isAuthorized);
     assert.equal(scoped.evaluate("true"), true);
-    authorized = false;
+    isAuthorized = false;
     assert.throws(() => scoped.evaluate("true"), /authorization changed/u);
     assert.equal(evaluations.length, 1);
     assert.equal(scoped.nativeClick, undefined);

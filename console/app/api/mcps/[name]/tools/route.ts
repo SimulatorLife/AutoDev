@@ -1,6 +1,5 @@
-import { type NextRequest, NextResponse } from "next/server.js";
-
 import { mcpToolInventoryOptionsSchema } from "@simulatorlife/autodev-core";
+import { type NextRequest, NextResponse } from "next/server.js";
 
 import { fetchMcpToolInventory, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
 

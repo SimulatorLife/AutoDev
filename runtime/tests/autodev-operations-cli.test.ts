@@ -7,8 +7,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-    CONTROL_API_AGENTS_SCHEMA_ID,
     CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,
+    CONTROL_API_AGENTS_SCHEMA_ID,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
@@ -19,8 +19,8 @@ import {
 import { Cli, Mcp } from "incur";
 
 import { runMain } from "../src/cli/autodev.ts";
-import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -103,7 +103,7 @@ test("Incur CLI root help matches top-level commands in the operator API invento
     const commands = Cli.toCommands.get(definitions);
     assert.ok(commands);
     const operatorTools = Mcp.collectTools(commands, []);
-    const operatorToolNames = operatorTools.map((tool) => tool.name);
+    const operatorToolNames = new Set(operatorTools.map((tool) => tool.name));
     const routerStatusTool = operatorTools.find((tool) => tool.name === "get-router-status");
     const runtimeStatusTool = operatorTools.find((tool) => tool.name === "get-runtime-status");
     const qualificationStatusTool = operatorTools.find((tool) => tool.name === "get-qualification-status");
@@ -135,27 +135,27 @@ test("Incur CLI root help matches top-level commands in the operator API invento
     assert.deepEqual(hooksTool?.inputSchema.properties, {}, "the hooks declaration operation has no MCP input parameters");
     assert.deepEqual(Object.keys(agentEnablementTool?.inputSchema.properties ?? {}).sort(), ["enabled", "expectedRevision", "role"]);
     assert.equal(agentEnablementTool?.annotations?.readOnlyHint, false, "Agent enablement remains an operator mutation");
-    for (const name of globalGoalOperations) assert.ok(operatorToolNames.includes(name), `operator MCP exposes ${name}`);
+    for (const name of globalGoalOperations) assert.ok(operatorToolNames.has(name), `operator MCP exposes ${name}`);
     const goalMutationNames = globalGoalOperations.filter((name) =>
         ["pause-chatgpt-goal", "resume-chatgpt-goal", "cancel-chatgpt-goal", "archive-chatgpt-goal", "reconcile-chatgpt-goal"].includes(name)
     );
     const viewerCommands = Cli.toCommands.get(createAutoDevelopmentCli({ environment: process.env }));
     assert.ok(viewerCommands);
-    const viewerToolNames = Mcp.collectTools(viewerCommands, []).map((tool) => tool.name);
+    const viewerToolNames = new Set(Mcp.collectTools(viewerCommands, []).map((tool) => tool.name));
     for (const name of globalGoalOperations.filter((name) => !goalMutationNames.includes(name))) {
-        assert.ok(viewerToolNames.includes(name), `viewer MCP exposes read operation ${name}`);
+        assert.ok(viewerToolNames.has(name), `viewer MCP exposes read operation ${name}`);
     }
-    assert.ok(viewerToolNames.includes("get-runtime-status"), "viewer MCP exposes the canonical runtime status read");
-    assert.ok(viewerToolNames.includes("get-qualification-status"), "viewer MCP exposes the canonical qualification status read");
-    assert.ok(viewerToolNames.includes("get-model-catalog"), "viewer MCP exposes the canonical model catalog read");
-    assert.ok(viewerToolNames.includes("get-control-api-contract"), "viewer MCP exposes the canonical API contract read");
-    assert.ok(viewerToolNames.includes(CONTROL_API_EVALUATIONS_OPERATION_NAME), "viewer MCP exposes the canonical Evaluations read");
-    assert.ok(viewerToolNames.includes(CONTROL_API_TOOLS_OPERATION_NAME), "viewer MCP exposes the canonical Tools catalog read");
-    assert.ok(viewerToolNames.includes(CONTROL_API_MCP_CATALOG_OPERATION_NAME), "viewer MCP exposes the canonical MCP catalog read");
-    assert.ok(viewerToolNames.includes("get-agents"), "viewer MCP exposes the canonical Agents catalog read");
-    assert.ok(viewerToolNames.includes("get-hooks"), "viewer MCP exposes the canonical Hooks declaration read");
-    assert.ok(!viewerToolNames.includes(CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME), "viewer MCP hides Agent enablement mutation");
-    for (const name of goalMutationNames) assert.ok(!viewerToolNames.includes(name), `viewer MCP hides mutation ${name}`);
+    assert.ok(viewerToolNames.has("get-runtime-status"), "viewer MCP exposes the canonical runtime status read");
+    assert.ok(viewerToolNames.has("get-qualification-status"), "viewer MCP exposes the canonical qualification status read");
+    assert.ok(viewerToolNames.has("get-model-catalog"), "viewer MCP exposes the canonical model catalog read");
+    assert.ok(viewerToolNames.has("get-control-api-contract"), "viewer MCP exposes the canonical API contract read");
+    assert.ok(viewerToolNames.has(CONTROL_API_EVALUATIONS_OPERATION_NAME), "viewer MCP exposes the canonical Evaluations read");
+    assert.ok(viewerToolNames.has(CONTROL_API_TOOLS_OPERATION_NAME), "viewer MCP exposes the canonical Tools catalog read");
+    assert.ok(viewerToolNames.has(CONTROL_API_MCP_CATALOG_OPERATION_NAME), "viewer MCP exposes the canonical MCP catalog read");
+    assert.ok(viewerToolNames.has("get-agents"), "viewer MCP exposes the canonical Agents catalog read");
+    assert.ok(viewerToolNames.has("get-hooks"), "viewer MCP exposes the canonical Hooks declaration read");
+    assert.ok(!viewerToolNames.has(CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME), "viewer MCP hides Agent enablement mutation");
+    for (const name of goalMutationNames) assert.ok(!viewerToolNames.has(name), `viewer MCP hides mutation ${name}`);
 
     const help = await captureCli([], process.env, operatorActor);
     assert.deepEqual(

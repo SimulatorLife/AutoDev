@@ -24,11 +24,11 @@ import { CONTROL_API_REVISION_PATTERN } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { type WorkspaceConfigSaveOutcome } from "../../../../../src/features/workspaces/config.ts";
+import { isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../src/lib/routes.ts";
 import { editorBaseRevision } from "../../../../../src/lib/server/canonical-source.ts";
 import { readControlApiConfig, updateWorkspaceCatalogEntry } from "../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
 import { redirectTo } from "../../../../../src/lib/server/mutation-rejection.ts";
-import { isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../src/lib/routes.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

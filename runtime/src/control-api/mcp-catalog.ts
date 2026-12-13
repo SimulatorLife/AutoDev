@@ -18,7 +18,8 @@ import {
     mcpGatewaySurfaceStatus,
     mcpGatewaySurfaceUrl,
     publishedCommandCatalogueApproval,
-    readMcpGatewayState} from "@simulatorlife/autodev-runtime/platform";
+    readMcpGatewayState
+} from "@simulatorlife/autodev-runtime/platform";
 import { MCP_SERVER_COMMANDS } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
 import { configuredRoleExposure } from "./role-exposure.ts";

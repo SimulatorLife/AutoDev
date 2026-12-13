@@ -35,7 +35,12 @@ import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data
 
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps, type PlaytestMcpSession } from "../src/playtesting/run-control.ts";
-import { commitFixtureCheckout, isolatedPlaytestPreparer, readFixturePlaytestSection, writeFixtureWorkspaceConfig } from "./support/playtest-checkout.ts";
+import {
+    commitFixtureCheckout,
+    isolatedPlaytestPreparer,
+    readFixturePlaytestSection,
+    writeFixtureWorkspaceConfig
+} from "./support/playtest-checkout.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 
 const WORKSPACE_ID = "owner/fixture";
@@ -66,10 +71,7 @@ function setupCheckout(): {
     };
 }
 
-function approval(checkout: {
-    readonly root: string;
-    readonly configuration: PlaytestGameConfig;
-}): WorkspacePlaytestApproval {
+function approval(checkout: { readonly root: string; readonly configuration: PlaytestGameConfig }): WorkspacePlaytestApproval {
     const budget = checkout.configuration.budget;
     return {
         schema: "autodev-workspace-playtest-approval-v2",

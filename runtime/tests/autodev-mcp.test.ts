@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,25 +12,25 @@ import { promisify } from "node:util";
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
     CONTROL_API_OPERATIONS_PATH,
+    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
+    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
-    CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_PROVIDER_MODELS_OPERATION_NAME,
     CONTROL_API_PROVIDER_VERSIONS_OPERATION_NAME,
-    CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
-    CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
-    CONTROL_API_SKILLS_OPERATION_NAME,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
+    CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+    playtestAssignmentManifestHashInput,
+    type PlaytestBatch,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_MEASUREMENT_VERSION,
     PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
-    type PlaytestBatch,
-    playtestAssignmentManifestHashInput,
     recordPlaytestOwnerDecision,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_ITEMS_PAGE_DEFAULT
@@ -39,19 +39,19 @@ import { Cli, Mcp, Schema, z } from "incur";
 
 import { getControlApiProviderModelDiscoverySnapshot, setControlApiProviderModelDiscoverySource } from "../src/control-api/model-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
-import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
-import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { type PlaytestingRepositoryOps, type PlaytestMcpSession, type PlaytestRunControl } from "../src/playtesting/run-control.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
+import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
+import { type PlaytestingRepositoryOps, type PlaytestMcpSession, type PlaytestRunControl } from "../src/playtesting/run-control.ts";
 import { RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
-import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { providerControlCatalogRpcRequestSchema } from "../src/shared/provider-catalog-rpc.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { requestXacpxOrchestration } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -285,20 +285,20 @@ function operationInputSchemas(mapping: CanonicalOperationMapping, globals: unkn
 function operationInputContract(schemas: readonly OperationZodObject[]): Record<string, unknown> {
     const properties: Record<string, unknown> = {};
     const required = new Set<string>();
-    let strict = false;
+    let isStrict = false;
     for (const schema of schemas) {
         const jsonSchema = Schema.toJsonSchema(schema, { io: "input" });
         Object.assign(properties, isRecord(jsonSchema.properties) ? jsonSchema.properties : {});
         if (Array.isArray(jsonSchema.required)) {
             for (const name of jsonSchema.required) if (typeof name === "string") required.add(name);
         }
-        strict ||= jsonSchema.additionalProperties === false;
+        isStrict ||= jsonSchema.additionalProperties === false;
     }
     return {
         type: "object",
         properties,
         ...(required.size > 0 && { required: [...required].sort(TOOL_NAME_COLLATOR.compare) }),
-        ...(strict && { additionalProperties: false })
+        ...(isStrict && { additionalProperties: false })
     };
 }
 
@@ -343,7 +343,7 @@ function resolveJsonSchemaReference(reference: string, root: Record<string, unkn
     const segments = reference
         .slice(2)
         .split("/")
-        .map((segment) => segment.replace(/~1/gu, "/").replace(/~0/gu, "~"));
+        .map((segment) => segment.replaceAll('~1', "/").replaceAll('~0', "~"));
     let current: unknown = root;
     if (segments[0] === "components" && segments[1] === "schemas") {
         current = components;
@@ -428,7 +428,7 @@ function invalidInputCandidate(schemas: readonly OperationZodObject[]): InvalidO
                 candidates.push({
                     input: { [name]: value },
                     cliArguments: [
-                        "--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()),
+                        "--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()),
                         typeof value === "string" ? value : (JSON.stringify(value) ?? "undefined")
                     ]
                 });
@@ -441,9 +441,9 @@ function invalidInputCandidate(schemas: readonly OperationZodObject[]): InvalidO
 
 function createOperationRequest(path: string, method: string, input: Record<string, unknown>): Request {
     const upperMethod = method.toUpperCase();
-    const queryInput = method === "get" || method === "delete";
+    const isQueryInput = method === "get" || method === "delete";
     const url = new URL(path, "http://autodev.test");
-    if (queryInput) {
+    if (isQueryInput) {
         for (const [name, value] of Object.entries(input)) {
             url.searchParams.set(name, typeof value === "string" ? value : JSON.stringify(value));
         }
@@ -1558,7 +1558,7 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
             const expected = normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, objectResult(mcpResult)));
 
             const cliArguments = Object.entries(input).flatMap(([name, value]) => [
-                "--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()),
+                "--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()),
                 typeof value === "string" ? value : JSON.stringify(value)
             ]);
             const cliOutput = await runIncurCli(cli, [...mapping.cliPath, ...cliArguments, "--json"]);
@@ -2067,28 +2067,31 @@ test("all required Playtesting handlers execute with parity across CLI, MCP, and
     const mappings = canonicalOperationMappings(cli);
     const requiredMappings = mappings.filter(
         (mapping) =>
-            mapping.mcpName.startsWith("playtest.") &&
-            !operationInputSchemas(mapping, globalSchema).every((schema) => schema.safeParse({}).success)
+            mapping.mcpName.startsWith("playtest.") && operationInputSchemas(mapping, globalSchema).some((schema) => !schema.safeParse({}).success)
     );
     const requiredNames = requiredMappings.map((mapping) => mapping.mcpName).sort(TOOL_NAME_COLLATOR.compare);
-    assert.deepEqual(requiredNames, [
-        "playtest.branch",
-        "playtest.cancel",
-        "playtest.cohortMixShift",
-        "playtest.compare",
-        "playtest.decideComparison",
-        "playtest.lookupRequest",
-        "playtest.policyValidity",
-        "playtest.prepareCrossSessionReview",
-        "playtest.prepareReview",
-        "playtest.readEpisode",
-        "playtest.readWindow",
-        "playtest.run",
-        "playtest.submitCrossSessionSynthesis",
-        "playtest.submitDiscoveryReview",
-        "playtest.submitReview",
-        "playtest.wait"
-    ].sort(TOOL_NAME_COLLATOR.compare), "the required Playtesting execution set is derived from canonical Incur input schemas");
+    assert.deepEqual(
+        requiredNames,
+        [
+            "playtest.branch",
+            "playtest.cancel",
+            "playtest.cohortMixShift",
+            "playtest.compare",
+            "playtest.decideComparison",
+            "playtest.lookupRequest",
+            "playtest.policyValidity",
+            "playtest.prepareCrossSessionReview",
+            "playtest.prepareReview",
+            "playtest.readEpisode",
+            "playtest.readWindow",
+            "playtest.run",
+            "playtest.submitCrossSessionSynthesis",
+            "playtest.submitDiscoveryReview",
+            "playtest.submitReview",
+            "playtest.wait"
+        ].sort(TOOL_NAME_COLLATOR.compare),
+        "the required Playtesting execution set is derived from canonical Incur input schemas"
+    );
 
     activeRole = "playtest-analyst";
     activeSurface = "fixture";
@@ -2256,9 +2259,12 @@ test("all required Playtesting handlers execute with parity across CLI, MCP, and
     const cliProtocolExceptions: Readonly<Record<string, string>> = {
         "playtest.run": "The canonical launchRequest is a nested object; Incur native argv supplies an option value as a string.",
         "playtest.branch": "The canonical branch launchRequest is a nested object; Incur native argv supplies an option value as a string.",
-        "playtest.submitDiscoveryReview": "The canonical review contains arrays of structured evidence claims; native argv supplies each option as a string.",
-        "playtest.submitReview": "The canonical review contains arrays and a structured completeness object; native argv cannot supply these Zod object contracts.",
-        "playtest.submitCrossSessionSynthesis": "The canonical synthesis contains arrays of structured claims and citations; native argv supplies each option as a string."
+        "playtest.submitDiscoveryReview":
+            "The canonical review contains arrays of structured evidence claims; native argv supplies each option as a string.",
+        "playtest.submitReview":
+            "The canonical review contains arrays and a structured completeness object; native argv cannot supply these Zod object contracts.",
+        "playtest.submitCrossSessionSynthesis":
+            "The canonical synthesis contains arrays of structured claims and citations; native argv supplies each option as a string."
     };
     assert.deepEqual(
         Object.keys(operationInputs).sort(TOOL_NAME_COLLATOR.compare),
@@ -2267,13 +2273,9 @@ test("all required Playtesting handlers execute with parity across CLI, MCP, and
     );
     assert.deepEqual(
         Object.keys(cliProtocolExceptions).sort(TOOL_NAME_COLLATOR.compare),
-        [
-            "playtest.run",
-            "playtest.branch",
-            "playtest.submitDiscoveryReview",
-            "playtest.submitReview",
-            "playtest.submitCrossSessionSynthesis"
-        ].sort(TOOL_NAME_COLLATOR.compare),
+        ["playtest.run", "playtest.branch", "playtest.submitDiscoveryReview", "playtest.submitReview", "playtest.submitCrossSessionSynthesis"].sort(
+            TOOL_NAME_COLLATOR.compare
+        ),
         "native CLI exceptions are explicit and limited to nested object/array input contracts"
     );
 
@@ -2284,7 +2286,7 @@ test("all required Playtesting handlers execute with parity across CLI, MCP, and
     };
     const cliArgumentsFor = (input: Record<string, unknown>): string[] =>
         Object.entries(input).flatMap(([name, value]) => {
-            const option = "--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase());
+            const option = "--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase());
             if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
                 return value.flatMap((entry) => [option, entry]);
             }
@@ -2292,9 +2294,7 @@ test("all required Playtesting handlers execute with parity across CLI, MCP, and
         });
     const errorCodeFrom = (value: unknown): string | null => {
         const serialized = typeof value === "string" ? value : JSON.stringify(value);
-        return /"(?:code|errorCode)"\s*:\s*"(playtest_[a-z_]+)"/u.exec(serialized)?.[1] ??
-            /(playtest_[a-z_]+)/u.exec(serialized)?.[1] ??
-            null;
+        return /"(?:code|errorCode)"\s*:\s*"(playtest_[a-z_]+)"/u.exec(serialized)?.[1] ?? /(playtest_[a-z_]+)/u.exec(serialized)?.[1] ?? null;
     };
     const callAuthenticatedHttp = async (mapping: CanonicalOperationMapping, input: Record<string, unknown>) => {
         const pathItem = specification.paths?.[mapping.httpPath];
@@ -2304,9 +2304,7 @@ test("all required Playtesting handlers execute with parity across CLI, MCP, and
         const method = methods[0]!;
         const isQueryMethod = method === "get" || method === "delete";
         const query = new URLSearchParams(
-            Object.fromEntries(
-                Object.entries(input).map(([name, value]) => [name, typeof value === "string" ? value : JSON.stringify(value)])
-            )
+            Object.fromEntries(Object.entries(input).map(([name, value]) => [name, typeof value === "string" ? value : JSON.stringify(value)]))
         ).toString();
         const requestPath = CONTROL_API_OPERATIONS_PATH + mapping.httpPath;
         const requestUrl = requestPath + (isQueryMethod && query.length > 0 ? "?" + query : "");
@@ -2356,17 +2354,21 @@ test("all required Playtesting handlers execute with parity across CLI, MCP, and
                 : normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, objectResult(mcpResult)));
 
             activeSurface = "CLI";
-            const cliResult = await runIncurCliWithExit(cli, [
-                ...mapping.cliPath,
-                ...cliArgumentsFor(input),
-                "--json"
-            ]);
+            const cliResult = await runIncurCliWithExit(cli, [...mapping.cliPath, ...cliArgumentsFor(input), "--json"]);
             const cliExceptionReason = cliProtocolExceptions[mapping.mcpName];
             if (cliExceptionReason) {
                 assert.notEqual(cliResult.exitCode, null, mapping.mcpName + " has a visible native CLI parser boundary");
-                assert.match(cliResult.output, /expected (object|array), received string/u, mapping.mcpName + " refuses argv strings for canonical structured inputs");
+                assert.match(
+                    cliResult.output,
+                    /expected (object|array), received string/u,
+                    mapping.mcpName + " refuses argv strings for canonical structured inputs"
+                );
                 assert.ok(cliExceptionReason.trim().length > 0, mapping.mcpName + " exception documents the protocol boundary");
-                assert.equal(executionSurfaces.get(mapping.mcpName)?.has("CLI"), false, mapping.mcpName + " CLI parser stops before handler execution");
+                assert.equal(
+                    executionSurfaces.get(mapping.mcpName)?.has("CLI"),
+                    false,
+                    mapping.mcpName + " CLI parser stops before handler execution"
+                );
             } else if (expectedFailureCode) {
                 assert.notEqual(cliResult.exitCode, null, mapping.mcpName + " CLI reports its canonical handler refusal");
                 assert.equal(errorCodeFrom(cliResult.output), expectedFailureCode, mapping.mcpName + " CLI reports the same execution error code");
@@ -2384,9 +2386,17 @@ test("all required Playtesting handlers execute with parity across CLI, MCP, and
             const httpResult = await callAuthenticatedHttp(mapping, input);
             if (expectedFailureCode) {
                 assert.ok(httpResult.status >= 400, mapping.mcpName + " authenticated HTTP surfaces its canonical handler refusal");
-                assert.equal(errorCodeFrom(httpResult.body), expectedFailureCode, mapping.mcpName + " authenticated HTTP reports the same execution error code");
+                assert.equal(
+                    errorCodeFrom(httpResult.body),
+                    expectedFailureCode,
+                    mapping.mcpName + " authenticated HTTP reports the same execution error code"
+                );
             } else {
-                assert.equal(httpResult.status, 200, mapping.mcpName + " authenticated HTTP handler execution succeeds: " + JSON.stringify(httpResult.body));
+                assert.equal(
+                    httpResult.status,
+                    200,
+                    mapping.mcpName + " authenticated HTTP handler execution succeeds: " + JSON.stringify(httpResult.body)
+                );
                 assert.ok(isRecord(httpResult.body), mapping.mcpName + " gateway returns its JSON result");
                 assert.deepEqual(
                     normalizeOperationObservationTimes(comparableOperationResult(mapping.mcpName, httpResult.body.data)),
@@ -2457,11 +2467,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
             assert.equal(Object.hasOwn(operation, "requestBody"), false, "DELETE input remains in the generated query string");
             const parameters = Array.isArray(operation.parameters) ? operation.parameters : [];
             assert.deepEqual(
-                parameters
-                    .map((parameter) =>
-                        isRecord(parameter) ? String(parameter.name) + ":" + String(parameter.in) : "invalid"
-                    )
-                    .sort(),
+                parameters.map((parameter) => (isRecord(parameter) ? String(parameter.name) + ":" + String(parameter.in) : "invalid")).sort(),
                 ["expectedRevision:query", "workspaceId:query"],
                 "OpenAPI declares all removal inputs as DELETE query parameters"
             );
@@ -2488,8 +2494,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
         return { status: gatewayResponse.statusCode, body: responseBody(gatewayResponse), method, requestUrl };
     };
 
-    const comparable = (name: string, value: unknown) =>
-        normalizeOperationObservationTimes(comparableOperationResult(name, value));
+    const comparable = (name: string, value: unknown) => normalizeOperationObservationTimes(comparableOperationResult(name, value));
 
     const upsertInput = {
         expectedRevision: null,
@@ -2497,22 +2502,13 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
     };
 
     const upsertMcpFixture = await createFixture();
-    const upsertMcpResult = await mcpToolCall(
-        upsertMcpFixture.client,
-        CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
-        upsertInput
-    );
+    const upsertMcpResult = await mcpToolCall(upsertMcpFixture.client, CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, upsertInput);
     assert.notEqual(upsertMcpResult?.isError, true, "MCP executes the canonical workspace catalog upsert");
     const expectedUpsert = comparable(CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, objectResult(upsertMcpResult));
 
     const upsertHttpFixture = await createFixture();
     await withOperationParityGatewayAuthorization(async () => {
-        const response = await callGateway(
-            upsertHttpFixture,
-            upsertHttpFixture.upsert,
-            upsertInput,
-            "operation-parity-operator"
-        );
+        const response = await callGateway(upsertHttpFixture, upsertHttpFixture.upsert, upsertInput, "operation-parity-operator");
         assert.equal(response.status, 200, "an authenticated operator can upsert a workspace catalog entry");
         assert.ok(response.body);
         assert.deepEqual(
@@ -2552,12 +2548,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
 
     const upsertViewerFixture = await createFixture();
     await withOperationParityGatewayAuthorization(async () => {
-        const response = await callGateway(
-            upsertViewerFixture,
-            upsertViewerFixture.upsert,
-            upsertInput,
-            "operation-parity-viewer"
-        );
+        const response = await callGateway(upsertViewerFixture, upsertViewerFixture.upsert, upsertInput, "operation-parity-viewer");
         assert.equal(response.status, 403, "the authenticated gateway rejects workspace catalog upsert from a viewer");
     });
 
@@ -2589,12 +2580,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
             observed = objectResult(result);
         } else {
             await withOperationParityGatewayAuthorization(async () => {
-                const response = await callGateway(
-                    fixture,
-                    fixture.remove,
-                    input,
-                    "operation-parity-operator"
-                );
+                const response = await callGateway(fixture, fixture.remove, input, "operation-parity-operator");
                 assert.equal(
                     response.status,
                     200,
@@ -2615,11 +2601,7 @@ test("workspace catalog writes preserve CLI and MCP parity while authenticated D
     assert.deepEqual(removeInputs[2]?.expected, removeInputs[0]?.expected, "authenticated HTTP removal matches CLI execution");
 
     const removeViewerFixture = await createFixture();
-    const removeSeed = await mcpToolCall(
-        removeViewerFixture.client,
-        CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
-        upsertInput
-    );
+    const removeSeed = await mcpToolCall(removeViewerFixture.client, CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, upsertInput);
     assert.notEqual(removeSeed?.isError, true);
     const removeSeedResult = objectResult(removeSeed);
     assert.equal(typeof removeSeedResult.revision, "string");
@@ -2825,13 +2807,19 @@ test("all canonical operation schemas and safe validation failures match across 
     );
     for (const [operation, reason] of Object.entries(validationSchemaExceptions)) {
         assert.ok(reason.trim().length > 0, operation + " schema exception has a reason");
-        assert.ok(mappings.some((mapping) => mapping.mcpName === operation), operation + " schema exception names a registered operation");
+        assert.ok(
+            mappings.some((mapping) => mapping.mcpName === operation),
+            operation + " schema exception names a registered operation"
+        );
     }
     assert.ok(invalidCases > 0, "invalid-input parity exercises operations with a schema-derived rejection case");
     assert.equal(handlerExecutions.length, 0, "no operation handler or mutation ran during validation checks");
-    assert.equal(invalidCases + skippedValidation.length, mappings.length, "every generated operation has a validation case or explicit schema exception");
+    assert.equal(
+        invalidCases + skippedValidation.length,
+        mappings.length,
+        "every generated operation has a validation case or explicit schema exception"
+    );
 });
-
 
 test("AutoDev Incur commands receive MCP request metadata and HTTP cancellation in command and middleware context", { timeout: 10_000 }, async () => {
     const handlerStarted = Promise.withResolvers<Mcp.RequestContext>();
@@ -2892,10 +2880,7 @@ test("AutoDev Incur commands receive MCP request metadata and HTTP cancellation 
     );
 
     try {
-        const started = await Promise.race([
-            handlerStarted.promise.then(() => true),
-            invocation.then(() => false)
-        ]);
+        const started = await Promise.race([handlerStarted.promise.then(() => true), invocation.then(() => false)]);
         assert.equal(started, true, "MCP invokes the registered canonical command");
 
         const commandContext = await handlerStarted.promise;
