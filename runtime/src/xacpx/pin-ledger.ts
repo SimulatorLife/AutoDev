@@ -10,6 +10,7 @@ import {
 } from "@simulatorlife/autodev-core";
 
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { isProcessAlive } from "../shared/subprocess.ts";
 
 /**
 Canonical bounded private ledger file for Runtime/ACP/OpenCLI session pins.
@@ -19,15 +20,6 @@ export function acpPinsFile(codexHome: string): string {
 }
 
 const COLLATOR = new Intl.Collator();
-
-function isProcessAlive(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
-}
 
 function seedLedgerEntries(file: string, entries: Map<string, AcpPinRecord>): void {
     try {

@@ -28,7 +28,7 @@ import { isRecord } from "../shared/core-contract.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { type CommandOptions, type CommandOutcome, runCommandSync } from "../shared/subprocess.ts";
+import { type CommandOptions, type CommandOutcome, isProcessAlive, runCommandSync } from "../shared/subprocess.ts";
 
 const WORKER_FLAG = "--worker";
 const REPOSITORIES_QUERY =
@@ -153,15 +153,6 @@ function readState(file: string): CodeGraphState | null {
     }
 }
 
-function isProcessAlive(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
-}
-
 /**
 Take the per-repository lock, replacing one whose owner has exited.
 */
@@ -178,7 +169,7 @@ function didAcquireLock(lock: string): boolean {
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
             const owner = Number(readFileSync(lock, "utf8").trim());
-            if (Number.isSafeInteger(owner) && owner > 0 && isProcessAlive(owner)) return false;
+            if (isProcessAlive(owner)) return false;
             rmSync(lock, { force: true });
         }
     }

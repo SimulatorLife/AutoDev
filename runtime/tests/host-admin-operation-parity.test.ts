@@ -186,6 +186,145 @@ function commandContract(paths: Record<string, unknown>, path: string): Array<Re
         });
 }
 
+function schemaProperties(schema: unknown): Record<string, unknown> {
+    if (!schema || typeof schema !== "object" || Array.isArray(schema)) return {};
+    const properties = (schema as Record<string, unknown>).properties;
+    return properties && typeof properties === "object" && !Array.isArray(properties) ? (properties as Record<string, unknown>) : {};
+}
+
+function schemaRequired(schema: unknown): Set<string> {
+    if (!schema || typeof schema !== "object" || Array.isArray(schema)) return new Set();
+    const required = (schema as Record<string, unknown>).required;
+    return new Set(Array.isArray(required) ? required.filter((name): name is string => typeof name === "string") : []);
+}
+
+function assertOpenApiInputParity(
+    entries: ReadonlyArray<{ readonly path: string; readonly entry: Record<string, unknown> }>,
+    paths: Record<string, unknown>
+): void {
+    const matchedOperations = new Set<string>();
+
+    for (const { path, entry } of entries) {
+        const basePath = `/${path.split(/\s+/).map(encodeURIComponent).join("/")}`;
+        const operations = Object.entries(paths).flatMap(([apiPath, pathItem]) => {
+            if (apiPath !== basePath && !apiPath.startsWith(`${basePath}/{`)) return [];
+            assert.ok(typeof pathItem === "object" && pathItem !== null, `OpenAPI defines a path item for host command ${path}`);
+            return Object.entries(pathItem)
+                .filter(([method]) => HTTP_METHODS.has(method))
+                .map(([method, operation]) => {
+                    assert.ok(typeof operation === "object" && operation !== null);
+                    return { apiPath, method, operation: operation as Record<string, unknown> };
+                });
+        });
+        assert.ok(operations.length > 0, `host command ${path} has an OpenAPI operation`);
+
+        const argsSchema =
+            entry.args === undefined ? undefined : (Schema.toJsonSchema(entry.args as z.ZodType, { io: "input" }) as Record<string, unknown>);
+        const optionsSchema =
+            entry.options === undefined ? undefined : (Schema.toJsonSchema(entry.options as z.ZodType, { io: "input" }) as Record<string, unknown>);
+        const argsProperties = schemaProperties(argsSchema);
+        const optionsProperties = schemaProperties(optionsSchema);
+        const requiredArgs = schemaRequired(argsSchema);
+        const requiredOptions = schemaRequired(optionsSchema);
+        const discoveredArgs = new Set<string>();
+
+        for (const { apiPath, method, operation } of operations) {
+            const key = `${method.toUpperCase()} ${apiPath}`;
+            assert.equal(matchedOperations.has(key), false, `only one host CLI command owns OpenAPI operation ${key}`);
+            matchedOperations.add(key);
+            assert.equal(operation.summary, entry.description, `host command ${path} supplies the HTTP description`);
+
+            const parameters = Array.isArray(operation.parameters)
+                ? operation.parameters.filter((parameter): parameter is Record<string, unknown> => Boolean(parameter) && typeof parameter === "object")
+                : [];
+            const pathParameters = parameters.filter((parameter) => parameter.in === "path");
+            const queryParameters = parameters.filter((parameter) => parameter.in === "query");
+            const pathNames = [...apiPath.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]!);
+            assert.deepEqual(
+                pathParameters.map((parameter) => parameter.name),
+                pathNames,
+                `host command ${path} path arguments match its OpenAPI route`
+            );
+            for (const parameter of pathParameters) {
+                const name = parameter.name;
+                assert.equal(typeof name, "string");
+                assert.ok(Object.hasOwn(argsProperties, name), `host command ${path} defines path argument ${name}`);
+                assert.equal(parameter.required, true, `host command ${path} marks path argument ${name} required`);
+                assert.deepEqual(
+                    comparableJsonSchema(parameter.schema),
+                    comparableJsonSchema(argsProperties[name]),
+                    `host command ${path} preserves the Zod schema and default for path argument ${name}`
+                );
+                discoveredArgs.add(name);
+            }
+
+            const requestBody =
+                operation.requestBody && typeof operation.requestBody === "object"
+                    ? (operation.requestBody as Record<string, unknown>)
+                    : undefined;
+            const bodyContent =
+                requestBody?.content && typeof requestBody.content === "object"
+                    ? (requestBody.content as Record<string, unknown>)["application/json"]
+                    : undefined;
+            const bodySchema =
+                bodyContent && typeof bodyContent === "object" && "schema" in bodyContent
+                    ? (bodyContent as Record<string, unknown>).schema
+                    : undefined;
+
+            if (method === "get" || method === "delete") {
+                assert.equal(requestBody, undefined, `host command ${path} exposes read options as query parameters`);
+                assert.deepEqual(
+                    queryParameters.map((parameter) => parameter.name).toSorted(),
+                    Object.keys(optionsProperties).toSorted(),
+                    `host command ${path} exposes every option as a query parameter`
+                );
+                for (const parameter of queryParameters) {
+                    const name = parameter.name as string;
+                    assert.equal(Boolean(parameter.required), requiredOptions.has(name), `host command ${path} preserves required option ${name}`);
+                    assert.deepEqual(
+                        comparableJsonSchema(parameter.schema),
+                        comparableJsonSchema(optionsProperties[name]),
+                        `host command ${path} preserves the Zod schema and default for query option ${name}`
+                    );
+                }
+            } else {
+                assert.equal(queryParameters.length, 0, `host command ${path} exposes write options in the request body`);
+                if (optionsSchema === undefined) {
+                    assert.equal(bodySchema, undefined, `host command ${path} has no request body without an options schema`);
+                } else {
+                    assert.deepEqual(
+                        comparableJsonSchema(bodySchema),
+                        comparableJsonSchema(optionsSchema),
+                        `host command ${path} preserves its complete Zod request body schema and defaults`
+                    );
+                    assert.equal(
+                        requestBody?.required,
+                        requiredOptions.size > 0,
+                        `host command ${path} preserves request body requiredness`
+                    );
+                }
+            }
+        }
+
+        assert.deepEqual(
+            [...discoveredArgs].toSorted(),
+            Object.keys(argsProperties).toSorted(),
+            `host command ${path} exposes every positional argument through its OpenAPI route variants`
+        );
+        assert.equal(
+            [...requiredArgs].every((name) => discoveredArgs.has(name)),
+            true,
+            `host command ${path} exposes every required positional argument`
+        );
+    }
+
+    assert.deepEqual(
+        [...matchedOperations].toSorted(),
+        httpInventory(paths, "/"),
+        "the OpenAPI HTTP inventory maps every operation to exactly one canonical host CLI definition"
+    );
+}
+
 function mcpRequest(method: "tools/list" | "tools/call", parameters: Record<string, unknown>, id: number): Record<string, unknown> {
     return {
         jsonrpc: "2.0",
@@ -281,6 +420,7 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
         httpInventory(controlPaths, "/host/").map((entry) => entry.replace(" /host/", " /")),
         "host operation methods are generated from the same definitions"
     );
+    assertOpenApiInputParity(hostEntries, standalonePaths);
 
     const visibleControlCli = createAutoDevelopmentControlCli({ environment: {}, hostAdminMcp: true });
     const hiddenControlCli = createAutoDevelopmentControlCli({ environment: {}, hostAdminMcp: false });
@@ -288,6 +428,15 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
     const hiddenHostTools = hostToolNames(hiddenControlCli);
     const visibleHostEntries = commandEntries(hostGroupCommands(visibleControlCli));
     const visibleToolsByCommand = new Map(Mcp.collectTools(rootCommands(visibleControlCli), []).map((tool) => [tool.command, tool]));
+    const expectedHostToolNames = visibleHostEntries
+        .map(({ path, entry }) => {
+            const tool = visibleToolsByCommand.get(entry);
+            assert.ok(tool, `host operation ${path} has one canonical MCP tool name`);
+            return tool.name;
+        })
+        .toSorted();
+    assert.equal(new Set(expectedHostToolNames).size, visibleHostEntries.length, "every host operation has a distinct MCP tool name");
+    assert.deepEqual(expectedHostToolNames, visibleHostTools, "the host MCP inventory is generated from every canonical host command");
     assert.equal(visibleHostTools.length, hostEntries.length, "every canonical host operation is a host-admin MCP tool");
     assert.deepEqual(hiddenHostTools, [], "the ordinary Control API MCP inventory does not contain host workflows");
     const workspaceTools = Mcp.collectTools(rootCommands(createAutoDevelopmentCli({ environment: {} })), []).map((tool) => tool.name);
@@ -365,6 +514,18 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
             assert.equal(openApi.statusCode, 200);
             const document = responseBody(openApi) as { readonly paths?: Record<string, unknown> };
             assert.ok(document.paths && Object.hasOwn(document.paths, checkPath), "the authenticated OpenAPI document includes host operations");
+            assert.deepEqual(
+                httpInventory(document.paths, "/host/"),
+                httpInventory(controlPaths, "/host/"),
+                "the authenticated OpenAPI document exposes the complete host operation inventory"
+            );
+            for (const path of Object.keys(standalonePaths)) {
+                assert.deepEqual(
+                    commandContract(document.paths, `/host${path === "/" ? "" : path}`),
+                    commandContract(controlPaths, `/host${path === "/" ? "" : path}`),
+                    `authenticated OpenAPI input and output schemas preserve host operation ${path}`
+                );
+            }
 
             const operationUrl = `${CONTROL_API_OPERATIONS_PATH}${checkPath}`;
             const httpResult = await controlRequest("host-admin", "GET", operationUrl);

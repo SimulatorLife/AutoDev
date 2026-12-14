@@ -202,3 +202,21 @@ export async function runCheckedCommand(command: string, arguments_: readonly st
         cause: result.error
     });
 }
+
+/**
+Report whether the OS still holds a process for `pid` (`kill(pid, 0)`).
+
+Invalid, non-positive, or non-integer PIDs are rejected before calling
+`process.kill` so callers never accidentally signal PID `0` (the caller's
+process group) or `-1`. Returns `true` both when signaling succeeds and when
+the process exists under another owner (`EPERM`).
+*/
+export function isProcessAlive(pid: number): boolean {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+}

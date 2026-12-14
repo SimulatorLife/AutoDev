@@ -1679,3 +1679,85 @@ test("curated skills are read from the tracked rulesync.jsonc declaration, not t
         await rm(repositoryRoot, { recursive: true, force: true });
     }
 });
+
+test("RuleSyncRepository validates, updates, removes, and rejects MCP launch fields directly", async () => {
+    const repositoryRoot = await mkdtemp(path.join(tmpdir(), "autodev-rulesync-mcp-launch-"));
+    try {
+        await mkdir(path.join(repositoryRoot, ".rulesync"), { recursive: true });
+        const sourcePath = path.join(repositoryRoot, ".rulesync", "mcp.jsonc");
+        const initial = `{
+  "mcpServers": {
+    "docs": { "command": "bash", "args": ["-lc", "echo docs"] }
+  },
+  "gatewayBackends": {
+    "docs": {
+      "url": "https://example.test/mcp",
+      "bearer_token_env_var": "DOC_TOKEN",
+      "headers": { "X-Api": "secret" }
+    }
+  },
+  "codexcli": {
+    "mcpServers": {}
+  }
+}
+`;
+        await writeFile(sourcePath, initial, "utf8");
+
+        const repository = new RuleSyncRepository(repositoryRoot);
+        const initialRevision = createHash("sha256").update(initial, "utf8").digest("hex");
+
+        await assert.rejects(
+            () =>
+                repository.updateMcpLaunch({
+                    name: "docs",
+                    target: "codexcli",
+                    expectedRevision: initialRevision,
+                    launch: { url: "" }
+                }),
+            /value that is not a launch key/u
+        );
+        await assert.rejects(
+            () =>
+                repository.updateMcpLaunch({
+                    name: "docs",
+                    target: "codexcli",
+                    expectedRevision: initialRevision,
+                    launch: { httpHeaders: { Bad: 42 as unknown as string } }
+                }),
+            /value that is not a launch key/u
+        );
+        await assert.rejects(
+            () =>
+                repository.updateMcpLaunch({
+                    name: "docs",
+                    target: "codexcli",
+                    expectedRevision: initialRevision,
+                    launch: { command: "npx" }
+                }),
+            /cannot declare a process of its own/u
+        );
+
+        const updated = await repository.updateMcpLaunch({
+            name: "docs",
+            target: "codexcli",
+            expectedRevision: initialRevision,
+            launch: {
+                url: "https://updated.test/mcp",
+                bearerTokenEnvVar: null,
+                httpHeaders: { "X-Next": "val" }
+            }
+        });
+        assert.deepEqual(updated.launch, {
+            name: "docs",
+            url: "https://updated.test/mcp",
+            httpHeaders: { "X-Next": "val" }
+        });
+        const written = JSON.parse(await readFile(sourcePath, "utf8")) as {
+            gatewayBackends: { docs: Record<string, unknown> };
+        };
+        assert.equal(written.gatewayBackends.docs.bearer_token_env_var, undefined);
+        assert.deepEqual(written.gatewayBackends.docs.headers, { "X-Next": "val" });
+    } finally {
+        await rm(repositoryRoot, { recursive: true, force: true });
+    }
+});

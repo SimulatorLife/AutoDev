@@ -1021,78 +1021,56 @@ The normalized launch keys one write sets.
 `null` means the key is removed. A key the update does not mention is left
 as the declaration has it.
 */
-type NormalizedMcpLaunchUpdate = Readonly<Record<string, string | readonly string[] | Record<string, string> | null>>;
+type NormalizedMcpLaunchValue = string | readonly string[] | Record<string, string> | null;
+type NormalizedMcpLaunchUpdate = Readonly<Record<string, NormalizedMcpLaunchValue>>;
 
-/**
-One launch key's value in a write.
-
-`absent` is a key the write does not mention, `remove` is a key the write
-takes away, and `invalid` is a value this write does not accept.
-*/
-type McpLaunchKeyValue =
-    { readonly kind: "absent" } | { readonly kind: "remove" } | { readonly kind: "set"; readonly value: string } | { readonly kind: "invalid" };
-
-function mcpLaunchTextValue(raw: unknown): McpLaunchKeyValue {
-    if (raw === undefined) return { kind: "absent" };
-    if (raw === null) return { kind: "remove" };
-    if (typeof raw !== "string" || raw.length === 0) return { kind: "invalid" };
-    return { kind: "set", value: raw };
+function parseLaunchText(raw: unknown): string | null {
+    return typeof raw === "string" && raw.length > 0 ? raw : null;
 }
 
-function mcpLaunchArgumentsValue(
-    raw: unknown
-):
-    | { readonly kind: "absent" }
-    | { readonly kind: "remove" }
-    | { readonly kind: "set"; readonly value: readonly string[] }
-    | { readonly kind: "invalid" } {
-    if (raw === undefined) return { kind: "absent" };
-    if (raw === null) return { kind: "remove" };
-    if (!Array.isArray(raw) || raw.some((argument) => typeof argument !== "string")) return { kind: "invalid" };
-    return { kind: "set", value: raw as string[] };
+function parseLaunchArguments(raw: unknown): readonly string[] | null {
+    return Array.isArray(raw) && raw.every((argument) => typeof argument === "string") ? (raw as readonly string[]) : null;
 }
 
-function mcpLaunchHeadersValue(
-    raw: unknown
-):
-    | { readonly kind: "absent" }
-    | { readonly kind: "remove" }
-    | { readonly kind: "set"; readonly value: Record<string, string> }
-    | { readonly kind: "invalid" } {
-    if (raw === undefined) return { kind: "absent" };
-    if (raw === null) return { kind: "remove" };
-    if (!isRecord(raw)) return { kind: "invalid" };
+function parseLaunchHeaders(raw: unknown): Record<string, string> | null {
+    if (!isRecord(raw)) return null;
     const headers: Record<string, string> = {};
     for (const [name, header] of Object.entries(raw)) {
-        if (typeof header !== "string") return { kind: "invalid" };
+        if (typeof header !== "string") return null;
         headers[name] = header;
     }
-    return { kind: "set", value: headers };
+    return headers;
+}
+
+function didAssignLaunchField(
+    normalized: Record<string, NormalizedMcpLaunchValue>,
+    key: string,
+    raw: unknown,
+    parseValue: (value: unknown) => NormalizedMcpLaunchValue | null
+): boolean {
+    if (raw === undefined) return true;
+    if (raw === null) {
+        normalized[key] = null;
+        return true;
+    }
+    const parsed = parseValue(raw);
+    if (parsed === null) return false;
+    normalized[key] = parsed;
+    return true;
 }
 
 function mcpLaunchUpdate(update: RuleSyncMcpLaunchUpdate): NormalizedMcpLaunchUpdate | null {
-    const normalized: Record<string, string | readonly string[] | Record<string, string> | null> = {};
-    const strings: readonly (readonly [string, unknown])[] = [
-        ["command", update.command],
-        ["cwd", update.cwd],
-        ["url", update.url],
-        ["bearer_token_env_var", update.bearerTokenEnvVar]
+    const normalized: Record<string, NormalizedMcpLaunchValue> = {};
+    const fields: readonly (readonly [string, unknown, (value: unknown) => NormalizedMcpLaunchValue | null])[] = [
+        ["command", update.command, parseLaunchText],
+        ["cwd", update.cwd, parseLaunchText],
+        ["url", update.url, parseLaunchText],
+        ["bearer_token_env_var", update.bearerTokenEnvVar, parseLaunchText],
+        ["args", update.args, parseLaunchArguments],
+        ["http_headers", update.httpHeaders, parseLaunchHeaders]
     ];
-    for (const [key, raw] of strings) {
-        const text = mcpLaunchTextValue(raw);
-        if (text.kind === "invalid") return null;
-        if (text.kind === "absent") continue;
-        normalized[key] = text.kind === "remove" ? null : text.value;
-    }
-    const arguments_ = mcpLaunchArgumentsValue(update.args);
-    if (arguments_.kind === "invalid") return null;
-    if (arguments_.kind !== "absent") {
-        normalized.args = arguments_.kind === "remove" ? null : arguments_.value;
-    }
-    const headers = mcpLaunchHeadersValue(update.httpHeaders);
-    if (headers.kind === "invalid") return null;
-    if (headers.kind !== "absent") {
-        normalized.http_headers = headers.kind === "remove" ? null : headers.value;
+    for (const [key, raw, parseValue] of fields) {
+        if (!didAssignLaunchField(normalized, key, raw, parseValue)) return null;
     }
     return normalized;
 }
@@ -1126,7 +1104,6 @@ function mcpLaunchEdits(
     input: {
         readonly target: string;
         readonly name: string;
-        readonly effective: Record<string, unknown>;
         readonly hasOwnEntry: boolean;
         readonly backend: Record<string, unknown>;
         readonly update: NormalizedMcpLaunchUpdate;
@@ -2198,8 +2175,7 @@ export class RuleSyncRepository {
             const edits = mcpLaunchEdits(content, {
                 target,
                 name,
-                effective,
-                hasOwnEntry: hasOwnEntry && targetServers !== null,
+                hasOwnEntry,
                 backend: isRecord(backends[name]) ? (backends[name] as Record<string, unknown>) : {},
                 update
             });

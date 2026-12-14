@@ -14,6 +14,7 @@ import {
     OPENCLI_ROLE_BINDING_TIMEOUT_SECONDS,
     OPENCLI_ROLE_TURN_PATH,
     OPENCLI_ROLE_TURNS_PREFIX,
+    opencliRoleTurnBudgetSeconds,
     OPENCLI_ROUTER_AUTH_VARIABLE,
     type OpencliRoleBindings,
     type OpencliRoleTaskSpec,
@@ -373,6 +374,15 @@ test("a challenge the browser service cannot stamp refuses the turn before any b
         (cause: unknown) => cause instanceof OpencliRoleTurnRejected && cause.code === "EXECUTION_CONFLICT" && cause.settled === true
     );
     assert.equal(calls.length, 0);
+});
+
+test("a turn that binds its role carries the handshake budget on both sides", () => {
+    // The browser service and the transport that waits for it agree on the
+    // deadline: a client that gave up at the coding budget would report an
+    // uncertain outcome while the browser turn was still running.
+    assert.equal(opencliRoleTurnBudgetSeconds({ timeoutSeconds: 300, roleBinding: null }), 300);
+    assert.equal(opencliRoleTurnBudgetSeconds({ timeoutSeconds: 300, roleBinding }), 300 + OPENCLI_ROLE_BINDING_TIMEOUT_SECONDS);
+    assert.ok(opencliRoleTurnBudgetSeconds({ timeoutSeconds: 300, roleBinding }) > 300, "a binding turn's deadline exceeds the coding budget");
 });
 
 test("pre-submit adapter errors retain rejection evidence, but unknown outcomes do not", () => {

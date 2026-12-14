@@ -54,6 +54,7 @@ import {
     type RuntimeSourceTree
 } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
+import { isProcessAlive } from "../shared/subprocess.ts";
 import { ingressGenerationsStateFile } from "./install-state.ts";
 
 /**
@@ -434,16 +435,6 @@ function didCollectExpiredGeneration(codexHome: string, name: string, now: numbe
         return true;
     } finally {
         closeSync(lease);
-    }
-}
-
-function isProcessAlive(pid: number): boolean {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
     }
 }
 

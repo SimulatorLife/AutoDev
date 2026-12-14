@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import {
+    codexVersion,
+    probeConfigParts,
+    recordedToolOutput,
+    runRecordedCodexCase
+} from "../.rulesync/skills/autodev-session-diagnostics/scripts/codex-probe-support.ts";
+import { writeAccessTurns } from "../.rulesync/skills/autodev-session-diagnostics/scripts/git-write-access-probe.ts";
 import { probe } from "../.rulesync/skills/autodev-session-diagnostics/scripts/mcp-probe.ts";
-import { probeRuleLoading, ruleEntryLoads } from "../.rulesync/skills/autodev-session-diagnostics/scripts/rule-loading-probe.ts";
+import { probeRuleLoading, probeTurns, ruleEntryLoads } from "../.rulesync/skills/autodev-session-diagnostics/scripts/rule-loading-probe.ts";
 
 test("the MCP probe reports the tools, each call, and the stderr of a server that dies", async () => {
     const directory = mkdtempSync(join(tmpdir(), "autodev-mcp-probe-"));
@@ -82,6 +89,88 @@ test("a rules entry loads only when it resolves to a file directly in the rules 
             "a file below the rules directory is not an entry Codex resolves"
         );
         assert.equal(typeof probeRuleLoading, "function");
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("shared probe support builds recorder configs, turns, and recorded Codex runs hermetically", async () => {
+    const withSandbox = probeConfigParts({ port: 41_234 });
+    assert.ok(withSandbox.scalars.includes('sandbox_mode = "workspace-write"'));
+    assert.ok(withSandbox.tables.includes('base_url = "http://127.0.0.1:41234/v1"'));
+    assert.equal(
+        withSandbox.tables.some((line) => line.startsWith("[sandbox_workspace_write]")),
+        false
+    );
+
+    const withRoots = probeConfigParts({ port: 41_235, writableRoots: ["/tmp/work"], sandboxMode: false });
+    assert.equal(withRoots.scalars.includes('sandbox_mode = "workspace-write"'), false);
+    assert.ok(withRoots.tables.includes("[sandbox_workspace_write]"));
+    assert.ok(withRoots.tables.includes('writable_roots = ["/tmp/work"]'));
+
+    const ruleTurnText = JSON.stringify(probeTurns("echo custom-rule-check"));
+    assert.match(ruleTurnText, /echo custom-rule-check/u);
+    const writeTurnText = JSON.stringify(writeAccessTurns({ cmd: "git add file.txt", shell: "/bin/sh" }));
+    assert.match(writeTurnText, /git add file\.txt/u);
+    assert.match(writeTurnText, /\/bin\/sh/u);
+
+    const directory = mkdtempSync(join(tmpdir(), "autodev-codex-probe-support-"));
+    try {
+        const recordPath = join(directory, "record.jsonl");
+        assert.equal(recordedToolOutput(recordPath), null);
+        writeFileSync(
+            recordPath,
+            [
+                "not-json",
+                JSON.stringify({ body: { input: [{ type: "function_call_output", output: "first" }] } }),
+                JSON.stringify({ body: { input: [{ type: "function_call_output", output: "latest" }] } })
+            ].join("\n")
+        );
+        assert.equal(recordedToolOutput(recordPath), "latest");
+
+        const home = join(directory, "home");
+        const work = join(directory, "work");
+        mkdirSync(home, { recursive: true });
+        mkdirSync(work, { recursive: true });
+        const fakeCodex = join(directory, "fake-codex");
+        writeFileSync(
+            fakeCodex,
+            `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "codex-cli 0.0.0-test"
+  exit 0
+fi
+cat <<EOF > /dev/null
+EOF
+process_line="stub"
+node - <<'NODE'
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const config = readFileSync(path.join(process.env.CODEX_HOME, "config.toml"), "utf8");
+const match = config.match(/base_url = "([^"]+)"/);
+if (!match) process.exit(2);
+fetch(match[1] + "/responses", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ input: [{ type: "function_call_output", output: "probe recorded result" }] })
+}).then(() => process.exit(0), () => process.exit(1));
+NODE
+`
+        );
+        chmodSync(fakeCodex, 0o755);
+
+        assert.equal(await codexVersion(fakeCodex), "codex-cli 0.0.0-test");
+        const run = await runRecordedCodexCase({
+            codex: fakeCodex,
+            root: directory,
+            home,
+            work,
+            turns: probeTurns(),
+            buildConfigToml: (port) => [...probeConfigParts({ port }).scalars, "", ...probeConfigParts({ port }).tables, ""].join("\n")
+        });
+        assert.equal(run.code, 0);
+        assert.equal(run.detail, "probe recorded result");
+        assert.match(readFileSync(join(home, "config.toml"), "utf8"), /base_url = "http:\/\/127\.0\.0\.1:\d+\/v1"/u);
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }

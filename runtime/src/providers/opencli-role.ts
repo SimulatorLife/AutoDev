@@ -75,10 +75,7 @@ A turn whose conversation still has to bind its role spends the bounded
 handshake before the coding turn starts, so both budgets belong to the turn's
 deadline: the browser service and the transport that waits for it agree.
 */
-export function opencliRoleTurnBudgetSeconds(task: {
-    readonly timeoutSeconds: number;
-    readonly roleBinding: OpencliRoleBinding | null;
-}): number {
+export function opencliRoleTurnBudgetSeconds(task: { readonly timeoutSeconds: number; readonly roleBinding: OpencliRoleBinding | null }): number {
     return task.timeoutSeconds + (task.roleBinding ? OPENCLI_ROLE_BINDING_TIMEOUT_SECONDS : 0);
 }
 

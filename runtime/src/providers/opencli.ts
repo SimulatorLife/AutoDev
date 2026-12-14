@@ -960,10 +960,7 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             // The turn's budget covers the coding turn and, when the
             // conversation still has to bind its role first, the bounded
             // handshake that precedes it.
-            const signal = AbortSignal.any([
-                disconnected.signal,
-                AbortSignal.timeout(opencliRoleTurnBudgetSeconds(task) * 1000)
-            ]);
+            const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(opencliRoleTurnBudgetSeconds(task) * 1000)]);
             const result = await executeOpencliRoleTurn(task, trackedRun, signal, options.roleBindings);
             const phases = turnPhases();
             const settledDiagnostic = sanitizeOpencliDiagnostic("settled", { conversationId: result.conversationId });

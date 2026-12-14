@@ -22,17 +22,14 @@ their path. The probe runs from the repository checkout: it reads the
 local model catalog and the request-capture skill's scripted turns.
 */
 
-import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
-import { parseTurnsFile, type SseEvent, startRecorder } from "../../autodev-request-capture/scripts/responses-recorder.ts";
+import { type SseEvent } from "../../autodev-request-capture/scripts/responses-recorder.ts";
+import { codexVersion, probeConfigParts, readExampleProbeTurns, runRecordedCodexCase } from "./codex-probe-support.ts";
 
-const EXAMPLE_TURNS = new URL("../../autodev-request-capture/examples/exec-command.turns.json", import.meta.url);
-const MODEL_CATALOG = fileURLToPath(new URL("../../../../config/catalogs/minimax-model-catalog.json", import.meta.url));
 const PROBE_COMMAND = "touch probe-marker";
 const REJECTED = /rejected/iu;
 const PROBE_RULES = [
@@ -104,76 +101,12 @@ export function ruleEntryLoads(rulesDirectory: string, entry: string): RuleEntry
 The scripted turns the fake provider serves: one command, then one message.
 */
 export function probeTurns(command = PROBE_COMMAND): SseEvent[][] {
-    const raw = readFileSync(EXAMPLE_TURNS, "utf8").split("echo autodev-probe").join(command);
-    return parseTurnsFile(JSON.parse(raw) as unknown);
+    return readExampleProbeTurns((raw) => raw.split("echo autodev-probe").join(command));
 }
 
 function configToml(port: number): string {
-    return [
-        'model = "MiniMax-M3"',
-        'model_provider = "probe"',
-        "model_catalog_json = " + JSON.stringify(MODEL_CATALOG),
-        'sandbox_mode = "workspace-write"',
-        'approval_policy = "never"',
-        "",
-        "[model_providers.probe]",
-        'name = "probe recorder"',
-        'base_url = "http://127.0.0.1:' + port + '/v1"',
-        'env_key = "PROBE_API_KEY"',
-        'wire_api = "responses"',
-        "requires_openai_auth = false",
-        ""
-    ].join("\n");
-}
-
-/**
-The tool result the model saw, which is where a policy rejection shows up.
-*/
-export function recordedToolOutput(record: string): string | null {
-    if (!existsSync(record)) return null;
-    const lines = readFileSync(record, "utf8")
-        .split("\n")
-        .filter((line) => line.trim() !== "");
-    for (const line of lines.reverse()) {
-        let body: { input?: unknown };
-        try {
-            body = (JSON.parse(line) as { body?: { input?: unknown } }).body ?? {};
-        } catch {
-            continue;
-        }
-        const input = body.input;
-        if (!Array.isArray(input)) continue;
-        for (const item of input) {
-            const entry = item as { type?: unknown; output?: unknown } | null;
-            if (entry?.type === "function_call_output" && typeof entry.output === "string") return entry.output;
-        }
-    }
-    return null;
-}
-
-async function closeServer(server: Server): Promise<void> {
-    await new Promise<void>((resolve) => {
-        server.close(() => {
-            resolve();
-        });
-    });
-}
-
-async function runCodex(codex: string, home: string, work: string): Promise<{ code: number | null; stderr: string }> {
-    const child = spawn(codex, ["exec", "--skip-git-repo-check", "go"], {
-        cwd: work,
-        env: { ...process.env, CODEX_HOME: home, PROBE_API_KEY: "probe" },
-        stdio: ["ignore", "pipe", "pipe"]
-    });
-    let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString();
-    });
-    child.stdout.resume();
-    const code = await new Promise<number | null>((resolve) => {
-        child.on("close", (value) => resolve(value));
-    });
-    return { code, stderr };
+    const parts = probeConfigParts({ port });
+    return [...parts.scalars, "", ...parts.tables, ""].join("\n");
 }
 
 async function runCase(name: ProbeCase, options: ProbeOptions): Promise<ProbeCaseResult> {
@@ -190,19 +123,14 @@ async function runCase(name: ProbeCase, options: ProbeOptions): Promise<ProbeCas
     else symlinkSync(source, entry);
     const verdict = ruleEntryLoads(rulesDirectory, entry);
 
-    const record = path.join(root, "record.jsonl");
-    const server = await startRecorder({
-        port: 0,
-        record,
-        turns: probeTurns()
+    const { detail } = await runRecordedCodexCase({
+        codex: options.codex,
+        root,
+        home,
+        work,
+        turns: probeTurns(),
+        buildConfigToml: configToml
     });
-    const address = server.address();
-    const port = typeof address === "object" && address !== null ? address.port : 0;
-    writeFileSync(path.join(home, "config.toml"), configToml(port));
-    const run = await runCodex(options.codex, home, work);
-    await closeServer(server);
-
-    const detail = recordedToolOutput(record) ?? run.stderr.trim();
     const result: ProbeCaseResult = {
         case: name,
         verdict,
@@ -231,20 +159,6 @@ function describe(result: ProbeCaseResult): string {
     ]
         .concat(result.enforced ? [] : ["  note             the rule never applied"])
         .join("\n");
-}
-
-function codexVersion(binary: string): Promise<string> {
-    return new Promise((resolve) => {
-        const child = spawn(binary, ["--version"], {
-            stdio: ["ignore", "pipe", "pipe"]
-        });
-        let output = "";
-        child.stdout.on("data", (chunk: Buffer) => {
-            output += chunk.toString();
-        });
-        child.stderr.resume();
-        child.on("close", () => resolve(output.trim() || binary + " (version unavailable)"));
-    });
 }
 
 async function main(argv: readonly string[]): Promise<number> {

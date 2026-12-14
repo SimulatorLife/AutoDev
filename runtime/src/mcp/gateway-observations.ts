@@ -39,6 +39,7 @@ import { z } from "zod";
 
 import { mcpGatewayDirectory } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
+import { isProcessAlive } from "../shared/subprocess.ts";
 
 const MCP_GATEWAY_OBSERVATIONS_SCHEMA = "autodev-mcp-gateway-observations-v5";
 
@@ -446,16 +447,6 @@ export function readMcpGatewayObservations(codexHome: string): GatewayObservatio
               };
     } catch {
         return null;
-    }
-}
-
-function isProcessAlive(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        // EPERM: the process exists but belongs to someone else.
-        return (error as NodeJS.ErrnoException).code === "EPERM";
     }
 }
 

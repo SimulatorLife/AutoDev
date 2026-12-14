@@ -31,7 +31,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
-import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
+import { isProcessAlive, runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 /**
 A fixed order for the hashed inputs; a different order (a new ICU) only names
@@ -310,16 +310,6 @@ export function referencedRuntimeDependencyClosure(codexHome: string, link: stri
     const isClosureModules =
         extra.length === 0 && rest === "node_modules" && name?.startsWith(CLOSURE_PREFIX) === true && !name.includes(BUILD_MARKER);
     return isClosureModules ? name! : null;
-}
-
-function isProcessAlive(pid: number): boolean {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
 }
 
 function doesExist(filePath: string): boolean {

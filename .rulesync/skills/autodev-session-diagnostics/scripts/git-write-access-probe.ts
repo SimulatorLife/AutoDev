@@ -22,19 +22,17 @@ model is a scripted fake provider.
 their paths.
 */
 
-import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
-import { parseTurnsFile, type SseEvent, startRecorder } from "../../autodev-request-capture/scripts/responses-recorder.ts";
+import { type SseEvent } from "../../autodev-request-capture/scripts/responses-recorder.ts";
+import { codexVersion, probeConfigParts, readExampleProbeTurns, runRecordedCodexCase } from "./codex-probe-support.ts";
 
-const EXAMPLE_TURNS = new URL("../../autodev-request-capture/examples/exec-command.turns.json", import.meta.url);
-const MODEL_CATALOG = fileURLToPath(new URL("../../../../config/catalogs/minimax-model-catalog.json", import.meta.url));
 const REPOSITORY_RULES = fileURLToPath(new URL("../../../../agents/rules/default.rules", import.meta.url));
 /**
 How many paths the long-command case stages.
@@ -233,14 +231,15 @@ export interface WriteAccessOptions {
 The scripted turns the fake provider serves: one command, then one message.
 */
 export function writeAccessTurns(arguments_: Readonly<Record<string, unknown>>): SseEvent[][] {
-    const raw = readFileSync(EXAMPLE_TURNS, "utf8");
     const escapedMarker = JSON.stringify(JSON.stringify({ cmd: "echo autodev-probe" })).slice(1, -1);
     const escapedArguments = JSON.stringify(JSON.stringify(arguments_)).slice(1, -1);
-    const replaced = raw.replaceAll(escapedMarker, () => escapedArguments);
-    if (replaced === raw) {
-        throw new Error("the example turns no longer carry the probe command");
-    }
-    return parseTurnsFile(JSON.parse(replaced) as unknown);
+    return readExampleProbeTurns((raw) => {
+        const replaced = raw.replaceAll(escapedMarker, () => escapedArguments);
+        if (replaced === raw) {
+            throw new Error("the example turns no longer carry the probe command");
+        }
+        return replaced;
+    });
 }
 
 const BARE_TOML_KEY = /^[A-Za-z0-9_-]+$/u;
@@ -291,81 +290,6 @@ export function splitProfile(profile: string): {
     return { scalars, tables };
 }
 
-function configToml(
-    port: number,
-    writableRoots: readonly string[] = []
-): { readonly scalars: readonly string[]; readonly tables: readonly string[] } {
-    return {
-        scalars: [
-            'model = "MiniMax-M3"',
-            'model_provider = "probe"',
-            "model_catalog_json = " + JSON.stringify(MODEL_CATALOG),
-            process.env.AUTODEV_PROBE_NO_SANDBOX === "1" ? "" : 'sandbox_mode = "workspace-write"',
-            'approval_policy = "never"'
-        ].filter((line) => line !== ""),
-        tables: [
-            "[sandbox_workspace_write]",
-            "writable_roots = [" + writableRoots.map((root) => JSON.stringify(root)).join(", ") + "]",
-            "[model_providers.probe]",
-            'name = "probe recorder"',
-            'base_url = "http://127.0.0.1:' + port + '/v1"',
-            'env_key = "PROBE_API_KEY"',
-            'wire_api = "responses"',
-            "requires_openai_auth = false"
-        ]
-    };
-}
-
-/**
-The tool result the model saw, which is where the failure shows up.
-*/
-export function recordedToolOutput(record: string): string | null {
-    if (!existsSync(record)) return null;
-    const lines = readFileSync(record, "utf8")
-        .split("\n")
-        .filter((line) => line.trim() !== "");
-    for (const line of lines.reverse()) {
-        let body: { input?: unknown };
-        try {
-            body = (JSON.parse(line) as { body?: { input?: unknown } }).body ?? {};
-        } catch {
-            continue;
-        }
-        const input = body.input;
-        if (!Array.isArray(input)) continue;
-        for (const item of input) {
-            const entry = item as { type?: unknown; output?: unknown } | null;
-            if (entry?.type === "function_call_output" && typeof entry.output === "string") return entry.output;
-        }
-    }
-    return null;
-}
-
-async function closeServer(server: Server): Promise<void> {
-    await new Promise<void>((resolve) => {
-        server.close(() => {
-            resolve();
-        });
-    });
-}
-
-async function runCodex(codex: string, home: string, work: string): Promise<{ code: number | null; stderr: string }> {
-    const child = spawn(codex, ["exec", "--skip-git-repo-check", "go"], {
-        cwd: work,
-        env: { ...process.env, CODEX_HOME: home, PROBE_API_KEY: "probe" },
-        stdio: ["ignore", "pipe", "pipe"]
-    });
-    let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString();
-    });
-    child.stdout.resume();
-    const code = await new Promise<number | null>((resolve) => {
-        child.on("close", (value) => resolve(value));
-    });
-    return { code, stderr };
-}
-
 /**
 Whether the write reached the repository: something is in the index, or the
 command committed it.
@@ -414,34 +338,33 @@ async function runCase(testCase: WriteAccessCase, options: WriteAccessOptions): 
         writeFileSync(path.join(work, `path-${String(index).padStart(3, "0")}.txt`), "probe\n");
     }
 
-    const record = path.join(root, "record.jsonl");
-    const server = await startRecorder({
-        port: 0,
-        record,
-        turns: writeAccessTurns(testCase.arguments)
-    });
-    const address = server.address();
-    const port = typeof address === "object" && address !== null ? address.port : 0;
     const roots = (options.writableRoots ?? []).map((writableRoot) => writableRoot.replaceAll("%WORK%", () => work));
     if (options.noSandboxMode === true) process.env.AUTODEV_PROBE_NO_SANDBOX = "1";
     const profile =
         options.permissionProfile === undefined
             ? { scalars: [] as string[], tables: [] as string[] }
             : splitProfile(readFileSync(options.permissionProfile, "utf8"));
-    const probeConfig = configToml(port, roots);
-    // The probe's own keys win: a profile that also carries an approval policy
-    // would otherwise make Codex ask, and the probe cannot answer.
-    const probeKeys = new Set(probeConfig.scalars.map((line) => line.slice(0, line.indexOf("=")).trim()));
-    const profileScalars = profile.scalars.filter((line) => !probeKeys.has(line.slice(0, line.indexOf("=")).trim()));
-    writeFileSync(
-        path.join(home, "config.toml"),
-        [...probeConfig.scalars, ...profileScalars, ...probeConfig.tables, ...profile.tables].join("\n") + "\n"
-    );
-    const run = await runCodex(options.codex, home, work);
-    await closeServer(server);
+    const { detail } = await runRecordedCodexCase({
+        codex: options.codex,
+        root,
+        home,
+        work,
+        turns: writeAccessTurns(testCase.arguments),
+        buildConfigToml: (port) => {
+            const probeConfig = probeConfigParts({
+                port,
+                writableRoots: roots,
+                sandboxMode: process.env.AUTODEV_PROBE_NO_SANDBOX !== "1"
+            });
+            // The probe's own keys win: a profile that also carries an approval policy
+            // would otherwise make Codex ask, and the probe cannot answer.
+            const probeKeys = new Set(probeConfig.scalars.map((line) => line.slice(0, line.indexOf("=")).trim()));
+            const profileScalars = profile.scalars.filter((line) => !probeKeys.has(line.slice(0, line.indexOf("=")).trim()));
+            return [...probeConfig.scalars, ...profileScalars, ...probeConfig.tables, ...profile.tables].join("\n") + "\n";
+        }
+    });
 
     const isStaged = hasWriteReachedRepository(work, testCase.check);
-    const detail = recordedToolOutput(record) ?? run.stderr.trim();
     if (options.keep) process.stderr.write("kept " + root + "\n");
     else
         rmSync(root, {
@@ -477,20 +400,6 @@ function describe(result: WriteAccessResult): string {
         "wrote    " + (result.staged ? "yes" : "no"),
         "result   " + result.detail.replaceAll(/\s+/gu, " ").slice(0, 600)
     ].join("\n");
-}
-
-function codexVersion(binary: string): Promise<string> {
-    return new Promise((resolve) => {
-        const child = spawn(binary, ["--version"], {
-            stdio: ["ignore", "pipe", "pipe"]
-        });
-        let output = "";
-        child.stdout.on("data", (chunk: Buffer) => {
-            output += chunk.toString();
-        });
-        child.stderr.resume();
-        child.on("close", () => resolve(output.trim() || binary + " (version unavailable)"));
-    });
 }
 
 interface ProbeArguments {

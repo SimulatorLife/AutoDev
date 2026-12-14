@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { runCheckedCommand, runCheckedCommandSync, runCommand, runCommandSync } from "../src/shared/subprocess.ts";
+import { isProcessAlive, runCheckedCommand, runCheckedCommandSync, runCommand, runCommandSync } from "../src/shared/subprocess.ts";
 
 test("a command that succeeds reports its status and output", async () => {
     const result = await runCommand(process.execPath, ["-e", "process.stdout.write('ready')"], { stdio: "pipe" });
@@ -186,4 +186,32 @@ test("the awaited form of a command that has to succeed rejects with the child's
         runCheckedCommand(process.execPath, ["-e", "process.stderr.write('ps: illegal option'); process.exit(1)"]),
         /^Error: Command failed \(exit 1\): [\s\S]*ps: illegal option/u
     );
+});
+
+test("isProcessAlive checks valid positive PIDs and treats EPERM as alive", () => {
+    assert.equal(isProcessAlive(process.pid), true);
+    assert.equal(isProcessAlive(0), false);
+    assert.equal(isProcessAlive(-1), false);
+    assert.equal(isProcessAlive(NaN), false);
+    assert.equal(isProcessAlive(1.5), false);
+
+    const originalKill = process.kill;
+    let signaledPid: number | undefined;
+    process.kill = ((pid: number) => {
+        signaledPid = pid;
+        throw Object.assign(new Error("Operation not permitted"), { code: "EPERM" });
+    }) as typeof process.kill;
+    try {
+        assert.equal(isProcessAlive(0), false);
+        assert.equal(signaledPid, undefined);
+        assert.equal(isProcessAlive(999_999), true);
+        assert.equal(signaledPid, 999_999);
+
+        process.kill = (() => {
+            throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+        }) as typeof process.kill;
+        assert.equal(isProcessAlive(999_999), false);
+    } finally {
+        process.kill = originalKill;
+    }
 });

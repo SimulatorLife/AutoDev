@@ -18,7 +18,7 @@ import { parseNonNegativeInteger } from "@simulatorlife/autodev-runtime/shared/e
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { runCommandSync } from "../shared/subprocess.ts";
+import { isProcessAlive, runCommandSync } from "../shared/subprocess.ts";
 import { httpHealthProbe } from "./health-probe.ts";
 import { LaunchdClient, launchdJobPid } from "./macos/launchd.ts";
 import { didEnsureOpencliProxy } from "./opencli-ensure.ts";
@@ -147,15 +147,6 @@ function resolveRouterEnsureOptionsFromEnvironment(environment: NodeJS.ProcessEn
     };
 }
 
-function isPidAlive(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
 function readPsCommandLine(pid: number): string | null {
     const result = runCommandSync("ps", ["-p", String(pid), "-o", "command="], {
         stdio: ["ignore", "pipe", "ignore"]
@@ -191,7 +182,7 @@ export function createDefaultRouterEnsureDependencies(options: RouterEnsureOptio
     return {
         launchd: new LaunchdClient(),
         probe: httpHealthProbe(probeUrl),
-        pidExists: isPidAlive,
+        pidExists: isProcessAlive,
         pidCommandLine: readPsCommandLine,
         listenerPid: readListenerPid,
         startLauncher: defaultStartLauncher,

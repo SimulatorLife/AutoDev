@@ -6,7 +6,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { runCheckedCommandSync } from "../shared/subprocess.ts";
+import { isProcessAlive, runCheckedCommandSync } from "../shared/subprocess.ts";
 import { computeRepositoryPathsFingerprint as computeRepositoryPathsFingerprint } from "./runtime-files.ts";
 
 export interface ConsoleBuildOptions {
@@ -28,15 +28,6 @@ export interface ConsoleBuildDependencies {
     readonly readFile: (filePath: string) => string;
     readonly writeFile: (filePath: string, content: string) => void;
     readonly run: (executable: string, arguments_: readonly string[], cwd: string, environment: NodeJS.ProcessEnv) => void;
-}
-
-function isProcessAlive(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
 }
 
 function didCreateDirectory(directoryPath: string): boolean {

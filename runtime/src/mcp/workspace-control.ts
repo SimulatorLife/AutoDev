@@ -9,6 +9,7 @@ import { chatgptGoalProbeAmbiguitySchema, isRecord } from "@simulatorlife/autode
 import { Cli, z } from "incur";
 
 import { type ChatgptConversationRoleStore, ROLE_BINDING_CHALLENGE_PATTERN } from "../shared/chatgpt-conversation-roles.ts";
+import { errorMessage } from "../shared/error-message.ts";
 import { MCP_SERVER_CODEGRAPHCONTEXT, MCP_SERVER_FILESYSTEM, MCP_SERVER_LSP, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { prepareEnrollmentProof } from "./chatgpt-browser-continuation.ts";
 import { type BrowserEnrollmentStore, type HeldGoalEnrollmentResult } from "./chatgpt-browser-enrollments.ts";
@@ -690,10 +691,7 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
                             options.control.select(key, binding.role, delegatedWorkspace, false);
                         } catch (error_) {
                             roles?.revokeBinding(key);
-                            throw new Error(
-                                `The delegated workspace could not be authorized: ${error_ instanceof Error ? error_.message : "workspace refused"}`,
-                                { cause: error_ }
-                            );
+                            throw new Error(`The delegated workspace could not be authorized: ${errorMessage(error_)}`, { cause: error_ });
                         }
                     }
                     return { status: "bound" as const, role: binding.role };

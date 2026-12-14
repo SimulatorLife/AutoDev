@@ -127,7 +127,6 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/mcp/launcher.ts",
     "runtime/src/mcp/commands-main.ts",
     "runtime/src/mcp/autodev-main.ts",
-    "runtime/src/cli/command-choice.ts",
     "runtime/src/hooks/native-session.ts"
 ] as const;
 
