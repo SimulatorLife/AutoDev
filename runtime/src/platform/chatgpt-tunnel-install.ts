@@ -98,7 +98,7 @@ const stateSchema = z.discriminatedUnion("enabled", [
 ]);
 type TunnelState = z.infer<typeof stateSchema>;
 type InstalledState = z.infer<typeof installedStateSchema>;
-function installedState(state: TunnelState | undefined): InstalledState | null {
+function installedState(state: TunnelState | null): InstalledState | null {
     if (!state) return null;
     if (!state.enabled) return state.prior ?? null;
     const { enabled: _enabled, version: _version, ...installed } = state;
@@ -528,7 +528,6 @@ async function reconcile(
         servicePath,
         cleanEnvironment,
         runtimeEnvironment,
-        gateway,
         channels: gatewayChannels(gateway),
         mutation
     };
@@ -575,7 +574,7 @@ async function installTunnel(context: TunnelContext, id: string): Promise<void> 
         runTunnelClientDoctor(context, profile);
 
         progress.stage = "keychain store";
-        progress.keyUpdated = storeTunnelRuntimeKey(context, previousKey, mutation);
+        progress.keyUpdated = didStoreTunnelRuntimeKey(context, previousKey, mutation);
 
         const candidatePlist = path.join(generation, label + ".plist");
         renderLaunchAgent(serviceTemplatePath(paths, label), candidatePlist, tunnelLaunchValues(paths, nextState, launchValues));
@@ -824,7 +823,7 @@ function runTunnelClientDoctor(context: TunnelContext, profile: string): void {
     );
 }
 
-function storeTunnelRuntimeKey(context: TunnelContext, previousKey: string | null, mutation: ChatgptTunnelMutation | undefined): boolean {
+function didStoreTunnelRuntimeKey(context: TunnelContext, previousKey: string | null, mutation: ChatgptTunnelMutation | undefined): boolean {
     const { dependencies, environment, target } = context;
     if (previousKey && mutation?.action !== "rotate") return false;
     dependencies.writeKey(target.runtimeKey, environment);
@@ -935,10 +934,22 @@ function isChatgptTunnelMode(mode: string | undefined): mode is "reconcile" | "e
     }
 }
 
-async function runEntryPoint(): Promise<void> {
+/*
+The mode and the install paths the entry point runs with.
+*/
+interface TunnelEntryArguments {
+    mode: string | undefined;
+    paths: ServicePaths;
+}
+
+function readEntryArguments(): TunnelEntryArguments {
     const [mode, repositoryRoot, home, codexHome] = process.argv.slice(2);
     if (!repositoryRoot || !home || !codexHome) throw new Error("Expected tunnel mode and install paths");
-    const paths = { repositoryRoot, home, codexHome };
+    return { mode, paths: { repositoryRoot, home, codexHome } };
+}
+
+async function runEntryPoint(): Promise<void> {
+    const { mode, paths } = readEntryArguments();
     if (mode === "control") {
         // The authorized Control API passes mutations via stdin, never argv or logs.
         try {

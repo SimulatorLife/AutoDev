@@ -7,7 +7,7 @@ import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
-import { ExponentialBackoff, handleAll, retry } from "cockatiel";
+import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } from "cockatiel";
 
 import { errorMessage } from "../shared/error-message.ts";
 import { writeErrorLine } from "../shared/output.ts";
@@ -1055,31 +1055,43 @@ export class RouterIngressSupervisor {
                 if (initial) await this.activateNow(initial.id, initial.entry);
                 return;
             }
-            let lastError: unknown;
-            for (let attempt = 1; attempt <= INITIAL_RESUME_ATTEMPTS; attempt += 1) {
-                if (this.lifetime.signal.aborted) return;
-                const id = selected.releaseName.slice(1) + ".resume-" + randomBytes(6).toString("hex");
-                try {
-                    // eslint-disable-next-line no-await-in-loop -- bounded sequential resume retry
-                    await this.activateNow(id, this.selectionEntry(selected), {
-                        expectedReleaseName: selected.releaseName
-                    });
-                    return;
-                } catch (error) {
-                    lastError = error;
-                    this.recordActivationFailure(selected.id, selected.releaseName, error);
-                    writeErrorLine(
-                        `Router could not resume generation ${selected.id} (attempt ${attempt}/${INITIAL_RESUME_ATTEMPTS}): ${String(error)}`
-                    );
-                    if (isReleaseIntegrityError(error)) {
-                        // A corrupted or mismatched release must fail closed until an operator
-                        // explicitly rolls back or activates a verified release.
-                        return;
-                    }
+            if (this.lifetime.signal.aborted) return;
+            // Cockatiel counts retries after the initial attempt; integrity errors
+            // abort immediately without retries or background recovery scheduling.
+            let attempt = 0;
+            let isIntegrityFailure = false;
+            const resumePolicy = retry(
+                handleWhen((error) => !isReleaseIntegrityError(error)),
+                {
+                    maxAttempts: Math.max(0, INITIAL_RESUME_ATTEMPTS - 1),
+                    backoff: new ConstantBackoff(0)
                 }
-            }
-            if (lastError !== undefined) {
-                this.scheduleRecovery(selected.id);
+            );
+            try {
+                await resumePolicy.execute(async () => {
+                    attempt += 1;
+                    const id = selected.releaseName.slice(1) + ".resume-" + randomBytes(6).toString("hex");
+                    try {
+                        await this.activateNow(id, this.selectionEntry(selected), {
+                            expectedReleaseName: selected.releaseName
+                        });
+                    } catch (error) {
+                        this.recordActivationFailure(selected.id, selected.releaseName, error);
+                        writeErrorLine(
+                            `Router could not resume generation ${selected.id} (attempt ${attempt}/${INITIAL_RESUME_ATTEMPTS}): ${String(error)}`
+                        );
+                        if (isReleaseIntegrityError(error)) {
+                            // A corrupted or mismatched release must fail closed until an operator
+                            // explicitly rolls back or activates a verified release.
+                            isIntegrityFailure = true;
+                        }
+                        throw error;
+                    }
+                }, this.lifetime.signal);
+            } catch {
+                if (!isIntegrityFailure && !this.lifetime.signal.aborted) {
+                    this.scheduleRecovery(selected.id);
+                }
             }
         });
         if (!this.lifetime.signal.aborted && this.closeControlSocket !== null) {

@@ -14,45 +14,80 @@ import {
 } from "../../runtime/src/config/render-chatgpt-supergateway.ts";
 import { preflightFailureKind } from "../../runtime/src/mcp/chatgpt-supergateway-probe.ts";
 
+/**
+The inventory failure the probe classifies, with the stack it reads.
+*/
+class InventoryStackFailure extends Error {
+    constructor(stack: string) {
+        super("private data must-not-be-printed");
+        Object.defineProperty(this, "stack", { value: stack });
+    }
+}
+
+/**
+The inventory contract failure the probe classifies: its name, diagnostic
+fields and stack all carry allowlisted metadata.
+*/
+class ApprovedInventoryFailure extends Error {
+    override readonly name = "ApprovedMcpInventoryError";
+    readonly diagnosticCode = "tool_inventory_mismatch";
+    readonly diagnosticDetail = "missing-only";
+    readonly diagnosticNamespaces: readonly string[] = ["commands", "filesystem", "private-server"];
+
+    constructor(stack: string) {
+        super("private data must-not-be-printed");
+        Object.defineProperty(this, "stack", { value: stack });
+    }
+}
+
+/**
+The schema validation failure the probe classifies.
+*/
+class SchemaValidationFailure extends Error {
+    override readonly name = "ZodError";
+    readonly issues: readonly { readonly code: string; readonly path: readonly (string | number)[]; readonly message?: string }[] = [
+        { code: "invalid_type", path: ["servers", "AUTODEV_GITHUB_TOKEN", "tools"], message: "token=must-not-be-printed" },
+        { code: "custom", path: ["discovery", "roots", 29], message: "/private/path must-not-be-printed" },
+        { code: "credential-value", path: ["untrusted-field"] }
+    ];
+
+    constructor(stack: string) {
+        super("token=must-not-be-printed");
+        Object.defineProperty(this, "stack", { value: stack });
+    }
+}
+
 test("preflight failure diagnostics expose only allowlisted metadata", () => {
     const failure = Object.assign(new Error("token=must-not-be-printed"), { code: "ENOENT" });
     assert.equal(preflightFailureKind(failure), "Error ENOENT");
     assert.equal(preflightFailureKind(new Error("token=must-not-be-printed")), "Error");
     assert.equal(preflightFailureKind({ name: "Error", code: "/private/token" }), "UnknownError");
-    assert.equal(preflightFailureKind(Object.assign(new Error("token=must-not-be-printed"), { code: "AUTODEV_GITHUB_TOKEN" })), "Error");
-    const inventoryFailure = new Error("private data must-not-be-printed");
-    inventoryFailure.stack = [
-        "Error: private data must-not-be-printed",
-        "    at verifyListedMcpInventory (file:///private/.codex/.src-private/mcp/chatgpt-supergateway-probe.ts:202:15)"
-    ].join("\n");
+    const tokenFailure = Object.assign(new Error("token=must-not-be-printed"), { code: "AUTODEV_GITHUB_TOKEN" });
+    assert.equal(preflightFailureKind(tokenFailure), "Error");
+    const inventoryFailure = new InventoryStackFailure(
+        [
+            "Error: private data must-not-be-printed",
+            "    at verifyListedMcpInventory (file:///private/.codex/.src-private/mcp/chatgpt-supergateway-probe.ts:202:15)"
+        ].join("\n")
+    );
     assert.equal(preflightFailureKind(inventoryFailure), "Error at chatgpt-supergateway-probe.ts:202");
-    const contractFailure = Object.assign(new Error("private data must-not-be-printed"), {
-        name: "ApprovedMcpInventoryError",
-        diagnosticCode: "tool_inventory_mismatch",
-        diagnosticDetail: "missing-only",
-        diagnosticNamespaces: ["commands", "filesystem", "private-server"],
-        stack: [
+    const contractFailure = new ApprovedInventoryFailure(
+        [
             "ApprovedMcpInventoryError: private data must-not-be-printed",
             "    at verifyListedMcpInventory (file:///private/.codex/.src-private/mcp/chatgpt-supergateway-probe.ts:202:15)"
         ].join("\n")
-    });
+    );
     assert.equal(
         preflightFailureKind(contractFailure),
         "ApprovedMcpInventoryError tool_inventory_mismatch missing-only missing-namespaces=commands,filesystem at chatgpt-supergateway-probe.ts:202"
     );
-    const validationFailure = Object.assign(new Error("token=must-not-be-printed"), {
-        name: "ZodError",
-        stack: [
+    const validationFailure = new SchemaValidationFailure(
+        [
             "ZodError: token=must-not-be-printed",
             "    at parse (file:///private/node_modules/zod/index.js:10:2)",
             "    at startChatgptBackendPool (file:///private/.codex/.src-private/mcp/chatgpt-backend-pool.ts:4650:39)"
-        ].join("\n"),
-        issues: [
-            { code: "invalid_type", path: ["servers", "AUTODEV_GITHUB_TOKEN", "tools"], message: "token=must-not-be-printed" },
-            { code: "custom", path: ["discovery", "roots", 29], message: "/private/path must-not-be-printed" },
-            { code: "credential-value", path: ["untrusted-field"] }
-        ]
-    });
+        ].join("\n")
+    );
     assert.equal(
         preflightFailureKind(validationFailure),
         "ZodError invalid_type@servers.<key>.tools,custom@discovery.roots[29],validation@<key> at chatgpt-backend-pool.ts:4650"

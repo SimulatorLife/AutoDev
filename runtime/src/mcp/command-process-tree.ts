@@ -20,7 +20,8 @@ const FREEZE_ROUNDS = 8;
 const FREEZE_INTERVAL_MS = 25;
 export const PROCESS_OBSERVATION_INTERVAL_MS = 1000;
 const PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES = 5;
-const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/u;
+const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S(?:.*\S)?)\s*$/u;
+const PROCESS_ID_TOO_LARGE = /process id too large/iu;
 const EXECUTOR_GATE_ARGUMENT = "--executor-launch-gate";
 const EXECUTOR_GATE_MAX_BYTES = 1024 * 1024;
 
@@ -221,7 +222,7 @@ function startIdentity(pid: number, result: CommandOutcome): string | null {
         return stdout.length > 0 ? stdout : null;
     }
     const stderr = result.stderr.trim();
-    if (result.status === 1 && !result.stdout.trim() && (!stderr || /process id too large/iu.test(stderr))) return null;
+    if (result.status === 1 && !result.stdout.trim() && (!stderr || PROCESS_ID_TOO_LARGE.test(stderr))) return null;
     throw new Error(commandFailureMessage(PROCESS_LIST, startIdentityArguments(pid), result), { cause: result.error });
 }
 
