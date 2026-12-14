@@ -49,7 +49,7 @@ function render(
             diagnosticsFailure: null,
             spans,
             spansFailure: null,
-            ...((goalMcpUsage !== undefined) && { goalMcpUsage }),
+            ...(goalMcpUsage !== undefined && { goalMcpUsage }),
             spanHrefFor: () => "/usage"
         })
     );

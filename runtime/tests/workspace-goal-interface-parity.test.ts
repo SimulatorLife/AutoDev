@@ -52,7 +52,10 @@ function resultObject(value: unknown): Record<string, unknown> {
 }
 
 function cliOptions(input: Record<string, string | number>): string[] {
-    return Object.entries(input).flatMap(([name, value]) => ["--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()), String(value)]);
+    return Object.entries(input).flatMap(([name, value]) => [
+        "--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()),
+        String(value)
+    ]);
 }
 
 async function runCli(

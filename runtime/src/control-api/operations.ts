@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 
-import { type Span,SpanKind, SpanStatusCode } from "@opentelemetry/api";
+import { type Span, SpanKind, SpanStatusCode } from "@opentelemetry/api";
 import { CONTROL_API_OPERATIONS_PATH, isRecord } from "@simulatorlife/autodev-core";
 import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, type z as IncurZod } from "incur";
 

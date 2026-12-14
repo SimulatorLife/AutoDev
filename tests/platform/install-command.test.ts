@@ -6,7 +6,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { qualifiedBrowserBridgeRemediation, runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
+import {
+    installCommandOptionsSchema,
+    qualifiedBrowserBridgeRemediation,
+    runInstallCommand
+} from "@simulatorlife/autodev-runtime/platform/install-command";
 import { installedGlobalMcpTargets, runtimeModules, runtimeSourceTree } from "@simulatorlife/autodev-runtime/platform/install-materializer";
 
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
@@ -29,25 +33,8 @@ test("global MCP projection targets follow installed CLI harnesses", () => {
     );
 });
 
-test("typed install command rejects check mode until diagnostic ownership migrates", async () => {
-    await assert.rejects(() => runInstallCommand(["--check"]), /installer check boundary/);
-});
-
-test("typed install command rejects the removed Collector mode and the removed OpenLIT ingress flags", async () => {
-    await assert.rejects(() => runInstallCommand(["--enable-otel-collector"]), /unsupported install option/);
-    await assert.rejects(() => runInstallCommand(["--disable-otel-collector"]), /unsupported install option/);
-    // The ingress mode is gone: the agents export to OpenLIT and the portable
-    // configuration says so, so there is nothing left to select.
-    await assert.rejects(() => runInstallCommand(["--enable-openlit-ingress"]), /unsupported install option/);
-    await assert.rejects(() => runInstallCommand(["--disable-openlit-ingress"]), /unsupported install option/);
-});
-
-test("typed install command rejects unknown options", async () => {
-    await assert.rejects(() => runInstallCommand(["--unknown"]), /unsupported install option/);
-});
-
-test("scripts/install.sh loads the real CLI with native Node type stripping", () => {
-    const result = spawnSync("bash", [installerScriptPath, "--enable-chatgpt-tunnel", "--materialize-only"], {
+function runInstallerEntrypoint(arguments_: string[], packageScript = false): SpawnSyncReturns<string> {
+    return spawnSync(packageScript ? "pnpm" : "bash", [...(packageScript ? ["run", "install:autodev"] : [installerScriptPath]), ...arguments_], {
         cwd: repositoryRoot,
         env: {
             ...process.env,
@@ -57,13 +44,32 @@ test("scripts/install.sh loads the real CLI with native Node type stripping", ()
         encoding: "utf8",
         timeout: 30_000
     });
-    assert.ifError(result.error);
-    assert.equal(result.status, 2, result.stderr);
-    assert.match(result.stderr, /ChatGPT tunnel setup requires a normal install/u);
+}
+
+test("both installer entrypoints reach the canonical CLI and expose install help", () => {
+    for (const packageScript of [false, true]) {
+        const result = runInstallerEntrypoint(["--help"], packageScript);
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /--materialize-only/u);
+        assert.match(result.stdout, /--check/u);
+    }
 });
 
-test("manual ingress restart option is no longer needed", async () => {
-    await assert.rejects(() => runInstallCommand(["--restart-router-ingress"]), /unsupported install option/u);
+test("both installer entrypoints reject incompatible options without installing", () => {
+    for (const packageScript of [false, true]) {
+        const result = runInstallerEntrypoint(["--enable-chatgpt-tunnel", "--materialize-only"], packageScript);
+        assert.ifError(result.error);
+        assert.notEqual(result.status, 0, result.stdout);
+        assert.match(result.stdout + result.stderr, /ChatGPT tunnel setup requires a normal install/u);
+    }
+});
+
+test("installer rejects unknown options before performing installation", () => {
+    const result = runInstallerEntrypoint(["--unknown"]);
+    assert.ifError(result.error);
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stdout + result.stderr, /unknown/u);
 });
 
 test("an unqualified Browser Bridge fails the install with the route to a qualified one", () => {
@@ -87,11 +93,11 @@ test("an unqualified Browser Bridge fails the install with the route to a qualif
     }
 });
 
-test("tunnel disable rejects options that require installation", async () => {
-    await assert.rejects(() => runInstallCommand(["--materialize-only", "--disable-chatgpt-tunnel"]), /requires a normal install/);
-    await assert.rejects(() => runInstallCommand(["--enable-chatgpt-tunnel", "--disable-chatgpt-tunnel"]), /Choose only one/);
-    await assert.rejects(
-        () => runInstallCommand(["--rotate-ingress-secret", "--disable-chatgpt-tunnel"]),
+test("tunnel disable rejects options that require installation", () => {
+    assert.throws(() => installCommandOptionsSchema.parse({ materializeOnly: true, disableChatgptTunnel: true }), /requires a normal install/);
+    assert.throws(() => installCommandOptionsSchema.parse({ enableChatgptTunnel: true, disableChatgptTunnel: true }), /Choose only one/);
+    assert.throws(
+        () => installCommandOptionsSchema.parse({ rotateIngressSecret: true, disableChatgptTunnel: true }),
         /Router ingress secret rotation cannot be combined/
     );
 });
@@ -116,7 +122,7 @@ function withInstallerFixture(
     mkdirSync(cliDirectory, { recursive: true });
     copyFileSync(installerScriptPath, path.join(scriptsDirectory, "install.sh"));
     writeFileSync(
-        path.join(cliDirectory, "install.ts"),
+        path.join(cliDirectory, "autodev.ts"),
         [
             'import { writeFileSync } from "node:fs";',
             "const keys = [",
@@ -129,10 +135,11 @@ function withInstallerFixture(
             '  "OPENAI_ADMIN_KEY",',
             '  "AUTODEV_TEST_EMPTY_OVERRIDE"',
             "];",
+            'if (process.argv[2] !== "install") throw new Error("Expected canonical install command");',
             "const snapshot = Object.fromEntries(keys.map((k) => [k, process.env[k] ?? null]));",
             "writeFileSync(",
             `  ${JSON.stringify(environmentOutputFile)},`,
-            "  JSON.stringify({ args: process.argv.slice(2), env: snapshot })",
+            "  JSON.stringify({ args: process.argv.slice(3), env: snapshot })",
             ");"
         ].join("\n")
     );
@@ -263,7 +270,7 @@ test("[host] normal install checks required Keychain API keys without migrating 
         };
         await assert.rejects(
             () =>
-                runInstallCommand([], {
+                runInstallCommand(installCommandOptionsSchema.parse({}), {
                     repositoryRoot: path.resolve(path.dirname(installerScriptPath), ".."),
                     home: root,
                     codexHome,
@@ -364,7 +371,7 @@ test("the install refuses a missing Runtime dependency before it touches install
         }
         writeFileSync(path.join(checkout, "runtime/src/shared/output.ts"), 'import "./missing-module.ts";\n');
         const install = () =>
-            runInstallCommand(["--materialize-only"], {
+            runInstallCommand(installCommandOptionsSchema.parse({ materializeOnly: true }), {
                 repositoryRoot: checkout,
                 home,
                 codexHome

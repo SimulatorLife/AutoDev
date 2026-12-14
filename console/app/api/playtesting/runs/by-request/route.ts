@@ -5,10 +5,7 @@ import { PLAYTEST_REQUEST_ID_PATTERN, PLAYTEST_WORKSPACE_ID_PATTERN } from "@sim
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { controlApiReadResponse, jsonErrorResponse } from "../../../../../src/lib/server/api-response.ts";
-import {
-    lookupPlaytestingRequest,
-    readControlApiConfig
-} from "../../../../../src/lib/server/control-api.ts";
+import { lookupPlaytestingRequest, readControlApiConfig } from "../../../../../src/lib/server/control-api.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

@@ -109,8 +109,7 @@ function requestMetadata(
     mcp: { readonly _meta?: unknown } | undefined,
     request: Request | undefined
 ): unknown {
-    const requestScopedMetadata = (): unknown =>
-        request && context.metadataForRequest ? context.metadataForRequest(request) : undefined;
+    const requestScopedMetadata = (): unknown => (request && context.metadataForRequest ? context.metadataForRequest(request) : undefined);
     const transportMetadata = mcp?._meta;
     return transportMetadata === undefined ? requestScopedMetadata() : transportMetadata;
 }

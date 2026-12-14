@@ -30,7 +30,7 @@ import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents
 import {
     parseTomlFile,
     writeBridgeMcpCatalogueToFile,
-    runCompose,
+    composeUserConfigToFile,
     serializeToml,
     writeExecutionContractToFile,
     type TomlTable
@@ -1200,7 +1200,7 @@ export function materializeMcpConfig(options: {
     const permissionsProjection = options.codexPermissionsSource ? null : createCodexPermissionsSource(options.repositoryRoot);
     try {
         const permissionsSource = options.codexPermissionsSource ?? permissionsProjection!.configSource;
-        runCompose(
+        composeUserConfigToFile(
             path.join(options.repositoryRoot, "config/config.autodev.toml"),
             options.codexMcpSource,
             path.join(options.repositoryRoot, SUBAGENTS_SOURCE, "orchestrator.md"),

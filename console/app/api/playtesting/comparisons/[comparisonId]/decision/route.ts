@@ -5,11 +5,7 @@ import { PLAYTEST_WORKSPACE_ID_PATTERN } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { jsonErrorResponse } from "../../../../../../src/lib/server/api-response.ts";
-import {
-    controlApiFailureCode,
-    decidePlaytestingComparison,
-    readControlApiConfig
-} from "../../../../../../src/lib/server/control-api.ts";
+import { controlApiFailureCode, decidePlaytestingComparison, readControlApiConfig } from "../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 
 export const dynamic = "force-dynamic";
@@ -31,11 +27,7 @@ export async function POST(request: NextRequest, context: { readonly params: Pro
     const { comparisonId } = await context.params;
     const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
     const requiredFields = ["workspaceId", "expectedVersion", "disposition", "reason"];
-    if (
-        !form ||
-        form.keys().some((key) => !requiredFields.includes(key)) ||
-        requiredFields.some((key) => form.getAll(key).length !== 1)
-    ) {
+    if (!form || form.keys().some((key) => !requiredFields.includes(key)) || requiredFields.some((key) => form.getAll(key).length !== 1)) {
         return jsonErrorResponse(
             400,
             "autodev_console_playtesting_invalid_decision_request",
@@ -45,11 +37,7 @@ export async function POST(request: NextRequest, context: { readonly params: Pro
     const workspaceId = form.get("workspaceId")!.trim();
     const expectedVersion = Number(form.get("expectedVersion"));
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId) || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
-        return jsonErrorResponse(
-            400,
-            "autodev_console_playtesting_invalid_decision_request",
-            "The comparison decision revision is malformed."
-        );
+        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_decision_request", "The comparison decision revision is malformed.");
     }
     const input = {
         workspaceId,

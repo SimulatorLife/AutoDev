@@ -1,16 +1,9 @@
 import { Cli, z } from "incur";
 
 import { chatgptGoalBrowserTabViewSchema, QUALIFICATION_AREAS, qualificationRunSchema } from "@simulatorlife/autodev-core";
-import {
-    gatewayTaskListingReportSchema,
-    gatewayToolListingReportSchema,
-    gatewayXacpxReportSchema
-} from "../../platform/mcp-gateway-task-listing.ts";
+import { gatewayTaskListingReportSchema, gatewayToolListingReportSchema, gatewayXacpxReportSchema } from "../../platform/mcp-gateway-task-listing.ts";
 
-import {
-    type GatewayCommandBackend,
-    defaultGatewayBackend
-} from "../../cli/gateway.ts";
+import { type GatewayCommandBackend, defaultGatewayBackend } from "../../cli/gateway.ts";
 import {
     initPlaytestIntegration,
     runPlaytestCheck,
@@ -21,11 +14,7 @@ import {
     type PlaytestCheckCommandResult,
     type PlaytestCommandResult
 } from "../../cli/playtest.ts";
-import {
-    type QualifyCommandBackend,
-    type QualifyCommandOptions,
-    defaultQualifyBackend
-} from "../../cli/qualify.ts";
+import { type QualifyCommandBackend, type QualifyCommandOptions, defaultQualifyBackend } from "../../cli/qualify.ts";
 import { formatQualificationRun } from "../../qualification/index.ts";
 
 function renderPlaytestMessages(result: PlaytestCommandResult): string {
@@ -49,7 +38,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
             output: z
                 .object({
                     ok: z.literal(true),
-                    tabs: z.array(chatgptGoalBrowserTabViewSchema)
+                    tabs: z.array(chatgptGoalBrowserTabViewSchema).readonly()
                 })
                 .strict(),
             format: "json",
@@ -183,9 +172,7 @@ export interface PlaytestCommandBackend {
 
 export const defaultPlaytestBackend: PlaytestCommandBackend = {
     init: (checkoutRoot, options) =>
-        options.scaffold
-            ? scaffoldPlaytestIntegration(checkoutRoot, options.scaffold, options.factory)
-            : initPlaytestIntegration(checkoutRoot),
+        options.scaffold ? scaffoldPlaytestIntegration(checkoutRoot, options.scaffold, options.factory) : initPlaytestIntegration(checkoutRoot),
     check: runPlaytestCheck,
     conformance: runPlaytestConformanceCommand
 };
@@ -207,10 +194,7 @@ export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlayt
                 .object({
                     checkoutRoot: checkoutRootSchema,
                     scaffold: z.string().min(1).optional().describe("Adapter module path to generate inside the checkout."),
-                    factory: z
-                        .string()
-                        .default("createGame")
-                        .describe("Export name used by a generated adapter scaffold.")
+                    factory: z.string().default("createGame").describe("Export name used by a generated adapter scaffold.")
                 })
                 .strict(),
             output: playtestCommandResultSchema,

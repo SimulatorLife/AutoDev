@@ -3,7 +3,12 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
-import { isBridgeMcpCatalogueCurrent, renderBridgeMcpCatalogue, renderExecutionContract, runCompose } from "@simulatorlife/autodev-runtime/config";
+import {
+    composeUserConfigToFile,
+    isBridgeMcpCatalogueCurrent,
+    renderBridgeMcpCatalogue,
+    renderExecutionContract
+} from "@simulatorlife/autodev-runtime/config";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -469,22 +474,19 @@ function checkUserConfigAndContract(
     permissionsProjection: ReturnType<typeof createCodexPermissionsSource>,
     failures: { value: number }
 ): void {
-    check(
-        "user config",
-        runCompose(
-            path.join(paths.repositoryRoot, "config/config.autodev.toml"),
-            projection.source,
-            path.join(paths.repositoryRoot, SUBAGENTS_SOURCE, "orchestrator.md"),
-            path.join(paths.codexHome, USER_CONFIG_FILE),
-            path.join(paths.codexHome, USER_CONFIG_FILE),
-            true,
-            {
-                bundledPlugins: listBundledPlugins(paths.codexHome),
-                permissionsSource: permissionsProjection.configSource
-            }
-        ) === 0,
-        failures
+    const userConfigResult = composeUserConfigToFile(
+        path.join(paths.repositoryRoot, "config/config.autodev.toml"),
+        projection.source,
+        path.join(paths.repositoryRoot, SUBAGENTS_SOURCE, "orchestrator.md"),
+        path.join(paths.codexHome, USER_CONFIG_FILE),
+        path.join(paths.codexHome, USER_CONFIG_FILE),
+        true,
+        {
+            bundledPlugins: listBundledPlugins(paths.codexHome),
+            permissionsSource: permissionsProjection.configSource
+        }
     );
+    check("user config", userConfigResult.status === "matches" || userConfigResult.status === "would-create", failures);
     const canonicalMcpSource = path.join(paths.repositoryRoot, ".rulesync", "mcp.jsonc");
     const expectedContract = `${JSON.stringify(renderExecutionContract(path.join(paths.repositoryRoot, SUBAGENTS_SOURCE), canonicalMcpSource, path.join(paths.repositoryRoot, "config/execution-contract.json")), null, 2)}\n`;
     check(

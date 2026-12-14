@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-import {
-    CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID
-} from "@simulatorlife/autodev-core";
+import { CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID, CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
 
 import { GET, POST } from "../app/api/playtesting/analyses/route.ts";
@@ -53,7 +50,6 @@ function dispatchResponse(episodeIds: readonly string[], hasRequiredFindings = f
 function incurSuccess(data: unknown): Response {
     return Response.json({ ok: true, data });
 }
-
 
 function request(workspaceId: string, episodeIds: unknown, init: { origin?: string; requireFindings?: string } = {}): NextRequest {
     const body = new URLSearchParams({
@@ -227,7 +223,10 @@ test("malformed and cross-origin selections are refused before any request", asy
         let calls = 0;
         const fetchMock = mock.method(globalThis, "fetch", (async () => {
             calls += 1;
-            return Response.json({ ok: false, error: { code: "autodev_control_api_validation_error", message: "The operation input is invalid." } }, { status: 400 });
+            return Response.json(
+                { ok: false, error: { code: "autodev_control_api_validation_error", message: "The operation input is invalid." } },
+                { status: 400 }
+            );
         }) as typeof fetch);
         try {
             for (const selection of ["not-an-array", [123]]) {

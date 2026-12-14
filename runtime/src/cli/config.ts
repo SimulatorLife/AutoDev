@@ -267,10 +267,11 @@ async function callCanonicalOperation<T>(
     const response = await operations.fetch(
         new Request(url, {
             method,
-            ...(method === "POST" && input !== undefined && {
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify(input)
-            })
+            ...(method === "POST" &&
+                input !== undefined && {
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify(input)
+                })
         })
     );
     const [payloadOutcome] = await Promise.allSettled([response.json()]);

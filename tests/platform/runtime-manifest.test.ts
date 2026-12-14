@@ -369,13 +369,7 @@ test("the playtest analyst dispatch is fully materialized into the installed tre
 test("configuration tools are Runtime-owned behind a workspace export", () => {
     const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
     assert.equal(runtimePackage.exports["./config"], "./src/config/index.ts");
-    const sourceFiles = [
-        "cli-arguments.ts",
-        "compose-user-config.ts",
-        "config-files.ts",
-        "render-bridge-mcp-catalogue.ts",
-        "render-execution-contract.ts"
-    ];
+    const sourceFiles = ["compose-user-config.ts", "config-files.ts", "render-bridge-mcp-catalogue.ts", "render-execution-contract.ts"];
     const runtimeModules = installedModules as readonly string[];
     for (const filename of sourceFiles) {
         const runtimePath = `runtime/src/config/${filename}`;

@@ -39,7 +39,9 @@ function agyDependencies(output: string | null): DependencyDependencies {
         },
         run: () => assert.fail("a check never installs"),
         fileExists: () => true,
-        platform: "darwin"
+        platform: "darwin",
+        playwrightChromium: () => null,
+        playwrightCli: () => "/usr/bin/playwright"
     };
 }
 

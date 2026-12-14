@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -85,7 +85,7 @@ async function call(root: string, actor: string, body: Record<string, unknown>) 
 }
 
 test("workspace script approval returns the same operation result through CLI, MCP and authenticated HTTP", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scripts-parity-"));
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-command-scripts-parity-")));
     const checkout = path.join(root, "checkout");
     mkdirSync(checkout);
     writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ scripts: { build: "tsc" } }));
@@ -157,7 +157,7 @@ test("workspace script approval returns the same operation result through CLI, M
 });
 
 test("workspace script approval operation is operator-only, replaces the declared set, and revokes idempotently", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scripts-operation-"));
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-command-scripts-operation-")));
     const checkout = path.join(root, "checkout");
     mkdirSync(checkout);
     writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ scripts: { build: "tsc", lint: "eslint ." } }));

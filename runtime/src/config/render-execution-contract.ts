@@ -217,7 +217,6 @@ Check whether the generated contract matches its canonical inputs.
 */
 export function isExecutionContractCurrent(input: ExecutionContractWriteInput): boolean {
     if (!existsSync(input.outputPath)) return false;
-    const expected =
-        JSON.stringify(renderExecutionContract(input.subagentsDirectory, input.rootConfigPath, input.contractPath), null, 2) + "\n";
+    const expected = JSON.stringify(renderExecutionContract(input.subagentsDirectory, input.rootConfigPath, input.contractPath), null, 2) + "\n";
     return readFileSync(input.outputPath, "utf8") === expected;
 }

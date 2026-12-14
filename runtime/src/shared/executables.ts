@@ -7,9 +7,12 @@ operator explicitly overrides the binary.
 */
 
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import type * as PlaywrightCoreModule from "playwright-core";
 
 import { BUNDLED_MARKETPLACE } from "./bundled-plugins.ts";
 import { findExecutable, isExecutable, resolveCommandOnPath } from "./executable-path.ts";
@@ -312,6 +315,26 @@ export function resolveGitHubMcpBinary(environment: NodeJS.ProcessEnv = process.
     const prefix = environment.HOMEBREW_PREFIX?.trim();
     const homebrewBins = prefix ? [path.join(prefix, "bin")] : ["/opt/homebrew/bin", "/usr/local/bin"];
     return findExecutable("github-mcp-server", [environment.PATH ?? "", ...homebrewBins].filter(Boolean).join(path.delimiter));
+}
+
+/**
+The Chromium build the Runtime's pinned `playwright-core` launches, or null
+when that exact revision is not installed.
+
+Visual playtesting and the Console's browser acceptance both drive this
+build, and a Playwright upgrade moves it to a new revision: a browser left
+from an earlier revision is not this one, so it is never adopted in its
+place. `playwright-core` is loaded on first use, so the many importers of
+this module that never ask about a browser do not load it.
+*/
+export function resolvePlaywrightChromium(): string | null {
+    try {
+        const { chromium } = createRequire(import.meta.url)("playwright-core") as typeof PlaywrightCoreModule;
+        const executable = chromium.executablePath();
+        return existsSync(executable) ? executable : null;
+    } catch {
+        return null;
+    }
 }
 
 /**

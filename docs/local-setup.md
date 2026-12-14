@@ -64,7 +64,7 @@ bash scripts/install.sh
 # or: pnpm run install:autodev
 ```
 
-Both entrypoints forward installer options unchanged. Normal installation reconciles an existing ChatGPT tunnel; enable the optional tunnel explicitly on first setup with `pnpm run install:autodev --enable-chatgpt-tunnel`. Run the read-only installation diagnostic with `pnpm run install:autodev --check` (equivalent to `bash scripts/install.sh --check`), without tunnel mutation flags.
+Both entrypoints invoke the canonical `autodev install` command and forward installer options unchanged. Normal installation reconciles an existing ChatGPT tunnel; enable the optional tunnel explicitly on first setup with `pnpm run install:autodev --enable-chatgpt-tunnel`. Run the read-only installation diagnostic with `pnpm run install:autodev --check` (equivalent to `bash scripts/install.sh --check`), without tunnel mutation flags.
 
 `scripts/install.sh` passes `--env-file-if-exists="$repo_root/.env"` to Node.js so
 a git-ignored `.env` file at the repository root is loaded automatically when
@@ -664,7 +664,7 @@ inherit capabilities it does not need:
 
 ### Model-API providers (Lattice)
 
-Lattice is a *model-API provider*: an OpenAI-compatible chat API
+Lattice is a _model-API provider_: an OpenAI-compatible chat API
 (`https://chat.lewd.win/v1`) with no agent CLI of its own. Its turns run in a
 host agent CLI the operator chooses on the provider's Console page (**Agent
 CLI**); MiniMax Code is currently the only registered host and the default.
@@ -804,7 +804,7 @@ binary:
   when execution is not authorized, reading existing `PRODUCT.md` and `DESIGN.md`
   and the applicable reference playbooks through permitted tools.
 - **Hooks and subagents:** Upstream design-detector hooks (`$impeccable hooks
-  on`) and upstream agent manifests (`agents/*.toml`; RuleSync also strips
+on`) and upstream agent manifests (`agents/*.toml`; RuleSync also strips
   `agents/openai.yaml` from source-installed skills) are not wired. AutoDev
   retains `.rulesync/hooks.jsonc` and XACPX role subagents as the sole hook and
   delegation authorities.
@@ -1288,6 +1288,20 @@ passed to it as `GITHUB_PERSONAL_ACCESS_TOKEN`; an inherited `GITHUB_TOOLSETS`,
 `GITHUB_TOOLS`, `GITHUB_READ_ONLY` or `GITHUB_PERSONAL_ACCESS_TOKEN` is dropped.
 Without the token the server does not start (the launcher exits 2): there is no
 `gh auth` or OAuth fallback. Only the `github-worker` role enables it.
+
+Playwright's Chromium is a browser build in Playwright's own cache, not a
+package, so no package manager installs it. The installer adopts the revision
+the Runtime's pinned `playwright-core` launches, or runs that package's
+`install chromium` when the revision is missing, and `--check` reports whether
+it resolves. Visual playtesting drives this revision, and the Console's
+`@playwright/test` reads the same catalog version, so its browser acceptance
+(`pnpm --filter @simulatorlife/autodev-console test:playtesting:browser`, which
+runs the same install step first) uses it too. A browser left by an earlier
+Playwright release is never adopted in its place: after a Playwright upgrade,
+run the installer again (or
+`node runtime/src/platform/dependencies.ts install-playwright-chromium`).
+`AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL=1` opts out of installation and the
+check.
 
 The installer provisions `CODEX_ROUTER_OPENCLI_API_KEY` the same way for the
 opencli bridge (`com.codex.opencli-proxy`, `127.0.0.1:4004`), which the Router

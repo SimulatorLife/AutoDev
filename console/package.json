@@ -1,41 +1,41 @@
 {
-  "name": "@simulatorlife/autodev-console",
-  "private": true,
-  "type": "module",
-  "main": "src/index.ts",
-  "types": "src/index.ts",
-  "scripts": {
-    "dev:next": "next dev -p ${AUTODEV_CONSOLE_PORT:-3300}",
-    "build": "node ../runtime/src/platform/console-build.ts",
-    "start": "next start -p ${AUTODEV_CONSOLE_PORT:-3300}",
-    "test": "node --import ../runtime/tests/support/isolate-autodev-state.ts --test",
-    "test:playtesting:browser": "playwright test --config=playwright.config.ts",
-    "typecheck": "next typegen && tsc --noEmit"
-  },
-  "dependencies": {
-    "@ariakit/react": "0.4.44",
-    "@simulatorlife/autodev-core": "workspace:*",
-    "@simulatorlife/autodev-data": "workspace:*",
-    "@tanstack/react-table": "9.3.1",
-    "cockatiel": "catalog:",
-    "next": "16.5.1",
-    "openapi-fetch": "0.17.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "react-markdown": "10.1.0"
-  },
-  "devDependencies": {
-    "@playwright/test": "1.66.0",
-    "@tailwindcss/postcss": "4.3.5",
-    "@types/node": "catalog:",
-    "@types/react": "19.3.3",
-    "@types/react-dom": "19.3.0",
-    "tailwindcss": "4.3.5",
-    "typescript": "catalog:"
-  },
-  "postcss": {
-    "plugins": {
-      "@tailwindcss/postcss": {}
+    "name": "@simulatorlife/autodev-console",
+    "private": true,
+    "type": "module",
+    "main": "src/index.ts",
+    "types": "src/index.ts",
+    "scripts": {
+        "dev:next": "next dev -p ${AUTODEV_CONSOLE_PORT:-3300}",
+        "build": "node ../runtime/src/platform/console-build.ts",
+        "start": "next start -p ${AUTODEV_CONSOLE_PORT:-3300}",
+        "test": "node --import ../runtime/tests/support/isolate-autodev-state.ts --test",
+        "test:playtesting:browser": "node ../runtime/src/platform/dependencies.ts install-playwright-chromium && playwright test --config=playwright.config.ts",
+        "typecheck": "next typegen && tsc --noEmit"
+    },
+    "dependencies": {
+        "@ariakit/react": "0.4.44",
+        "@simulatorlife/autodev-core": "workspace:*",
+        "@simulatorlife/autodev-data": "workspace:*",
+        "@tanstack/react-table": "9.3.1",
+        "cockatiel": "catalog:",
+        "next": "16.5.1",
+        "openapi-fetch": "0.17.0",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "react-markdown": "10.1.0"
+    },
+    "devDependencies": {
+        "@playwright/test": "catalog:",
+        "@tailwindcss/postcss": "4.3.5",
+        "@types/node": "catalog:",
+        "@types/react": "19.3.3",
+        "@types/react-dom": "19.3.0",
+        "tailwindcss": "4.3.5",
+        "typescript": "catalog:"
+    },
+    "postcss": {
+        "plugins": {
+            "@tailwindcss/postcss": {}
+        }
     }
-  }
 }

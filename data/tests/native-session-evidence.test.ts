@@ -666,10 +666,7 @@ test("an Antigravity IDE conversation UUID resolves to its observed native sessi
             model: "gemini-fixture",
             workspace: "AutoDev"
         });
-    writeFileSync(
-        log,
-        [event("2026-12-14T14:00:00.000Z", "start"), event("2026-12-14T14:05:00.000Z", "stop")].join("\n") + "\n"
-    );
+    writeFileSync(log, [event("2026-12-14T14:00:00.000Z", "start"), event("2026-12-14T14:05:00.000Z", "stop")].join("\n") + "\n");
 
     const report = await buildSessionDiagnosticsReport({
         id: hostSessionId,

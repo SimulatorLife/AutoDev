@@ -3,15 +3,9 @@ import { Cli, z } from "incur";
 import { createInstallCommandBackend, type InstallCommandBackend } from "../../cli/install.ts";
 import { createLeaseCommandBackend, type LeaseCommandBackend } from "../../cli/lease.ts";
 import { createRouterCommandBackend, type RouterCommandBackend } from "../../cli/router.ts";
-import {
-    createXacpxRecoveryCommandBackend,
-    type XacpxRecoveryCommandBackend
-} from "../../cli/xacpx-recovery.ts";
+import { createXacpxRecoveryCommandBackend, type XacpxRecoveryCommandBackend } from "../../cli/xacpx-recovery.ts";
 import { installCommandOptionsSchema } from "../../platform/install-command.ts";
-import {
-    operatorRecoveryInspectInputSchema,
-    operatorRecoveryReconcileInputSchema
-} from "../../shared/xacpx-recovery-contract.ts";
+import { operatorRecoveryInspectInputSchema, operatorRecoveryReconcileInputSchema } from "../../shared/xacpx-recovery-contract.ts";
 
 const emptyOptionsSchema = z.strictObject({});
 const exitCodeSchema = z.number().int().min(0).max(255);

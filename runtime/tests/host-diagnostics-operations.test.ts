@@ -6,11 +6,7 @@ import type { GatewayCommandBackend } from "../src/cli/gateway.ts";
 import type { PlaytestCommandBackend } from "../src/operations/host/diagnostics.ts";
 import type { QualifyCommandBackend, QualifyCommandOptions } from "../src/cli/qualify.ts";
 import type { BrowserTabEnrollmentView } from "../src/mcp/chatgpt-browser-enrollments.ts";
-import {
-    createGatewayCli,
-    createPlaytestCli,
-    createQualifyCli
-} from "../src/operations/host/diagnostics.ts";
+import { createGatewayCli, createPlaytestCli, createQualifyCli } from "../src/operations/host/diagnostics.ts";
 
 type ServableCli = Pick<ReturnType<typeof createGatewayCli>, "serve">;
 
@@ -92,20 +88,29 @@ test("gateway checks execute through the canonical command handlers and output c
     const backend: GatewayCommandBackend = {
         checkTasks: async () => {
             calls.push("tasks");
-            return [{ role: "project", surface: "combined", status: "ok", protocolVersion: "2025-11-25" }];
+            return [
+                {
+                    role: "project",
+                    surface: "combined",
+                    status: "ok",
+                    protocolVersion: "2025-11-25"
+                }
+            ];
         },
         checkTools: async () => {
             calls.push("tools");
-            return [{
-                role: "project",
-                status: "ok",
-                expectedTools: ["workspace__get_goal"],
-                actualTools: ["workspace__get_goal"],
-                missingTools: [],
-                unexpectedTools: [],
-                unpublishedContractServers: [],
-                missingDelegationTools: []
-            }];
+            return [
+                {
+                    role: "project",
+                    status: "ok",
+                    expectedTools: ["workspace__get_goal"],
+                    actualTools: ["workspace__get_goal"],
+                    missingTools: [],
+                    unexpectedTools: [],
+                    unpublishedContractServers: [],
+                    missingDelegationTools: []
+                }
+            ];
         },
         checkXacpx: async () => {
             calls.push("xacpx");
@@ -120,9 +125,15 @@ test("gateway checks execute through the canonical command handlers and output c
         ["check-xacpx", "xacpx"]
     ] as const) {
         const result = await invoke(cli, [command, "--json"]);
-        const data = jsonData(result.output) as { ok: boolean; roles: Array<{ status: string }> };
+        const data = jsonData(result.output) as {
+            ok: boolean;
+            roles: Array<{ status: string }>;
+        };
         assert.equal(data.ok, true);
-        assert.deepEqual(data.roles.map((role) => role.status), ["ok"]);
+        assert.deepEqual(
+            data.roles.map((role) => role.status),
+            ["ok"]
+        );
         assert.equal(result.exitCode, undefined);
         assert.equal(calls.at(-1), expectedCall);
     }
@@ -143,7 +154,7 @@ test("gateway enrollment actions preserve their validated inputs and enrollment 
         lastDecision: {
             lifecycle: null,
             reason: "workspace goal requested",
-            decision: "allow",
+            decision: "delivery_observed",
             observedAt: "2026-12-14T10:00:30.000Z"
         },
         origin: "operator",
@@ -184,15 +195,26 @@ test("playtest definitions parse defaults and flags before calling the injected 
     const backend: PlaytestCommandBackend = {
         init: async (checkoutRoot, options) => {
             calls.push(["init", checkoutRoot, options]);
-            return { exitCode: 0, messages: [{ level: "info", text: "initialized" }] };
+            return {
+                exitCode: 0,
+                messages: [{ level: "info", text: "initialized" }]
+            };
         },
         check: async (checkoutRoot, writeHashes) => {
             calls.push(["check", checkoutRoot, writeHashes]);
-            return { exitCode: 0, problems: [], hashes: {}, messages: [{ level: "info", text: "playtest check passed" }] };
+            return {
+                exitCode: 0,
+                problems: [],
+                hashes: {},
+                messages: [{ level: "info", text: "playtest check passed" }]
+            };
         },
         conformance: async (checkoutRoot) => {
             calls.push(["conformance", checkoutRoot]);
-            return { exitCode: 0, messages: [{ level: "info", text: "conformance passed" }] };
+            return {
+                exitCode: 0,
+                messages: [{ level: "info", text: "conformance passed" }]
+            };
         }
     };
     const cli = createPlaytestCli(backend);
@@ -250,7 +272,10 @@ test("qualify repeatable areas and resume defaults are parsed by the canonical C
     const cli = createQualifyCli(backend);
 
     const explicit = await invoke(cli, ["--area", "runtime", "--area", "gateway", "--no-resume", "--json"]);
-    assert.deepEqual(received[0], { areas: ["runtime", "gateway"], resume: false });
+    assert.deepEqual(received[0], {
+        areas: ["runtime", "gateway"],
+        resume: false
+    });
     assert.equal((jsonData(explicit.output) as { status: string }).status, "passed");
 
     await invoke(cli, ["--json"]);

@@ -1,7 +1,7 @@
 /**
 Same-origin Playtesting batch boundary; the authenticated Runtime operation owns launch validation and execution.
 */
-import { PLAYTEST_WORKSPACE_ID_PATTERN,PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES } from "@simulatorlife/autodev-core";
+import { PLAYTEST_WORKSPACE_ID_PATTERN, PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { controlApiReadResponse, jsonErrorResponse } from "../../../../src/lib/server/api-response.ts";

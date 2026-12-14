@@ -1,7 +1,8 @@
 import {
     controlApiProviderModelsResponseSchema,
     controlApiProvidersResponseSchema,
-    controlApiProviderVersionsResponseSchema} from "@simulatorlife/autodev-core";
+    controlApiProviderVersionsResponseSchema
+} from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 /**

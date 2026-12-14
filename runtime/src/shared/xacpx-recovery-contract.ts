@@ -8,7 +8,10 @@ worker. Ownership and reconciliation remain in the coordinator journal.
 */
 const operatorRecoveryScope = {
     coordinatorSession: z.string().trim().min(1).max(1024),
-    workspace: z.string().max(4096).refine((value) => path.isAbsolute(value))
+    workspace: z
+        .string()
+        .max(4096)
+        .refine((value) => path.isAbsolute(value))
 };
 
 export const operatorRecoveryInspectInputSchema = z.object(operatorRecoveryScope).strict();

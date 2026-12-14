@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 
 import { z } from "zod/v4";
 
-import { type PlaytestMcpSession,PlaytestSessionContextError } from "../playtesting/run-control.ts";
+import { type PlaytestMcpSession, PlaytestSessionContextError } from "../playtesting/run-control.ts";
 
 export const PLAYTEST_PROCESS_SESSION_HEADER = "x-autodev-playtest-session";
 

@@ -11,7 +11,9 @@ import {
     resolveCocoIndexBinary,
     resolveCodeGraphContextBinary,
     resolveCommandOnPath,
-    resolveGitHubMcpBinary
+    resolveGitHubMcpBinary,
+    resolvePlaywrightChromium,
+    resolveRuntimePackageBin
 } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
@@ -28,6 +30,7 @@ export interface DependencyOptions {
     readonly skipAntigravity: boolean;
     readonly updateAntigravity: boolean;
     readonly skipGitHubMcp: boolean;
+    readonly skipPlaywrightChromium: boolean;
 }
 
 export interface DependencyDependencies {
@@ -36,6 +39,15 @@ export interface DependencyDependencies {
     readonly run: (command: string, arguments_: readonly string[], environment?: NodeJS.ProcessEnv, timeoutMs?: number) => number;
     readonly fileExists: (filePath: string) => boolean;
     readonly platform: NodeJS.Platform;
+    /**
+  The installed Chromium the pinned `playwright-core` launches, or null.
+  */
+    readonly playwrightChromium: () => string | null;
+    /**
+  The pinned `playwright-core` CLI, which installs the browser revision that
+  same package launches.
+  */
+    readonly playwrightCli: () => string;
 }
 
 const DEFAULT_COCOINDEX_PACKAGE = "cocoindex-code[full]==0.2.41";
@@ -45,6 +57,7 @@ const AGY_INSTALLER_URL = "https://antigravity.google/cli/install.sh";
 const AGY_INSTALL_TIMEOUT_MS = 180_000;
 const GITHUB_MCP_FORMULA = "github-mcp-server";
 const GITHUB_MCP_INSTALL_TIMEOUT_MS = 300_000;
+const PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS = 600_000;
 function defaultDependencies(): DependencyDependencies {
     return {
         commandPath: (command) => resolveCommandOnPath(command),
@@ -70,7 +83,9 @@ function defaultDependencies(): DependencyDependencies {
                 return false;
             }
         },
-        platform: process.platform
+        platform: process.platform,
+        playwrightChromium: resolvePlaywrightChromium,
+        playwrightCli: () => resolveRuntimePackageBin("playwright-core", "playwright-core")
     };
 }
 
@@ -86,7 +101,8 @@ export function resolveDependencyOptions(environment: NodeJS.ProcessEnv = proces
         skipPipx: environment.AUTODEV_SKIP_PIPX_INSTALL === "1",
         skipAntigravity: environment.AUTODEV_SKIP_AGY_INSTALL === "1",
         updateAntigravity: environment.AUTODEV_UPDATE_AGY === "1",
-        skipGitHubMcp: environment.AUTODEV_SKIP_GITHUB_MCP_INSTALL === "1"
+        skipGitHubMcp: environment.AUTODEV_SKIP_GITHUB_MCP_INSTALL === "1",
+        skipPlaywrightChromium: environment.AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL === "1"
     };
 }
 
@@ -456,6 +472,54 @@ export function checkGitHubMcpServer(options = resolveDependencyOptions(), envir
     return 0;
 }
 
+/**
+Install the Chromium revision the pinned `playwright-core` launches. Visual
+playtesting drives it, and the Console's browser acceptance resolves the same
+revision through the same catalog version. The browser is downloaded into
+Playwright's own cache rather than declared as a package, because no package
+manager installs it; an already-installed revision is adopted without a
+download.
+*/
+export function installPlaywrightChromium(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
+    if (options.skipPlaywrightChromium) {
+        writeErrorLine("skipping Playwright Chromium installation (AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL=1)");
+        return 0;
+    }
+    const existing = dependencies.playwrightChromium();
+    if (existing) {
+        writeErrorLine(`ok Playwright Chromium (${existing})`);
+        return 0;
+    }
+    writeErrorLine("installing Playwright Chromium for the pinned playwright-core");
+    if (
+        dependencies.run(
+            process.execPath,
+            [dependencies.playwrightCli(), "install", "chromium"],
+            undefined,
+            PLAYWRIGHT_CHROMIUM_INSTALL_TIMEOUT_MS
+        ) !== 0
+    )
+        fail("Playwright Chromium installation failed");
+    const installed = dependencies.playwrightChromium();
+    if (!installed) fail("Playwright Chromium installation did not produce the revision playwright-core launches");
+    writeErrorLine(`ok Playwright Chromium (${installed})`);
+    return 0;
+}
+
+export function checkPlaywrightChromium(options = resolveDependencyOptions(), dependencies = defaultDependencies()): number {
+    if (options.skipPlaywrightChromium) {
+        writeLine("skipping Playwright Chromium check (AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL=1)");
+        return 0;
+    }
+    const executable = dependencies.playwrightChromium();
+    if (!executable) {
+        writeLine("missing Playwright Chromium for the pinned playwright-core; run the AutoDev installer");
+        return 1;
+    }
+    writeLine(`ok Playwright Chromium (${executable})`);
+    return 0;
+}
+
 export function checkCocoIndex(options = resolveDependencyOptions(), environment: NodeJS.ProcessEnv = process.env): number {
     if (options.skipCocoIndex) {
         writeLine("skipping CocoIndex Code executable check (AUTODEV_SKIP_COCOINDEX_INSTALL=1)");
@@ -521,21 +585,29 @@ export function checkPythonLanguageServer(options = resolveDependencyOptions(), 
     return 1;
 }
 
+/**
+The script's verbs: each installs or checks one native dependency.
+*/
+const DEPENDENCY_COMMANDS: Readonly<Record<string, (options: DependencyOptions) => number>> = {
+    "install-antigravity": (options) => installAntigravity(options),
+    "check-antigravity": (options) => checkAntigravity(options),
+    "install-github-mcp": (options) => installGitHubMcpServer(options),
+    "check-github-mcp": (options) => checkGitHubMcpServer(options),
+    "install-cocoindex": (options) => installCocoIndex(options),
+    "install-codegraphcontext": (options) => installCodeGraphContext(options),
+    "install-pylsp": (options) => installPythonLanguageServer(options),
+    "check-cocoindex": (options) => checkCocoIndex(options),
+    "check-codegraphcontext": (options) => checkCodeGraphContext(options),
+    "check-pylsp": (options) => checkPythonLanguageServer(options),
+    "install-playwright-chromium": (options) => installPlaywrightChromium(options),
+    "check-playwright-chromium": (options) => checkPlaywrightChromium(options)
+};
+
 function cli(argv: string[]): number {
-    const options = resolveDependencyOptions();
-    if (argv[0] === "install-antigravity" && argv.length === 1) return installAntigravity(options);
-    if (argv[0] === "check-antigravity" && argv.length === 1) return checkAntigravity(options);
-    if (argv[0] === "install-github-mcp" && argv.length === 1) return installGitHubMcpServer(options);
-    if (argv[0] === "check-github-mcp" && argv.length === 1) return checkGitHubMcpServer(options);
-    if (argv[0] === "install-cocoindex" && argv.length === 1) return installCocoIndex(options);
-    if (argv[0] === "install-codegraphcontext" && argv.length === 1) return installCodeGraphContext(options);
-    if (argv[0] === "install-pylsp" && argv.length === 1) return installPythonLanguageServer(options);
-    if (argv[0] === "check-cocoindex" && argv.length === 1) return checkCocoIndex(options);
-    if (argv[0] === "check-codegraphcontext" && argv.length === 1) return checkCodeGraphContext(options);
-    if (argv[0] === "check-pylsp" && argv.length === 1) return checkPythonLanguageServer(options);
-    throw new Error(
-        "usage: dependencies install-antigravity|check-antigravity|install-github-mcp|check-github-mcp|install-cocoindex|install-codegraphcontext|install-pylsp|check-cocoindex|check-codegraphcontext|check-pylsp"
-    );
+    const command =
+        argv.length === 1 && argv[0] !== undefined && Object.hasOwn(DEPENDENCY_COMMANDS, argv[0]) ? DEPENDENCY_COMMANDS[argv[0]] : undefined;
+    if (command === undefined) throw new Error(`usage: dependencies ${Object.keys(DEPENDENCY_COMMANDS).join("|")}`);
+    return command(resolveDependencyOptions());
 }
 
 function runEntryPoint(): void {

@@ -210,8 +210,8 @@
         "cocoindex-code",
         "codegraphcontext",
         "xacpx",
-        "commands",
-        "autodev"
+        "autodev",
+        "commands"
       ],
       "skills": [
         "orchestration",

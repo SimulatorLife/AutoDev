@@ -359,7 +359,14 @@ const GOAL_DISPATCH_MODES = new Set(["user_confirmed", "automatic"]);
 const GOAL_CHECK_OUTCOMES = ["passed", "failed", "pending", "interrupted", "unavailable", "unknown", "blocked"] as const;
 
 function parseLinkedGoalAttempt(value: unknown): SessionLinkedGoalAttemptEvidence | null {
-    if (!isRecord(value) || typeof value.status !== "string" || !GOAL_DISPATCH_STATUSES.has(value.status) || typeof value.mode !== "string" || !GOAL_DISPATCH_MODES.has(value.mode)) return null;
+    if (
+        !isRecord(value) ||
+        typeof value.status !== "string" ||
+        !GOAL_DISPATCH_STATUSES.has(value.status) ||
+        typeof value.mode !== "string" ||
+        !GOAL_DISPATCH_MODES.has(value.mode)
+    )
+        return null;
     const requestedAt = safeIso(value.requestedAt);
     if (!requestedAt) return null;
     const deliveryEvidence =

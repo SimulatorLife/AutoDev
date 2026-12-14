@@ -9,12 +9,14 @@ import {
     checkCocoIndex,
     checkCodeGraphContext,
     checkGitHubMcpServer,
+    checkPlaywrightChromium,
     type DependencyDependencies,
     type DependencyOptions,
     installAntigravity,
     installCocoIndex,
     installCodeGraphContext,
     installGitHubMcpServer,
+    installPlaywrightChromium,
     installPythonLanguageServer,
     resolveDependencyOptions
 } from "@simulatorlife/autodev-runtime/platform/dependencies";
@@ -31,6 +33,7 @@ function options(overrides: Partial<DependencyOptions> = {}): DependencyOptions 
         skipAntigravity: false,
         updateAntigravity: false,
         skipGitHubMcp: false,
+        skipPlaywrightChromium: false,
         ...overrides
     };
 }
@@ -42,6 +45,8 @@ function dependencies(overrides: Partial<DependencyDependencies> = {}): Dependen
         run: () => 0,
         fileExists: () => false,
         platform: "linux",
+        playwrightChromium: () => null,
+        playwrightCli: () => "/runtime/node_modules/playwright-core/cli.js",
         ...overrides
     };
 }
@@ -67,6 +72,7 @@ test("dependency options read the installer skip switches", () => {
             AUTODEV_SKIP_AGY_INSTALL: "1",
             AUTODEV_UPDATE_AGY: "1",
             AUTODEV_SKIP_GITHUB_MCP_INSTALL: "1",
+            AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL: "1",
             AUTODEV_CODEGRAPHCONTEXT_BIN: "/custom/codegraphcontext"
         }),
         {
@@ -80,7 +86,8 @@ test("dependency options read the installer skip switches", () => {
             skipPipx: true,
             skipAntigravity: true,
             updateAntigravity: true,
-            skipGitHubMcp: true
+            skipGitHubMcp: true,
+            skipPlaywrightChromium: true
         }
     );
 });
@@ -383,4 +390,76 @@ test("the GitHub MCP server check reports presence, absence and a broken overrid
             "skipping GitHub MCP server check (AUTODEV_SKIP_GITHUB_MCP_INSTALL=1)\n"
         ]);
     });
+});
+
+const CHROMIUM = "/cache/ms-playwright/chromium-1259/chrome";
+
+test("an installed Playwright Chromium revision is adopted without a download", (t) => {
+    const runs: string[][] = [];
+    const lines = captureOutput(t);
+    const result = installPlaywrightChromium(
+        options(),
+        dependencies({
+            playwrightChromium: () => CHROMIUM,
+            run: (command, arguments_) => {
+                runs.push([command, ...arguments_]);
+                return 0;
+            }
+        })
+    );
+    t.mock.restoreAll();
+    assert.equal(result, 0);
+    assert.deepEqual(runs, []);
+    assert.deepEqual(lines, [`ok Playwright Chromium (${CHROMIUM})\n`]);
+});
+
+test("a missing Playwright Chromium is installed by the pinned playwright-core and verified", (t) => {
+    const runs: string[][] = [];
+    let installed: string | null = null;
+    captureOutput(t);
+    const result = installPlaywrightChromium(
+        options(),
+        dependencies({
+            playwrightChromium: () => installed,
+            run: (command, arguments_) => {
+                runs.push([command, ...arguments_]);
+                installed = CHROMIUM;
+                return 0;
+            }
+        })
+    );
+    t.mock.restoreAll();
+    assert.equal(result, 0);
+    assert.deepEqual(runs, [[process.execPath, "/runtime/node_modules/playwright-core/cli.js", "install", "chromium"]]);
+});
+
+test("Playwright Chromium installation fails closed on a failed download or a missing revision, and a skip never installs", (t) => {
+    captureOutput(t);
+    assert.throws(() => installPlaywrightChromium(options(), dependencies({ run: () => 1 })), /Playwright Chromium installation failed/u);
+    assert.throws(() => installPlaywrightChromium(options(), dependencies()), /did not produce the revision playwright-core launches/u);
+    assert.equal(
+        installPlaywrightChromium(
+            options({ skipPlaywrightChromium: true }),
+            dependencies({
+                run: () => {
+                    throw new Error("a skip must not install");
+                }
+            })
+        ),
+        0
+    );
+    t.mock.restoreAll();
+});
+
+test("the Playwright Chromium check reports presence, absence and a skip", (t) => {
+    const lines = captureOutput(t);
+    assert.equal(checkPlaywrightChromium(options(), dependencies()), 1);
+    assert.equal(checkPlaywrightChromium(options(), dependencies({ playwrightChromium: () => CHROMIUM })), 0);
+    assert.equal(checkPlaywrightChromium(options({ skipPlaywrightChromium: true }), dependencies()), 0);
+    t.mock.restoreAll();
+    assert.deepEqual(lines, [
+        "missing Playwright Chromium for the pinned playwright-core; run the AutoDev installer\n",
+        `ok Playwright Chromium (${CHROMIUM})\n`,
+        "skipping Playwright Chromium check (AUTODEV_SKIP_PLAYWRIGHT_CHROMIUM_INSTALL=1)\n"
+    ]);
 });

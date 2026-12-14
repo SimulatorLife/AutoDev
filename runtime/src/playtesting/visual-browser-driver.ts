@@ -2,15 +2,14 @@
 Restricted transient browser driver used by Runtime visual sessions.
 */
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
     admitPlaytestVisualAction,
     assertPlaytestVisualObservation,
     assertWorkspaceVisualPlaytestTargetApproval,
-    compareStrings,
     PLAYTEST_VISUAL_CONTROL_ROLES,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
     PLAYTESTS_CONTROL_CHANGED_REFUSAL,
@@ -31,36 +30,18 @@ import { PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS, type PlaytestArtifactStore, PLAYTES
 import { withoutControlCharacters } from "./control-character-sanitization.ts";
 import { hasPageRenderedInBrowser, pageReadInBrowser, type PageReadInput, type RawControl, type RawPageReport } from "./visual-browser-page.ts";
 
+/**
+The Chromium revision the pinned `playwright-core` launches, or null when it
+is not installed. A browser from another revision is never adopted in its
+place: the AutoDev installer provisions this one.
+*/
 function resolveChromiumExecutablePath(browserType: Pick<typeof chromium, "executablePath">): string | null {
     try {
         const candidate = browserType.executablePath();
-        if (existsSync(candidate)) return candidate;
+        return existsSync(candidate) ? candidate : null;
     } catch {
-        // Fall back to scanning standard host locations.
+        return null;
     }
-    const cacheRoots = [path.join(homedir(), "Library", "Caches", "ms-playwright"), path.join(homedir(), ".cache", "ms-playwright")];
-    for (const root of cacheRoots) {
-        if (!existsSync(root)) continue;
-        try {
-            const entries = readdirSync(root)
-                .filter((entry) => entry.startsWith("chromium-"))
-                .sort(compareStrings)
-                .reverse();
-            for (const entry of entries) {
-                const candidates = [
-                    path.join(root, entry, "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-                    path.join(root, entry, "chrome-mac", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-                    path.join(root, entry, "chrome-linux", "chrome")
-                ];
-                for (const candidate of candidates) {
-                    if (existsSync(candidate)) return candidate;
-                }
-            }
-        } catch {
-            // Ignore unreadable cache directory.
-        }
-    }
-    return null;
 }
 
 const cachedChromiumAvailability: { value: boolean | null } = { value: null };

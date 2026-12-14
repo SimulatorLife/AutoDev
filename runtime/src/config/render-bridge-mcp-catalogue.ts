@@ -177,9 +177,5 @@ export function writeBridgeMcpCatalogueToFile(source: string, output: string): v
 }
 
 export function isBridgeMcpCatalogueCurrent(source: string, output: string): boolean {
-    return (
-        existsSync(output) &&
-        !lstatSync(output).isSymbolicLink() &&
-        readFileSync(output, "utf8") === renderBridgeMcpCatalogue(source)
-    );
+    return existsSync(output) && !lstatSync(output).isSymbolicLink() && readFileSync(output, "utf8") === renderBridgeMcpCatalogue(source);
 }

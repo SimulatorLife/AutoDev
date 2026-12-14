@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { runInstallCheck } from "@simulatorlife/autodev-runtime/platform/install-check";
-import { runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
+import { installCommandOptionsSchema, runInstallCommand } from "@simulatorlife/autodev-runtime/platform/install-command";
 
 import { readNodeRuntimeRange } from "../../runtime/src/config/node-runtime.ts";
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
@@ -16,7 +16,10 @@ test("installer preflights read the repository range before touching installatio
         writeFileSync(join(repositoryRoot, "package.json"), JSON.stringify({ engines: { node: ">=100.0.0 <101" } }));
         const home = join(repositoryRoot, "home");
         const options = { repositoryRoot, home, codexHome: join(home, ".codex") };
-        for (const run of [() => runInstallCommand(["--materialize-only"], options), () => runInstallCheck(options)]) {
+        for (const run of [
+            () => runInstallCommand(installCommandOptionsSchema.parse({ materializeOnly: true }), options),
+            () => runInstallCheck(options)
+        ]) {
             await assert.rejects(async () => run(), /requires Node\.js >=100\.0\.0 <101 \(package\.json engines\.node\)/u);
             assert.equal(existsSync(home), false);
         }

@@ -4,11 +4,11 @@ import path from "node:path";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import { Cli, z } from "incur";
 
+import { consumerConfigSchema, workspaceCatalogEntrySchema } from "@simulatorlife/autodev-core";
 import {
-    consumerConfigSchema,
-    workspaceCatalogEntrySchema
-} from "@simulatorlife/autodev-core";
-import {
+    composeUserConfigDriftMessage,
+    composeUserConfigResultSchema,
+    composeUserConfigToFile,
     isBridgeMcpCatalogueCurrent,
     isExecutionContractCurrent,
     writeBridgeMcpCatalogueToFile,
@@ -17,6 +17,7 @@ import {
 import { requireSupportedNodeRuntime } from "../../config/node-runtime.ts";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
+import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 
 import { importConfigBundle, initializeConfig, readConfigStatus, updateConfigSetting, validateConfig } from "../../cli/config.ts";
 import { discoverWorkspaces } from "../../cli/workspaces.ts";
@@ -40,16 +41,24 @@ const configStatusOutputSchema = z
     })
     .readonly();
 
-const configInitOptionsSchema = z
-    .strictObject({
-        automationRepo: z.string().transform(nullableString).optional(),
-        defaultOwner: z.string().transform(nullableString).optional(),
-        tokenSecret: z.string().optional(),
-        orgName: z.string().optional(),
-        orgSlug: z.string().optional(),
-        commandProfile: z.string().transform(nullableString).optional(),
-        root: z.array(z.string()).default([])
-    });
+const configInitOptionsSchema = z.strictObject({
+    automationRepo: z.string().transform(nullableString).optional(),
+    defaultOwner: z.string().transform(nullableString).optional(),
+    tokenSecret: z.string().optional(),
+    orgName: z.string().optional(),
+    orgSlug: z.string().optional(),
+    commandProfile: z.string().transform(nullableString).optional(),
+    root: z.array(z.string()).default([])
+});
+const configComposeOptionsSchema = z.strictObject({
+    portableSource: z.string().min(1).describe("AutoDev-owned portable TOML source."),
+    mcpSource: z.string().min(1).describe("RuleSync-projected MCP server configuration."),
+    rootRole: z.string().min(1).describe("Orchestrator role that grants the root MCP surface."),
+    existingConfig: z.string().min(1).describe("Local Codex config whose unowned settings are preserved."),
+    output: z.string().min(1).describe("Path to write or check the composed Codex config."),
+    permissionsSource: z.string().min(1).optional().describe("RuleSync-projected Codex permissions TOML."),
+    check: z.boolean().default(false).describe("Check whether the composed config matches the output file.")
+});
 
 const CONFIG_SET_KEYS = [
     "github.automationRepository",
@@ -127,6 +136,19 @@ const renderOutputSchema = z
 /**
 Create the Incur command group for local consumer configuration.
 */
+function renderComposeUserConfig(result: z.infer<typeof composeUserConfigResultSchema>): string {
+    switch (result.status) {
+        case "written":
+            return `composed user-level config into ${result.outputPath}`;
+        case "matches":
+            return `ok composed config matches ${result.outputPath}`;
+        case "would-create":
+            return `ok bootstrap target absent: ${result.outputPath} (would be created with ${result.bytes} bytes)`;
+        case "drift":
+            return composeUserConfigDriftMessage(result);
+    }
+}
+
 export function createConfigCli() {
     return Cli.create("config", {
         description: "Read and update local consumer settings and workspace configuration.",
@@ -192,8 +214,7 @@ export function createConfigCli() {
                 }
                 return result;
             },
-            render: (result) =>
-                `Configuration valid (${result.workspaceCount} registered workspaces, consumer config ${result.consumerStatus}).`
+            render: (result) => `Configuration valid (${result.workspaceCount} registered workspaces, consumer config ${result.consumerStatus}).`
         })
         .command("import", {
             description: "Import a local consumer and workspace configuration bundle from a JSON file.",
@@ -202,6 +223,35 @@ export function createConfigCli() {
             mcp: false as const,
             run: ({ options }) => importConfigBundle(options.file),
             render: ({ file }) => `Imported consumer configuration from ${file}`
+        })
+        .command("compose", {
+            description: "Compose the local Codex config from AutoDev's portable source and machine-local state.",
+            options: configComposeOptionsSchema,
+            output: composeUserConfigResultSchema,
+            mcp: false as const,
+            run: ({ options, error }) => {
+                const result = composeUserConfigToFile(
+                    options.portableSource,
+                    options.mcpSource,
+                    options.rootRole,
+                    options.existingConfig,
+                    options.output,
+                    options.check,
+                    {
+                        bundledPlugins: listBundledPlugins(path.dirname(options.existingConfig)),
+                        ...(options.permissionsSource !== undefined && { permissionsSource: options.permissionsSource })
+                    }
+                );
+                if (result.status === "drift") {
+                    return error({
+                        code: "configuration_drift",
+                        message: composeUserConfigDriftMessage(result),
+                        exitCode: 1
+                    });
+                }
+                return result;
+            },
+            render: renderComposeUserConfig
         });
 }
 
@@ -223,7 +273,9 @@ export function createWorkspacesCli() {
         render: ({ workspaces }) =>
             [
                 `Discovered ${workspaces.length} workspace(s):`,
-                ...workspaces.map((entry) => `  ${entry.id} (${entry.kind}, branch=${entry.baseBranch}, profile=${entry.commandProfile}) -> ${entry.localPath}`)
+                ...workspaces.map(
+                    (entry) => `  ${entry.id} (${entry.kind}, branch=${entry.baseBranch}, profile=${entry.commandProfile}) -> ${entry.localPath}`
+                )
             ].join("\n")
     });
 }
@@ -357,8 +409,7 @@ export function createRenderCli() {
                 writeExecutionContractToFile(renderInput);
                 return { target: "contract" as const, output: options.output, checked: false };
             },
-            render: ({ output, checked }) =>
-                checked ? `execution contract check passed: ${output}` : `rendered execution contract into ${output}`
+            render: ({ output, checked }) => (checked ? `execution contract check passed: ${output}` : `rendered execution contract into ${output}`)
         })
         .command("mcp", {
             description: "Generate or verify the bridge MCP catalogue from its RuleSync declaration.",
@@ -379,8 +430,7 @@ export function createRenderCli() {
                 writeBridgeMcpCatalogueToFile(options.mcpSource, options.output);
                 return { target: "mcp" as const, output: options.output, checked: false };
             },
-            render: ({ output, checked }) =>
-                checked ? `ok bridge MCP catalogue ${output}` : `rendered bridge MCP catalogue into ${output}`
+            render: ({ output, checked }) => (checked ? `ok bridge MCP catalogue ${output}` : `rendered bridge MCP catalogue into ${output}`)
         });
 }
 

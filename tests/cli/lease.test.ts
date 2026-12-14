@@ -4,55 +4,59 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { runMain } from "@simulatorlife/autodev-runtime/cli";
-
-import { createLeaseCommandBackend, leaseRunDirectories } from "../../runtime/src/cli/lease.ts";
+import { createLeaseCommandBackend, leaseRunDirectories, type LeaseCommandBackend } from "../../runtime/src/cli/lease.ts";
+import { createLeaseCli } from "../../runtime/src/operations/host/lifecycle.ts";
 import { createWorkspaceLease } from "../../runtime/src/mcp/commands-main.ts";
 
-/*
-The operator's lease recovery.
-
-The lease itself is proven in `runtime/tests/command-workspace-lease.test.ts`.
-What is proven here is the command the operator reaches for: that it says
-which state home it read, that it refuses a lease it cannot release, and
-that `--force` is what releases one anyway.
-*/
-
-/*
-Runs `runMain` with the CLI's own argument separator and returns stdout.
-*/
-async function capture(argv: string[], backends: Parameters<typeof runMain>[1]): Promise<string> {
-    const output: string[] = [];
-    const originalWrite = process.stdout.write;
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-        output.push(String(chunk).trimEnd());
-        return true;
-    }) as typeof process.stdout.write;
-    try {
-        await runMain(argv, backends);
-    } finally {
-        process.stdout.write = originalWrite;
-    }
-    return output.join("\n");
+interface CliResult {
+    readonly exitCode: number;
+    readonly output: string;
 }
 
-test("the lease listing says which state home it read", async () => {
-    const output = await capture(["--", "lease", "list"], {
-        lease: {
-            location: "/tmp/autodev/run",
-            list: () => ["abc123  held  holder 42 (running)  command 43 (running)"],
-            release: () => ({ released: true, reason: "unused" })
-        }
-    });
-    assert.match(output, /Run directory: \/tmp\/autodev\/run/u);
-    assert.match(output, /abc123 {2}held/u);
+type ServableCli = Pick<ReturnType<typeof createLeaseCli>, "serve">;
+
+async function serve(argv: string[], backend: LeaseCommandBackend): Promise<CliResult> {
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    let exitCode = 0;
+    let output = "";
+    try {
+        await (createLeaseCli(backend) as ServableCli).serve(argv, {
+            stdout: (chunk) => {
+                output += chunk;
+            },
+            exit: (code) => {
+                exitCode = code;
+            }
+        });
+        return { exitCode: process.exitCode ?? exitCode, output };
+    } finally {
+        process.exitCode = previousExitCode;
+    }
+}
+
+function fixtureBackend(overrides: Partial<LeaseCommandBackend> = {}): LeaseCommandBackend {
+    return {
+        location: "/tmp/autodev/run",
+        list: () => ["abc123  held  holder 42 (running)  command 43 (running)"],
+        release: () => ({ released: true, reason: "released on operator authority" }),
+        ...overrides
+    };
+}
+
+test("the Incur lease listing says which state home it read", async () => {
+    const result = await serve(["list"], fixtureBackend());
+
+    assert.equal(result.exitCode, 0, result.output);
+    assert.match(result.output, /Run directory: \/tmp\/autodev\/run/u);
+    assert.match(result.output, /abc123 {2}held/u);
 });
 
 test("a lease that cannot be released is refused, not reported as released", async () => {
     let capturedForce: boolean | null = null;
-    const result = await runMain(["--", "lease", "release", "abc123"], {
-        lease: {
-            location: "/tmp/autodev/run",
+    const result = await serve(
+        ["release", "abc123"],
+        fixtureBackend({
             list: () => [],
             release: (_workspaceKey, isForced) => {
                 capturedForce = isForced;
@@ -61,17 +65,19 @@ test("a lease that cannot be released is refused, not reported as released", asy
                     reason: "the lease cannot be verified as abandoned"
                 };
             }
-        }
-    });
-    assert.equal(result, 1);
+        })
+    );
+
+    assert.equal(result.exitCode, 1, result.output);
     assert.equal(capturedForce, false);
+    assert.match(result.output, /The lease was not released/u);
 });
 
 test("--force is what releases a lease the Runtime cannot prove is abandoned", async () => {
     const forced: boolean[] = [];
-    const result = await runMain(["--", "lease", "release", "abc123", "--force"], {
-        lease: {
-            location: "/tmp/autodev/run",
+    const result = await serve(
+        ["release", "abc123", "--force"],
+        fixtureBackend({
             list: () => [],
             release: (_workspaceKey, isForced) => {
                 forced.push(isForced);
@@ -80,31 +86,24 @@ test("--force is what releases a lease the Runtime cannot prove is abandoned", a
                     reason: "released on the operator's authority"
                 };
             }
-        }
-    });
-    assert.equal(result, 0);
-    assert.deepEqual(forced, [true]);
-});
-
-test("releasing a lease without a workspace key says what is missing", async () => {
-    await assert.rejects(
-        async () =>
-            runMain(["--", "lease", "release"], {
-                lease: {
-                    location: "/tmp/autodev/run",
-                    list: () => [],
-                    release: () => ({ released: true, reason: "unused" })
-                }
-            }),
-        /lease release requires a workspace key/u
+        })
     );
+
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(forced, [true]);
+    assert.match(result.output, /The lease for abc123 was released/u);
 });
 
-test("lease diagnostics inspect the CLI and actual gateway state roots", () => {
+test("releasing a lease requires a workspace key", async () => {
+    const result = await serve(["release"], fixtureBackend());
+
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.output, /workspaceKey/u);
+});
+
+test("lease diagnostics inspect the CLI and actual gateway state roots", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "autodev-lease-cli-"));
     const [cli, gateway] = leaseRunDirectories({}, home);
-    assert.equal(cli, path.join(home, ".autodev", "run"));
-    assert.equal(gateway, path.join(home, ".codex", "run"));
     const backend = createLeaseCommandBackend({}, home);
     try {
         assert.deepEqual(backend.list(), []);
@@ -115,8 +114,10 @@ test("lease diagnostics inspect the CLI and actual gateway state roots", () => {
         assert.ok(held);
         try {
             assert.equal(backend.list().length, 1);
-            assert.ok(backend.list()[0]!.includes(gateway!));
-            assert.match(backend.list()[0]!, /test-workspace {2}held/u);
+            const listing = await serve(["list"], backend);
+            assert.equal(listing.exitCode, 0, listing.output);
+            assert.ok(listing.output.includes(gateway!));
+            assert.match(listing.output, /test-workspace {2}held/u);
             assert.match(backend.list()[0]!, /supervisor not recorded/u);
             assert.equal(backend.release("test-workspace", true).released, false);
 

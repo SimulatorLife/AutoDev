@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME,CONTROL_API_AGENTS_OPERATION_NAME } from "@simulatorlife/autodev-core";
+import { CONTROL_API_AGENT_ENABLEMENT_UPDATE_OPERATION_NAME, CONTROL_API_AGENTS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 
 import { CONTROL_API_PATHS, fetchControlApi, postControlApi } from "../src/lib/server/control-api.ts";
 

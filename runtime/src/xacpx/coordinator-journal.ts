@@ -771,7 +771,10 @@ function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][numbe
     };
 }
 
-function scanCoordinatorTaskRecords(root: string): { readonly tasks: readonly XacpxCoordinatorCheckpoint["tasks"][number][]; readonly workerTaskCounts: ReadonlyMap<string, number> } {
+function scanCoordinatorTaskRecords(root: string): {
+    readonly tasks: readonly XacpxCoordinatorCheckpoint["tasks"][number][];
+    readonly workerTaskCounts: ReadonlyMap<string, number>;
+} {
     if (!lstatSync(root, { throwIfNoEntry: false })) return { tasks: [], workerTaskCounts: new Map() };
     assertPrivateDirectory(root);
     const entries = readdirSync(root, { withFileTypes: true }).filter(
@@ -827,7 +830,8 @@ export function searchCoordinatorTasks(root: string, query: string, limit: numbe
     const matched = tasks.filter((task) => {
         if (words.length === 0) return true;
         const label = workspaceLabel(task.workspace) ?? "";
-        const haystack = `${task.taskId} ${task.role} ${task.targetAgent} ${task.status} ${label} ${task.workerSession} ${task.provenance?.goal?.id ?? ""}`.toLowerCase();
+        const haystack =
+            `${task.taskId} ${task.role} ${task.targetAgent} ${task.status} ${label} ${task.workerSession} ${task.provenance?.goal?.id ?? ""}`.toLowerCase();
         return words.every((word) => haystack.includes(word));
     });
     matched.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());

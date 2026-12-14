@@ -14,10 +14,7 @@ import {
     listCoordinatorJournalSummaries,
     reconcileCoordinatorJournal
 } from "../router/xacpx-journal.ts";
-import {
-    operatorRecoveryRequestSchema,
-    type XacpxOperatorRecoveryRequest
-} from "../shared/xacpx-recovery-contract.ts";
+import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import { requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
 
 export type XacpxRecoveryTarget = {
@@ -42,8 +39,7 @@ export interface XacpxRecoveryCommandBackend {
     reconcile(target: XacpxRecoveryReconciliation, mode: XacpxRecoveryMode): Promise<string>;
 }
 
-const RECONCILED =
-    "Coordinator reconciled by recorded operator attestation; original receipt evidence preserved and no task replayed.";
+const RECONCILED = "Coordinator reconciled by recorded operator attestation; original receipt evidence preserved and no task replayed.";
 
 function requestOwnerRecovery(request: XacpxOperatorRecoveryRequest): Promise<unknown> {
     const codexHome = process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
@@ -110,13 +106,7 @@ export function createXacpxRecoveryCommandBackend(
             if (mode === "live") return reconcileLive(target);
             if (!hasCoordinatorJournal(root, target.coordinatorSession)) throw new ConfigError("No existing journal for that coordinator.");
             try {
-                reconcileCoordinatorJournal(
-                    root,
-                    target.coordinatorSession,
-                    target.workspace,
-                    target.checkpointDigest,
-                    target.evidence
-                );
+                reconcileCoordinatorJournal(root, target.coordinatorSession, target.workspace, target.checkpointDigest, target.evidence);
                 return RECONCILED;
             } catch (error) {
                 if (error instanceof CoordinatorJournalLeaseUnavailable && mode === "automatic") return reconcileLive(target);

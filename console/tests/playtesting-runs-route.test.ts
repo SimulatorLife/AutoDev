@@ -21,7 +21,10 @@ function operationFailure(status: number, code: string, message: string): Respon
     return Response.json({ error: { code, message } }, { status });
 }
 
-async function readOperationRequest(input: RequestInfo | URL, init?: RequestInit): Promise<{
+async function readOperationRequest(
+    input: RequestInfo | URL,
+    init?: RequestInit
+): Promise<{
     readonly url: URL;
     readonly method: string;
     readonly body: unknown;
@@ -111,19 +114,22 @@ test("same-origin run form calls the canonical operation with the original launc
     const response = await POST_RUN(postRunRequest(launch));
     assert.equal(response.status, 202);
     const operation = captured[0]!;
-    assert.deepEqual({
-        path: operation.url.pathname,
-        method: operation.method,
-        body: operation.body,
-        authorization: operation.authorization,
-        actor: operation.actor
-    }, {
-        path: "/control/operations/playtesting/run",
-        method: "POST",
-        body: { launchRequest: launch },
-        authorization: `Bearer ${CONTROL_TOKEN}`,
-        actor: "autodev-local"
-    });
+    assert.deepEqual(
+        {
+            path: operation.url.pathname,
+            method: operation.method,
+            body: operation.body,
+            authorization: operation.authorization,
+            actor: operation.actor
+        },
+        {
+            path: "/control/operations/playtesting/run",
+            method: "POST",
+            body: { launchRequest: launch },
+            authorization: `Bearer ${CONTROL_TOKEN}`,
+            actor: "autodev-local"
+        }
+    );
     const body = (await response.json()) as { readonly kind: string; readonly data: { readonly batchId: string } };
     assert.equal(body.kind, "ok");
     assert.equal(body.data.batchId, "batch-canonical-1");
@@ -195,7 +201,10 @@ test("active-runs read calls the scoped canonical operation", async (t) => {
     assert.equal(operation.url.pathname, "/control/operations/playtesting/activeRuns");
     assert.equal(operation.method, "POST");
     assert.deepEqual(operation.body, { workspaceId: WORKSPACE_ID });
-    const body = (await response.json()) as { readonly kind: string; readonly data: { readonly runs: readonly { readonly status: { readonly status: string } }[] } };
+    const body = (await response.json()) as {
+        readonly kind: string;
+        readonly data: { readonly runs: readonly { readonly status: { readonly status: string } }[] };
+    };
     assert.equal(body.kind, "ok");
     assert.equal(body.data.runs[0]?.status.status, "running");
     assert.equal(response.headers.get("cache-control"), "no-store");
@@ -207,17 +216,18 @@ test("active-runs read calls the scoped canonical operation", async (t) => {
 test("active-runs output rejects a status for another batch", async (t) => {
     const restore = restoreToken();
     t.after(restore);
-    t.mock.method(globalThis, "fetch", (async () => operationResponse({
-        runs: [
-            {
-                batchId: "batch-a",
-                assignmentCount: 1,
-                createdAt: "2026-10-12T00:00:00.000Z",
-                sessions: [{ assignmentId: "a-0001", episodeId: "batch-a.a-0001" }],
-                status: { batchId: "batch-b", status: "running", cancellationReason: null, result: null, error: null }
-            }
-        ]
-    })) as typeof fetch);
+    t.mock.method(globalThis, "fetch", (async () =>
+        operationResponse({
+            runs: [
+                {
+                    batchId: "batch-a",
+                    assignmentCount: 1,
+                    createdAt: "2026-10-12T00:00:00.000Z",
+                    sessions: [{ assignmentId: "a-0001", episodeId: "batch-a.a-0001" }],
+                    status: { batchId: "batch-b", status: "running", cancellationReason: null, result: null, error: null }
+                }
+            ]
+        })) as typeof fetch);
 
     const response = await GET_ACTIVE_RUNS(new NextRequest(`${API_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`));
     assert.equal(response.status, 502);
@@ -254,9 +264,7 @@ test("request recovery calls lookupRequest with the original workspace and reque
     assert.equal(body.data.batchId, "batch-recovered");
     assert.equal(response.headers.get("cache-control"), "no-store");
 
-    const invalid = await GET_REQUEST(
-        new NextRequest(`${API_PATH}/by-request?workspaceId=${encodeURIComponent(WORKSPACE_ID)}&requestId=bad%20id`)
-    );
+    const invalid = await GET_REQUEST(new NextRequest(`${API_PATH}/by-request?workspaceId=${encodeURIComponent(WORKSPACE_ID)}&requestId=bad%20id`));
     assert.equal(invalid.status, 400);
 });
 
@@ -269,10 +277,9 @@ test("status read calls wait with the selected workspace and batch", async (t) =
         return operationResponse({ batchId: "batch-finished", status: "completed", cancellationReason: null, result: null, error: null });
     }) as typeof fetch);
 
-    const response = await GET_STATUS(
-        new NextRequest(`${API_PATH}/batch-finished?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`),
-        { params: Promise.resolve({ batchId: "batch-finished" }) }
-    );
+    const response = await GET_STATUS(new NextRequest(`${API_PATH}/batch-finished?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`), {
+        params: Promise.resolve({ batchId: "batch-finished" })
+    });
     assert.equal(response.status, 200);
     const operation = captured[0]!;
     assert.equal(operation.url.pathname, "/control/operations/playtesting/wait");

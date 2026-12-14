@@ -27,7 +27,11 @@ export async function GET(request: NextRequest, context: { readonly params: Prom
         parameters.getAll("workspaceId").length !== 1 ||
         !PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)
     ) {
-        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_status_query", "A valid batchId and single canonical workspaceId are required.");
+        return jsonErrorResponse(
+            400,
+            "autodev_console_playtesting_invalid_status_query",
+            "A valid batchId and single canonical workspaceId are required."
+        );
     }
     const config = readControlApiConfig();
     if (!config) {

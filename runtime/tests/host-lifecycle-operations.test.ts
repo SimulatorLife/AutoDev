@@ -10,12 +10,7 @@ import type { RouterCommandBackend } from "../src/cli/router.ts";
 import type { XacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
 import { installCommandOptionsSchema } from "../src/platform/install-command.ts";
 import { operatorRecoveryInspectInputSchema } from "../src/shared/xacpx-recovery-contract.ts";
-import {
-    createInstallCli,
-    createLeaseCli,
-    createRouterCli,
-    createXacpxRecoveryCli
-} from "../src/operations/host/lifecycle.ts";
+import { createInstallCli, createLeaseCli, createRouterCli, createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 
 type ServeableCli = Pick<ReturnType<typeof createRouterCli>, "serve">;
 
@@ -185,13 +180,7 @@ test("XACPX recovery uses shared validated arguments and injected local/live aut
     await captureCli(cli, ["inspect", "coordinator-a", "relative/path"]);
     assert.equal(calls.length, 0, "invalid targets never reach either recovery authority");
 
-    const reconciled = await captureCli(cli, [
-        "reconcile-offline",
-        "coordinator-a",
-        workspace,
-        "a".repeat(64),
-        "operator verified cleanup"
-    ]);
+    const reconciled = await captureCli(cli, ["reconcile-offline", "coordinator-a", workspace, "a".repeat(64), "operator verified cleanup"]);
     assert.equal(reconciled.status, 0);
     assert.deepEqual(calls, [
         {

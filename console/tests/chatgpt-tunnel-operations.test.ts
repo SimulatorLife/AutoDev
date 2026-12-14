@@ -5,7 +5,8 @@ import {
     CHATGPT_TUNNEL_SCHEMA_ID,
     type ChatgptTunnelStatus,
     CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
-    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME} from "@simulatorlife/autodev-core";
+    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME
+} from "@simulatorlife/autodev-core";
 
 import { fetchChatgptTunnel, updateChatgptTunnel } from "../src/lib/server/control-api.ts";
 

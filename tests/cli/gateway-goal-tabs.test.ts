@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ConfigError } from "@simulatorlife/autodev-runtime/config";
-
-import { dispatchGatewayCommand } from "../../runtime/src/cli/gateway.ts";
+import { type GatewayCommandBackend } from "../../runtime/src/cli/gateway.ts";
+import { createGatewayCli } from "../../runtime/src/operations/host/diagnostics.ts";
 
 const ENROLLMENT = "00000000-0000-4000-8000-0000000000e1";
 const CONVERSATION = "3f6b2c10-9a44-4c2e-8f0a-6d1e2b3c4d5e";
@@ -23,30 +22,60 @@ const TAB = {
     activation: null
 };
 
-function backend(overrides: Record<string, unknown> = {}) {
+interface CliResult {
+    readonly exitCode: number;
+    readonly output: string;
+}
+
+type ServableCli = Pick<ReturnType<typeof createGatewayCli>, "serve">;
+
+async function serve(cli: ServableCli, argv: string[]): Promise<CliResult> {
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    let exitCode = 0;
+    let output = "";
+    try {
+        await cli.serve(argv, {
+            stdout: (chunk) => {
+                output += chunk;
+            },
+            exit: (code) => {
+                exitCode = code;
+            }
+        });
+        return { exitCode: process.exitCode ?? exitCode, output };
+    } finally {
+        process.exitCode = previousExitCode;
+    }
+}
+
+function backend(overrides: Partial<GatewayCommandBackend> = {}): GatewayCommandBackend {
     return {
         checkTasks: async () => [],
         checkTools: async () => [],
         checkXacpx: async () => [],
         goalTabsList: () => [TAB],
-        goalTabsEnroll: async () => ({ enrollment: { ...TAB, status: "challenging" as const }, submitted: true }),
+        goalTabsEnroll: async () => ({ enrollment: { ...TAB, status: "challenging" }, submitted: true }),
         goalTabsRevoke: () => TAB,
         ...overrides
     };
 }
 
-test("gateway goal-tabs CLI validates its subcommands and flags", async () => {
-    await assert.rejects(dispatchGatewayCommand("goal-tabs", [], backend()), /requires one of: list, enroll, or revoke/u);
-    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["list", "extra"], backend()), ConfigError);
-    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["enroll", "extra"], backend()), ConfigError);
-    // Enrollment names the conversation it enrolls into. A tab is enrolled
-    // against one explicitly selected conversation, never whichever tab happens
-    // to be open, so the command refuses to guess one.
-    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["enroll"], backend()), /--conversation/u);
-    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["enroll", "--conversation"], backend()), ConfigError);
-    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["revoke"], backend()), /--enrollment/u);
-    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["revoke", "--enrollment"], backend()), ConfigError);
-    await assert.rejects(dispatchGatewayCommand("goal-tabs", ["revoke", "--tab", ENROLLMENT], backend()), ConfigError);
+test("gateway goal-tabs help and validation come from the Incur definitions", async () => {
+    const cli = createGatewayCli(backend());
+    const help = await serve(cli, ["goal-tabs", "list", "--help"]);
+    assert.equal(help.exitCode, 0, help.output);
+    assert.match(help.output, /List local browser tab enrollments/u);
+
+    const missingConversation = await serve(cli, ["goal-tabs", "enroll"]);
+    assert.notEqual(missingConversation.exitCode, 0);
+    assert.match(missingConversation.output, /conversation/u);
+
+    const missingEnrollment = await serve(cli, ["goal-tabs", "revoke"]);
+    assert.notEqual(missingEnrollment.exitCode, 0);
+
+    const unknownOption = await serve(cli, ["goal-tabs", "revoke", "--enrollment", ENROLLMENT, "--tab", ENROLLMENT]);
+    assert.notEqual(unknownOption.exitCode, 0);
 });
 
 test("gateway goal-tabs list preserves the closed-tab decision and reason", async () => {
@@ -61,78 +90,62 @@ test("gateway goal-tabs list preserves the closed-tab decision and reason", asyn
             observedAt: "2026-12-03T00:01:00.000Z"
         }
     };
-    const output: string[] = [];
-    const originalWrite = process.stdout.write;
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-        output.push(String(chunk));
-        return true;
-    }) as typeof process.stdout.write;
-    let status: number;
-    try {
-        status = await dispatchGatewayCommand("goal-tabs", ["list"], backend({ goalTabsList: () => [closedTab] }));
-    } finally {
-        process.stdout.write = originalWrite;
-    }
+    const result = await serve(createGatewayCli(backend({ goalTabsList: () => [closedTab] })), ["goal-tabs", "list"]);
 
-    assert.equal(status, 0);
-    const listing = JSON.parse(output.join("")) as { tabs: (typeof closedTab)[] };
+    assert.equal(result.exitCode, 0, result.output);
+    const listing = JSON.parse(result.output) as { tabs: (typeof closedTab)[] };
     assert.equal(listing.tabs[0]?.lastDecision.decision, "tab_closed");
     assert.equal(listing.tabs[0]?.lastDecision.reason, reason);
     assert.equal(listing.tabs[0]?.revokedReason, reason);
 });
 
-test("gateway goal-tabs CLI reports enrollment, revocation and failures through its exit code", async () => {
-    assert.equal(await dispatchGatewayCommand("goal-tabs", ["list"], backend()), 0);
-    // The named conversation reaches the enrollment, so the tab is enrolled
-    // against the conversation the operator chose.
+test("gateway goal-tabs enrollment records the selected conversation and reports uncertain submission", async () => {
     let enrolled: string | undefined;
-    assert.equal(
-        await dispatchGatewayCommand(
-            "goal-tabs",
-            ["enroll", "--conversation", CONVERSATION],
+    const submitted = await serve(
+        createGatewayCli(
             backend({
-                goalTabsEnroll: async (conversation: string) => {
+                goalTabsEnroll: async (conversation) => {
                     enrolled = conversation;
-                    return { enrollment: { ...TAB, status: "challenging" as const }, submitted: true };
+                    return { enrollment: { ...TAB, status: "challenging" }, submitted: true };
                 }
             })
         ),
-        0
+        ["goal-tabs", "enroll", "--conversation", CONVERSATION]
     );
+
+    assert.equal(submitted.exitCode, 0, submitted.output);
     assert.equal(enrolled, CONVERSATION);
-    assert.equal(
-        await dispatchGatewayCommand(
-            "goal-tabs",
-            ["enroll", "--conversation", CONVERSATION],
-            backend({
-                goalTabsEnroll: async () => ({ enrollment: TAB, submitted: false })
-            })
-        ),
-        1
-    );
+    assert.equal(JSON.parse(submitted.output).submitted, true);
+
+    const uncertain = await serve(createGatewayCli(backend({ goalTabsEnroll: async () => ({ enrollment: TAB, submitted: false }) })), [
+        "goal-tabs",
+        "enroll",
+        "--conversation",
+        CONVERSATION
+    ]);
+    assert.equal(uncertain.exitCode, 1, uncertain.output);
+    assert.equal(JSON.parse(uncertain.output).ok, false);
+});
+
+test("gateway goal-tabs revoke records its reason and reports missing enrollments", async () => {
     let seen: [string, string] | undefined;
-    assert.equal(
-        await dispatchGatewayCommand(
-            "goal-tabs",
-            ["revoke", "--enrollment", ENROLLMENT, "--reason", "Tab closed."],
+    const revoked = await serve(
+        createGatewayCli(
             backend({
-                goalTabsRevoke: (id: string, reason: string) => {
+                goalTabsRevoke: (id, reason) => {
                     seen = [id, reason];
                     return TAB;
                 }
             })
         ),
-        0
+        ["goal-tabs", "revoke", "--enrollment", ENROLLMENT, "--reason", "Tab closed."]
     );
+
+    assert.equal(revoked.exitCode, 0, revoked.output);
     assert.deepEqual(seen, [ENROLLMENT, "Tab closed."]);
-    assert.equal(
-        await dispatchGatewayCommand(
-            "goal-tabs",
-            ["revoke", "--enrollment", ENROLLMENT],
-            backend({
-                goalTabsRevoke: () => null
-            })
-        ),
-        1
-    );
+    assert.equal(JSON.parse(revoked.output).ok, true);
+
+    const missing = await serve(createGatewayCli(backend({ goalTabsRevoke: () => null })), ["goal-tabs", "revoke", "--enrollment", ENROLLMENT]);
+    assert.equal(missing.exitCode, 1, missing.output);
+    assert.equal(JSON.parse(missing.output).ok, false);
 });

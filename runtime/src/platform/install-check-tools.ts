@@ -24,6 +24,7 @@ import {
     checkCocoIndex,
     checkCodeGraphContext,
     checkGitHubMcpServer,
+    checkPlaywrightChromium,
     checkPythonLanguageServer,
     resolveDependencyOptions
 } from "./dependencies.ts";
@@ -187,6 +188,7 @@ export function checkDependencies(paths: RunInstallPaths, failures: { value: num
     if (checkCodeGraphContext(options) !== 0) failures.value = 1;
     if (checkPythonLanguageServer(options) !== 0) failures.value = 1;
     if (checkGitHubMcpServer(options) !== 0) failures.value = 1;
+    if (checkPlaywrightChromium(options) !== 0) failures.value = 1;
     if (
         checkAntigravity(options, undefined, {
             ...process.env,

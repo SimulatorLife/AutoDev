@@ -3,13 +3,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
-import { z } from "incur";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import type { KeychainDependencies } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourcePath, resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
+import { z } from "incur";
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { checkChatgptBrowserBridgeReadiness } from "../mcp/chatgpt-browser-turns.ts";
@@ -21,6 +21,7 @@ import {
     installCocoIndex,
     installCodeGraphContext,
     installGitHubMcpServer,
+    installPlaywrightChromium,
     installPythonLanguageServer,
     resolveDependencyOptions
 } from "./dependencies.ts";
@@ -104,13 +105,7 @@ interface InstallFlags {
 }
 
 function installFlags(options: InstallCommandOptions): InstallFlags {
-    const {
-        materializeOnly,
-        rotateIngressSecret,
-        enableChatgptTunnel,
-        disableChatgptTunnel,
-        approveCommandCatalogue
-    } = options;
+    const { materializeOnly, rotateIngressSecret, enableChatgptTunnel, disableChatgptTunnel, approveCommandCatalogue } = options;
     return {
         materializeOnly,
         rotateIngressSecret,
@@ -193,7 +188,8 @@ export async function runInstallCommand(options: InstallCommandOptions, override
                     HOME: home,
                     CODEX_HOME: codexHome
                 }) !== 0 ||
-                installGitHubMcpServer(dependencyOptions) !== 0
+                installGitHubMcpServer(dependencyOptions) !== 0 ||
+                installPlaywrightChromium(dependencyOptions) !== 0
             )
                 return 1;
         }

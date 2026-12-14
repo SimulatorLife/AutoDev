@@ -445,7 +445,10 @@ const controlApiMcpServerPatchOperationLaunchSchema = z.union([
         try {
             return controlApiMcpServerPatchLaunchSchema.parse(JSON.parse(value));
         } catch {
-            context.addIssue({ code: "custom", message: "launch must be a valid JSON-encoded MCP launch configuration." });
+            context.addIssue({
+                code: "custom",
+                message: "launch must be a valid JSON-encoded MCP launch configuration."
+            });
             return z.NEVER;
         }
     }),
@@ -651,7 +654,10 @@ const chatgptGoalCompletionCriterionViewSchema = z
     })
     .readonly();
 const chatgptGoalCompletionFailureViewSchema = z
-    .object({ observation: chatgptGoalObservationReferenceViewSchema, explanation: z.string().min(1) })
+    .object({
+        observation: chatgptGoalObservationReferenceViewSchema,
+        explanation: z.string().min(1)
+    })
     .readonly();
 
 const chatgptGoalCompletionViewSchema = z

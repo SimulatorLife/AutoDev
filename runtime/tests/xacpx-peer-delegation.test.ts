@@ -1524,24 +1524,20 @@ test("legacy journal recovery requires an exact offline operator attestation", a
         const unexpectedLive = async () => assert.fail("exclusive offline ownership must not contact the live owner");
         const inspectedOffline = await serveXacpxRecoveryCommand(journalRoot, ["inspect", coordinatorSession, root], unexpectedLive);
         assert.equal(inspectedOffline.exitCode, 0);
-        const mismatchedWorkspace = await serveXacpxRecoveryCommand(
-            journalRoot,
-            ["inspect", coordinatorSession, journalRoot],
-            unexpectedLive
-        );
+        const mismatchedWorkspace = await serveXacpxRecoveryCommand(journalRoot, ["inspect", coordinatorSession, journalRoot], unexpectedLive);
         assert.equal(mismatchedWorkspace.exitCode, 1);
         const reopened = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
         const digest = createHash("sha256").update(JSON.stringify(reopened.previous)).digest("hex");
         reopened.close();
-        const wrongDigest = await serveXacpxRecoveryCommand(
-            journalRoot,
-            ["reconcile", coordinatorSession, root, "wrong", "fixture evidence"]
-        );
+        const wrongDigest = await serveXacpxRecoveryCommand(journalRoot, ["reconcile", coordinatorSession, root, "wrong", "fixture evidence"]);
         assert.equal(wrongDigest.exitCode, 1);
-        const reconciledCommand = await serveXacpxRecoveryCommand(
-            journalRoot,
-            ["reconcile", coordinatorSession, root, digest, "fixture: prior executor settlement verified"]
-        );
+        const reconciledCommand = await serveXacpxRecoveryCommand(journalRoot, [
+            "reconcile",
+            coordinatorSession,
+            root,
+            digest,
+            "fixture: prior executor settlement verified"
+        ]);
         assert.equal(reconciledCommand.exitCode, 0);
         const reconciled = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
         try {

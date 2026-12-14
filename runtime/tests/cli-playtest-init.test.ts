@@ -284,7 +284,6 @@ test("the schema digest ignores key order but changes with the declared schema",
     );
 });
 
-
 test("the benchmark's derived digests are checked, not trusted", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);

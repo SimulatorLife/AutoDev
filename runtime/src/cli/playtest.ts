@@ -108,6 +108,8 @@ const playtestCommandMessageSchema = z
     })
     .readonly();
 
+export type PlaytestCommandMessage = z.infer<typeof playtestCommandMessageSchema>;
+
 const playtestCommandResultObjectSchema = z.strictObject({
     exitCode: z.number().int(),
     messages: z.array(playtestCommandMessageSchema).readonly()
@@ -124,9 +126,7 @@ export type PlaytestCheckReport = z.infer<typeof playtestCheckReportSchema>;
 export const playtestCommandResultSchema = playtestCommandResultObjectSchema.readonly();
 export type PlaytestCommandResult = z.infer<typeof playtestCommandResultSchema>;
 
-export const playtestCheckCommandResultSchema = playtestCommandResultObjectSchema
-    .extend(playtestCheckReportObjectSchema.shape)
-    .readonly();
+export const playtestCheckCommandResultSchema = playtestCommandResultObjectSchema.extend(playtestCheckReportObjectSchema.shape).readonly();
 export type PlaytestCheckCommandResult = z.infer<typeof playtestCheckCommandResultSchema>;
 
 function sectionName(subsection: PlaytestSubsection): string {
@@ -134,7 +134,10 @@ function sectionName(subsection: PlaytestSubsection): string {
 }
 
 type PlaytestDocument =
-    | { readonly ok: true; readonly playtest: Readonly<Record<string, unknown>> | null }
+    | {
+          readonly ok: true;
+          readonly playtest: Readonly<Record<string, unknown>> | null;
+      }
     | { readonly ok: false; readonly problem: PlaytestCheckProblem };
 
 /**
@@ -147,7 +150,12 @@ function readPlaytestDocument(checkoutRoot: string): PlaytestDocument {
     if (document.status === "invalid") {
         return {
             ok: false,
-            problem: { severity: "error", code: "invalid-json", section: PLAYTESTS_WORKSPACE_SECTION, message: document.message }
+            problem: {
+                severity: "error",
+                code: "invalid-json",
+                section: PLAYTESTS_WORKSPACE_SECTION,
+                message: document.message
+            }
         };
     }
     const playtest = document.value[PLAYTESTS_WORKSPACE_SECTION];
@@ -307,7 +315,11 @@ function checkObservationContract(
         });
         return;
     }
-    const expectedFixtureHash = playtestSectionDigests({ config: null, rubric: null, conformance: playtest.conformance }).conformanceFixtureHash;
+    const expectedFixtureHash = playtestSectionDigests({
+        config: null,
+        rubric: null,
+        conformance: playtest.conformance
+    }).conformanceFixtureHash;
     if ((contract.conformanceFixtureHash?.toLowerCase() ?? null) !== expectedFixtureHash) {
         problems.push({
             severity: "error",
@@ -364,7 +376,12 @@ function checkMetricRegistry(value: unknown, problems: PlaytestCheckProblem[]): 
 function checkConformanceFixture(value: unknown, problems: PlaytestCheckProblem[]): void {
     if (value === undefined || value === null || isRecord(value)) return;
     const section = sectionName("conformance");
-    problems.push({ severity: "error", code: "invalid-conformance", section, message: `${section} must be an object or null.` });
+    problems.push({
+        severity: "error",
+        code: "invalid-conformance",
+        section,
+        message: `${section} must be an object or null.`
+    });
 }
 
 /**
@@ -449,10 +466,20 @@ export function writePlaytestHashes(checkoutRoot: string): PlaytestCheckReport {
         try {
             assertPlaytestObservationContract(playtest.observation);
             const { schemaHash } = withObservationSchemaHash(playtest.observation, binding.schemas.observation as PlaytestJsonSchema);
-            const { conformanceFixtureHash } = playtestSectionDigests({ config: null, rubric: null, conformance: playtest.conformance });
+            const { conformanceFixtureHash } = playtestSectionDigests({
+                config: null,
+                rubric: null,
+                conformance: playtest.conformance
+            });
             edits.push(
-                { path: [PLAYTESTS_WORKSPACE_SECTION, "observation", "schemaHash"], value: schemaHash },
-                { path: [PLAYTESTS_WORKSPACE_SECTION, "observation", "conformanceFixtureHash"], value: conformanceFixtureHash }
+                {
+                    path: [PLAYTESTS_WORKSPACE_SECTION, "observation", "schemaHash"],
+                    value: schemaHash
+                },
+                {
+                    path: [PLAYTESTS_WORKSPACE_SECTION, "observation", "conformanceFixtureHash"],
+                    value: conformanceFixtureHash
+                }
             );
         } catch {
             // Reported by the check below; nothing to regenerate.
@@ -463,10 +490,16 @@ export function writePlaytestHashes(checkoutRoot: string): PlaytestCheckReport {
     if (digests !== null && isRecord(playtest.benchmark)) {
         const { contentHash: _previous, ...content } = playtest.benchmark;
         const derived = derivedBenchmarkDigests(digests);
-        const contentHash = playtestBenchmarkContentHash({ ...content, ...derived } as never);
+        const contentHash = playtestBenchmarkContentHash({
+            ...content,
+            ...derived
+        } as never);
         const regenerated = Object.entries({ ...derived, contentHash });
         for (const [field, value] of regenerated) {
-            edits.push({ path: [PLAYTESTS_WORKSPACE_SECTION, "benchmark", field], value });
+            edits.push({
+                path: [PLAYTESTS_WORKSPACE_SECTION, "benchmark", field],
+                value
+            });
         }
     }
     if (edits.length > 0) editWorkspaceConfig(checkoutRoot, edits);
@@ -569,13 +602,13 @@ the rest of the file. Nothing here encodes measurement intent: the rubric
 starts empty and says so, because a metric AutoDev invented would be
 indistinguishable from one the game chose.
 */
-export function initPlaytestIntegration(
-    checkoutRoot: string,
-    options: { readonly binding?: PlaytestAdapterBinding } = {}
-): PlaytestCommandResult {
+export function initPlaytestIntegration(checkoutRoot: string, options: { readonly binding?: PlaytestAdapterBinding } = {}): PlaytestCommandResult {
     const document = readPlaytestDocument(checkoutRoot);
     if (!document.ok) {
-        return { exitCode: 1, messages: [{ level: "error", text: `error: ${document.problem.message}` }] };
+        return {
+            exitCode: 1,
+            messages: [{ level: "error", text: `error: ${document.problem.message}` }]
+        };
     }
     const existing = document.playtest ?? {};
     const binding = options.binding ?? resolvedBinding(existing.binding) ?? defaultBinding();
@@ -589,18 +622,26 @@ export function initPlaytestIntegration(
     };
     const edits: WorkspaceConfigEdit[] = WORKSPACE_PLAYTEST_REQUIRED_KEYS.filter(
         (key) => existing[key] === undefined || (key === "binding" && options.binding !== undefined)
-    ).map((key) => ({ path: [PLAYTESTS_WORKSPACE_SECTION, key], value: defaults[key] }));
+    ).map((key) => ({
+        path: [PLAYTESTS_WORKSPACE_SECTION, key],
+        value: defaults[key]
+    }));
     try {
         editWorkspaceConfig(checkoutRoot, edits);
     } catch (error) {
-        return { exitCode: 1, messages: [{ level: "error", text: `error: ${errorMessage(error)}` }] };
+        return {
+            exitCode: 1,
+            messages: [{ level: "error", text: `error: ${errorMessage(error)}` }]
+        };
     }
     return {
         exitCode: 0,
-        messages: [{
-            level: "info",
-            text: `initialised the playtest section of ${WORKSPACE_CONFIG_FILE}; run "autodev playtest check" before requesting approval`
-        }]
+        messages: [
+            {
+                level: "info",
+                text: `initialised the playtest section of ${WORKSPACE_CONFIG_FILE}; run "autodev playtest check" before requesting approval`
+            }
+        ]
     };
 }
 
@@ -613,31 +654,48 @@ Never overwrites. A game that has started implementing must not have its work
 replaced by a fresh set of stubs, so a second scaffold request is reported
 rather than silently regenerating over the top.
 */
-export function scaffoldPlaytestIntegration(
-    checkoutRoot: string,
-    declared: string,
-    requestedFactory = "createGame"
-): PlaytestCommandResult {
+export function scaffoldPlaytestIntegration(checkoutRoot: string, declared: string, requestedFactory = "createGame"): PlaytestCommandResult {
     if (!declared || declared.startsWith("--")) {
         return {
             exitCode: 1,
-            messages: [{ level: "error", text: "error: scaffold needs the path of the adapter module to generate, relative to the checkout root." }]
+            messages: [
+                {
+                    level: "error",
+                    text: "error: scaffold needs the path of the adapter module to generate, relative to the checkout root."
+                }
+            ]
         };
     }
     const root = path.resolve(checkoutRoot);
     const modulePath = path.resolve(root, declared);
     if (modulePath === root || !isPathWithin(root, modulePath)) {
-        return { exitCode: 1, messages: [{ level: "error", text: "error: the scaffold module must be inside the checkout." }] };
+        return {
+            exitCode: 1,
+            messages: [
+                {
+                    level: "error",
+                    text: "error: the scaffold module must be inside the checkout."
+                }
+            ]
+        };
     }
     const entry = path.relative(root, modulePath).split(path.sep).join("/");
     const document = readPlaytestDocument(root);
     if (!document.ok) {
-        return { exitCode: 1, messages: [{ level: "error", text: `error: ${document.problem.message}` }] };
+        return {
+            exitCode: 1,
+            messages: [{ level: "error", text: `error: ${document.problem.message}` }]
+        };
     }
     if (existsSync(modulePath) || document.playtest?.binding !== undefined) {
         return {
             exitCode: 1,
-            messages: [{ level: "error", text: `error: ${entry} or ${sectionName("binding")} already exists; not regenerating over work in progress.` }]
+            messages: [
+                {
+                    level: "error",
+                    text: `error: ${entry} or ${sectionName("binding")} already exists; not regenerating over work in progress.`
+                }
+            ]
         };
     }
     const factory = SCAFFOLD_FACTORY_PATTERN.test(requestedFactory) ? requestedFactory : "createGame";
@@ -645,7 +703,9 @@ export function scaffoldPlaytestIntegration(
     writeFileSync(modulePath, scaffoldAdapterModule({ factory, fileName: entry }), "utf8");
     // The rest of the section comes with it, so a scaffolded game is onboarded
     // by this one command rather than by init plus a second run.
-    const initialized = initPlaytestIntegration(root, { binding: scaffoldBinding({ factory, entry }) });
+    const initialized = initPlaytestIntegration(root, {
+        binding: scaffoldBinding({ factory, entry })
+    });
     if (initialized.exitCode !== 0) return initialized;
     return {
         exitCode: 0,
@@ -677,7 +737,12 @@ export function runPlaytestCheck(checkoutRoot: string, shouldWriteHashes: boolea
     } else {
         messages.push({ level: "info", text: "playtest check passed" });
     }
-    return { exitCode: errors.length > 0 ? 1 : 0, problems: report.problems, hashes: report.hashes, messages };
+    return {
+        exitCode: errors.length > 0 ? 1 : 0,
+        problems: report.problems,
+        hashes: report.hashes,
+        messages
+    };
 }
 
 /**
@@ -691,7 +756,11 @@ export async function runPlaytestConformanceCommand(checkoutRoot: string): Promi
     const report = await runPlaytestConformance(checkoutRoot);
     return {
         exitCode: report.ok ? 0 : 1,
-        messages: [{ level: report.ok ? "info" : "error", text: formatConformanceReport(report) }]
+        messages: [
+            {
+                level: report.ok ? "info" : "error",
+                text: formatConformanceReport(report)
+            }
+        ]
     };
 }
-

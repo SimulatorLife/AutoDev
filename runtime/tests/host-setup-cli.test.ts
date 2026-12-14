@@ -46,6 +46,11 @@ function temporaryRoot(prefix: string): string {
 test("host setup groups generate command help and option contracts from Incur definitions", async () => {
     const helpCases = [
         { cli: createConfigCli(), argv: ["init", "--help"], expected: ["--automation-repo", "--default-owner", "--root"] },
+        {
+            cli: createConfigCli(),
+            argv: ["compose", "--help"],
+            expected: ["--portable-source", "--mcp-source", "--root-role", "--existing-config", "--output", "--permissions-source", "--check"]
+        },
         { cli: createWorkspacesCli(), argv: ["discover", "--help"], expected: ["--root"] },
         { cli: createRepositoryCli(), argv: ["bootstrap", "--help"], expected: ["--check", "--cgc-mode"] },
         { cli: createCheckCli(), argv: ["--help"], expected: ["check"] },
@@ -64,14 +69,58 @@ test("repository readiness check reaches git diff only after runtime and file ch
     const result = await serve(createCheckCli(), []);
     assert.ok(result.exitCode === 0 || result.exitCode === 1, result.output);
     assert.doesNotMatch(result.output, /unsupported_node_runtime/u);
-    if (result.exitCode === 0) assert.match(result.output, /AutoDev check passed on Node/u);
-    else assert.match(result.output, /git diff --check failed/u);
+    if (result.exitCode === 0) {
+        assert.match(result.output, /nodeVersion: \d+\.\d+\.\d+/u);
+        assert.match(result.output, /checked\[3\]: \.rulesync\/subagents/u);
+    } else {
+        assert.match(result.output, /git diff --check failed/u);
+    }
 });
 
 test("unsupported Node runtime ranges are rejected", () => {
     const root = temporaryRoot("autodev-host-node-runtime-");
     writeFileSync(path.join(root, "package.json"), JSON.stringify({ engines: { node: ">=999.0.0" } }), "utf8");
     assert.throws(() => requireSupportedNodeRuntime(root), /requires Node\.js >=999\.0\.0/u);
+});
+
+test("config compose creates, checks, and reports drift through the canonical command", async () => {
+    const root = temporaryRoot("autodev-config-compose-");
+    const portableSource = path.join(root, "portable.toml");
+    const mcpSource = path.join(root, "mcp.toml");
+    const existingConfig = path.join(root, "existing.toml");
+    const output = path.join(root, "config.toml");
+    writeFileSync(portableSource, 'owner = "autodev"\n', "utf8");
+    writeFileSync(mcpSource, '[mcp_servers.filesystem]\ncommand = "node"\nargs = ["filesystem-server.js"]\n', "utf8");
+    writeFileSync(existingConfig, 'model_verbosity = "high"\n', "utf8");
+    const rootRole = path.join(REPOSITORY_ROOT, ".rulesync", "subagents", "orchestrator.md");
+    const args = [
+        "compose",
+        "--portable-source",
+        portableSource,
+        "--mcp-source",
+        mcpSource,
+        "--root-role",
+        rootRole,
+        "--existing-config",
+        existingConfig,
+        "--output",
+        output,
+        "--json"
+    ];
+
+    const composed = await serve(createConfigCli(), args);
+    assert.equal(composed.exitCode, 0, composed.output);
+    assert.equal(existsSync(output), true);
+    assert.match(readFileSync(output, "utf8"), /owner = "autodev"/u);
+    assert.match(readFileSync(output, "utf8"), /model_verbosity = "high"/u);
+
+    const checked = await serve(createConfigCli(), [...args.slice(0, -1), "--check", "--json"]);
+    assert.equal(checked.exitCode, 0, checked.output);
+
+    writeFileSync(output, "{}\n", "utf8");
+    const drifted = await serve(createConfigCli(), [...args.slice(0, -1), "--check", "--json"]);
+    assert.notEqual(drifted.exitCode, 0);
+    assert.match(drifted.output, /drift/u);
 });
 
 test("config set rejects unknown keys and invalid boolean values before execution", async () => {

@@ -1,62 +1,65 @@
 packages:
-  - console
-  - runtime
-  - core
-  - data
+    - console
+    - runtime
+    - core
+    - data
 
 # The one place a shared dependency's version is stated. A workspace that
 # declares a dependency another workspace declares reads its version from
 # here with `catalog:`, so the two can never disagree.
 catalog:
-  "@opentelemetry/api": ^1.10.0
-  "@opentelemetry/sdk-metrics": ^3.1.2
-  "@opentelemetry/sdk-trace": ^3.1.2
-  "@types/node": ^26.6.12
-  cockatiel: 4.0.0
-  playwright-core: 1.66.0
-  smol-toml: ^1.9.1
-  typescript: 7.0.2
-  typescript7: npm:typescript@7.0.2
-  yaml: ^2.9.1
-  zod: ^4.6.7
+    "@opentelemetry/api": ^1.10.0
+    "@opentelemetry/sdk-metrics": ^3.1.2
+    "@opentelemetry/sdk-trace": ^3.1.2
+    # Same release as playwright-core: the two launch one Chromium revision, the
+    # one the AutoDev installer provisions.
+    "@playwright/test": 1.66.0
+    "@types/node": ^26.6.12
+    cockatiel: 4.0.0
+    playwright-core: 1.66.0
+    smol-toml: ^1.9.1
+    typescript: 7.0.2
+    typescript7: npm:typescript@7.0.2
+    yaml: ^2.9.1
+    zod: ^4.6.7
 
 # TypeScript 6.0.3 stays only where a tool resolves `typescript` by name and
 # needs its classic JavaScript API. The `typescript7` alias above carries the
 # compiler's version, so the two entries must name the same release.
 catalogs:
-  typescript-api:
-    typescript: 6.0.3
+    typescript-api:
+        typescript: 6.0.3
 
 allowBuilds:
-  "@anthropic-ai/claude-code": true
-  "@jackwener/opencli": true
-  "@minimax-ai/code": true
-  better-sqlite3: true
-  esbuild: true
-  fs-ext: true
-  node-pty: true
-  protobufjs: true
-  tldjs: true
-  unrs-resolver: true
+    "@anthropic-ai/claude-code": true
+    "@jackwener/opencli": true
+    "@minimax-ai/code": true
+    better-sqlite3: true
+    esbuild: true
+    fs-ext: true
+    node-pty: true
+    protobufjs: true
+    tldjs: true
+    unrs-resolver: true
 patchedDependencies:
-  incur@0.12.1: patches/incur@0.12.1.patch
-  "@ganglion/xacpx@0.24.10": patches/@ganglion__xacpx@0.24.10.patch
-  "@jackwener/opencli@2.0.3": patches/@jackwener__opencli@2.0.3.patch
-  supergateway@4.4.0: patches/supergateway@4.4.0.patch
-  zod@3.25.76: patches/zod@3.25.76.patch
+    incur@0.12.1: patches/incur@0.12.1.patch
+    "@ganglion/xacpx@0.24.10": patches/@ganglion__xacpx@0.24.10.patch
+    "@jackwener/opencli@2.0.3": patches/@jackwener__opencli@2.0.3.patch
+    supergateway@4.4.0: patches/supergateway@4.4.0.patch
+    zod@3.25.76: patches/zod@3.25.76.patch
 # Transitive versions that carry advisories no direct dependency can raise.
 # Each override stays inside the vulnerable package's own major line, so the
 # API the depending package was written against does not change, and each one
 # names its parent so a sibling consumer keeps the version it already pins.
 overrides:
-  # cross-spawn < 7.1.0 spawns batch files through cmd.exe on Windows
-  # (GHSA-1250823, critical). ESLint and the MCP SDK both call its stable
-  # `spawn(command, arguments, options)` signature.
-  cross-spawn: ^7.1.2
-  # @toon-format/toon < 2.3.1 can pollute a prototype while decoding
-  # (GHSA-1164819). quota-axi pins 2.1.0 and its local patch does not touch
-  # the decoder; rulesync stays on the 4.x line it was published against.
-  "quota-axi>@toon-format/toon": ^2.3.1
+    # cross-spawn < 7.1.0 spawns batch files through cmd.exe on Windows
+    # (GHSA-1250823, critical). ESLint and the MCP SDK both call its stable
+    # `spawn(command, arguments, options)` signature.
+    cross-spawn: ^7.1.2
+    # @toon-format/toon < 2.3.1 can pollute a prototype while decoding
+    # (GHSA-1164819). quota-axi pins 2.1.0 and its local patch does not touch
+    # the decoder; rulesync stays on the 4.x line it was published against.
+    "quota-axi>@toon-format/toon": ^2.3.1
 # The dependencies that ship agent skills (acpx, quota-axi, @jackwener/opencli,
 # @tanstack/react-table) are installed for their CLIs and libraries, not for
 # their skills. RuleSync owns every skill this repository distributes: it
@@ -66,6 +69,6 @@ overrides:
 # skill linking off, so no package can link a skill into the canonical source
 # and shadow the RuleSync-managed copy.
 skills:
-  dirs: []
+    dirs: []
 minimumReleaseAgeExclude:
-  - "@types/node@26.6.12"
+    - "@types/node@26.6.12"

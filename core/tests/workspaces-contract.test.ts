@@ -32,7 +32,7 @@ import {
     type workspaceRuntimeAvailabilitySchema,
     workspaceVisualPlaytestTargetApproveInputSchema,
     workspaceVisualPlaytestTargetRevokeInputSchema,
-    workspaceVisualPlaytestTargetsListInputSchema,
+    workspaceVisualPlaytestTargetsListInputSchema
 } from "../src/control-api/workspaces.ts";
 import { WORKSPACE_PLAYTEST_APPROVAL_SCHEMA } from "../src/workspaces/playtesting.ts";
 import type { WorkspaceCatalogStatus, WorkspaceConfigHealth, WorkspaceRuntimeAvailability } from "../src/workspaces/types.ts";

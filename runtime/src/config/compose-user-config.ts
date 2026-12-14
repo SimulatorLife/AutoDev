@@ -4,13 +4,10 @@ import path from "node:path";
 import { CODEX_ROUTER_MODEL_PROVIDER } from "@simulatorlife/autodev-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseRuleSyncSubagent, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
-import { BUNDLED_PLUGIN_KEY_SUFFIX, listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
-import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { z } from "zod";
 
-import { parseArguments, requiredArgument } from "./cli-arguments.ts";
 import { ConfigError, parseTomlFile, serializeToml, type TomlTable, type TomlValue } from "./config-files.ts";
+import { BUNDLED_PLUGIN_KEY_SUFFIX } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 
 function table(value: TomlValue | undefined): TomlTable {
     return value && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date) ? (value as TomlTable) : {};
@@ -247,7 +244,38 @@ export function compose(portable: TomlTable, existing: TomlTable, options: Compo
     return result;
 }
 
-export function runCompose(
+export const composeUserConfigResultSchema = z.discriminatedUnion("status", [
+    z.strictObject({
+        status: z.literal("written"),
+        outputPath: z.string(),
+        bytes: z.number().int().nonnegative()
+    }),
+    z.strictObject({
+        status: z.literal("matches"),
+        outputPath: z.string(),
+        bytes: z.number().int().nonnegative()
+    }),
+    z.strictObject({
+        status: z.literal("would-create"),
+        outputPath: z.string(),
+        bytes: z.number().int().nonnegative()
+    }),
+    z.strictObject({
+        status: z.literal("drift"),
+        outputPath: z.string(),
+        reason: z.enum(["symlink", "mismatch"]),
+        bytes: z.number().int().nonnegative()
+    })
+]);
+export type ComposeUserConfigResult = z.infer<typeof composeUserConfigResultSchema>;
+
+export function composeUserConfigDriftMessage(result: Extract<ComposeUserConfigResult, { status: "drift" }>): string {
+    return result.reason === "symlink"
+        ? `drift detected: ${result.outputPath} is a symlink, expected a composed regular file`
+        : `drift detected: ${result.outputPath} does not match the composed portable source + existing state`;
+}
+
+export function composeUserConfigToFile(
     portable: string,
     mcp: string,
     rootRole: string,
@@ -255,32 +283,24 @@ export function runCompose(
     output: string,
     isCheckOnly: boolean,
     options: ComposeOptions = {}
-): number {
+): ComposeUserConfigResult {
     const rendered = serializeToml(compose(loadPortable(portable, mcp, rootRole, options.permissionsSource), loadExisting(existing), options));
+    const bytes = rendered.length;
     if (isCheckOnly) {
         if (!existsSync(output)) {
-            if (isLstatSafe(output)) {
-                writeErrorLine(`drift detected: ${output} is a symlink, expected a composed regular file`);
-                return 1;
-            }
-            writeLine(`ok bootstrap target absent: ${output} (would be created with ${rendered.length} bytes)`);
-            return 0;
+            return isLstatSafe(output)
+                ? { status: "drift", outputPath: output, reason: "symlink", bytes }
+                : { status: "would-create", outputPath: output, bytes };
         }
-        if (lstatSync(output).isSymbolicLink()) {
-            writeErrorLine(`drift detected: ${output} is a symlink, expected a composed regular file`);
-            return 1;
-        }
-        if (readFileSync(output, "utf8") === rendered) {
-            writeLine(`ok composed config matches ${output}`);
-            return 0;
-        }
-        writeErrorLine(`drift detected: ${output} does not match the composed portable source + existing state`);
-        return 1;
+        if (lstatSync(output).isSymbolicLink()) return { status: "drift", outputPath: output, reason: "symlink", bytes };
+        if (readFileSync(output, "utf8") === rendered) return { status: "matches", outputPath: output, bytes };
+        return { status: "drift", outputPath: output, reason: "mismatch", bytes };
     }
+
     atomicWriteSync(output, rendered, { mode: 0o644, skipUnchanged: true });
-    writeLine(`composed user-level config into ${output}`);
-    return 0;
+    return { status: "written", outputPath: output, bytes };
 }
+
 function isLstatSafe(filePath: string): boolean {
     try {
         lstatSync(filePath);
@@ -288,34 +308,4 @@ function isLstatSafe(filePath: string): boolean {
     } catch {
         return false;
     }
-}
-
-function runEntryPoint(): void {
-    try {
-        const { values, flags } = parseArguments(process.argv.slice(2));
-        const existingConfig = requiredArgument(values, "existing-config");
-        process.exitCode = runCompose(
-            requiredArgument(values, "portable-source"),
-            requiredArgument(values, "mcp-source"),
-            requiredArgument(values, "root-role"),
-            existingConfig,
-            requiredArgument(values, "output"),
-            flags.has("check"),
-            // The plugin cache lives beside the user config, so the bundled
-            // plugins Codex installed are the ones under that directory.
-            {
-                bundledPlugins: listBundledPlugins(path.dirname(existingConfig)),
-                ...(values["permissions-source"] && {
-                    permissionsSource: values["permissions-source"]
-                })
-            }
-        );
-    } catch (error) {
-        writeErrorLine(`compose-user-config: ${errorMessage(error)}`);
-        process.exitCode = 2;
-    }
-}
-
-if (isEntryPoint(import.meta.url)) {
-    runEntryPoint();
 }

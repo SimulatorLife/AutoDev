@@ -21,7 +21,8 @@ import {
     type WorkspaceCatalogUpdateInput,
     type WorkspaceCatalogUpsertInput,
     workspaceConfigHealth,
-    type WorkspaceRuntimeAvailability} from "@simulatorlife/autodev-core";
+    type WorkspaceRuntimeAvailability
+} from "@simulatorlife/autodev-core";
 import {
     boundReconciliationError,
     ConfigRepository,
@@ -191,11 +192,11 @@ export function resolveWorkspaceCatalogEntryDefaults(repositoryRoot: string, inp
         baseBranch: validated.baseBranch,
         enabled: validated.enabled,
         agentRoles: validated.agentRoles,
-        ...((validated.kind !== undefined) && { kind: validated.kind }),
-        ...((validated.localPath !== undefined) && { localPath: validated.localPath }),
-        ...((validated.commandProfile !== undefined) && { commandProfile: validated.commandProfile }),
-        ...((validated.validationProfile !== undefined) && { validationProfile: validated.validationProfile }),
-        ...((validated.visibility !== undefined) && { visibility: validated.visibility })
+        ...(validated.kind !== undefined && { kind: validated.kind }),
+        ...(validated.localPath !== undefined && { localPath: validated.localPath }),
+        ...(validated.commandProfile !== undefined && { commandProfile: validated.commandProfile }),
+        ...(validated.validationProfile !== undefined && { validationProfile: validated.validationProfile }),
+        ...(validated.visibility !== undefined && { visibility: validated.visibility })
     };
 }
 

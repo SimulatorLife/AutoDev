@@ -67,7 +67,10 @@ tasks. Distinguish a missing method from a generic transport failure.
 export async function probeNativeTaskListing(
     endpoint: URL,
     key: string,
-    options: { readonly grant?: () => string; readonly expectUnboundRefusal?: boolean } = {}
+    options: {
+        readonly grant?: () => string;
+        readonly expectUnboundRefusal?: boolean;
+    } = {}
 ): Promise<NativeTaskListingReport> {
     const client = new Client({
         name: "autodev-task-listing-check",
@@ -142,7 +145,9 @@ export function checkGatewayTaskListing(codexHome: string, home = process.env.HO
             const endpoint = new URL(`http://127.0.0.1:${config.port}${surface.path}${surface.streamableHttpPath}`);
             probes.push(
                 (async (): Promise<GatewayTaskListingReport> => {
-                    const report = await probeNativeTaskListing(endpoint, key, { expectUnboundRefusal: true });
+                    const report = await probeNativeTaskListing(endpoint, key, {
+                        expectUnboundRefusal: true
+                    });
                     return {
                         role: name,
                         surface: "combined",
@@ -162,14 +167,20 @@ export function checkGatewayTaskListing(codexHome: string, home = process.env.HO
                     connection = resolveGatewayClient({
                         server: MCP_SERVER_COMMANDS,
                         cwd: state.workspace,
-                        env: { HOME: home, CODEX_HOME: codexHome, AUTODEV_AGENT_ROLE: role }
+                        env: {
+                            HOME: home,
+                            CODEX_HOME: codexHome,
+                            AUTODEV_AGENT_ROLE: role
+                        }
                     });
                 } catch {
                     return { ...base, status: "admission-failed" };
                 }
                 return {
                     ...base,
-                    ...(await probeNativeTaskListing(connection.url, connection.key, { grant: connection.grant }))
+                    ...(await probeNativeTaskListing(connection.url, connection.key, {
+                        grant: connection.grant
+                    }))
                 };
             })()
         );
@@ -268,7 +279,10 @@ export async function checkGatewayTools(codexHome: string): Promise<GatewayToolL
         return state.roles.map((role) => compareGatewayToolInventory(role, roleContract(role).mcp, [], [], "surface-missing"));
     }
     const shared = surface;
-    const union = qualifiedToolNames({ ...config, mcpServers: { [CHATGPT_SURFACE_NAME]: shared } });
+    const union = qualifiedToolNames({
+        ...config,
+        mcpServers: { [CHATGPT_SURFACE_NAME]: shared }
+    });
     const endpoint = new URL(`http://127.0.0.1:${config.port}${shared.path}${shared.streamableHttpPath}`);
     const control = shared.mcpServers[WORKSPACE_CONTROL_SERVER];
     const inventory = await inspectLiveMcpInventory(endpoint, key, union, control?.toolPrefix);

@@ -335,13 +335,14 @@ jobs:
                   tests/qualification-operation.test.ts
                   tests/control-api-github.test.ts
 
-            - name: Test host lifecycle and diagnostic CLI groups on supported latest Node 26 hosts
+            - name: Test host setup, lifecycle, and diagnostic CLI groups on supported latest Node 26 hosts
               if: ${{ !startsWith(matrix.os, 'windows') }}
               working-directory: runtime
               run: >-
                   node
                   --import ./tests/support/isolate-autodev-state.ts
                   --test
+                  tests/host-setup-cli.test.ts
                   tests/host-lifecycle-operations.test.ts
                   tests/host-diagnostics-operations.test.ts
 
