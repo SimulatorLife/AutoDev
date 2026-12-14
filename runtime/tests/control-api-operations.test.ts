@@ -36,14 +36,13 @@ import { agentEnablementView } from "../src/control-api/agents-catalog.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import {
-    createAutoDevelopmentCli} from "../src/operations/autodev.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import {
     AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA,
     type AutoDevelopmentOperationPolicyMetadata,
     registerAutoDevelopmentOperationPolicy
 } from "../src/operations/policy-metadata.ts";
-import { type RouterPersistence,setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
+import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
@@ -60,16 +59,18 @@ const MCP_APPLIED_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API
 const MCP_RUNTIME_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_MCP_RUNTIME_OPERATION_NAME}`;
 const HOOKS_APPLIED_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_HOOKS_APPLIED_OPERATION_NAME}`;
 const operationsCli = createAutoDevelopmentCli({ environment: process.env });
+const OBSERVED_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+Z|Z)$/u;
+const readOnlyPostOptions = registerAutoDevelopmentOperationPolicy(z.object({ beforeSessionId: z.string() }).strict(), { readOnly: true });
 const readOnlyPostCli = Cli.create("operations").command("compare-session-investigations", {
-    options: registerAutoDevelopmentOperationPolicy(z.object({ beforeSessionId: z.string() }).strict(), { readOnly: true }),
+    options: readOnlyPostOptions,
     mcp: { annotations: { readOnlyHint: false } },
     run: ({ options }) => options
 });
 
-function canonicalOperationPolicies(cli: Cli.Cli): Map<string, AutoDevelopmentOperationPolicyMetadata> {
+function canonicalOperationPolicies(): Map<string, AutoDevelopmentOperationPolicyMetadata> {
     type IncurCommandEntry = Record<string, unknown>;
     const policies = new Map<string, AutoDevelopmentOperationPolicyMetadata>();
-    const commands = Cli.toCommands.get(cli);
+    const commands = Cli.toCommands.get(operationsCli);
     if (!commands) return policies;
 
     const addPolicy = (namePath: string[], entry: IncurCommandEntry): void => {
@@ -98,12 +99,12 @@ function canonicalOperationPolicies(cli: Cli.Cli): Map<string, AutoDevelopmentOp
     return policies;
 }
 
-function canonicalOperationHttpLocation(cli: Cli.Cli, operationName: string): { readonly method: string; readonly path: string } {
-    const paths = Openapi.fromCli(cli).paths ?? {};
-    for (const [path, pathItem] of Object.entries(paths)) {
-        if (typeof pathItem !== "object" || pathItem === null || path.split("/").filter(Boolean).join("_") !== operationName) continue;
-        const method = (["get", "post", "put", "patch", "delete"] as const).find((candidate) => candidate in pathItem);
-        if (method) return { method: method.toUpperCase(), path };
+function canonicalOperationHttpLocation(operationName: string): { readonly method: string; readonly path: string } {
+    const paths = Openapi.fromCli(operationsCli).paths ?? {};
+    for (const [routePath, pathItem] of Object.entries(paths)) {
+        if (typeof pathItem !== "object" || pathItem === null || routePath.split("/").filter(Boolean).join("_") !== operationName) continue;
+        const method = (["get", "post", "put", "patch", "delete"] as const).find((candidate) => Object.hasOwn(pathItem, candidate));
+        if (method) return { method: method.toUpperCase(), path: routePath };
     }
     throw new Error(`Operation ${operationName} has no generated HTTP route.`);
 }
@@ -169,7 +170,8 @@ test("the Control API forwards an authenticated read through Incur and preserves
     const incoming = makeRequest("GET", route + "?limit=3");
     Object.assign(incoming.headers, {
         authorization: "Bearer private-service-token",
-        "x-autodev-actor": "viewer"
+        "x-autodev-actor": "viewer",
+        "x-autodev-playtest-session": "caller-controlled-session"
     });
     let received: Request | undefined;
     const audit: AutoDevelopmentOperationAudit[] = [];
@@ -197,15 +199,17 @@ test("the Control API forwards an authenticated read through Incur and preserves
     assert.equal(received?.url, "http://127.0.0.1/list-recent-sessions?limit=3");
     assert.equal(received?.headers.get("authorization"), null, "Control API credentials stay at the gateway");
     assert.equal(received?.headers.get("x-autodev-actor"), null);
+    assert.equal(received?.headers.get("x-autodev-playtest-session"), null);
     assert.equal(response.statusCode, 200);
     assert.equal((responseBody(response)?.data as { limit: number }).limit, 3);
     assert.deepEqual(audit, [], "read operations do not create mutation audit records");
 });
 
 test("Incur HTTP operations preserve repeated query values for array options", async () => {
+    const listValuesOptions = z.object({ value: z.array(z.string()).min(1) }).strict();
     const operation = Cli.create("operations").command("list-values", {
         description: "List values selected by repeated query parameters.",
-        options: z.object({ value: z.array(z.string()).min(1) }).strict(),
+        options: listValuesOptions,
         output: z.array(z.string()),
         mcp: { annotations: { readOnlyHint: true } },
         run: ({ options }) => options.value
@@ -419,8 +423,8 @@ test("prompt and skill reads return the same canonical data through CLI, MCP, an
     const runGateway = async (name: string, options: Readonly<Record<string, string | number>>): Promise<unknown> => {
         const route = `${CONTROL_API_OPERATIONS_PATH}/${name}`;
         const query = new URLSearchParams(Object.entries(options).map(([key, value]) => [key, String(value)]));
-        const path = query.size > 0 ? route + "?" + query.toString() : route;
-        const incoming = makeRequest("GET", path);
+        const requestPath = query.size > 0 ? route + "?" + query.toString() : route;
+        const incoming = makeRequest("GET", requestPath);
         Object.assign(incoming.headers, {
             authorization: "Bearer " + SERVICE_TOKEN,
             "x-autodev-actor": "viewer"
@@ -563,7 +567,7 @@ test("canonical read operations match across CLI, MCP, and the authenticated gat
 
             const normalizeObservedTimestamps = (value: unknown): unknown => {
                 if (Array.isArray(value)) return value.map(normalizeObservedTimestamps);
-                if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u.test(value)) {
+                if (typeof value === "string" && OBSERVED_TIMESTAMP.test(value)) {
                     return "<observed-time>";
                 }
                 if (typeof value === "object" && value !== null) {
@@ -1127,8 +1131,60 @@ test("viewers are refused before a mutating Incur operation executes", async () 
     assert.equal(audit[0]?.reason, "operator_required", "the gateway reads the required role from the canonical input schema");
 });
 
+test("gateway audit changes callbacks receive canonical operation output", async () => {
+    const input = registerAutoDevelopmentOperationPolicy(z.object({ importedRows: z.number() }).strict(), {
+        requiredRole: "operator",
+        audit: {
+            changes: (_input, output) =>
+                typeof output === "object" && output !== null
+                    ? { importedRows: (output as { importedRows: number }).importedRows }
+                    : null
+        }
+    });
+    const cli = Cli.create("operations").command("import-human-responses", {
+        options: input,
+        output: z.object({ importedRows: z.number() }).strict(),
+        run: () => ({ importedRows: 3 })
+    });
+    const route = CONTROL_API_OPERATIONS_PATH + "/import-human-responses";
+    const deniedAudit: AutoDevelopmentOperationAudit[] = [];
+    const deniedResponse = responseRecorder();
+    await didHandleAutoDevelopmentOperationsRequest(
+        makeRequest("POST", route, { importedRows: 3 }),
+        deniedResponse,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            cli,
+            fetch: (request) => cli.fetch(request),
+            audit: (record) => deniedAudit.push(record)
+        }
+    );
+    assert.equal(deniedResponse.statusCode, 403);
+    assert.equal(deniedAudit[0]?.changes, null);
+
+    const incoming = makeRequest("POST", route, { importedRows: 3 });
+    const audit: AutoDevelopmentOperationAudit[] = [];
+    const response = responseRecorder();
+
+    await didHandleAutoDevelopmentOperationsRequest(
+        incoming,
+        response,
+        route,
+        { actor: "operator", role: "operator" },
+        {
+            cli,
+            fetch: (request) => cli.fetch(request),
+            audit: (record) => audit.push(record)
+        }
+    );
+
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(audit[0]?.changes, { importedRows: 3 });
+});
+
 test("canonical operation input schemas carry gateway role, body-limit, and HTTP status metadata", async () => {
-    const policies = canonicalOperationPolicies(operationsCli);
+    const policies = canonicalOperationPolicies();
     assert.deepEqual(policies.get(CONTROL_API_AGENT_DETAIL_OPERATION_NAME)?.httpErrorStatuses, {
         autodev_control_api_unknown_agent: 404,
         autodev_control_api_execution_contract_not_observed: 503
@@ -1139,11 +1195,20 @@ test("canonical operation input schemas carry gateway role, body-limit, and HTTP
         autodev_control_api_agent_enablement_conflict: 409,
         autodev_control_api_persistence_failed: 500
     });
+    const analystListPolicy = policies.get("playtesting_listAnalystReviewRuns");
+    assert.equal(analystListPolicy?.readOnly, true);
+    assert.equal(analystListPolicy?.httpErrorStatuses?.playtest_unavailable, 503);
+    assert.equal(analystListPolicy?.httpErrorStatuses?.playtest_data_source_unavailable, 503);
+    assert.equal(analystListPolicy?.httpErrorStatuses?.autodev_control_playtesting_workspace_not_found, 404);
+    const analystDispatchPolicy = policies.get("playtesting_dispatchCrossSessionReview");
+    assert.equal(analystDispatchPolicy?.requiredRole, "operator");
+    assert.equal(analystDispatchPolicy?.maxRequestBodyBytes, 65_536);
+    assert.equal(analystDispatchPolicy?.httpErrorStatuses?.playtest_unavailable, 503);
     const operatorPolicies = [...policies].filter(([, metadata]) => metadata.requiredRole === "operator");
     assert.ok(operatorPolicies.length > 0);
     for (const [operation] of operatorPolicies) {
-        const { method, path } = canonicalOperationHttpLocation(operationsCli, operation);
-        const route = CONTROL_API_OPERATIONS_PATH + path;
+        const { method, path: operationPath } = canonicalOperationHttpLocation(operation);
+        const route = CONTROL_API_OPERATIONS_PATH + operationPath;
         const incoming = makeRequest(method, route, method === "GET" ? undefined : {});
         const response = responseRecorder();
         let wasCalled = false;
@@ -1175,13 +1240,13 @@ test("canonical operation input schemas carry gateway role, body-limit, and HTTP
 });
 
 test("canonical input-schema body limits are enforced by the HTTP gateway", async () => {
-    const policies = canonicalOperationPolicies(operationsCli);
+    const policies = canonicalOperationPolicies();
     for (const [operation, metadata] of policies) {
         const maxRequestBodyBytes = metadata.maxRequestBodyBytes;
         if (maxRequestBodyBytes === undefined) continue;
 
-        const { method, path } = canonicalOperationHttpLocation(operationsCli, operation);
-        const route = CONTROL_API_OPERATIONS_PATH + path;
+        const { method, path: operationPath } = canonicalOperationHttpLocation(operation);
+        const route = CONTROL_API_OPERATIONS_PATH + operationPath;
         const incoming = makeRequest(method, route, { padding: "x".repeat(maxRequestBodyBytes) });
         const response = responseRecorder();
         let wasCalled = false;

@@ -2,7 +2,11 @@ import { z } from "incur";
 
 export interface AutoDevelopmentOperationAuditPolicyMetadata {
     readonly action?: string | ((input: unknown) => string | undefined);
-    readonly changes?: Record<string, unknown> | null | ((input: unknown) => Record<string, unknown> | null);
+    /**
+     * Computes audit changes from canonical input and successful Incur `data` output.
+     * Either value may be absent on denial or failure, so the callback must guard both.
+     */
+    readonly changes?: Record<string, unknown> | null | ((input: unknown, output?: unknown) => Record<string, unknown> | null);
     readonly resource?: (input: unknown) => string | null;
     readonly workspaceId?: (input: unknown) => string | undefined;
     readonly recordsOutcome?: (status: number, errorCode: string | undefined) => boolean;

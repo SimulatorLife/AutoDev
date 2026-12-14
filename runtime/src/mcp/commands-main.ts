@@ -320,85 +320,136 @@ Read a lease's record.
 A record this cannot read is one whose provenance is unknown, and a lease
 whose provenance is unknown is never reclaimed.
 */
+/**
+The facts one lease record can establish, as its lines are read.
+*/
+interface LeaseRecordFacts {
+    holder: number | null;
+    holderStart: string | null;
+    command: number | null;
+    commandStart: string | null;
+    isPrepared: boolean;
+    isSettled: boolean;
+    isSupervisedSettled: boolean;
+    isSupervisedNotStarted: boolean;
+    isCleanupUncertain: boolean;
+}
+
+function emptyLeaseRecordFacts(): LeaseRecordFacts {
+    return {
+        holder: null,
+        holderStart: null,
+        command: null,
+        commandStart: null,
+        isPrepared: false,
+        isSettled: false,
+        isSupervisedSettled: false,
+        isSupervisedNotStarted: false,
+        isCleanupUncertain: false
+    };
+}
+
+/**
+Apply the settlement evidence a detached supervisor left behind.
+
+A detached supervisor can finish after the broker has given up waiting for
+its reply. Its independently verified evidence remains valid even when the
+broker already recorded uncertainty.
+*/
+function applySupervisedLeaseLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
+    if (value !== "1" || facts.holder === null || facts.isSupervisedSettled || facts.isSupervisedNotStarted) return false;
+    if (key === SUPERVISED_SETTLED_KEY && facts.command === null) return false;
+    if (key === SUPERVISED_NOT_STARTED_KEY && !facts.isPrepared) return false;
+    facts.isSupervisedSettled = key === SUPERVISED_SETTLED_KEY;
+    facts.isSupervisedNotStarted = key === SUPERVISED_NOT_STARTED_KEY;
+    return true;
+}
+
+/**
+Apply the marker the gated supervisor protocol writes before a launch.
+*/
+function applyPreparedLeaseLine(facts: LeaseRecordFacts, value: string): boolean {
+    if (value !== "1" || facts.holder === null || facts.isPrepared || facts.command !== null || facts.isSupervisedSettled) return false;
+    facts.isPrepared = true;
+    return true;
+}
+
+/**
+Apply the broker's own settlement or uncertainty marker.
+*/
+function applySettledLeaseLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
+    if (value !== "1" || facts.holder === null) return false;
+    facts.isSettled = key === LEASE_SETTLED_KEY;
+    facts.isCleanupUncertain = key === LEASE_UNCERTAIN_KEY;
+    return true;
+}
+
+/**
+Apply the start marker of the holder or of the command it launched.
+*/
+function applyLeaseStartLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
+    if (!LEASE_START_VALUE.test(value)) return false;
+    if (key === LEASE_HOLDER_START_KEY) {
+        if (facts.holder === null || facts.holderStart !== null) return false;
+        facts.holderStart = value;
+        return true;
+    }
+    if (facts.command === null || facts.commandStart !== null) return false;
+    facts.commandStart = value;
+    return true;
+}
+
+/**
+Apply the PID of the holder or of the command it launched.
+*/
+function applyLeaseProcessLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
+    if (facts.isSupervisedSettled || !LEASE_PROCESS_ID.test(value)) return false;
+    const pid = Number(value);
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    if (key === LEASE_HOLDER_KEY) {
+        if (facts.holder !== null) return false;
+        facts.holder = pid;
+        return true;
+    }
+    if (key !== LEASE_COMMAND_KEY) return false;
+    if (facts.holder === null || facts.command !== null) return false;
+    facts.command = pid;
+    return true;
+}
+
+/**
+Apply one lease record line, or reject the whole record.
+*/
+function applyLeaseRecordLine(facts: LeaseRecordFacts, line: string): boolean {
+    const separator = line.indexOf("=");
+    if (separator <= 0) return false;
+    const key = line.slice(0, separator);
+    const value = line.slice(separator + 1);
+    if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) return applySupervisedLeaseLine(facts, key, value);
+    if (facts.isSettled || facts.isCleanupUncertain) return false;
+    if (key === LEASE_PREPARED_KEY) return applyPreparedLeaseLine(facts, value);
+    if (key === LEASE_SETTLED_KEY || key === LEASE_UNCERTAIN_KEY) return applySettledLeaseLine(facts, key, value);
+    if (key === LEASE_HOLDER_START_KEY || key === LEASE_COMMAND_START_KEY) return applyLeaseStartLine(facts, key, value);
+    return applyLeaseProcessLine(facts, key, value);
+}
+
 function readLeaseRecord(content: string): CommandLeaseRecord | null {
     // A partial write is not a settlement record.
     if (!content.endsWith("\n")) return null;
-    let holder: number | null = null;
-    let holderStart: string | null = null;
-    let command: number | null = null;
-    let commandStart: string | null = null;
-    let isPrepared = false;
-    let isSettled = false;
-    let isSupervisedSettled = false;
-    let isSupervisedNotStarted = false;
-    let isCleanupUncertain = false;
+    const facts = emptyLeaseRecordFacts();
     for (const line of content.split("\n")) {
         if (line.length === 0) continue;
-        const separator = line.indexOf("=");
-        if (separator <= 0) return null;
-        const key = line.slice(0, separator);
-        const value = line.slice(separator + 1);
-        // A detached supervisor can finish after the broker has given up
-        // waiting for its reply. Its independently verified evidence remains
-        // valid even when the broker already recorded uncertainty.
-        if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) {
-            if (
-                value !== "1" ||
-                holder === null ||
-                isSupervisedSettled ||
-                isSupervisedNotStarted ||
-                (key === SUPERVISED_SETTLED_KEY && command === null) ||
-                (key === SUPERVISED_NOT_STARTED_KEY && !isPrepared)
-            )
-                return null;
-            isSupervisedSettled = key === SUPERVISED_SETTLED_KEY;
-            isSupervisedNotStarted = key === SUPERVISED_NOT_STARTED_KEY;
-            continue;
-        }
-        if (isSettled || isCleanupUncertain) return null;
-        if (key === LEASE_PREPARED_KEY) {
-            if (value !== "1" || holder === null || isPrepared || command !== null || isSupervisedSettled) return null;
-            isPrepared = true;
-            continue;
-        }
-        if (key === LEASE_SETTLED_KEY || key === LEASE_UNCERTAIN_KEY) {
-            if (value !== "1" || holder === null) return null;
-            isSettled = key === LEASE_SETTLED_KEY;
-            isCleanupUncertain = key === LEASE_UNCERTAIN_KEY;
-            continue;
-        }
-        if (key === LEASE_HOLDER_START_KEY) {
-            if (holder === null || holderStart !== null || !LEASE_START_VALUE.test(value)) return null;
-            holderStart = value;
-            continue;
-        }
-        if (key === LEASE_COMMAND_START_KEY) {
-            if (command === null || commandStart !== null || !LEASE_START_VALUE.test(value)) return null;
-            commandStart = value;
-            continue;
-        }
-        if (isSupervisedSettled || !LEASE_PROCESS_ID.test(value)) return null;
-        const pid = Number(value);
-        if (!Number.isSafeInteger(pid) || pid <= 0) return null;
-        if (key === LEASE_HOLDER_KEY) {
-            if (holder !== null) return null;
-            holder = pid;
-        } else if (key === LEASE_COMMAND_KEY) {
-            if (holder === null || command !== null) return null;
-            command = pid;
-        } else {
-            return null;
-        }
+        if (!applyLeaseRecordLine(facts, line)) return null;
     }
-    if (holder === null) return null;
+    if (facts.holder === null) return null;
     return {
-        holder,
-        holderStart,
-        command,
-        commandStart,
-        prepared: isPrepared,
-        settled: isSettled || isSupervisedSettled || isSupervisedNotStarted,
-        cleanupUncertain: isCleanupUncertain && !isSupervisedSettled && !isSupervisedNotStarted
+        holder: facts.holder,
+        holderStart: facts.holderStart,
+        command: facts.command,
+        commandStart: facts.commandStart,
+        prepared: facts.isPrepared,
+        settled: facts.isSettled || facts.isSupervisedSettled || facts.isSupervisedNotStarted,
+        cleanupUncertain: facts.isCleanupUncertain && !facts.isSupervisedSettled && !facts.isSupervisedNotStarted
     };
 }
 
@@ -1130,31 +1181,51 @@ function commandsArgumentValue(arguments_: readonly string[] | undefined, name: 
     return arguments_![index + 1] ?? null;
 }
 
-export function detectWorkspaceCommandProfile(workspace: string, catalogue: CommandCatalogue): string | null {
-    const available = new Set(Object.keys(catalogue.profiles ?? {}));
-    if (available.size === 0) return null;
-    if (
+/**
+The AutoDev repository itself, recognized by its own shape.
+*/
+function isAutoDevWorkspace(workspace: string, available: Set<string>): boolean {
+    return (
         available.has("autodev") &&
         existsSync(path.join(workspace, "scripts", "run-scoped-check.ts")) &&
         existsSync(path.join(workspace, "knip.jsonc")) &&
         existsSync(path.join(workspace, "console", "package.json"))
-    ) {
-        return "autodev";
+    );
+}
+
+/**
+A workspace that declares the pnpm workspace it belongs to.
+*/
+function declaresPnpmWorkspace(workspace: string): boolean {
+    return existsSync(path.join(workspace, "pnpm-workspace.yaml")) || existsSync(path.join(workspace, "pnpm-lock.yaml"));
+}
+
+/**
+The Node profile a workspace's own package manifest declares.
+*/
+function declaredNodeProfile(packageJsonPath: string, available: Set<string>): string | null {
+    try {
+        const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as { packageManager?: unknown };
+        if (typeof manifest.packageManager === "string" && manifest.packageManager.startsWith("pnpm@") && available.has("pnpm-node")) {
+            return "pnpm-node";
+        }
+    } catch {
+        // Fall through to generic Node profile.
     }
-    if ((existsSync(path.join(workspace, "pnpm-workspace.yaml")) || existsSync(path.join(workspace, "pnpm-lock.yaml"))) && available.has("pnpm-node"))
-        return "pnpm-node";
+    if (available.has("npm-node")) return "npm-node";
+    if (available.has("pnpm-node")) return "pnpm-node";
+    return null;
+}
+
+export function detectWorkspaceCommandProfile(workspace: string, catalogue: CommandCatalogue): string | null {
+    const available = new Set(Object.keys(catalogue.profiles ?? {}));
+    if (available.size === 0) return null;
+    if (isAutoDevWorkspace(workspace, available)) return "autodev";
+    if (declaresPnpmWorkspace(workspace) && available.has("pnpm-node")) return "pnpm-node";
     const packageJsonPath = path.join(workspace, "package.json");
     if (existsSync(packageJsonPath)) {
-        try {
-            const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as { packageManager?: unknown };
-            if (typeof manifest.packageManager === "string" && manifest.packageManager.startsWith("pnpm@") && available.has("pnpm-node")) {
-                return "pnpm-node";
-            }
-        } catch {
-            // Fall through to generic Node profile.
-        }
-        if (available.has("npm-node")) return "npm-node";
-        if (available.has("pnpm-node")) return "pnpm-node";
+        const declared = declaredNodeProfile(packageJsonPath, available);
+        if (declared) return declared;
     }
     if ((existsSync(path.join(workspace, "pyproject.toml")) || existsSync(path.join(workspace, "uv.lock"))) && available.has("python-uv"))
         return "python-uv";

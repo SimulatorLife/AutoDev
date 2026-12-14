@@ -342,7 +342,13 @@ export interface PlaytestAnalystReviewStatus {
     readonly syntheses: readonly PlaytestCrossSessionSynthesis[];
 }
 
-export interface PlaytestAnalystReviewDispatch {
+export interface PlaytestAnalystPacketReference {
+    readonly episodeId: string;
+    readonly batchId: string;
+    readonly packetId: string;
+}
+
+export interface PlaytestAnalystReviewDispatch<TPacket = PlaytestCrossSessionPacket> {
     dispatchCrossSessionReview(
         session: PlaytestMcpSession,
         workspaceId: string,
@@ -350,12 +356,14 @@ export interface PlaytestAnalystReviewDispatch {
         request?: { readonly requireFindings?: boolean }
     ): Promise<{
         readonly run: PlaytestAnalystReviewRun | null;
-        readonly packets: readonly PlaytestCrossSessionPacket[];
+        readonly packets: readonly TPacket[];
         readonly receipts: readonly PlaytestCrossSessionReceipt[];
         readonly budget: readonly PlaytestCrossSessionBudget[];
     }>;
     listAnalystReviewRuns(session: PlaytestMcpSession, workspaceId: string): Promise<PlaytestAnalystReviewStatus>;
 }
+
+export type PlaytestAnalystReviewDispatchPacket = PlaytestCrossSessionPacket | PlaytestAnalystPacketReference;
 
 export interface PlaytestAnalystProcessLauncher {
     (input: PlaytestAnalystProcessInput): PlaytestAnalystProcess;
@@ -5666,7 +5674,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                             "Findings require a confirmatory review of a completed, selected batch; visual discovery sessions cannot file findings."
                         );
                     }
-                    return dispatchVisualDiscoveryReview({
+                    const dispatched = await dispatchVisualDiscoveryReview({
                         workspaceId: authorizedWorkspaceId,
                         actor: session.actor,
                         episodeIds: uniqueEpisodeIds,
@@ -5680,6 +5688,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                         finalizeAnalystRun,
                         pruneAnalystReviewHistory
                     });
+                    return dispatched;
                 }
 
                 const prepared = await prepareCrossSessionReview({

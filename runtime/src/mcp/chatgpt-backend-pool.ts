@@ -35,7 +35,9 @@ import path from "node:path";
 import { createInterface, type Interface } from "node:readline";
 
 import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
     CallToolResultSchema,
     CancelledNotificationSchema,
@@ -109,9 +111,11 @@ import { createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "
 import type { ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import { observeGoalFilesystemPaths } from "./chatgpt-filesystem-sandbox.ts";
 import { appendGoalMutationReceipt, reconcileGoalMutationReceipts } from "./chatgpt-goal-progress.ts";
-import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_CONTINUE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
+import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
 import {
     AUTOMATIC_READINESS_MAX_AGE_MS,
+    GOAL_CONTINUE_TOOL,
+    requestContinuationOutputSchema,
     type ChatgptGoal,
     chatgptGoalMutationOutputSchema,
     type ChatgptGoalProviderBlocker,
@@ -159,13 +163,18 @@ import {
     goalControlCorrelationId,
     type InspectWorkspaceScopeActivity,
     nominatedWorkspacePaths,
-    requestContinuationOutputSchema,
-    settleEnrolledGoalRegistration,
     WORKSPACE_CONTROL_SERVER,
     WORKSPACE_CONTROL_TOOLS,
     type WorkspaceControl,
     type WorkspaceScopeActivity
 } from "./workspace-control.ts";
+import {
+    createWorkspaceGoalOperations,
+    settleEnrolledGoalRegistration,
+    WORKSPACE_GOAL_SERVER,
+    WORKSPACE_GOAL_TOOL_NAMES,
+    type WorkspaceGoalOperationsContext
+} from "../operations/workspace-goals.ts";
 
 type JsonRecord = Record<string, unknown>;
 type JsonRpcId = string | number;
@@ -525,6 +534,7 @@ const TOOL_CALL_METHOD = "tools/call";
 const TASK_LIST_METHOD = "tasks/list";
 const CANCELLED_NOTIFICATION_METHOD = "notifications/cancelled";
 const WORKSPACE_CONTROL_BACKEND_KIND = "workspace-control";
+const WORKSPACE_GOAL_BACKEND_KIND = "workspace-goals";
 /**
 The servers whose backend holds mutable state of its own, so it is
 provisioned per session rather than per workspace: a browser's state and an
@@ -648,6 +658,15 @@ const workspaceControlBackendSchema = z
     })
     .strict();
 
+const workspaceGoalBackendSchema = z
+    .object({
+        kind: z.literal(WORKSPACE_GOAL_BACKEND_KIND),
+        server: z.literal(WORKSPACE_GOAL_SERVER),
+        role: z.string().regex(/^[a-z0-9-]+$/u),
+        tools: z.array(z.enum(WORKSPACE_GOAL_TOOL_NAMES)).min(1)
+    })
+    .strict();
+
 /**
 The one surface every ChatGPT conversation reaches. Each server on it is
 served by the role routes listed for it, and each call goes to the route of
@@ -672,7 +691,8 @@ export const chatgptBackendPoolConfigSchema = z
                 pooledRemoteBackendSchema,
                 admittedBackendSchema,
                 externalAdmittedBackendSchema,
-                workspaceControlBackendSchema
+                workspaceControlBackendSchema,
+                workspaceGoalBackendSchema
             ])
         )
     })
@@ -1071,7 +1091,7 @@ class CatalogueDiscoveryCache {
 }
 
 function discoveryCacheKey(spec: PooledBackendSpec): string | null {
-    if (spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) return null;
+    if (spec.kind === WORKSPACE_CONTROL_BACKEND_KIND || spec.kind === WORKSPACE_GOAL_BACKEND_KIND) return null;
     if (spec.kind === "remote") {
         return JSON.stringify(["remote", spec.url, spec.bearer_token_env_var ?? null, spec.http_headers ?? null]);
     }
@@ -1773,8 +1793,8 @@ class PooledBackendController {
         return childEnvironment;
     }
 
-    private async inMemoryBackend(
-        client: InMemoryTransport,
+    private async transportBackend(
+        client: Transport,
         closeServer: () => Promise<void>,
         failureMessage: string,
         commandTimeoutMs?: (tool: string) => number | undefined,
@@ -1786,7 +1806,7 @@ class PooledBackendController {
                 try {
                     await closeServer();
                 } finally {
-                    client.close();
+                    await client.close();
                 }
             })();
             return closing;
@@ -1837,6 +1857,36 @@ class PooledBackendController {
 
     private async spawnLiveBackend(): Promise<LiveBackend> {
         this.spawns += 1;
+        if (this.spec.kind === WORKSPACE_GOAL_BACKEND_KIND) {
+            const control = this.workspaceControl;
+            if (!control) throw new Error("Workspace control is unavailable.");
+            const context: WorkspaceGoalOperationsContext = {
+                role: this.spec.role,
+                control,
+                conversationKey: chatgptConversationKey,
+                conversationIdentity: chatgptConversationIdentity,
+                continuationWidget: true,
+                ...(this.isExternalSwitching && { isWorkspaceChanging: this.isExternalSwitching }),
+                ...(this.inspectScopeActivity && { inspectScopeActivity: this.inspectScopeActivity }),
+                ...(this.commandsScheduler && {
+                    observeWorkspaceRevision: (workspace: string, signal: AbortSignal, excludedInputs: readonly ExcludedInput[]) =>
+                        observeCommandWorkspaceRevision(workspace, signal, true, excludedInputs)
+                }),
+                ...(this.browserDriver &&
+                    control.browserTabs && {
+                        browserDriver: this.browserDriver,
+                        requestGoalEnrollment: requestGoalTabEnrollment.bind(undefined, {
+                            enrollments: control.browserTabs,
+                            driver: this.browserDriver
+                        })
+                    })
+            };
+            const cli = createWorkspaceGoalOperations(context);
+            const transport = new StreamableHTTPClientTransport(new URL("http://autodev-workspace-goals.local/mcp"), {
+                fetch: (input, init) => cli.fetch(input instanceof Request && init === undefined ? input : new Request(input, init))
+            });
+            return this.transportBackend(transport, async () => {}, "Workspace goal Incur transport closed");
+        }
         if (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) {
             if (!this.workspaceControl) throw new Error("Workspace control is unavailable.");
             const [client, transport] = InMemoryTransport.createLinkedPair();
@@ -1853,7 +1903,7 @@ class PooledBackendController {
                     inspectScopeActivity: this.inspectScopeActivity
                 }),
                 ...(this.commandsScheduler && {
-                    observeWorkspaceRevision: (workspace, signal, excludedInputs) =>
+                    observeWorkspaceRevision: (workspace: string, signal: AbortSignal, excludedInputs: readonly ExcludedInput[]) =>
                         observeCommandWorkspaceRevision(workspace, signal, true, excludedInputs)
                 }),
                 changeWorkspace: this.changeExternalWorkspace ?? (() => Promise.reject(new Error("Workspace switching is unavailable."))),
@@ -1867,7 +1917,7 @@ class PooledBackendController {
                     })
             });
             await server.connect(transport);
-            return this.inMemoryBackend(client, () => server.close(), "Workspace control transport closed");
+            return this.transportBackend(client, () => server.close(), "Workspace control transport closed");
         }
         if (this.spec.kind === "remote") {
             // The credential refusal names the server the operator declared,
@@ -1975,7 +2025,7 @@ class PooledBackendController {
                     }
                 })
             });
-            return this.inMemoryBackend(
+            return this.transportBackend(
                 client,
                 () => running.close(),
                 "Commands transport closed",
@@ -2605,7 +2655,10 @@ class PooledBackendController {
     }
 
     private hasApprovedUiResource(): boolean {
-        return this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && hasGoalUiResource(this.allowed);
+        return (
+            (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && hasGoalUiResource(this.allowed)) ||
+            (this.spec.kind === WORKSPACE_GOAL_BACKEND_KIND && this.allowed.has("set_goal"))
+        );
     }
 
     /**
@@ -3040,9 +3093,10 @@ class PooledBackendController {
             }
             // External routes are distinct from locally admitted routes. Correlation
             // is observation only: never turn platform metadata into an execution grant.
-            const isGoalMutation = this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND && GOAL_MUTATION_TOOLS.has(toolName);
-            if (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) {
-                correlation = { ...correlation, server: WORKSPACE_CONTROL_SERVER, role: this.spec.role };
+            const isGoalControlBackend = this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND || this.spec.kind === WORKSPACE_GOAL_BACKEND_KIND;
+            const isGoalMutation = isGoalControlBackend && GOAL_MUTATION_TOOLS.has(toolName);
+            if (isGoalControlBackend) {
+                correlation = { ...correlation, server: this.spec.server, role: this.spec.role };
                 if (conversation) {
                     try {
                         const binding = this.workspaceControl?.get(conversation, this.spec.role);
@@ -3248,10 +3302,9 @@ class PooledBackendController {
                                 ? chatgptGoalMutationOutputSchema.safeParse(resultObject?.structuredContent)
                                 : null;
                         const hasFailed = Boolean(response.error || resultObject?.isError === true);
-                        const goalContinuation =
-                            this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND
-                                ? continuationInvocationOutcome(toolName, parameters?.arguments, resultObject?.structuredContent, hasFailed)
-                                : undefined;
+                        const goalContinuation = isGoalControlBackend
+                            ? continuationInvocationOutcome(toolName, parameters?.arguments, resultObject?.structuredContent, hasFailed)
+                            : undefined;
                         const outcome: ToolCallOutcome = hasFailed
                             ? { status: "error", errorType: "tool_error", ...(goalContinuation && { goalContinuation }) }
                             : {

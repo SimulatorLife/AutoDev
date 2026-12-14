@@ -51,8 +51,6 @@ function envelope(runs: readonly PlaytestingActiveRun[]): unknown {
     return {
         kind: "ok",
         data: {
-            schema: "autodev-control-playtesting-runs-v2",
-            workspaceId: WORKSPACE,
             runs: runs.map((entry) => ({
                 batchId: entry.batchId,
                 assignmentCount: entry.assignmentCount,
@@ -109,8 +107,8 @@ test("doesActiveRunOwnEpisode checks exact frozen session references, never a de
     );
 });
 
-test("a well-formed workspace-scoped response parses into owner-read runs", () => {
-    const parsed = readActiveRuns(envelope([run("batch-1", "running"), run("batch-2", "persisting")]), WORKSPACE);
+test("a valid active-runs operation result parses into owner-read runs", () => {
+    const parsed = readActiveRuns(envelope([run("batch-1", "running"), run("batch-2", "persisting")]));
     assert.equal(parsed?.length, 2);
     assert.equal(parsed?.[0]?.record.status, "running");
     assert.equal(parsed?.[1]?.batchId, "batch-2");
@@ -119,39 +117,27 @@ test("a well-formed workspace-scoped response parses into owner-read runs", () =
 test("a live read fails closed rather than showing a partial view", () => {
     // A well-formed response proves the reader accepts; these prove it rejects.
     const accepted = envelope([run("b", "running")]);
-    assert.ok(readActiveRuns(accepted, WORKSPACE));
+    assert.ok(readActiveRuns(accepted));
     const cases: readonly [string, unknown][] = [
-        [
-            "wrong workspace",
-            {
-                kind: "ok",
-                data: {
-                    schema: "autodev-control-playtesting-runs-v1",
-                    workspaceId: "other/game",
-                    runs: []
-                }
-            }
-        ],
-        [
-            "wrong schema",
-            {
-                kind: "ok",
-                data: { schema: "something-else", workspaceId: WORKSPACE, runs: [] }
-            }
-        ],
+        ["missing operation output", { kind: "ok", data: { workspaceId: WORKSPACE } }],
         ["error envelope", { kind: "error", code: "x", message: "nope" }],
         [
             "runs not an array",
             {
                 kind: "ok",
-                data: {
-                    schema: "autodev-control-playtesting-runs-v1",
-                    workspaceId: WORKSPACE,
-                    runs: {}
-                }
+                data: { runs: {} }
             }
         ],
         ["status missing its own batch id", envelope([{ ...run("batch-1", "running"), record: record("running", "other") }])],
+        [
+            "unknown cancellation reason",
+            envelope([
+                {
+                    ...run("batch-cancelled", "cancelled"),
+                    record: { ...record("cancelled"), cancellationReason: "made-up" } as unknown as PlaytestingActiveRun["record"]
+                }
+            ])
+        ],
         [
             "duplicate assignment session references",
             envelope([
@@ -178,16 +164,12 @@ test("a live read fails closed rather than showing a partial view", () => {
             "entry not an object",
             {
                 kind: "ok",
-                data: {
-                    schema: "autodev-control-playtesting-runs-v1",
-                    workspaceId: WORKSPACE,
-                    runs: ["nope"]
-                }
+                data: { runs: ["nope"] }
             }
         ]
     ];
     for (const [label, value] of cases) {
-        assert.equal(readActiveRuns(value, WORKSPACE), null, label);
+        assert.equal(readActiveRuns(value), null, label);
     }
     // One good entry next to one malformed entry must reject the whole read,
     // rather than showing the good one as if it were the whole workspace.
@@ -197,17 +179,12 @@ test("a live read fails closed rather than showing a partial view", () => {
         }
     ).data.runs;
     assert.equal(
-        readActiveRuns(
-            {
-                kind: "ok",
-                data: {
-                    schema: "autodev-control-playtesting-runs-v1",
-                    workspaceId: WORKSPACE,
-                    runs: [...knownRuns, "malformed"]
-                }
-            },
-            WORKSPACE
-        ),
+        readActiveRuns({
+            kind: "ok",
+            data: {
+                runs: [...knownRuns, "malformed"]
+            }
+        }),
         null
     );
 });
@@ -230,7 +207,7 @@ test("cancellation stays available when capability state is unknown and explains
 test("truncated is terminal and distinct from a real completed result", () => {
     // The Console once rejected `truncated` while Runtime emitted it, so a
     // truncated batch surfaced as an invalid response instead of its own state.
-    const parsed = readActiveRuns(envelope([run("batch-t", "truncated")]), WORKSPACE);
+    const parsed = readActiveRuns(envelope([run("batch-t", "truncated")]));
     assert.equal(parsed?.length, 1);
     assert.equal(parsed?.[0]?.record.status, "truncated");
     assert.ok(isTerminal(record("truncated")));
@@ -844,17 +821,13 @@ test("a watched batch that leaves the active list is resolved to its terminal st
     );
 });
 
-test("run-status reads are bound to the exact workspace and batch", () => {
+test("run-status reads validate the operation record and exact batch", () => {
     const statusEnvelope = {
         kind: "ok",
-        data: {
-            schema: "autodev-control-playtesting-run-status-v1",
-            workspaceId: WORKSPACE,
-            run: record("completed")
-        }
+        data: record("completed", "batch-1")
     };
-    assert.equal(readRunStatus(statusEnvelope, WORKSPACE, "batch-1")?.status, "completed");
-    assert.equal(readRunStatus(statusEnvelope, "other/game", "batch-1"), null);
-    assert.equal(readRunStatus(statusEnvelope, WORKSPACE, "batch-2"), null);
-    assert.equal(readRunStatus({ kind: "error" }, WORKSPACE, "batch-1"), null);
+    assert.equal(readRunStatus(statusEnvelope, "batch-1")?.status, "completed");
+    assert.equal(readRunStatus(statusEnvelope, "batch-2"), null);
+    assert.equal(readRunStatus({ kind: "ok", data: { batchId: "batch-1", status: "completed" } }, "batch-1"), null);
+    assert.equal(readRunStatus({ kind: "error" }, "batch-1"), null);
 });

@@ -8,9 +8,9 @@ against one contract without re-spelled local type guards.
 import { z } from "zod";
 
 import {
+    PLAYTESTS_BATCH_CANCELLATION_REASONS,
     type HumanPlaytestStudy,
     type PlaytestBatch,
-    type PlaytestBatchCancellationReason,
     type PlaytestBenchmark,
     type PlaytestCrossSessionSynthesis,
     type PlaytestDiscoverySessionReview,
@@ -55,7 +55,7 @@ import {
 } from "../playtesting/types.ts";
 import { isPlaytestVisualPolicyId, type PlaytestVisualPolicyId } from "../playtesting/visual-decision.ts";
 import { isRecord } from "../shared/object-guards.ts";
-import type { WorkspacePlaytestLimits } from "../workspaces/playtesting.ts";
+import { workspacePlaytestLimitsSchema } from "../workspaces/playtesting.ts";
 import { assertWorkspaceVisualPlaytestTargetApproval, type WorkspaceVisualPlaytestTargetApproval } from "../workspaces/visual-playtesting.ts";
 
 /**
@@ -122,7 +122,8 @@ export function isControlApiPlaytestingRunState(value: unknown): value is Contro
     return typeof value === "string" && (CONTROL_API_PLAYTESTING_RUN_STATES as readonly string[]).includes(value);
 }
 
-export type ControlApiPlaytestingCancellationReason = PlaytestBatchCancellationReason;
+export const controlApiPlaytestingCancellationReasonSchema = z.enum(PLAYTESTS_BATCH_CANCELLATION_REASONS);
+export type ControlApiPlaytestingCancellationReason = z.infer<typeof controlApiPlaytestingCancellationReasonSchema>;
 
 const runRecordErrorSchema = z
     .object({
@@ -133,13 +134,11 @@ const runRecordErrorSchema = z
     })
     .readonly();
 
-const cancellationReasonSchema = z.custom<ControlApiPlaytestingCancellationReason>((value) => typeof value === "string" && value.trim().length > 0);
-
 export const controlApiPlaytestingRunRecordSchema = z
     .object({
         batchId: nonEmptyStringSchema,
         status: controlApiPlaytestingRunStateSchema,
-        cancellationReason: cancellationReasonSchema.nullable(),
+        cancellationReason: controlApiPlaytestingCancellationReasonSchema.nullable(),
         result: playtestJsonValueSchema.nullable(),
         error: runRecordErrorSchema.nullable()
     })
@@ -266,19 +265,6 @@ export const controlApiPlaytestingCapabilitiesPreflightSchema = z
     })
     .readonly();
 
-const workspacePlaytestLimitsSchema = z.custom<WorkspacePlaytestLimits>(
-    (value) =>
-        isRecord(value) &&
-        Number.isSafeInteger(value.workerCount) &&
-        (value.workerCount as number) >= 0 &&
-        Number.isSafeInteger(value.episodeCount) &&
-        (value.episodeCount as number) >= 0 &&
-        Number.isSafeInteger(value.maxStepsPerEpisode) &&
-        (value.maxStepsPerEpisode as number) >= 0 &&
-        Number.isSafeInteger(value.wallTimeMs) &&
-        (value.wallTimeMs as number) >= 0
-);
-
 const visualTargetReadinessListSchema = z.array(controlApiPlaytestingVisualTargetReadinessSchema).readonly();
 const policyReadinessListSchema = z.array(controlApiPlaytestingPolicyReadinessSchema).readonly();
 
@@ -383,6 +369,15 @@ export const controlApiPlaytestingCapabilitiesResponseSchema = z
 
 export type ControlApiPlaytestingCapabilitiesResponse = z.infer<typeof controlApiPlaytestingCapabilitiesResponseSchema>;
 
+export const controlApiPlaytestingCapabilitiesOperationOutputSchema = controlApiPlaytestingCapabilitiesResponseSchema
+    .unwrap()
+    .omit({ schema: true })
+    .loose();
+
+export type ControlApiPlaytestingCapabilitiesOperationOutput = z.infer<
+    typeof controlApiPlaytestingCapabilitiesOperationOutputSchema
+>;
+
 export const controlApiPlaytestingSessionReferenceSchema = z
     .object({
         assignmentId: z.string().regex(PLAYTEST_ASSIGNMENT_ID_PATTERN),
@@ -442,6 +437,13 @@ export const controlApiPlaytestingActiveRunsResponseSchema = z
     .readonly();
 
 export type ControlApiPlaytestingActiveRunsResponse = z.infer<typeof controlApiPlaytestingActiveRunsResponseSchema>;
+
+export const controlApiPlaytestingActiveRunsOperationOutputSchema = controlApiPlaytestingActiveRunsResponseSchema
+    .unwrap()
+    .pick({ runs: true })
+    .loose();
+
+export type ControlApiPlaytestingActiveRunsOperationOutput = z.infer<typeof controlApiPlaytestingActiveRunsOperationOutputSchema>;
 
 export const controlApiPlaytestingRunStartedResponseSchema = z
     .object({

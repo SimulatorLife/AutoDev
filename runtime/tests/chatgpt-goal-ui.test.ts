@@ -5,14 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-import {
-    createGoalContinuationPermits,
-    createGoalProbePermits,
-    GOAL_CONTINUE_BRIDGE_TOOL,
-    GOAL_UI_CLAIM_TOOL,
-    GOAL_UI_HTML,
-    GOAL_UI_URI
-} from "../src/mcp/chatgpt-goal-ui.ts";
+import { createGoalProbePermits, GOAL_CONTINUE_BRIDGE_TOOL, GOAL_UI_CLAIM_TOOL, GOAL_UI_HTML, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 
 function createHostFixture() {
@@ -165,9 +158,12 @@ test("pending enrollment widget recovers private proof after the bridge reconnec
     host.receive({ method: "ui/notifications/tool-result", params: { structuredContent: { status: "enrollment_pending", enrollment } } });
     assert.equal(host.extensionMessages.length, 0);
     host.advance(10_000);
-    assert.deepEqual(host.messages.at(-1)?.params, { name: "workspace__get_goal", arguments: { enrollmentProofFor: enrollmentId } });
+    assert.deepEqual(host.messages.at(-1)?.params, {
+        name: "workspace__get_goal_enrollment_proof",
+        arguments: { enrollmentId }
+    });
     const id = host.messages.at(-1)?.id;
-    const reply = { id, result: { structuredContent: { status: "unbound", enrollment }, _meta: { autodevEnrollmentProof: proof } } };
+    const reply = { id, result: { structuredContent: { proofReady: true }, _meta: { autodevEnrollmentProof: proof } } };
     host.receive({ ...reply, id: 99 });
     assert.equal(host.extensionMessages.length, 0);
     host.receive(reply);
@@ -196,13 +192,13 @@ test("pending enrollment received through ChatGPT host globals retrieves missing
         if (!beforeInitialization) host.setGlobals(pending);
         host.advance(10_000);
         assert.deepEqual(host.messages.at(-1)?.params, {
-            name: "workspace__get_goal",
-            arguments: { enrollmentProofFor: enrollment.enrollmentId }
+            name: "workspace__get_goal_enrollment_proof",
+            arguments: { enrollmentId: enrollment.enrollmentId }
         });
         const proof = { enrollmentId: enrollment.enrollmentId, expiresAt: enrollment.expiresAt, token: "e".repeat(64), extensionId: "a".repeat(32) };
         host.receive({
             id: host.messages.at(-1)?.id,
-            result: { structuredContent: { status: "unbound", enrollment }, _meta: { autodevEnrollmentProof: proof } }
+            result: { structuredContent: { proofReady: true }, _meta: { autodevEnrollmentProof: proof } }
         });
         assert.deepEqual(host.extensionMessages, [
             {
@@ -1184,25 +1180,6 @@ test("widget resource URI matches the initialized app version", () => {
     const version = init?.params?.appInfo?.version;
     assert.ok(version);
     assert.equal(GOAL_UI_URI, `ui://autodev/goal-probe-v${version.replaceAll(".", "-")}.html`);
-});
-
-test("stale invalidations cannot revoke a newer continuation permit", () => {
-    const scope = {
-        conversationKey: "1234567890abcdef12345678",
-        role: "orchestrator",
-        workspace: "/projects/alpha",
-        session: "session-alpha"
-    };
-    const permits = createGoalContinuationPermits();
-    const current = permits.issue(scope, "current", 3, "Continue the goal.");
-    permits.invalidate(scope, { dispatchId: "old" });
-    permits.invalidate(scope, { revision: 2 });
-    permits.invalidate({ ...scope, session: "other-session" }, { revision: 3 });
-    assert.equal(permits.claim(scope, "current", current, 3)?.prompt, "Continue the goal.");
-
-    const next = permits.issue(scope, "next", 4, "Continue the goal.");
-    permits.invalidate(scope, { dispatchId: "next" });
-    assert.equal(permits.claim(scope, "next", next, 4), null);
 });
 
 test("two widget mounts with the same server permit can submit at most one message", () => {

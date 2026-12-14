@@ -19,12 +19,18 @@ const READINESS = {
 test("playtesting Control API read allows a slow snapshot to finish", { timeout: 20_000 }, async () => {
     const resultPromise = fetchPlaytestingReadiness(WORKSPACE_ID, CONFIG, {
         maxRetries: 0,
-        fetchImpl: (_input, init) =>
+        fetchImpl: (input, init) =>
             new Promise<Response>((resolve, reject) => {
-                const signal = init?.signal;
+                const signal = input instanceof Request ? input.signal : init?.signal;
                 const timer = setTimeout(() => {
                     signal?.removeEventListener("abort", abort);
-                    resolve(Response.json(READINESS));
+                    resolve(
+                        Response.json({
+                            ok: true,
+                            data: READINESS,
+                            meta: { command: "playtesting.readDataReadiness", duration: "6s" }
+                        })
+                    );
                 }, 6000);
                 const abort = () => {
                     clearTimeout(timer);

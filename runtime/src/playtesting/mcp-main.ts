@@ -214,10 +214,15 @@ type PlaytestingOperationOverrides = Partial<
         | "playtestRunControl"
         | "playtestRepository"
         | "approvalRepository"
+        | "playtestingHumanStudyRepository"
+        | "restrictedHumanResponseRepository"
+        | "humanStudyPreferenceStatistics"
+        | "humanStudyApprovalRepository"
         | "readWorkspaceCatalog"
         | "capabilityVisualTargetRepository"
         | "capabilityActor"
         | "visualReadinessProbes"
+        | "playtestingDataReadiness"
     >
 >;
 
@@ -259,12 +264,25 @@ export function createPlaytestingOperationOptions({
             approvalRepository ??= new WorkspacePlaytestApprovalRepository();
             return approvalRepository;
         },
+        ...(overrides.playtestingHumanStudyRepository !== undefined && {
+            playtestingHumanStudyRepository: overrides.playtestingHumanStudyRepository
+        }),
+        ...(overrides.restrictedHumanResponseRepository !== undefined && {
+            restrictedHumanResponseRepository: overrides.restrictedHumanResponseRepository
+        }),
+        ...(overrides.humanStudyPreferenceStatistics !== undefined && {
+            humanStudyPreferenceStatistics: overrides.humanStudyPreferenceStatistics
+        }),
+        ...(overrides.humanStudyApprovalRepository !== undefined && {
+            humanStudyApprovalRepository: overrides.humanStudyApprovalRepository
+        }),
         readWorkspaceCatalog: overrides.readWorkspaceCatalog ?? (() => configRepository.readWorkspaceCatalog()),
         ...(overrides.capabilityVisualTargetRepository !== undefined && {
             capabilityVisualTargetRepository: overrides.capabilityVisualTargetRepository
         }),
         ...(overrides.capabilityActor !== undefined && { capabilityActor: overrides.capabilityActor }),
-        ...(overrides.visualReadinessProbes !== undefined && { visualReadinessProbes: overrides.visualReadinessProbes })
+        ...(overrides.visualReadinessProbes !== undefined && { visualReadinessProbes: overrides.visualReadinessProbes }),
+        ...(overrides.playtestingDataReadiness !== undefined && { playtestingDataReadiness: overrides.playtestingDataReadiness })
     };
 }
 

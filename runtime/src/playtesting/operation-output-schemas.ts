@@ -8,8 +8,8 @@ import {
     assertPlaytestEvidencePacket,
     assertPlaytestSessionReviewHasEvidence,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
-    controlApiPlaytestingActiveRunsResponseSchema,
-    controlApiPlaytestingCapabilitiesResponseSchema,
+    controlApiPlaytestingActiveRunsOperationOutputSchema,
+    controlApiPlaytestingCapabilitiesOperationOutputSchema,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingRunCancellationResponseSchema,
     controlApiPlaytestingRunRequestLookupResponseSchema,
@@ -65,7 +65,7 @@ import {
 } from "./run-control.ts";
 
 const PLAYTEST_ANALYST_ROLE = "playtest-analyst" as const;
-const PLAYTEST_EVIDENCE_STATUSES = ["verified", "corroborated", "hypothesis", "not observed"] as const;
+export const PLAYTEST_EVIDENCE_STATUSES = ["verified", "corroborated", "hypothesis", "not observed"] as const;
 
 const nonEmptyStringSchema = z.string().min(1);
 const nonNegativeIntegerSchema = z.number().int().nonnegative();
@@ -697,7 +697,7 @@ function hasValidCorePageRows(resource: "episodes" | "findings", page: { readonl
     }).success;
 }
 
-export const playtestCapabilitiesOutputSchema = controlApiPlaytestingCapabilitiesResponseSchema.unwrap().omit({ schema: true }).loose();
+export const playtestCapabilitiesOutputSchema = controlApiPlaytestingCapabilitiesOperationOutputSchema;
 
 export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> = controlApiPlaytestingRunStartedResponseSchema
     .unwrap()
@@ -705,7 +705,7 @@ export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> 
     .loose();
 
 export const playtestActiveRunsOutputSchema: z.ZodType<{ readonly runs: readonly PlaytestActiveRunSummary[] }> =
-    controlApiPlaytestingActiveRunsResponseSchema.unwrap().pick({ runs: true }).loose();
+    controlApiPlaytestingActiveRunsOperationOutputSchema;
 
 export const playtestRunRequestLookupOutputSchema: z.ZodType<PlaytestRunRequestLookup> = controlApiPlaytestingRunRequestLookupResponseSchema
     .unwrap()

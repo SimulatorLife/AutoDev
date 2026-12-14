@@ -44,20 +44,26 @@ test("readiness proxy keeps the service token server-side and forwards current s
         let requested = "";
         let authorization = "";
         const fetchMock = mock.method(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-            requested = String(input);
-            authorization = new Headers(init?.headers).get("authorization") ?? "";
+            const upstreamRequest = input instanceof Request ? input : new Request(input, init);
+            requested = upstreamRequest.url;
+            authorization = upstreamRequest.headers.get("authorization") ?? "";
             return Response.json({
-                schema: "autodev-control-playtesting-readiness-v1",
-                workspaceId: WORKSPACE_ID,
-                status: "initializing"
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-readiness-v1",
+                    workspaceId: WORKSPACE_ID,
+                    status: "initializing"
+                },
+                meta: { command: "playtesting.readDataReadiness", duration: "1ms" }
             });
         }) as typeof fetch);
 
         try {
             const response = await GET(request("GET"));
             assert.equal(response.status, 200);
-            assert.match(requested, /\/control\/playtesting\/readiness\?/u);
-            assert.match(requested, /workspaceId=owner%2Fgame/u);
+            const upstreamUrl = new URL(requested);
+            assert.equal(upstreamUrl.pathname, "/control/operations/playtesting/readDataReadiness");
+            assert.equal(upstreamUrl.searchParams.get("workspaceId"), WORKSPACE_ID);
             assert.equal(authorization, `Bearer ${TOKEN}`);
             const body = (await response.json()) as {
                 data: { status: string };
@@ -75,13 +81,20 @@ test("readiness retry is same-origin and reaches Runtime as an operator mutation
     await withControlApi(async () => {
         let method = "";
         let requested = "";
+        let body = "";
         const fetchMock = mock.method(globalThis, "fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-            requested = String(input);
-            method = init?.method ?? "GET";
+            const upstreamRequest = input instanceof Request ? input : new Request(input, init);
+            requested = upstreamRequest.url;
+            method = upstreamRequest.method;
+            body = await upstreamRequest.clone().text();
             return Response.json({
-                schema: "autodev-control-playtesting-readiness-v1",
-                workspaceId: WORKSPACE_ID,
-                status: "initializing"
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-readiness-v1",
+                    workspaceId: WORKSPACE_ID,
+                    status: "initializing"
+                },
+                meta: { command: "playtesting.initializeData", duration: "1ms" }
             });
         }) as typeof fetch);
 
@@ -93,7 +106,8 @@ test("readiness retry is same-origin and reaches Runtime as an operator mutation
             const response = await POST(request("POST"));
             assert.equal(response.status, 200);
             assert.equal(method, "POST");
-            assert.match(requested, /\/control\/playtesting\/initialize\?/u);
+            assert.equal(new URL(requested).pathname, "/control/operations/playtesting/initializeData");
+            assert.deepEqual(JSON.parse(body), { workspaceId: WORKSPACE_ID });
         } finally {
             fetchMock.mock.restore();
         }

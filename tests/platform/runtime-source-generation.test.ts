@@ -38,7 +38,7 @@ import {
     readVerifiedRuntimeRelease,
     resolveRuntimeWorkerRelease,
     runtimeSourceGenerationName,
-    runtimeSourceGenerationNameMatchesTree,
+    isRuntimeSourceGenerationNameMatchingTree,
     type RuntimeSourceTree
 } from "../../runtime/src/shared/runtime-source-release.ts";
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
@@ -130,9 +130,9 @@ test("a corrupt current generation is preserved while a verified incarnation is 
     assert.equal(readFileSync(serverFile, "utf8"), "tampered\n");
     assert.equal(readlinkSync(path.join(home, "src")), repaired.generation);
     assert.equal(isRuntimeSourceGenerationName(repaired.generation), true);
-    assert.equal(runtimeSourceGenerationNameMatchesTree(repaired.generation, source), true);
+    assert.equal(isRuntimeSourceGenerationNameMatchingTree(repaired.generation, source), true);
     const wrongContentName = published.generation.slice(0, -1) + (published.generation.endsWith("0") ? "1" : "0");
-    assert.equal(runtimeSourceGenerationNameMatchesTree(wrongContentName + "-0123456789abcdef", source), false);
+    assert.equal(isRuntimeSourceGenerationNameMatchingTree(wrongContentName + "-0123456789abcdef", source), false);
     const repeated = materializeRuntimeSourceGeneration(home, source, 3000);
     assert.equal(repeated.generation, repaired.generation);
     assert.equal(repeated.swapped, false);

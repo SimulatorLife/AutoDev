@@ -5,9 +5,6 @@ import { CONTROL_API_OPERATIONS_PATH, LOCAL_CONTROL_API_ACTOR } from "@simulator
 import {
     ConfigRepository,
     type EvaluationRepository,
-    getDefaultRestrictedHumanResponseRepository,
-    PlaytestRepository,
-    type RestrictedHumanResponseRepository,
     WorkspacePlaytestApprovalRepository,
     type WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data";
@@ -22,13 +19,7 @@ import { errorBody, sendJson } from "../router/proxy.ts";
 import { auditMutation, type ControlApiRole } from "./operation-audit.ts";
 import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import { didHandlePlaytestingControlApiRequest, doesWorkspaceExist, type PlaytestingControlRepository } from "./playtesting.ts";
-import { didHandlePlaytestingHumanStudyControlApiRequest, type PlaytestingHumanStudyRepository } from "./playtesting-human-studies.ts";
-import {
-    didHandlePlaytestingRunControlRequest,
-    isPlaytestingRunControlPath,
-    PLAYTEST_PROCESS_SESSION_HEADER,
-    resolvePlaytestingSessionContext
-} from "./playtesting-run-control.ts";
+import { PLAYTEST_PROCESS_SESSION_HEADER, resolvePlaytestingSessionContext } from "./playtesting-session-context.ts";
 import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 
 export const CONTROL_API_BASE = "/control";
@@ -37,12 +28,10 @@ export const CONTROL_API_PATHS = {
     mcps: "/control/mcps",
     workspaces: "/control/workspaces",
     playtesting: "/control/playtesting",
-    playtestingReadiness: "/control/playtesting/readiness",
-    playtestingInitialization: "/control/playtesting/initialize",
     operations: CONTROL_API_OPERATIONS_PATH
 } as const;
 
-const PLAYTESTING_RUNS_PATH = `${CONTROL_API_PATHS.playtesting}/runs`;
+const PLAYTESTING_OPERATIONS_PATH = `${CONTROL_API_OPERATIONS_PATH}/playtesting/`;
 const PLAYTEST_SERVICE_NOT_MATCHED = { kind: "not-matched" } as const;
 
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
@@ -65,8 +54,6 @@ export interface ControlApiRequestOptions {
   */
     readonly playtestingRepository?: PlaytestingControlRepository;
     readonly evaluationRepository?: Pick<EvaluationRepository, "listEvaluations">;
-    readonly playtestingHumanStudyRepository?: PlaytestingHumanStudyRepository;
-    readonly restrictedHumanResponseRepository?: RestrictedHumanResponseRepository;
     /**
   Must be the same Runtime run-control instance exposed by the MCP facade.
   */
@@ -220,70 +207,6 @@ function authorizeRequest(request: IncomingMessage, response: ServerResponse, me
     return null;
 }
 
-function isPlaytestingHumanStudyRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    pathname: string,
-    actor: ControlApiActor,
-    options: ControlApiRequestOptions
-): Promise<boolean> {
-    if (!pathname.startsWith(CONTROL_API_PATHS.playtesting + "/human-studies/")) {
-        return Promise.resolve(false);
-    }
-    const configRepository = new ConfigRepository(options.repositoryRoot);
-    return didHandlePlaytestingHumanStudyControlApiRequest(request, response, pathname, actor, {
-        repository: options.playtestingHumanStudyRepository ?? new PlaytestRepository(),
-        responses: options.restrictedHumanResponseRepository ?? getDefaultRestrictedHumanResponseRepository(),
-        workspaceApprovals: options.workspacePlaytestApprovalRepository ?? new WorkspacePlaytestApprovalRepository(),
-        readWorkspaceCatalog: () => configRepository.readWorkspaceCatalog(),
-        audit: (event) =>
-            auditMutation({
-                actor: actor.actor,
-                actorVerified: true,
-                role: actor.role,
-                action: event.action,
-                resource: `/control/playtesting/human-studies/${event.workspaceId}`,
-                outcome: event.outcome,
-                changes: event.changes,
-                ...(event.reason && { reason: event.reason })
-            })
-    });
-}
-
-function isPlaytestingRunControlRoute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    pathname: string,
-    actor: ControlApiActor,
-    options: ControlApiRequestOptions
-): Promise<boolean> {
-    if (!isPlaytestingRunControlPath(pathname)) return Promise.resolve(false);
-    return didHandlePlaytestingRunControlRequest(request, response, pathname, actor, {
-        ...(options.repositoryRoot !== undefined && {
-            repositoryRoot: options.repositoryRoot
-        }),
-        runControl: options.playtestingRunControl ?? getDefaultPlaytestRunControl(),
-        ...(options.workspaceVisualPlaytestTargetRepository !== undefined && {
-            visualTargetRepository: options.workspaceVisualPlaytestTargetRepository
-        }),
-        requireSessionHeader: actor.playtestingService === true,
-        ...(actor.playtestingService && {
-            trustedSessionRole: actor.playtestingServiceRole ?? ""
-        }),
-        audit: (event) =>
-            auditMutation({
-                actor: actor.actor,
-                actorVerified: true,
-                role: actor.role,
-                action: event.action,
-                resource: `/control/playtesting/runs/${event.workspaceId}`,
-                outcome: event.outcome,
-                changes: event.changes,
-                ...(event.reason && { reason: event.reason })
-            })
-    });
-}
-
 async function isPlaytestingRoute(
     request: IncomingMessage,
     response: ServerResponse,
@@ -303,13 +226,12 @@ async function isPlaytestingRoute(
     return true;
 }
 
-function authorizePlaytestingRunService(
+function authorizePlaytestingService(
     request: IncomingMessage,
     response: ServerResponse,
     pathname: string
 ): { readonly kind: "not-matched" } | { readonly kind: "denied" } | { readonly kind: "authorized"; readonly actor: ControlApiActor } {
-    const isRunControl = pathname === PLAYTESTING_RUNS_PATH || pathname.startsWith(PLAYTESTING_RUNS_PATH + "/");
-    if (!isRunControl) return PLAYTEST_SERVICE_NOT_MATCHED;
+    if (!pathname.startsWith(PLAYTESTING_OPERATIONS_PATH)) return PLAYTEST_SERVICE_NOT_MATCHED;
 
     const authorization = header(request, "authorization");
     if (!authorization) return PLAYTEST_SERVICE_NOT_MATCHED;
@@ -344,7 +266,7 @@ function authorizePlaytestingRunService(
 }
 
 function actorForControlRequest(request: IncomingMessage, response: ServerResponse, method: string, pathname: string): ControlApiActor | null {
-    const scoped = authorizePlaytestingRunService(request, response, pathname);
+    const scoped = authorizePlaytestingService(request, response, pathname);
     if (scoped.kind === "denied") return null;
     if (scoped.kind === "authorized") return scoped.actor;
     return authorizeRequest(request, response, method, pathname);
@@ -379,7 +301,8 @@ function controlApiOperationsCli(
                 rawHeader: request.headers.get(PLAYTEST_PROCESS_SESSION_HEADER),
                 actor,
                 ...(workspaceId !== undefined && { workspaceId }),
-                requiresSessionHeader: false
+                requiresSessionHeader: actor.playtestingService === true,
+                ...(actor.playtestingService && { trustedSessionRole: actor.playtestingServiceRole ?? "" })
             });
             const targetWorkspaceId = workspaceId ?? session.workspaceId;
             const catalog = workspaceConfig.readWorkspaceCatalog();
@@ -404,7 +327,7 @@ function controlApiOperationsCli(
         environment,
         overrides: {
             sessionProvider,
-            playtestRunControl: requestOptions.playtestingRunControl ?? null,
+            playtestRunControl: requestOptions.playtestingRunControl ?? getDefaultPlaytestRunControl(),
             capabilityActor: { actor: actor.actor, role: actor.role },
             ...(requestOptions.workspacePlaytestApprovalRepository !== undefined && {
                 approvalRepository: requestOptions.workspacePlaytestApprovalRepository
@@ -473,6 +396,7 @@ export async function didHandleControlApiRequest(
         return didHandleAutoDevelopmentOperationsRequest(request, response, pathname, actor, {
             cli: operations,
             fetch: (forwardedRequest) => operations.fetch(forwardedRequest),
+            forwardTrustedPlaytestingSession: actor.playtestingService === true,
             audit: (record) => {
                 auditMutation({
                     actor: record.actor.actor,
@@ -490,12 +414,7 @@ export async function didHandleControlApiRequest(
             }
         });
     }
-    if (
-        (await isPlaytestingHumanStudyRoute(request, response, pathname, actor, options)) ||
-        (await isPlaytestingRunControlRoute(request, response, pathname, actor, options)) ||
-        (await isPlaytestingRoute(request, response, pathname, actor, options))
-    )
-        return true;
+    if (await isPlaytestingRoute(request, response, pathname, actor, options)) return true;
     auditRejectedRequest(request, method, pathname, "unknown_control_resource", actor);
     sendControlError(response, 404, "autodev_control_api_unknown_path", "Unknown Control API path.");
     return true;

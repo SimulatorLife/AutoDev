@@ -140,6 +140,14 @@ index 88b0d10..7943276 100644
          // The SDK has already parsed `params` with `mergedShape`, so globals are not parsed again.
          return callTool(tool, params, { ...callOptions(options, extra), parsed: true });
      });
+@@ -736,6 +746,4 @@ function mcpOutputSchema(output) {
+ function mcpOutputSchema(output) {
+     const schema = Schema.toJsonSchema(output);
+-    if (schema.type === 'object')
+-        return schema;
+-    return undefined;
++    return schema;
+ }
 diff --git a/dist/Openapi.js b/dist/Openapi.js
 index 07335ad..cb51c1b 100644
 --- a/dist/Openapi.js
@@ -558,6 +566,13 @@ index 2539c45..ab9f5ac 100644
        // The SDK has already parsed `params` with `mergedShape`, so globals are not parsed again.
        return callTool(tool, params, { ...callOptions(options, extra), parsed: true })
      },
+@@ -1272,5 +1285,4 @@ function mcpOutputSchema(output: any): Record<string, unknown> | undefined {
+ function mcpOutputSchema(output: any): Record<string, unknown> | undefined {
+   const schema = Schema.toJsonSchema(output) as Record<string, unknown>
+-  if (schema.type === 'object') return schema
+-  return undefined
++  return schema
+ }
 diff --git a/src/Openapi.ts b/src/Openapi.ts
 index d7d0898..f255627 100644
 --- a/src/Openapi.ts

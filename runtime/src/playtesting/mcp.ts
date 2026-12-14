@@ -19,9 +19,28 @@ import {
     buildPlaytestIssueDrafts,
     canonicalPlaytestJson,
     CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
+    CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
+    CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
+    controlApiPlaytestingPageResponseSchema,
+    controlApiPlaytestingAnalysesResponseSchema,
+    controlApiPlaytestingAnalysisDispatchResponseSchema,
+    controlApiPlaytestingReadinessResponseSchema,
+    controlApiPlaytestingReviewsResponseSchema,
+    controlApiPlaytestingSessionReferenceSchema,
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
+    hasControlCharacters,
+    isPlaytestFindingId,
+    PLAYTESTS_BATCH_STATES,
+    PLAYTESTS_DECISION_STATUSES,
+    PLAYTESTS_EXPERIMENT_STATES,
+    type ControlApiPlaytestingEntityMap,
+    type ControlApiPlaytestingPage,
+    type ControlApiPlaytestingPageResponse,
+    type ControlApiPlaytestingResource,
     type PlaytestAdapterBatch,
     type PlaytestBenchmark,
     type PlaytestCrossSessionClaim,
@@ -47,6 +66,7 @@ import {
     PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_FINDING_STATUSES,
     PLAYTESTS_GAME_OUTCOMES,
+    PLAYTESTS_HUMAN_INSTRUMENTS,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS,
     PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS,
     PLAYTESTS_MEASUREMENT_VERSION,
@@ -59,12 +79,23 @@ import {
     triagePlaytestFindings
 } from "@simulatorlife/autodev-core";
 import { Cli, z } from "incur";
+import {
+    PlaytestInvalidCursorError,
+    type PlaytestRepository,
+    PlaytestSourceUnavailableError
+} from "@simulatorlife/autodev-data/playtesting";
 
 import {
-    type PlaytestingRunControlActor,
-    type PlaytestingRunControlApiOptions,
-    projectPlaytestingCapabilities
-} from "../control-api/playtesting-run-control.ts";
+    projectPlaytestingCapabilities,
+    type PlaytestingCapabilitiesActor,
+    type PlaytestingCapabilitiesOptions
+} from "./capabilities.ts";
+import {
+    defaultPlaytestingRepositoryReadiness,
+    doesWorkspaceExist,
+    startDefaultPlaytestingRepositoryWarmup,
+    startDefaultPlaytestingRepositoryWarmupIfIdle
+} from "../control-api/playtesting.ts";
 import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
@@ -85,7 +116,7 @@ import {
     playtestEpisodePageOutputSchema,
     playtestEpisodeReadOutputSchema,
     playtestEvidencePacketPreparationOutputSchema,
-    playtestFindingPageOutputSchema,
+    PLAYTEST_EVIDENCE_STATUSES,
     playtestFindingTriageOutputSchema,
     playtestIssueDraftsOutputSchema,
     playtestMetricOutputSchema,
@@ -97,6 +128,11 @@ import {
     playtestSessionReviewOutputSchema,
     playtestWindowReadOutputSchema
 } from "./operation-output-schemas.ts";
+import {
+    registerPlaytestingHumanStudyOperations,
+    type PlaytestingHumanStudyOperationOptions,
+    type PlaytestingHumanStudyRepository
+} from "./human-study-operations.ts";
 import { derivePlaytestPolicyValidity } from "./policy-validity-run.ts";
 import {
     ANALYSIS_READER_ROLES,
@@ -116,6 +152,9 @@ import {
     PlaytestMcpValidationError,
     PlaytestReviewGroundingValidationError,
     PlaytestReviewNarrativeValidationError,
+    type PlaytestAnalystPacketReference,
+    type PlaytestAnalystReviewDispatch,
+    type PlaytestAnalystReviewDispatchPacket,
     type PlaytestRunControl,
     type PlaytestRunControlOptions,
     PlaytestSessionContextError,
@@ -134,6 +173,7 @@ const PLAYTEST_READ_ONLY_ANNOTATIONS = { readOnlyHint: true, destructiveHint: fa
 const PLAYTEST_MUTATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false } as const;
 const PLAYTEST_CANCELLATION_ANNOTATIONS = { readOnlyHint: false, destructiveHint: true } as const;
 const EPISODE_FILTER_MAX_LENGTH = 256;
+const PLAYTESTING_PAGE_LIMIT_PATTERN = /^[1-9]\d{0,2}$/u;
 const EPISODE_FILTER_DATE_PATTERN = /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/u;
 function isSafeEpisodeFilterText(value: string): boolean {
     return [...value].every((character) => {
@@ -183,13 +223,23 @@ export interface PlaytestMcpOptions extends PlaytestRunControlOptions {
     readonly sessionProvider: PlaytestMcpSessionProvider;
     /**
     Process-shared Runtime owner; the MCP facade never creates another
-    scheduler. Null only for the analyst, whose allowlisted packet/review tools
-    use the workspace-bound repository and do not call run control.
+    scheduler. Analyst status and operator dispatch use its scoped review methods.
     */
-    readonly playtestRunControl: PlaytestRunControl | null;
+    readonly playtestRunControl:
+        | (PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket>>)
+        | null;
     readonly capabilityVisualTargetRepository?: Pick<NonNullable<PlaytestRunControlOptions["visualTargetRepository"]>, "list">;
-    readonly capabilityActor?: PlaytestingRunControlActor;
-    readonly visualReadinessProbes?: PlaytestingRunControlApiOptions["visualReadinessProbes"];
+    readonly playtestingHumanStudyRepository?: PlaytestingHumanStudyRepository;
+    readonly restrictedHumanResponseRepository?: PlaytestingHumanStudyOperationOptions["responses"];
+    readonly humanStudyPreferenceStatistics?: PlaytestingHumanStudyOperationOptions["preferenceStatistics"];
+    readonly humanStudyApprovalRepository?: PlaytestingHumanStudyOperationOptions["workspaceApprovals"];
+    readonly capabilityActor?: PlaytestingCapabilitiesActor;
+    readonly visualReadinessProbes?: PlaytestingCapabilitiesOptions["visualReadinessProbes"];
+    readonly playtestingDataReadiness?: {
+        readonly status: () => "initializing" | "ready" | "unavailable";
+        readonly startIfIdle: () => void;
+        readonly retry: () => void;
+    };
 }
 
 function requirePlaytestRunControl(control: PlaytestRunControl | null): PlaytestRunControl {
@@ -197,6 +247,25 @@ function requirePlaytestRunControl(control: PlaytestRunControl | null): Playtest
         throw new PlaytestMcpUnavailableError("The Runtime Playtesting run owner is unavailable to this MCP role.");
     }
     return control;
+}
+
+function analystPacketReferences(
+    packets: readonly PlaytestAnalystReviewDispatchPacket[]
+): readonly PlaytestAnalystPacketReference[] {
+    return packets.map((packet) =>
+        "packetId" in packet
+            ? packet
+            : { episodeId: packet.episodeId, batchId: packet.batchId, packetId: packet.packet.packetId }
+    );
+}
+
+function requirePlaytestAnalystReviewDispatch(
+    control: (PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket>>) | null
+): PlaytestRunControl & PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket> {
+    if (!control?.dispatchCrossSessionReview || !control.listAnalystReviewRuns) {
+        throw new PlaytestMcpUnavailableError("The Runtime analyst review owner is unavailable to this MCP role.");
+    }
+    return control as PlaytestRunControl & PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket>;
 }
 
 function assertPlaytestRepositoryAvailable<T extends object>(
@@ -208,6 +277,54 @@ function assertPlaytestRepositoryAvailable<T extends object>(
     if (repository) return;
     authorizeWorkspace(workspaceId, session);
     throw new PlaytestMcpUnavailableError(message);
+}
+
+function mapPlaytestingPageReadError(error: unknown): unknown {
+    if (error instanceof PlaytestInvalidCursorError) {
+        return new PlaytestSessionContextError(400, "autodev_control_playtesting_invalid_cursor", error.message);
+    }
+    if (error instanceof PlaytestSourceUnavailableError) {
+        return new PlaytestSessionContextError(
+            503,
+            "autodev_control_playtesting_source_unavailable",
+            "The Playtesting data source is unavailable."
+        );
+    }
+    return error;
+}
+
+function authorizeReadinessWorkspace(
+    workspaceId: string,
+    session: PlaytestMcpSession,
+    readWorkspaceCatalog: PlaytestRunControlOptions["readWorkspaceCatalog"]
+): string {
+    const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
+    const catalog = readWorkspaceCatalog?.();
+    if (!catalog || catalog.status !== "valid") {
+        throw new PlaytestSessionContextError(
+            503,
+            "autodev_control_playtesting_workspace_catalog_unavailable",
+            "The canonical workspace catalog is unavailable."
+        );
+    }
+    if (!doesWorkspaceExist(targetWorkspaceId, catalog)) {
+        throw new PlaytestSessionContextError(404, "autodev_control_playtesting_workspace_not_found", "The requested workspace was not found.");
+    }
+    return targetWorkspaceId;
+}
+
+function playtestingPageEnvelope<R extends ControlApiPlaytestingResource>(
+    resource: R,
+    workspaceId: string,
+    page: ControlApiPlaytestingPage<ControlApiPlaytestingEntityMap[R]>
+): ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]> {
+    return controlApiPlaytestingPageResponseSchema(resource).parse({
+        schema: CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+        workspaceId,
+        resource,
+        readOnly: true,
+        page
+    });
 }
 
 function assertPlaytestRepositoryCapability<T extends object, K extends keyof T>(
@@ -238,6 +355,20 @@ function assertPlaytestStepRange(fromStep: number, toStep: number): void {
     }
 }
 const FINDING_READER_ROLES = new Set(["root", "orchestrator", "validator", "operator"]);
+const PLAYTEST_PAGE_READER_ROLES = new Set([...FINDING_READER_ROLES, "control-viewer"]);
+const PLAYTEST_PAGE_HTTP_ERROR_STATUSES = {
+    autodev_control_playtesting_session_required: 401,
+    autodev_control_playtesting_workspace_catalog_unavailable: 503,
+    autodev_control_playtesting_workspace_not_found: 404,
+    autodev_control_playtesting_invalid_cursor: 400,
+    autodev_control_playtesting_source_initializing: 503,
+    autodev_control_playtesting_source_unavailable: 503,
+    autodev_control_playtesting_unavailable: 503,
+    playtest_forbidden: 403,
+    playtest_invalid_request: 400,
+    playtest_data_source_unavailable: 503,
+    playtest_unavailable: 503
+} as const;
 const MAX_FINDINGS_PER_REVIEW = 64;
 const FINDING_APPEND_CONCURRENCY = 4;
 const REVIEW_NARRATIVE_WORD_SEPARATOR_PATTERN = /\s+/u;
@@ -1117,6 +1248,11 @@ The command input schemas are named constants: the policy wrapper and the
 command registration are calls, and a schema defined inside them would nest
 its field definitions one level too deep to read.
 */
+const playtestingReadinessInputShape = {
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN)
+};
+const readDataReadinessOptionsSchema = z.strictObject(playtestingReadinessInputShape);
+const initializeDataOptionsSchema = z.strictObject(playtestingReadinessInputShape);
 const capabilitiesOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional()
 });
@@ -1156,13 +1292,71 @@ const prepareCrossSessionReviewOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
     episodeIds: crossSessionEpisodeIdsSchema
 });
-const findingsOptionsSchema = z.object({
-    workspaceId: z.string().min(1).max(256).optional(),
+const listAnalystReviewRunsOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN)
+});
+const analystDispatchEpisodeIdsSchema = z
+    .array(controlApiPlaytestingSessionReferenceSchema.unwrap().shape.episodeId)
+    .min(1)
+    .max(PLAYTESTS_MAX_ANALYSIS_SESSIONS)
+    .refine((episodeIds) => new Set(episodeIds).size === episodeIds.length, "Selected sessions must be distinct.");
+const dispatchCrossSessionReviewOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    episodeIds: analystDispatchEpisodeIdsSchema,
+    requireFindings: z.boolean().default(false)
+});
+const playtestingPageInputShape = {
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
+    cursor: z.string().trim().min(1).max(2048).refine((value) => !hasControlCharacters(value)).optional(),
+    limit: z
+        .union([
+            z.number().int().min(1).max(500),
+            z.string().regex(PLAYTESTING_PAGE_LIMIT_PATTERN).transform(Number)
+        ])
+        .default(50)
+};
+const playtestingPageFilterTextSchema = episodeFilterTextSchema.trim();
+const listBatchesOptionsSchema = z.strictObject({
+    ...playtestingPageInputShape,
+    buildSha: z.string().regex(PLAYTEST_SHA_PATTERN).optional(),
+    status: z.enum([...PLAYTESTS_BATCH_STATES]).optional()
+});
+const listComparisonsOptionsSchema = z.strictObject({
+    ...playtestingPageInputShape,
+    benchmarkId: playtestingPageFilterTextSchema.optional(),
+    experimentId: playtestingPageFilterTextSchema.optional(),
+    decision: z.enum([...PLAYTESTS_DECISION_STATUSES]).optional()
+});
+const listBenchmarksOptionsSchema = z.strictObject({
+    ...playtestingPageInputShape,
+    referenceBuildSha: z.string().regex(PLAYTEST_SHA_PATTERN).optional(),
+    measurementVersion: playtestingPageFilterTextSchema.optional()
+});
+const listExperimentsOptionsSchema = z.strictObject({
+    ...playtestingPageInputShape,
+    benchmarkId: playtestingPageFilterTextSchema.optional(),
+    state: z.enum([...PLAYTESTS_EXPERIMENT_STATES]).optional()
+});
+const listHumanStudiesOptionsSchema = z.strictObject({
+    ...playtestingPageInputShape,
+    benchmarkId: playtestingPageFilterTextSchema.optional(),
+    instrument: z.enum([...PLAYTESTS_HUMAN_INSTRUMENTS]).optional(),
+    approved: z.enum(["true", "false"]).optional()
+});
+const listReviewsOptionsSchema = z.strictObject({
+    ...playtestingPageInputShape,
+    episodeId: episodeFilterTextSchema.optional(),
+    kind: z.enum(["discovery", "confirmatory"]).optional()
+});
+const findingsOptionsSchema = z.strictObject({
+    workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN).optional(),
     severity: z.enum([...PLAYTESTS_SEVERITIES]).optional(),
     status: z.enum([...PLAYTESTS_FINDING_STATUSES]).optional(),
     verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
-    cursor: z.string().max(2048).optional(),
-    limit: z.number().int().min(1).max(500).default(50)
+    evidenceStatus: z.enum([...PLAYTEST_EVIDENCE_STATUSES]).optional(),
+    findingId: z.string().refine(isPlaytestFindingId, "Invalid finding id.").optional(),
+    cursor: z.string().min(1).max(2048).refine((value) => !hasControlCharacters(value)).optional(),
+    limit: z.coerce.number().int().min(1).max(500).default(50)
 });
 const policyValidityOptionsSchema = z.object({
     workspaceId: z.string().min(1).max(256).optional(),
@@ -1199,6 +1393,84 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
         prepareSandboxHandler = preparePlaytestSandbox
     } = options;
     const preparedAnalystPackets = new Map<string, PlaytestEvidencePacket>();
+    const playtestingDataReadiness = options.playtestingDataReadiness ?? {
+        status: defaultPlaytestingRepositoryReadiness,
+        startIfIdle: startDefaultPlaytestingRepositoryWarmupIfIdle,
+        retry: startDefaultPlaytestingRepositoryWarmup
+    };
+
+    cli.command("readDataReadiness", {
+        description: "Read whether the Playtesting Data schema is ready for an existing workspace.",
+        options: registerAutoDevelopmentOperationPolicy(readDataReadinessOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: { autodev_control_playtesting_source_unavailable: 503 }
+        }),
+        mcp: { name: "playtest.readDataReadiness", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingReadinessResponseSchema,
+        run: ({ options: { workspaceId }, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, workspaceId);
+                assertPlaytestToolRole(session.role, RUN_STATUS_READER_ROLES, "playtest.readDataReadiness");
+                const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
+                playtestingDataReadiness.startIfIdle();
+                const status = playtestingDataReadiness.status();
+                if (status === "unavailable") {
+                    throw new PlaytestSessionContextError(
+                        503,
+                        "autodev_control_playtesting_source_unavailable",
+                        "The Playtesting Data source could not initialize its schema. An operator can retry initialization."
+                    );
+                }
+                return controlApiPlaytestingReadinessResponseSchema.parse({
+                    schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
+                    workspaceId: targetWorkspaceId,
+                    status
+                });
+            })
+    });
+
+    cli.command("initializeData", {
+        description: "Start or retry Playtesting Data schema initialization for an existing workspace. Requires an operator.",
+        options: registerAutoDevelopmentOperationPolicy(initializeDataOptionsSchema, {
+            requiredRole: "operator",
+            maxRequestBodyBytes: 32 * 1024,
+            httpErrorStatuses: { autodev_control_playtesting_source_unavailable: 503 },
+            audit: {
+                action: "initialize_playtesting_data",
+                resource: (input) =>
+                    typeof input === "object" && input !== null && "workspaceId" in input && typeof input.workspaceId === "string"
+                        ? `/control/playtesting/schema/${input.workspaceId}`
+                        : "/control/playtesting/schema",
+                workspaceId: (input) =>
+                    typeof input === "object" && input !== null && "workspaceId" in input && typeof input.workspaceId === "string"
+                        ? input.workspaceId
+                        : undefined,
+                changes: null
+            }
+        }),
+        mcp: { name: "playtest.initializeData", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        output: controlApiPlaytestingReadinessResponseSchema,
+        run: ({ options: { workspaceId }, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, workspaceId);
+                assertPlaytestToolRole(session.role, OWNER_DECISION_ROLES, "playtest.initializeData");
+                const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
+                playtestingDataReadiness.retry();
+                const status = playtestingDataReadiness.status();
+                if (status === "unavailable") {
+                    throw new PlaytestSessionContextError(
+                        503,
+                        "autodev_control_playtesting_source_unavailable",
+                        "The Playtesting Data source could not initialize its schema."
+                    );
+                }
+                return controlApiPlaytestingReadinessResponseSchema.parse({
+                    schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
+                    workspaceId: targetWorkspaceId,
+                    status
+                });
+            })
+    });
 
     // 1. playtest.capabilities
     cli.command("capabilities", {
@@ -1304,7 +1576,231 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             })
     });
 
-    // 3. playtest.listEpisodes
+    // 3. Playtesting workspace pages
+    cli.command("listBatches", {
+        description: "List workspace Playtesting batches with validated filters and keyset pagination.",
+        options: registerAutoDevelopmentOperationPolicy(listBatchesOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+        }),
+        mcp: { name: "playtest.listBatches", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingPageResponseSchema("batches"),
+        run: ({ options: arguments_, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, arguments_.workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listBatches");
+                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    targetWorkspaceId,
+                    session,
+                    "Playtest data repository is not configured for batch listing."
+                );
+                const page = await playtestRepository.listBatches(
+                    {
+                        workspaceId: targetWorkspaceId,
+                        ...(arguments_.buildSha && { buildSha: arguments_.buildSha }),
+                        ...(arguments_.status && { status: arguments_.status })
+                    },
+                    {
+                        limit: arguments_.limit,
+                        ...(arguments_.cursor && { cursor: arguments_.cursor })
+                    }
+                );
+                return playtestingPageEnvelope("batches", targetWorkspaceId, page);
+            })
+    });
+
+    cli.command("listComparisons", {
+        description: "List workspace Playtesting comparisons with validated filters and keyset pagination.",
+        options: registerAutoDevelopmentOperationPolicy(listComparisonsOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+        }),
+        mcp: { name: "playtest.listComparisons", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingPageResponseSchema("comparisons"),
+        run: ({ options: arguments_, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, arguments_.workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listComparisons");
+                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    targetWorkspaceId,
+                    session,
+                    "Playtest data repository is not configured for comparison listing."
+                );
+                const page = await playtestRepository.listComparisons(
+                    {
+                        workspaceId: targetWorkspaceId,
+                        ...(arguments_.benchmarkId && { benchmarkId: arguments_.benchmarkId }),
+                        ...(arguments_.experimentId && { experimentId: arguments_.experimentId }),
+                        ...(arguments_.decision && { decision: arguments_.decision })
+                    },
+                    {
+                        limit: arguments_.limit,
+                        ...(arguments_.cursor && { cursor: arguments_.cursor })
+                    }
+                );
+                return playtestingPageEnvelope("comparisons", targetWorkspaceId, page);
+            })
+    });
+
+    cli.command("listBenchmarks", {
+        description: "List workspace Playtesting benchmarks with validated filters and keyset pagination.",
+        options: registerAutoDevelopmentOperationPolicy(listBenchmarksOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+        }),
+        mcp: { name: "playtest.listBenchmarks", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingPageResponseSchema("benchmarks"),
+        run: ({ options: arguments_, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, arguments_.workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listBenchmarks");
+                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    targetWorkspaceId,
+                    session,
+                    "Playtest data repository is not configured for benchmark listing."
+                );
+                const page = await playtestRepository.listBenchmarks(
+                    {
+                        workspaceId: targetWorkspaceId,
+                        ...(arguments_.referenceBuildSha && { referenceBuildSha: arguments_.referenceBuildSha }),
+                        ...(arguments_.measurementVersion && { measurementVersion: arguments_.measurementVersion })
+                    },
+                    {
+                        limit: arguments_.limit,
+                        ...(arguments_.cursor && { cursor: arguments_.cursor })
+                    }
+                );
+                return playtestingPageEnvelope("benchmarks", targetWorkspaceId, page);
+            })
+    });
+
+    cli.command("listExperiments", {
+        description: "List workspace Playtesting experiments with validated filters and keyset pagination.",
+        options: registerAutoDevelopmentOperationPolicy(listExperimentsOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+        }),
+        mcp: { name: "playtest.listExperiments", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingPageResponseSchema("experiments"),
+        run: ({ options: arguments_, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, arguments_.workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listExperiments");
+                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    targetWorkspaceId,
+                    session,
+                    "Playtest data repository is not configured for experiment listing."
+                );
+                const page = await playtestRepository.listExperiments(
+                    {
+                        workspaceId: targetWorkspaceId,
+                        ...(arguments_.benchmarkId && { benchmarkId: arguments_.benchmarkId }),
+                        ...(arguments_.state && { state: arguments_.state })
+                    },
+                    {
+                        limit: arguments_.limit,
+                        ...(arguments_.cursor && { cursor: arguments_.cursor })
+                    }
+                );
+                return playtestingPageEnvelope("experiments", targetWorkspaceId, page);
+            })
+    });
+
+    // Canonical page reads used by both the CLI and Console.
+    cli.command("listHumanStudies", {
+        description: "List workspace human studies with validated filters and keyset pagination.",
+        options: registerAutoDevelopmentOperationPolicy(listHumanStudiesOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+        }),
+        mcp: { name: "playtest.listHumanStudies", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingPageResponseSchema("human-studies"),
+        run: ({ options: arguments_, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, arguments_.workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listHumanStudies");
+                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    targetWorkspaceId,
+                    session,
+                    "Playtest data repository is not configured for human-study listing."
+                );
+                let page: Awaited<ReturnType<PlaytestingRepositoryOps["listHumanStudies"]>>;
+                try {
+                    page = await playtestRepository.listHumanStudies(
+                        {
+                            workspaceId: targetWorkspaceId,
+                            ...(arguments_.benchmarkId && { benchmarkId: arguments_.benchmarkId }),
+                            ...(arguments_.instrument && { instrument: arguments_.instrument }),
+                            ...(arguments_.approved !== undefined && { approved: arguments_.approved === "true" })
+                        },
+                        {
+                            limit: arguments_.limit,
+                            ...(arguments_.cursor && { cursor: arguments_.cursor })
+                        }
+                    );
+                } catch (readError) {
+                    throw mapPlaytestingPageReadError(readError);
+                }
+                return playtestingPageEnvelope("human-studies", targetWorkspaceId, page);
+            })
+    });
+
+    cli.command("listReviews", {
+        description: "List persisted analyst reviews with validated filters and keyset pagination.",
+        options: registerAutoDevelopmentOperationPolicy(listReviewsOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+        }),
+        mcp: { name: "playtest.listReviews", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingReviewsResponseSchema,
+        run: ({ options: arguments_, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, arguments_.workspaceId);
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.listReviews");
+                const targetWorkspaceId = authorizeReadinessWorkspace(arguments_.workspaceId, session, options.readWorkspaceCatalog);
+                assertPlaytestRepositoryAvailable(
+                    playtestRepository,
+                    targetWorkspaceId,
+                    session,
+                    "Playtest data repository is not configured for review listing."
+                );
+                const reviewRepository = playtestRepository as PlaytestingRepositoryOps & Pick<PlaytestRepository, "listReviews">;
+                let page: Awaited<ReturnType<PlaytestRepository["listReviews"]>>;
+                try {
+                    page = await reviewRepository.listReviews(
+                        {
+                            workspaceId: targetWorkspaceId,
+                            ...(arguments_.episodeId && { episodeId: arguments_.episodeId }),
+                            ...(arguments_.kind && { kind: arguments_.kind })
+                        },
+                        {
+                            limit: arguments_.limit,
+                            ...(arguments_.cursor && { cursor: arguments_.cursor })
+                        }
+                    );
+                } catch (readError) {
+                    throw mapPlaytestingPageReadError(readError);
+                }
+                return controlApiPlaytestingReviewsResponseSchema.parse({
+                    schema: CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
+                    workspaceId: targetWorkspaceId,
+                    total: page.total,
+                    rows: page.rows,
+                    nextCursor: page.nextCursor
+                });
+            })
+    });
+
     cli.command("listEpisodes", {
         description: "List indexed playtest episodes with validated filtering and keyset pagination.",
         options: playtestEpisodeListInputSchema,
@@ -1656,6 +2152,100 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     packets: result.packets,
                     receipts: result.receipts,
                     budget: result.budget
+                });
+            })
+    });
+
+    cli.command("listAnalystReviewRuns", {
+        description: "List active Runtime analyst runs and persisted cross-session syntheses in one authorized workspace.",
+        options: registerAutoDevelopmentOperationPolicy(listAnalystReviewRunsOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: {
+                autodev_control_playtesting_session_required: 401,
+                autodev_control_playtesting_workspace_catalog_unavailable: 503,
+                autodev_control_playtesting_workspace_not_found: 404,
+                autodev_control_playtesting_unavailable: 503,
+                playtest_forbidden: 403,
+                playtest_invalid_request: 400,
+                playtest_data_source_unavailable: 503,
+                playtest_unavailable: 503
+            }
+        }),
+        mcp: { name: "playtest.listAnalystReviewRuns", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingAnalysesResponseSchema,
+        run: ({ options: { workspaceId }, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, workspaceId);
+                const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
+                const status = await requirePlaytestAnalystReviewDispatch(playtestRunControl).listAnalystReviewRuns(session, targetWorkspaceId);
+                return controlApiPlaytestingAnalysesResponseSchema.parse({
+                    schema: CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+                    workspaceId: targetWorkspaceId,
+                    runs: status.runs,
+                    syntheses: status.syntheses
+                });
+            })
+    });
+
+    cli.command("dispatchCrossSessionReview", {
+        description:
+            "Dispatch one bounded analyst review over distinct persisted sessions. Runtime owns packet eligibility, budget reservation, analyst process lifecycle and cancellation; requires an operator.",
+        options: registerAutoDevelopmentOperationPolicy(dispatchCrossSessionReviewOptionsSchema, {
+            requiredRole: "operator",
+            maxRequestBodyBytes: 65_536,
+            httpErrorStatuses: {
+                autodev_control_playtesting_session_required: 401,
+                autodev_control_playtesting_workspace_catalog_unavailable: 503,
+                autodev_control_playtesting_workspace_not_found: 404,
+                playtest_forbidden: 403,
+                playtest_invalid_request: 400,
+                autodev_control_playtesting_unavailable: 503,
+                playtest_data_source_unavailable: 503,
+                playtest_unavailable: 503
+            },
+            audit: {
+                action: "request_playtest_analysis",
+                resource: (input) =>
+                    typeof input === "object" && input !== null && "workspaceId" in input && typeof input.workspaceId === "string"
+                        ? `/control/playtesting/runs/${input.workspaceId}`
+                        : "/control/playtesting/runs",
+                workspaceId: (input) =>
+                    typeof input === "object" && input !== null && "workspaceId" in input && typeof input.workspaceId === "string"
+                        ? input.workspaceId
+                        : undefined,
+                changes: null,
+                failureReason: (status, code) =>
+                    status === 403 || code === "playtest_forbidden"
+                        ? "forbidden"
+                        : status >= 500
+                          ? "runtime_unavailable"
+                          : status >= 400
+                            ? "invalid_request"
+                            : null,
+                transportFailureReason: "runtime_unavailable"
+            }
+        }),
+        mcp: { name: "playtest.dispatchCrossSessionReview", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        output: controlApiPlaytestingAnalysisDispatchResponseSchema,
+        run: ({ options: { workspaceId, episodeIds, requireFindings }, error, request }) =>
+            safely(error, async () => {
+                const session = await sessionProvider.current(request, workspaceId);
+                const targetWorkspaceId = authorizeReadinessWorkspace(workspaceId, session, options.readWorkspaceCatalog);
+                const result = await requirePlaytestAnalystReviewDispatch(playtestRunControl).dispatchCrossSessionReview(
+                    session,
+                    targetWorkspaceId,
+                    episodeIds,
+                    { requireFindings }
+                );
+                return controlApiPlaytestingAnalysisDispatchResponseSchema.parse({
+                    schema: CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+                    operation: "dispatch",
+                    workspaceId: targetWorkspaceId,
+                    requested: episodeIds.length,
+                    packets: analystPacketReferences(result.packets),
+                    receipts: result.receipts,
+                    budget: result.budget,
+                    analysis: result.run
                 });
             })
     });
@@ -2326,20 +2916,28 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
     // 9. playtest.findings
     cli.command("findings", {
         description: "List verified or hypothesized playtest findings with filter and pagination.",
-        options: registerAutoDevelopmentOperationPolicy(findingsOptionsSchema, { readOnly: true }),
+        options: registerAutoDevelopmentOperationPolicy(findingsOptionsSchema, {
+            readOnly: true,
+            httpErrorStatuses: PLAYTEST_PAGE_HTTP_ERROR_STATUSES
+        }),
         mcp: { name: "playtest.findings", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestFindingPageOutputSchema,
+        output: controlApiPlaytestingPageResponseSchema("findings"),
         run: ({ options: arguments_, error, request }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, arguments_.workspaceId);
-                assertPlaytestToolRole(session.role, FINDING_READER_ROLES, "playtest.findings");
+                assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.findings");
+                const authorizedWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
+                const targetWorkspaceId = authorizeReadinessWorkspace(
+                    authorizedWorkspaceId,
+                    session,
+                    options.readWorkspaceCatalog
+                );
                 assertPlaytestRepositoryAvailable(
                     playtestRepository,
-                    arguments_.workspaceId,
+                    targetWorkspaceId,
                     session,
                     "Playtest data repository is not configured for listing findings."
                 );
-                const targetWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
 
                 const page = await playtestRepository.listFindings(
                     {
@@ -2348,7 +2946,9 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                         ...(arguments_.status && { status: arguments_.status }),
                         ...(arguments_.verificationStage && {
                             verificationStage: arguments_.verificationStage
-                        })
+                        }),
+                        ...(arguments_.evidenceStatus && { evidenceStatus: arguments_.evidenceStatus }),
+                        ...(arguments_.findingId && { findingId: arguments_.findingId })
                     },
                     {
                         limit: arguments_.limit,
@@ -2356,11 +2956,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                     }
                 );
 
-                return {
-                    rows: page.rows,
-                    total: page.total,
-                    nextCursor: page.nextCursor
-                };
+                return playtestingPageEnvelope("findings", targetWorkspaceId, page);
             })
     });
 
@@ -2650,6 +3246,19 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 const session = await sessionProvider.current(request, launchRequest.workspaceId);
                 return requirePlaytestRunControl(playtestRunControl).startRun(session, launchRequest);
             })
+    });
+
+    registerPlaytestingHumanStudyOperations(cli, {
+        sessionProvider,
+        ...(options.playtestingHumanStudyRepository && { repository: options.playtestingHumanStudyRepository }),
+        ...(options.restrictedHumanResponseRepository && { responses: options.restrictedHumanResponseRepository }),
+        ...(options.humanStudyPreferenceStatistics && { preferenceStatistics: options.humanStudyPreferenceStatistics }),
+        ...(options.humanStudyApprovalRepository
+            ? { workspaceApprovals: options.humanStudyApprovalRepository }
+            : options.approvalRepository
+              ? { workspaceApprovals: options.approvalRepository }
+              : {}),
+        ...(options.readWorkspaceCatalog && { readWorkspaceCatalog: options.readWorkspaceCatalog })
     });
 
     return Object.assign(cli, { playtestRunControl });

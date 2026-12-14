@@ -3,20 +3,12 @@ import { randomUUID } from "node:crypto";
 import type { ChatgptGoalProbeAmbiguity } from "@simulatorlife/autodev-core";
 
 import {
-    CONTINUATION_PERMIT_TTL_MS,
     GOAL_PROBE_PERMIT_TTL_MS,
     type GoalProbeBridgeOutcome,
     goalProbeReceiptEvidence,
     type GoalProbeReceiptStore,
     type GoalProbeScope
 } from "./chatgpt-goals.ts";
-
-export interface GoalContinuationPermitScope {
-    readonly conversationKey: string;
-    readonly role: string;
-    readonly workspace: string;
-    readonly session: string;
-}
 
 /**
 Reviewed, static MCP App for qualifying the host's follow-up message bridge
@@ -26,32 +18,26 @@ No workspace data, network access, or unattended native turn-readiness claims.
 export const GOAL_UI_TOOL = "render_goal_probe";
 export const GOAL_UI_CLAIM_TOOL = "claim_goal_probe";
 export const GOAL_UI_STATUS_TOOL = "get_goal_probe_status";
-export const GOAL_CONTINUE_TOOL = "request_goal_continuation";
 export const GOAL_CONTINUE_BRIDGE_TOOL = "goal_continuation_bridge";
+export const GOAL_ENROLLMENT_PROOF_TOOL = "get_goal_enrollment_proof";
 
 const qualifyWorkspaceTool = (toolName: string): string => `workspace__${toolName}`;
 
-export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
-    return tools.has(GOAL_CONTINUE_TOOL) && tools.has(GOAL_CONTINUE_BRIDGE_TOOL);
-}
-
-export function goalUiToolMetadata(tool: string, hasContinuationWidget: boolean): { _meta?: { ui: { resourceUri: string } } } {
-    return tool === "set_goal" || tool === GOAL_UI_TOOL || (tool === GOAL_CONTINUE_TOOL && hasContinuationWidget)
-        ? { _meta: { ui: { resourceUri: GOAL_UI_URI } } }
-        : {};
+export function goalUiToolMetadata(tool: string): { _meta?: { ui: { resourceUri: string } } } {
+    return tool === GOAL_UI_TOOL ? { _meta: { ui: { resourceUri: GOAL_UI_URI } } } : {};
 }
 
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
-    const hasContinuationWidget = hasGoalContinuationWidget(tools);
-    return [...tools].some((tool) => goalUiToolMetadata(tool, hasContinuationWidget)._meta !== undefined);
+    return tools.has(GOAL_UI_TOOL);
+}
+
+export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
+    return tools.has(GOAL_CONTINUE_BRIDGE_TOOL);
 }
 const GOAL_UI_VERSION = "4.5.2";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
-
-const MAX_CONTINUATION_PERMITS = 256;
-export const GOAL_CONTINUATION_PERMIT_LIMIT = "The goal continuation permit limit is reached.";
 
 const scopeKey = (scope: GoalProbeScope) => JSON.stringify([scope.role, scope.workspace, scope.session]);
 
@@ -129,78 +115,6 @@ export function createGoalProbePermits(receipts: GoalProbeReceiptStore, now: () 
             else status = "invalidated";
 
             return { status, ...goalProbeReceiptEvidence(receipt) };
-        }
-    };
-}
-
-/**
-Generation-local, single-use continuation permits bound to an active goal's
-dispatchId, conversation, role, workspace, session, and exact revision.
-The durable store fences replacement of a reservation when its permit is unavailable.
-*/
-export function createGoalContinuationPermits(now: () => number = Date.now) {
-    const permits = new Map<
-        string,
-        {
-            dispatchId: string;
-            token: string;
-            scope: string;
-            revision: number;
-            prompt: string;
-            expiresAt: number;
-        }
-    >();
-    const hasCapacity = (scope: GoalContinuationPermitScope): boolean => {
-        pruneExpiredPermits(permits, now());
-        return permits.has(scope.conversationKey) || permits.size < MAX_CONTINUATION_PERMITS;
-    };
-    const getUnclaimedPermit = (scope: GoalContinuationPermitScope, dispatchId: string, revision: number) => {
-        const permit = permits.get(scope.conversationKey);
-        if (
-            !permit ||
-            permit.expiresAt <= now() ||
-            permit.dispatchId !== dispatchId ||
-            permit.revision !== revision ||
-            permit.scope !== scopeKey(scope)
-        )
-            return null;
-        return permit;
-    };
-    return {
-        hasCapacity,
-        hasUnclaimed(scope: GoalContinuationPermitScope, dispatchId: string, revision: number): boolean {
-            return getUnclaimedPermit(scope, dispatchId, revision) !== null;
-        },
-        issue(scope: GoalContinuationPermitScope, dispatchId: string, revision: number, prompt: string): string {
-            if (!hasCapacity(scope)) {
-                throw new Error(GOAL_CONTINUATION_PERMIT_LIMIT);
-            }
-            const time = now();
-            const token = randomUUID();
-            permits.set(scope.conversationKey, {
-                dispatchId,
-                token,
-                scope: scopeKey(scope),
-                revision,
-                prompt,
-                expiresAt: time + CONTINUATION_PERMIT_TTL_MS
-            });
-            return token;
-        },
-        claim(scope: GoalContinuationPermitScope, dispatchId: string, token: string, revision: number): { readonly prompt: string } | null {
-            const permit = getUnclaimedPermit(scope, dispatchId, revision);
-            if (!permit || permit.token !== token) return null;
-            permits.delete(scope.conversationKey);
-            return { prompt: permit.prompt };
-        },
-        invalidate(scope: GoalContinuationPermitScope, attempt: { dispatchId: string } | { revision: number }): void {
-            const permit = permits.get(scope.conversationKey);
-            if (
-                permit?.scope === scopeKey(scope) &&
-                ("dispatchId" in attempt ? permit.dispatchId === attempt.dispatchId : permit.revision === attempt.revision)
-            ) {
-                permits.delete(scope.conversationKey);
-            }
         }
     };
 }
@@ -539,7 +453,7 @@ export const GOAL_UI_HTML = `<!doctype html>
       post({
         id: ++proofRefreshId,
         method: "tools/call",
-        params: { name: "${qualifyWorkspaceTool("get_goal")}", arguments: { enrollmentProofFor: enrollment.enrollmentId } }
+        params: { name: "${qualifyWorkspaceTool(GOAL_ENROLLMENT_PROOF_TOOL)}", arguments: { enrollmentId: enrollment.enrollmentId } }
       });
       // Bounded, non-mutating retrieval of the same request. Late replies
       // from a prior attempt cannot replace the current enrollment identity.
@@ -581,7 +495,7 @@ export const GOAL_UI_HTML = `<!doctype html>
     }
   };
   const publishEnrollmentProof = (result, metadata) => {
-    if (closed || interrupted || result?.status !== "enrollment_pending") return false;
+    if (closed || interrupted || (result?.status !== "enrollment_pending" && result?.status !== "set")) return false;
     const enrollment = result.enrollment;
     const proof = metadata?.autodevEnrollmentProof;
     if (
@@ -609,7 +523,7 @@ export const GOAL_UI_HTML = `<!doctype html>
   // Both host delivery surfaces must recover a pending enrollment even when
   // the initial tool result arrives without its private proof metadata.
   const observePendingEnrollment = (result, ...metadata) => {
-    if (closed || interrupted || result?.status !== "enrollment_pending") return false;
+    if (closed || interrupted || (result?.status !== "enrollment_pending" && result?.status !== "set")) return false;
     if (metadata.some((meta) => publishEnrollmentProof(result, meta))) return true;
     const enrollment = result.enrollment;
     if (enrollmentProof && enrollmentProof.enrollmentId === enrollment?.enrollmentId &&
@@ -653,9 +567,8 @@ export const GOAL_UI_HTML = `<!doctype html>
     } else if (!interrupted && !closed && pendingEnrollment &&
       data.method === undefined && data.id === proofRefreshId) {
       const result = data.result?.structuredContent;
-      if (result?.enrollment?.enrollmentId === pendingEnrollment.enrollmentId &&
-          result.enrollment.expiresAt === pendingEnrollment.expiresAt) {
-        publishEnrollmentProof({ ...result, status: "enrollment_pending" }, data.result?._meta);
+      if (result?.proofReady === true) {
+        publishEnrollmentProof({ status: "enrollment_pending", enrollment: pendingEnrollment }, data.result?._meta);
       }
     } else if (closed) {
       return;

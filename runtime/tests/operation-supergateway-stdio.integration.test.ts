@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ChildProcess,spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -50,6 +50,14 @@ async function allocateLoopbackPort(): Promise<number> {
         server.close((error) => (error ? reject(error) : resolve()));
     });
     return address.port;
+}
+
+async function closeQuietly(close: () => Promise<void> | undefined): Promise<void> {
+    try {
+        await close?.();
+    } catch {
+        // A transport that already closed must not fail the assertions the test made about the stream.
+    }
 }
 
 async function stopProcess(process: ChildProcess | undefined): Promise<void> {
@@ -152,27 +160,26 @@ createInterface({input: process.stdin}).on("line", (line) => {
         })
     );
     const routeKey = (server: string) => chatgptPoolServerKey(role, server);
-    writeFileSync(
-        poolConfigPath,
-        JSON.stringify({
-            version: 1,
-            surface: { primaryRole: role, servers: Object.fromEntries(Object.keys(grants).map((server) => [server, { [role]: routeKey(server) }])) },
-            servers: Object.fromEntries(
-                Object.entries(catalogue).map(([server, launch]) => [
-                    routeKey(server),
-                    {
-                        kind: "stdio",
-                        server,
-                        ...launch,
-                        cwd: root,
-                        tools: grants[server as keyof typeof grants]
-                    }
-                ])
-            )
-        })
-    );
+    const poolConfig = {
+        version: 1,
+        surface: { primaryRole: role, servers: Object.fromEntries(Object.keys(grants).map((server) => [server, { [role]: routeKey(server) }])) },
+        servers: Object.fromEntries(
+            Object.entries(catalogue).map(([server, launch]) => [
+                routeKey(server),
+                {
+                    kind: "stdio",
+                    server,
+                    ...launch,
+                    cwd: root,
+                    tools: grants[server as keyof typeof grants]
+                }
+            ])
+        )
+    };
+    writeFileSync(poolConfigPath, JSON.stringify(poolConfig));
+    const supergatewayExecutable = resolveSupergateway(path.join(RUNTIME_ROOT, "src"));
     await assert.rejects(
-        probeSupergateway(resolveSupergateway(path.join(RUNTIME_ROOT, "src")), configPath, {
+        probeSupergateway(supergatewayExecutable, configPath, {
             HOME: root,
             CODEX_HOME: root,
             PATH: process.env.PATH ?? "/usr/bin:/bin"
@@ -243,19 +250,21 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         version: "1.0.0"
     });
 
-    let transport: StreamableHTTPClientTransport | undefined;
-    let gateway: ChildProcess | undefined;
-    let backendPool: Awaited<ReturnType<typeof startChatgptBackendPool>> | undefined;
+    const resources: {
+        transport?: StreamableHTTPClientTransport;
+        gateway?: ChildProcess;
+        backendPool?: Awaited<ReturnType<typeof startChatgptBackendPool>>;
+    } = {};
     t.after(async () => {
         try {
-            await client.close().catch(() => undefined);
-            await transport?.close().catch(() => undefined);
+            await closeQuietly(() => client.close());
+            await closeQuietly(() => resources.transport?.close());
         } finally {
             try {
-                await stopProcess(gateway);
+                await stopProcess(resources.gateway);
             } finally {
                 try {
-                    await backendPool?.close();
+                    await resources.backendPool?.close();
                 } finally {
                     rmSync(root, { recursive: true, force: true });
                 }
@@ -338,11 +347,12 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         ["autodev__list-model-providers", "autodev__update-provider-routing"]
     );
 
-    backendPool = await startChatgptBackendPool(JSON.parse(readFileSync(poolConfigPath, "utf8")), {
+    const backendPool = await startChatgptBackendPool(JSON.parse(readFileSync(poolConfigPath, "utf8")), {
         gatewayEnv: environment,
         secretEnv: environment,
         admission
     });
+    resources.backendPool = backendPool;
 
     const routeClient = new Client({ name: "autodev-role-route-check", version: "1.0.0" });
     const routeEndpoint = new URL(`http://127.0.0.1:${backendPool.port}/mcp/${chatgptPoolServerKey("orchestrator", MCP_SERVER_AUTODEV)}`);
@@ -358,13 +368,13 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
             "the production role-scoped AutoDev route must list its complete approved inventory"
         );
     } finally {
-        await routeClient.close().catch(() => undefined);
-        await routeTransport.close().catch(() => undefined);
+        await closeQuietly(() => routeClient.close());
+        await closeQuietly(() => routeTransport.close());
     }
 
     let logs = "";
     const executable = resolveSupergateway(path.join(REPOSITORY_ROOT, "runtime", "src"));
-    gateway = spawn(executable, ["--config", configPath, "--exitWithProcess", String(process.pid)], {
+    const gateway = spawn(executable, ["--config", configPath, "--exitWithProcess", String(process.pid)], {
         cwd: RUNTIME_ROOT,
         env: {
             ...environment,
@@ -373,6 +383,7 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
         },
         stdio: ["pipe", "pipe", "pipe"]
     });
+    resources.gateway = gateway;
     const recordLog = (chunk: Buffer | string): void => {
         logs = (logs + String(chunk)).slice(-MCP_STARTUP_STDERR_LIMIT);
     };
@@ -409,9 +420,10 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
     });
     assert.equal(unauthenticated.status, 401);
 
-    transport = new StreamableHTTPClientTransport(endpoint, {
+    const transport = new StreamableHTTPClientTransport(endpoint, {
         requestInit: { headers: { authorization: `Bearer ${apiKey}` } }
     });
+    resources.transport = transport;
     await client.connect(transport);
     const tools = await client.listTools();
     assert.equal(statSync(approvalRoot).mode & 0o777, 0o500, "gateway discovery must not chmod the approval root");

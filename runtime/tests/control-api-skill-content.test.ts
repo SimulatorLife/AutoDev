@@ -213,7 +213,7 @@ Write the release notes.
             const result = h.readPrompt("ship-notes");
             assert.equal(result.status, "found");
             if (result.status !== "found") {
-                throw new Error(`expected the ship-notes prompt to be found, received ${result.status}`);
+                throw new Error("the ship-notes prompt is missing, so its reconciliation cannot be read");
             }
             return { revision: result.detail.revision, status: result.detail.reconciliation.status };
         };

@@ -237,9 +237,7 @@ test("model-API discovery registers the routeable listing with the MiniMax Code 
     const operatorConfig = join(home, ".minimax", "config.yaml");
     const environment = { HOME: home, AUTODEV_HOME: autodevHome, AUTODEV_REPO_ROOT: REPOSITORY_ROOT, LATTICE_API_KEY: "fixture-secret" };
     const catalog = { ids: ["gemma-4-12b", "fresh-chat-model", "embeddings-gemma2-multimodal"] };
-    const adapter = modelApiModelAdapter(latticeRoute(), environment, async () =>
-        Response.json({ data: catalog.ids.map((id) => ({ id })) })
-    );
+    const adapter = modelApiModelAdapter(latticeRoute(), environment, async () => Response.json({ data: catalog.ids.map((id) => ({ id })) }));
     const signal = new AbortController().signal;
     assert.equal(adapter.exhaustive, true);
     assert.deepEqual(

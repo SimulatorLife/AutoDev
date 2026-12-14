@@ -7,11 +7,10 @@ Server Components, Server Actions, or other server-only code paths.
 
 - The service token is read from `process.env.AUTODEV_CONTROL_API_TOKEN`.
   It is never serialized to a client payload, log line, or error message.
-- The actor header is the canonical `LOCAL_CONTROL_API_ACTOR` exported by
+  The actor header is the canonical `LOCAL_CONTROL_API_ACTOR` exported by
   `@simulatorlife/autodev-core`. It is never read from any browser-supplied
   header or query parameter.
-
-If the upstream Control API is unavailable, this module returns a
+  f the upstream Control API is unavailable, this module returns a
 discriminated `ControlApiResult` so the UI can render a clear unavailable
 state instead of fabricating values.
 */
@@ -49,8 +48,14 @@ import {
     CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
+    CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
+    CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
@@ -101,11 +106,19 @@ import {
     controlApiModelsResponseSchema,
     type ControlApiPermissionsResponse,
     controlApiPermissionsResponseSchema,
+    controlApiPlaytestingActiveRunsOperationOutputSchema,
+    controlApiPlaytestingAnalysesResponseSchema,
+    controlApiPlaytestingAnalysisDispatchResponseSchema,
+    type ControlApiPlaytestingCapabilitiesOperationOutput,
+    controlApiPlaytestingCapabilitiesOperationOutputSchema,
     type ControlApiPlaytestingEntityMap,
     type ControlApiPlaytestingEpisodeDetailResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiPlaytestingPageResponse,
+    type ControlApiPlaytestingResource,
     controlApiPlaytestingPageResponseSchema,
+    type ControlApiPlaytestingReviewsResponse,
+    controlApiPlaytestingReviewsResponseSchema,
     type ControlApiPromptDetailResponse,
     controlApiPromptDetailResponseSchema,
     type ControlApiPromptsResponse,
@@ -656,8 +669,6 @@ export const CONTROL_API_PATHS = {
     prompts: "/control/prompts",
     workspaces: "/control/workspaces",
     playtesting: "/control/playtesting",
-    playtestingReadiness: "/control/playtesting/readiness",
-    playtestingInitialization: "/control/playtesting/initialize",
     operations: "/control/operations"
 } as const;
 
@@ -676,13 +687,73 @@ function createAutoDevelopmentOperationsClient(config: ControlApiConfig, options
 
 type AutoDevelopmentOperationsClient = ReturnType<typeof createAutoDevelopmentOperationsClient>;
 type PlaytestingListEpisodesOperation = AutoDevelopmentOperations["getPlaytestingListEpisodes"];
+type PlaytestingListHumanStudiesOperation = AutoDevelopmentOperations["getPlaytestingListHumanStudies"];
+type PlaytestingListReviewsOperation = AutoDevelopmentOperations["getPlaytestingListReviews"];
+type PlaytestingListBatchesOperation = AutoDevelopmentOperations["getPlaytestingListBatches"];
+type PlaytestingListComparisonsOperation = AutoDevelopmentOperations["getPlaytestingListComparisons"];
+type PlaytestingListBenchmarksOperation = AutoDevelopmentOperations["getPlaytestingListBenchmarks"];
+type PlaytestingListExperimentsOperation = AutoDevelopmentOperations["getPlaytestingListExperiments"];
+type PlaytestingFindingsOperation = AutoDevelopmentOperations["postPlaytestingFindings"];
 type PlaytestingReadEpisodeOperation = AutoDevelopmentOperations["getPlaytestingReadEpisode"];
+type PlaytestingCapabilitiesOperation = AutoDevelopmentOperations["postPlaytestingCapabilities"];
+type PlaytestingCapabilitiesOpenApiOutput = PlaytestingCapabilitiesOperation["responses"][200]["content"]["application/json"]["data"];
+type PlaytestingActiveRunsOperation = AutoDevelopmentOperations["postPlaytestingActiveRuns"];
+type PlaytestingListAnalystReviewRunsOperation = AutoDevelopmentOperations["getPlaytestingListAnalystReviewRuns"];
+type PlaytestingDispatchCrossSessionReviewOperation = AutoDevelopmentOperations["postPlaytestingDispatchCrossSessionReview"];
+export type PlaytestingCapabilitiesOutput = ControlApiPlaytestingCapabilitiesOperationOutput;
+type PlaytestingActiveRunsOpenApiOutput = PlaytestingActiveRunsOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingActiveRunsOutput = PlaytestingActiveRunsOpenApiOutput;
+export type PlaytestingAnalystRunsOutput =
+    PlaytestingListAnalystReviewRunsOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingAnalysisDispatchInput =
+    PlaytestingDispatchCrossSessionReviewOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingAnalysisDispatchOutput =
+    PlaytestingDispatchCrossSessionReviewOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingHumanStudiesQuery = NonNullable<PlaytestingListHumanStudiesOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingReviewsQuery = NonNullable<PlaytestingListReviewsOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingBatchesQuery = NonNullable<PlaytestingListBatchesOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingComparisonsQuery = NonNullable<PlaytestingListComparisonsOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingBenchmarksQuery = NonNullable<PlaytestingListBenchmarksOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingExperimentsQuery = NonNullable<PlaytestingListExperimentsOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingFindingsQuery = NonNullable<PlaytestingFindingsOperation["requestBody"]>["content"]["application/json"] & {
     readonly workspaceId: string;
 };
 export type PlaytestingEpisodeReadQuery = PlaytestingReadEpisodeOperation["parameters"]["query"] & {
     readonly workspaceId: string;
 };
+type PlaytestingRunOperation = AutoDevelopmentOperations["postPlaytestingRun"];
+type PlaytestingLookupRequestOperation = AutoDevelopmentOperations["postPlaytestingLookupRequest"];
+type PlaytestingWaitOperation = AutoDevelopmentOperations["postPlaytestingWait"];
+type PlaytestingCancelOperation = AutoDevelopmentOperations["postPlaytestingCancel"];
+type PlaytestingDecideComparisonOperation = AutoDevelopmentOperations["postPlaytestingDecideComparison"];
+export type PlaytestingRunInput = PlaytestingRunOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingRunOutput = PlaytestingRunOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingLookupRequestInput = PlaytestingLookupRequestOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingLookupRequestOutput =
+    PlaytestingLookupRequestOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingWaitInput = PlaytestingWaitOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingWaitOutput = PlaytestingWaitOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingCancelInput = PlaytestingCancelOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingCancelOutput = PlaytestingCancelOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingDecideComparisonInput =
+    PlaytestingDecideComparisonOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingDecideComparisonOutput =
+    PlaytestingDecideComparisonOperation["responses"][200]["content"]["application/json"]["data"];
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
 type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgentEnablement"];
 export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
@@ -803,6 +874,142 @@ export async function fetchPlaytestingEpisodes(
     return invalidResponse("Playtesting episodes", CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
 }
 
+async function fetchPlaytestingPageOperation<R extends ControlApiPlaytestingResource>(
+    resource: R,
+    workspaceId: string,
+    operation: IncurOperationRequest<unknown>,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
+        return invalidResponse("Playtesting " + resource, CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID);
+    }
+
+    const result = await fetchIncurOperation<unknown>(operation, config, options);
+    if (result.kind !== "ok") return result;
+
+    const parsed = controlApiPlaytestingPageResponseSchema(resource).safeParse(result.data);
+    if (parsed.success && parsed.data.workspaceId === workspaceId) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse(
+        "Playtesting " + resource,
+        CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
+        "autodev_control_playtesting_invalid_response"
+    );
+}
+
+export function fetchPlaytestingBatches(
+    request: PlaytestingBatchesQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["batches"]>>> {
+    return fetchPlaytestingPageOperation(
+        "batches",
+        request.workspaceId,
+        (client, signal) => client.GET("/playtesting/listBatches", { params: { query: request }, signal }),
+        config,
+        options
+    );
+}
+
+export function fetchPlaytestingComparisons(
+    request: PlaytestingComparisonsQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["comparisons"]>>> {
+    return fetchPlaytestingPageOperation(
+        "comparisons",
+        request.workspaceId,
+        (client, signal) => client.GET("/playtesting/listComparisons", { params: { query: request }, signal }),
+        config,
+        options
+    );
+}
+
+export function fetchPlaytestingBenchmarks(
+    request: PlaytestingBenchmarksQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["benchmarks"]>>> {
+    return fetchPlaytestingPageOperation(
+        "benchmarks",
+        request.workspaceId,
+        (client, signal) => client.GET("/playtesting/listBenchmarks", { params: { query: request }, signal }),
+        config,
+        options
+    );
+}
+
+export function fetchPlaytestingExperiments(
+    request: PlaytestingExperimentsQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["experiments"]>>> {
+    return fetchPlaytestingPageOperation(
+        "experiments",
+        request.workspaceId,
+        (client, signal) => client.GET("/playtesting/listExperiments", { params: { query: request }, signal }),
+        config,
+        options
+    );
+}
+
+export function fetchPlaytestingHumanStudies(
+    request: PlaytestingHumanStudiesQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["human-studies"]>>> {
+    return fetchPlaytestingPageOperation(
+        "human-studies",
+        request.workspaceId,
+        (client, signal) => client.GET("/playtesting/listHumanStudies", { params: { query: request }, signal }),
+        config,
+        options
+    );
+}
+
+export async function fetchPlaytestingReviews(
+    request: PlaytestingReviewsQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingReviewsResponse>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
+        return invalidResponse("Playtesting reviews", CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID);
+    }
+
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) => client.GET("/playtesting/listReviews", { params: { query: request }, signal }),
+        config,
+        options
+    );
+    if (result.kind !== "ok") return result;
+
+    const parsed = controlApiPlaytestingReviewsResponseSchema.safeParse(result.data);
+    if (parsed.success && parsed.data.workspaceId === request.workspaceId) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse(
+        "Playtesting reviews",
+        CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
+        "autodev_control_playtesting_invalid_response"
+    );
+}
+
+export function fetchPlaytestingFindings(
+    request: PlaytestingFindingsQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap["findings"]>>> {
+    return fetchPlaytestingPageOperation(
+        "findings",
+        request.workspaceId,
+        (client, signal) => client.POST("/playtesting/findings", { body: request, signal }),
+        config,
+        options
+    );
+}
+
 export async function fetchPlaytestingEpisodeDetail(
     request: PlaytestingEpisodeReadQuery,
     config: ControlApiConfig,
@@ -825,6 +1032,191 @@ export async function fetchPlaytestingEpisodeDetail(
         return { kind: "ok", data: parsed.data };
     }
     return invalidResponse("Playtesting episode", CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
+}
+
+export async function fetchPlaytestingDataReadinessOperation(
+    workspaceId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions & { readonly retry?: boolean } = {}
+): Promise<ControlApiResult<unknown>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
+        return invalidResponse("Playtesting readiness", CONTROL_API_PLAYTESTING_READINESS_SCHEMA);
+    }
+
+    return fetchIncurOperation<unknown>(
+        (client, signal) =>
+            options.retry
+                ? client.POST("/playtesting/initializeData", { body: { workspaceId }, signal })
+                : client.GET("/playtesting/readDataReadiness", { params: { query: { workspaceId } }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+}
+
+export async function fetchPlaytestingCapabilities(
+    workspaceId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingCapabilitiesOutput>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
+        return invalidResponse("Playtesting capabilities", CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID);
+    }
+
+    const result = await fetchIncurOperation<PlaytestingCapabilitiesOpenApiOutput>(
+        (client, signal) => client.POST("/playtesting/capabilities", { body: { workspaceId }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+    if (result.kind !== "ok") return result;
+
+    const parsed = controlApiPlaytestingCapabilitiesOperationOutputSchema.safeParse(result.data);
+    if (parsed.success && parsed.data.workspaceId === workspaceId) {
+        return { kind: "ok", data: parsed.data };
+    }
+    return invalidResponse(
+        "Playtesting capabilities",
+        CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
+        "autodev_control_playtesting_invalid_response"
+    );
+}
+
+export async function fetchPlaytestingActiveRuns(
+    workspaceId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingActiveRunsOutput>> {
+    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
+        return invalidResponse("Playtesting active runs", CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID);
+    }
+
+    const result = await fetchIncurOperation<PlaytestingActiveRunsOpenApiOutput>(
+        (client, signal) => client.POST("/playtesting/activeRuns", { body: { workspaceId }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+    if (result.kind !== "ok") return result;
+
+    const parsed = controlApiPlaytestingActiveRunsOperationOutputSchema.safeParse(result.data);
+    if (parsed.success) return { kind: "ok", data: result.data };
+    return invalidResponse("Playtesting active runs", CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
+}
+
+export async function fetchPlaytestingAnalystRuns(
+    workspaceId: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingAnalystRunsOutput>> {
+    type ResponseBody = PlaytestingListAnalystReviewRunsOperation["responses"][200]["content"]["application/json"]["data"];
+    const result = await fetchIncurOperation<ResponseBody>(
+        (client, signal) => client.GET("/playtesting/listAnalystReviewRuns", { params: { query: { workspaceId } }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiPlaytestingAnalysesResponseSchema.safeParse(result.data);
+    if (parsed.success && parsed.data.workspaceId === workspaceId) return { kind: "ok", data: result.data };
+    return invalidResponse(
+        "Playtesting analyst status",
+        CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+        "autodev_control_playtesting_invalid_response"
+    );
+}
+
+export async function dispatchPlaytestingAnalysis(
+    request: PlaytestingAnalysisDispatchInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingAnalysisDispatchOutput>> {
+    type ResponseBody = PlaytestingDispatchCrossSessionReviewOperation["responses"][200]["content"]["application/json"]["data"];
+    const result = await fetchIncurOperation<ResponseBody>(
+        (client, signal) => client.POST("/playtesting/dispatchCrossSessionReview", { body: request, signal }),
+        config,
+        { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiPlaytestingAnalysisDispatchResponseSchema.safeParse(result.data);
+    if (!parsed.success) {
+        return invalidResponse(
+            "Playtesting analysis",
+            CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+            "autodev_control_playtesting_invalid_response"
+        );
+    }
+    const selected = new Set(request.episodeIds);
+    const accounted = [...parsed.data.packets, ...parsed.data.receipts];
+    if (
+        parsed.data.workspaceId !== request.workspaceId ||
+        parsed.data.requested !== request.episodeIds.length ||
+        accounted.some((entry) => !selected.has(entry.episodeId)) ||
+        (parsed.data.analysis !== null && parsed.data.analysis.requestedEpisodeIds.some((episodeId) => !selected.has(episodeId)))
+    ) {
+        return invalidResponse(
+            "Playtesting analysis",
+            CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+            "autodev_control_playtesting_invalid_response"
+        );
+    }
+    return { kind: "ok", data: result.data };
+}
+
+export function startPlaytestingRun(
+    request: PlaytestingRunInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingRunOutput>> {
+    return fetchIncurOperation<PlaytestingRunOutput>(
+        (client, signal) => client.POST("/playtesting/run", { body: request, signal }),
+        config,
+        { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+}
+
+export function lookupPlaytestingRequest(
+    request: PlaytestingLookupRequestInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingLookupRequestOutput>> {
+    return fetchIncurOperation<PlaytestingLookupRequestOutput>(
+        (client, signal) => client.POST("/playtesting/lookupRequest", { body: request, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+}
+
+export function waitForPlaytestingRun(
+    request: PlaytestingWaitInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingWaitOutput>> {
+    return fetchIncurOperation<PlaytestingWaitOutput>(
+        (client, signal) => client.POST("/playtesting/wait", { body: request, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+}
+
+export function cancelPlaytestingRun(
+    request: PlaytestingCancelInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingCancelOutput>> {
+    return fetchIncurOperation<PlaytestingCancelOutput>(
+        (client, signal) => client.POST("/playtesting/cancel", { body: request, signal }),
+        config,
+        { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
+}
+
+export function decidePlaytestingComparison(
+    request: PlaytestingDecideComparisonInput,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingDecideComparisonOutput>> {
+    return fetchIncurOperation<PlaytestingDecideComparisonOutput>(
+        (client, signal) => client.POST("/playtesting/decideComparison", { body: request, signal }),
+        config,
+        { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
+    );
 }
 
 export function controlApiFailureCode(result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>): string {

@@ -443,6 +443,181 @@ test("a grant with no launchable command still serves an empty tools/list", asyn
     assert.deepEqual((await client.listTools()).tools, []);
 });
 
+test(
+    "[host] Incur command help, OpenAPI, MCP task schema, validation and handler stay aligned",
+    {
+        skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")
+    },
+    async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-incur-parity-"));
+        const scope = scopeFixture(root);
+        const taskDirectory = taskDirectoryFixture();
+        const operation: CommandDefinition = {
+            ...fixture,
+            description: "Print an approved message.",
+            args: ["%s", "{message}"],
+            parameters: {
+                message: {
+                    type: "string",
+                    description: "Message to print.",
+                    minLength: 1,
+                    maxLength: 80
+                }
+            }
+        };
+        const cancellableOperation: CommandDefinition = {
+            ...fixture,
+            description: "Wait for request cancellation.",
+            executable: "sh",
+            args: ["-c", "printf started > started; sleep 10; printf late > late"],
+            timeoutMs: 15_000,
+            parameters: {}
+        };
+        let heldLeases = 0;
+        const created = createCommandsMcpServer({
+            role: "worker",
+            workspaceId: null,
+            catalogue: parseCommandCatalogue({
+                version: 1,
+                commands: { typecheck: operation, test: cancellableOperation }
+            }),
+            scope,
+            taskDirectory,
+            isAuthorized: () => true,
+            tryAcquireWorkspace: () => {
+                heldLeases += 1;
+                return inertLease(() => {
+                    heldLeases -= 1;
+                });
+            }
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: "incur-command-parity-test", version: "1.0.0" });
+        try {
+            await created.server.connect(serverTransport);
+            await client.connect(clientTransport);
+
+            let help = "";
+            await created.cli.serve(["--help"], {
+                stdout: (chunk) => {
+                    help += chunk;
+                },
+                exit: () => {}
+            });
+            assert.match(help, /typecheck/u);
+            assert.match(help, /Print an approved message/u);
+
+            const openApiResponse = await created.cli.fetch(new Request("http://commands/openapi.json"));
+            assert.equal(openApiResponse.status, 200);
+            const openApi = (await openApiResponse.json()) as {
+                paths: Record<
+                    string,
+                    {
+                        post?: {
+                            summary?: string;
+                            requestBody?: {
+                                content?: Record<string, { schema?: { properties?: Record<string, unknown>; required?: string[] } }>;
+                            };
+                        };
+                    }
+                >;
+            };
+            const httpOperation = openApi.paths["/typecheck"]?.post;
+            assert.ok(httpOperation);
+            const apiInputSchema = httpOperation.requestBody?.content?.["application/json"]?.schema;
+            assert.ok(apiInputSchema);
+
+            const { tools } = await client.listTools();
+            const taskTool = tools.find((tool) => tool.name === "typecheck");
+            assert.ok(taskTool);
+            assert.equal(taskTool.description, httpOperation.summary);
+            assert.deepEqual(taskTool.inputSchema.properties, apiInputSchema.properties);
+            assert.deepEqual(taskTool.inputSchema.required, apiInputSchema.required);
+
+            const cliOutput: string[] = [];
+            await created.cli.serve(["typecheck", "--message", "cli-path", "--json"], {
+                stdout: (chunk) => {
+                    cliOutput.push(chunk);
+                },
+                exit: () => {}
+            });
+            const cliResult = JSON.parse(cliOutput.join("")) as CommandResult;
+            assert.equal(cliResult.status, "succeeded");
+            assert.equal(cliResult.stdout, "cli-path");
+
+            const apiResponse = await created.cli.fetch(
+                new Request("http://commands/typecheck", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ message: "api-path" })
+                })
+            );
+            assert.equal(apiResponse.status, 200);
+            const apiEnvelope = (await apiResponse.json()) as { ok: boolean; data?: CommandResult };
+            assert.equal(apiEnvelope.ok, true);
+            assert.equal(apiEnvelope.data?.status, "succeeded");
+            assert.equal(apiEnvelope.data?.stdout, "api-path");
+
+            const taskResult = await client.callTool({ name: "typecheck", arguments: { message: "task-path" } });
+            assert.notEqual(taskResult.isError, true, JSON.stringify(taskResult));
+            const taskOutput = taskResult.structuredContent as unknown as CommandResult;
+            assert.equal(taskOutput.status, "succeeded");
+            assert.equal(taskOutput.stdout, "task-path");
+
+            const invalidApi = await created.cli.fetch(
+                new Request("http://commands/typecheck", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ message: "" })
+                })
+            );
+            assert.equal(invalidApi.status, 400);
+            const invalidCliOutput: string[] = [];
+            let invalidCliExitCode: number | undefined;
+            await created.cli.serve(["typecheck", "--message", "", "--json"], {
+                stdout: (chunk) => {
+                    invalidCliOutput.push(chunk);
+                },
+                exit: (code) => {
+                    invalidCliExitCode = code;
+                }
+            });
+            assert.equal(invalidCliExitCode, 1);
+            assert.match(invalidCliOutput.join(""), /VALIDATION_ERROR/u);
+            const invalidTask = await client.callTool({ name: "typecheck", arguments: { message: "" } });
+            assert.equal(invalidTask.isError, true);
+
+            const started = path.join(scope.workspace, "started");
+            const late = path.join(scope.workspace, "late");
+            const requestController = new AbortController();
+            const cancelledRequest = created.cli.fetch(
+                new Request("http://commands/test", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: "{}",
+                    signal: requestController.signal
+                })
+            );
+            assert.equal(await isFilePresent(started), true);
+            requestController.abort();
+            const cancelledResponse = await cancelledRequest;
+            assert.equal(cancelledResponse.status, 200);
+            const cancelledEnvelope = (await cancelledResponse.json()) as { data: CommandResult };
+            assert.equal(cancelledEnvelope.data.status, "cancelled");
+            for (let attempt = 0; attempt < 200 && heldLeases > 0; attempt += 1) {
+                await delay(25);
+            }
+            assert.equal(heldLeases, 0);
+            assert.equal(existsSync(late), false);
+        } finally {
+            await created.close();
+            await client.close();
+            rmSync(root, { recursive: true, force: true });
+            rmSync(taskDirectory, { recursive: true, force: true });
+        }
+    }
+);
+
 /**
 A private directory for one scope's durable task records.
 */

@@ -111,9 +111,7 @@ test("authenticated Incur operations traverse the Control API over loopback HTTP
     let server: LoopbackServer;
     try {
         server = await startLoopbackServer(async (request, response, pathname) =>
-            (await didHandleControlApiRequest(request, response, pathname, { repositoryRoot: REPOSITORY_ROOT }))
-                ? "handled"
-                : "unhandled"
+            (await didHandleControlApiRequest(request, response, pathname, { repositoryRoot: REPOSITORY_ROOT })) ? "handled" : "unhandled"
         );
     } catch (error) {
         restoreEnvironment();
@@ -230,9 +228,7 @@ test("didHandleControlApiRequest authenticates before injecting a test Incur str
     try {
         server = await startLoopbackServer(async (request, response, pathname) => {
             if (request.headers.authorization === "Bearer " + SERVICE_TOKEN) {
-                response.once("close", () =>
-                    responseClosed.resolve({ destroyed: response.destroyed, writableEnded: response.writableEnded })
-                );
+                response.once("close", () => responseClosed.resolve({ destroyed: response.destroyed, writableEnded: response.writableEnded }));
             }
             const handled = await didHandleControlApiRequest(request, response, pathname, {
                 repositoryRoot: REPOSITORY_ROOT,

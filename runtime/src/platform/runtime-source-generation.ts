@@ -50,7 +50,7 @@ import {
     isRuntimeSourceGenerationName,
     RUNTIME_SOURCE_GENERATION_PREFIX,
     runtimeSourceGenerationName,
-    runtimeSourceGenerationNameMatchesTree,
+    isRuntimeSourceGenerationNameMatchingTree,
     type RuntimeSourceTree
 } from "../shared/runtime-source-release.ts";
 import { ingressGenerationsStateFile } from "./install-state.ts";
@@ -177,9 +177,9 @@ function generationForTree(codexHome: string, contentName: string, tree: Runtime
     if (runtimeGenerationMatchesTree(target, tree)) return contentName;
 
     const current = currentRuntimeSourceGeneration(codexHome);
-    if (current !== null && current !== contentName && runtimeSourceGenerationNameMatchesTree(current, tree) && runtimeGenerationMatchesTree(path.join(codexHome, current), tree)) return current;
+    if (current !== null && current !== contentName && isRuntimeSourceGenerationNameMatchingTree(current, tree) && runtimeGenerationMatchesTree(path.join(codexHome, current), tree)) return current;
     const incarnations = readdirSync(codexHome)
-        .filter((name) => name !== current && name !== contentName && runtimeSourceGenerationNameMatchesTree(name, tree))
+        .filter((name) => name !== current && name !== contentName && isRuntimeSourceGenerationNameMatchingTree(name, tree))
         .sort();
     for (const incarnation of incarnations) {
         if (runtimeGenerationMatchesTree(path.join(codexHome, incarnation), tree)) return incarnation;

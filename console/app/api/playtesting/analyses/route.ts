@@ -1,16 +1,19 @@
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { controlApiReadResponse, jsonErrorResponse } from "../../../../src/lib/server/api-response.ts";
-import { controlApiFailureCode, readControlApiConfig } from "../../../../src/lib/server/control-api.ts";
+import {
+    controlApiFailureCode,
+    dispatchPlaytestingAnalysis,
+    fetchPlaytestingAnalystRuns,
+    type PlaytestingAnalysisDispatchInput,
+    readControlApiConfig
+} from "../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
-import { listPlaytestingAnalyses, requestPlaytestingAnalysis } from "../../../playtesting/playtesting-server.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const MAX_BODY_BYTES = 64 * 1024;
-const WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
-const EPISODE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/u;
 const ALLOWED_FIELDS = new Set(["workspaceId", "episodeIds", "requireFindings"]);
 
 /**
@@ -26,40 +29,38 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (form === null || form.keys().some((key) => !ALLOWED_FIELDS.has(key))) {
         return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The playtesting analysis form is invalid.");
     }
-    const parameters = form;
-    const workspaceId = parameters.get("workspaceId")?.trim() ?? "";
-    const rawSelection = parameters.get("episodeIds");
-    if (rawSelection === null || !WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        return jsonErrorResponse(
-            400,
-            "autodev_console_playtesting_invalid_request",
-            "A canonical workspaceId and an explicit session selection are required."
-        );
+
+    const workspaceIds = form.getAll("workspaceId");
+    const selections = form.getAll("episodeIds");
+    const findingsFlags = form.getAll("requireFindings");
+    if (workspaceIds.length !== 1 || selections.length !== 1 || findingsFlags.length > 1) {
+        return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The playtesting analysis form is invalid.");
     }
     let episodeIds: readonly string[];
     try {
-        const parsed: unknown = JSON.parse(rawSelection);
-        if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((id) => typeof id !== "string" || !EPISODE_ID_PATTERN.test(id))) {
+        const parsed: unknown = JSON.parse(selections[0]!);
+        if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
             return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The session selection is malformed.");
         }
         episodeIds = parsed;
     } catch {
         return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The session selection is malformed.");
     }
-    // A findings request is a different job from a hypothesis review, so the
-    // operator states which one they want. The flag is read strictly: a value
-    // that is neither "true" nor "false" is a malformed request, not a
-    // request for a hypothesis review.
-    const rawRequireFindings = parameters.get("requireFindings");
-    if (rawRequireFindings !== null && !["true", "false"].includes(rawRequireFindings)) {
+
+    const rawRequireFindings = findingsFlags[0];
+    if (rawRequireFindings !== undefined && rawRequireFindings !== "true" && rawRequireFindings !== "false") {
         return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The findings request flag is malformed.");
     }
-    const isRequireFindings = rawRequireFindings === "true";
+    const operationInput: PlaytestingAnalysisDispatchInput = {
+        workspaceId: workspaceIds[0]!,
+        episodeIds: [...episodeIds],
+        ...(rawRequireFindings !== undefined && { requireFindings: rawRequireFindings === "true" })
+    };
     const config = readControlApiConfig();
     if (!config) {
         return jsonErrorResponse(503, "autodev_console_control_api_unavailable", "The server-side Control API credential is not configured.");
     }
-    const result = await requestPlaytestingAnalysis(workspaceId, episodeIds, config, { requireFindings: isRequireFindings });
+    const result = await dispatchPlaytestingAnalysis(operationInput, config, { signal: request.signal });
     if (result.kind !== "ok") {
         return jsonErrorResponse(
             result.kind === "http-error" || result.kind === "unauthorized" ? result.status : result.kind === "unreachable" ? 503 : 502,
@@ -81,8 +82,8 @@ Workspace-scoped status for the Runtime-owned analyst task list.
 */
 export async function GET(request: NextRequest): Promise<NextResponse> {
     const values = request.nextUrl.searchParams.getAll("workspaceId");
-    const workspaceId = values[0]?.trim() ?? "";
-    if (values.length !== 1 || request.nextUrl.searchParams.keys().some((key) => key !== "workspaceId") || !WORKSPACE_ID_PATTERN.test(workspaceId)) {
+    const workspaceId = values[0] ?? "";
+    if (values.length !== 1 || request.nextUrl.searchParams.keys().some((key) => key !== "workspaceId")) {
         return jsonErrorResponse(
             400,
             "autodev_console_playtesting_invalid_request",
@@ -93,6 +94,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (!config) {
         return jsonErrorResponse(503, "autodev_console_control_api_unavailable", "The server-side Control API credential is not configured.");
     }
-    const result = await listPlaytestingAnalyses(workspaceId, config);
+    const result = await fetchPlaytestingAnalystRuns(workspaceId, config, { signal: request.signal });
     return controlApiReadResponse(result);
 }

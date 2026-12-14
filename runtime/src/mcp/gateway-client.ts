@@ -17,6 +17,7 @@ import path from "node:path";
 
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
     InitializeResultSchema,
     isInitializeRequest,
@@ -56,6 +57,15 @@ export interface GatewayClientContext {
     readonly server: string;
     readonly env: NodeJS.ProcessEnv;
     readonly cwd: string;
+}
+
+/**
+The transport callbacks the MCP SDK's Transport contract defines.
+*/
+interface TransportCallbacks {
+    readonly onclose?: () => void;
+    readonly onerror?: (error: Error) => void;
+    readonly onmessage?: (message: JSONRPCMessage) => void;
 }
 
 /**
@@ -117,6 +127,14 @@ export function resolveGatewayClient(context: GatewayClientContext): {
             return grant;
         }
     };
+}
+
+/**
+The MCP SDK's Transport contract reports through callback properties rather
+than EventTarget events, so the handlers are installed as properties.
+*/
+function installTransportCallbacks(transport: Transport, callbacks: TransportCallbacks): void {
+    Object.assign(transport, callbacks);
 }
 
 /**
@@ -204,13 +222,8 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         resolveClosed();
     };
     const sendLocal = (message: JSONRPCMessage): void => {
-        if (!isStopping) {
-            void Promise.resolve()
-                .then(() => {
-                    if (!isStopping) return local.send(message);
-                })
-                .catch(stop);
-        }
+        if (isStopping) return;
+        void Promise.try(() => local.send(message)).catch(stop);
     };
     /**
   A transport whose events count only while it is the current upstream: a
@@ -222,21 +235,22 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                 headers: { Authorization: `Bearer ${connection.key}` }
             }
         });
-        // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK transports expose an onclose callback property, not EventTarget.
-        transport.onclose = () => {
-            if (transport === upstream) stop();
-        };
-        transport.onerror = (error) => {
-            if (!isStopping && transport === upstream) {
-                // The client's own log is what an operator reads when a server
-                // never comes up, so it carries the same specific reason the
-                // client receives.
-                writeErrorLine(
-                    `autodev mcp gateway: ${unpublishedSurfaceFailure(context, connection.role, error) ?? remoteTransportErrorMessage(error)}`
-                );
-            }
-        };
-        transport.onmessage = onMessage;
+        installTransportCallbacks(transport, {
+            onclose: () => {
+                if (transport === upstream) stop();
+            },
+            onerror: (error) => {
+                if (!isStopping && transport === upstream) {
+                    // The client's own log is what an operator reads when a server
+                    // never comes up, so it carries the same specific reason the
+                    // client receives.
+                    writeErrorLine(
+                        `autodev mcp gateway: ${unpublishedSurfaceFailure(context, connection.role, error) ?? remoteTransportErrorMessage(error)}`
+                    );
+                }
+            },
+            onmessage: onMessage
+        });
         return transport;
     };
     const relay = (message: JSONRPCMessage): void => {
@@ -310,21 +324,19 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             await upstream.send(withGrant(message, connection.grant(), connection.attributionContext));
         }
     };
-    // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK transports expose an onclose callback property, not EventTarget.
-    local.onclose = stop;
-    local.onerror = stop;
-    local.onmessage = (message) => {
-        if (isStopping) return;
-        if (isInitializeRequest(message) && "id" in message) {
-            initializeRequest = message as JSONRPCRequest;
-            initializeId = message.id as RequestId;
-        }
-        // A synchronous grant-renewal failure belongs to the same request error
-        // path as an asynchronous SDK send failure. Only a message the gateway
-        // refused for an expired session is sent again; never an uncertain call.
-        void Promise.resolve()
-            .then(() => forward(message))
-            .catch((error: unknown) => {
+    installTransportCallbacks(local, {
+        onclose: stop,
+        onerror: stop,
+        onmessage: (message) => {
+            if (isStopping) return;
+            if (isInitializeRequest(message) && "id" in message) {
+                initializeRequest = message as JSONRPCRequest;
+                initializeId = message.id as RequestId;
+            }
+            // A synchronous grant-renewal failure belongs to the same request error
+            // path as an asynchronous SDK send failure. Only a message the gateway
+            // refused for an expired session is sent again; never an uncertain call.
+            void Promise.try(() => forward(message)).catch((error: unknown) => {
                 if (!("id" in message) || !("method" in message)) return;
                 const unpublished = unpublishedSurfaceFailure(context, connection.role, error);
                 sendLocal({
@@ -336,7 +348,8 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                     }
                 });
             });
-    };
+        }
+    });
     // The pinned SDK's stdio transport listens to data/error, not stdin EOF.
     process.stdin.once("end", stop);
     process.stdin.once("close", stop);

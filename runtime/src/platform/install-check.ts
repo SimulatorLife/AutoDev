@@ -13,7 +13,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { requiredRemoteSecretNames } from "../config/render-chatgpt-supergateway.ts";
-import { runtimeSourceGenerationNameMatchesTree, type RuntimeSourceTree } from "../shared/runtime-source-release.ts";
+import { isRuntimeSourceGenerationNameMatchingTree, type RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { resolveRuntimeSourcePath } from "../shared/runtime-source-root.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { runCheckedCommandSync, runCommandSync } from "../shared/subprocess.ts";
@@ -259,7 +259,7 @@ export function checkRuntimeSourceGeneration(
     readonly nodeModules: boolean;
 } {
     const generation = currentRuntimeSourceGeneration(codexHome);
-    const isGeneration = generation !== null && runtimeSourceGenerationNameMatchesTree(generation, tree);
+    const isGeneration = generation !== null && isRuntimeSourceGenerationNameMatchingTree(generation, tree);
     const manifestPath = path.join(codexHome, RUNTIME_SOURCE_LINK, "package.json");
     const expectedManifest = tree.files.get("package.json");
     let isManifest = false;

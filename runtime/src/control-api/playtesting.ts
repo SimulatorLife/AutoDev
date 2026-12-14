@@ -1,31 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import {
-    CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
-    CONTROL_API_PLAYTESTING_RESOURCES,
-    type ControlApiPlaytestingEntityMap,
-    type ControlApiPlaytestingPageResponse,
-    type ControlApiPlaytestingResource,
-    type ControlApiPlaytestingReviewsResponse,
-    type ControlApiPlaytestingWindowResponse,
-    hasControlCharacters,
-    isPlaytestFindingId,
-    type PlaytestFinding,
-    type PlaytestJsonValue,
-    PLAYTESTS_BATCH_STATES,
-    PLAYTESTS_DECISION_STATUSES,
-    PLAYTESTS_EXPERIMENT_STATES,
-    PLAYTESTS_FINDING_STATUSES,
-    PLAYTESTS_HUMAN_INSTRUMENTS,
-    PLAYTESTS_SEVERITIES,
-    PLAYTESTS_VERIFICATION_STAGES
-} from "@simulatorlife/autodev-core";
+import { type ControlApiPlaytestingWindowResponse, hasControlCharacters, type PlaytestJsonValue } from "@simulatorlife/autodev-core";
 import { ConfigRepository } from "@simulatorlife/autodev-data";
-import {
-    PlaytestInvalidCursorError,
-    PlaytestRepository,
-    PlaytestSourceUnavailableError as DataUnavailableError
-} from "@simulatorlife/autodev-data/playtesting";
+import { PlaytestRepository, PlaytestSourceUnavailableError as DataUnavailableError } from "@simulatorlife/autodev-data/playtesting";
 
 import {
     PlaytestArtifactConfigError,
@@ -44,29 +21,9 @@ import { errorBody, sendJson } from "../router/proxy.ts";
 const CONTROL_PATH = "/control/playtesting/";
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 const ENTITY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
-const SHA_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
-const PAGE_LIMIT_PATTERN = /^[1-9]\d{0,2}$/u;
+const QUERY_VALUE_MAX_CHARS = 256;
 const STEP_PATTERN = /^(0|[1-9]\d{0,5})$/u;
-const FILTER_VALUE_MAX_CHARS = 256;
-const CURSOR_MAX_CHARS = 2048;
-const DEFAULT_PAGE_LIMIT = 50;
-const MAX_PAGE_LIMIT = 500;
-const COMMON_FILTERS = ["workspaceId", "limit", "cursor"] as const;
-const RESOURCE_FILTERS: Readonly<Record<PlaytestingReadResource, readonly string[]>> = {
-    batches: ["buildSha", "status"],
-    findings: ["severity", "status", "verificationStage", "evidenceStatus", "findingId"],
-    comparisons: ["benchmarkId", "experimentId", "decision"],
-    benchmarks: ["referenceBuildSha", "measurementVersion"],
-    experiments: ["benchmarkId", "state"],
-    "human-studies": ["benchmarkId", "instrument", "approved"],
-    reviews: ["episodeId", "kind"]
-};
-/**
-The two analyst review contracts; told apart by the schema they carry.
-*/
-const REVIEW_KINDS = ["discovery", "confirmatory"] as const;
 const WORKSPACE_ID_REQUIRED = "A valid workspaceId query parameter is required.";
-const FINDING_EVIDENCE_STATUSES = ["verified", "corroborated", "hypothesis", "not observed"] as const;
 
 /**
 The default Playtesting repository, the schema initialization it shares, and
@@ -107,11 +64,15 @@ export function warmupDefaultPlaytestingRepository(): Promise<PlaytestRepository
     return defaultPlaytestingRepositoryState.schema;
 }
 
-function startDefaultPlaytestingRepositoryWarmup(): void {
+export function startDefaultPlaytestingRepositoryWarmup(): void {
     void warmupDefaultPlaytestingRepository().catch(() => undefined);
 }
 
-function defaultPlaytestingRepositoryReadiness(): "initializing" | "ready" | "unavailable" {
+export function startDefaultPlaytestingRepositoryWarmupIfIdle(): void {
+    if (defaultPlaytestingRepositoryState.schemaState === "idle") startDefaultPlaytestingRepositoryWarmup();
+}
+
+export function defaultPlaytestingRepositoryReadiness(): "initializing" | "ready" | "unavailable" {
     return defaultPlaytestingRepositoryState.schemaState === "ready"
         ? "ready"
         : defaultPlaytestingRepositoryState.schemaState === "unavailable"
@@ -126,37 +87,25 @@ function getDefaultPlaytestingRepository(): Promise<PlaytestRepository> {
     return warmupDefaultPlaytestingRepository();
 }
 
-type PlaytestingReadResource = Exclude<ControlApiPlaytestingResource, "episodes"> | "reviews";
-type PlaytestingPageResource = Exclude<ControlApiPlaytestingResource, "episodes">;
-type PlaytestingRouteResource = ControlApiPlaytestingResource | "reviews";
-type FilterName = (typeof RESOURCE_FILTERS)[PlaytestingReadResource][number];
-
 /**
-The resources this Control API can read.
-
-`reviews` is not one of the paginated entity resources: a review is not
-an entity the Console selects and edits, it is the analyst's durable
-record about an episode. It has its own response envelope.
+The repository reads shared by Runtime-owned Playtesting operations.
 */
 export type PlaytestingReadRepository = Pick<
     PlaytestRepository,
-    "listBatches" | "listFindings" | "listComparisons" | "listBenchmarks" | "listExperiments" | "listHumanStudies" | "getEpisode" | "getBatch"
+    | "listBatches"
+    | "listFindings"
+    | "listComparisons"
+    | "listBenchmarks"
+    | "listExperiments"
+    | "listHumanStudies"
+    | "getEpisode"
+    | "getBatch"
 >;
 
 /**
-The persisted-review read.
-
-It is separate from the entity reads because the MCP has no use for it:
-the analyst dispatches a review by episode, it does not list the
-workspace's reviews. Only the Control API answers "what has the analyst
-concluded so far", and only that answer has to survive a restart.
+The episode projection needed by the binary evidence transport.
 */
-type PlaytestingReviewRepository = Pick<PlaytestRepository, "listReviews" | "countReviews">;
-
-/**
-Everything the Control API reads from the Playtesting store.
-*/
-export type PlaytestingControlRepository = PlaytestingReadRepository & PlaytestingReviewRepository;
+export type PlaytestingControlRepository = Pick<PlaytestRepository, "getEpisode">;
 
 export interface PlaytestingControlApiOptions {
     readonly repositoryRoot?: string;
@@ -171,8 +120,7 @@ export interface PlaytestingControlActor {
 }
 
 interface ParsedRoute {
-    readonly resource: PlaytestingRouteResource;
-    readonly id: string | null;
+    readonly id: string;
     readonly windowId: string | null;
     readonly mediaId: string | null;
 }
@@ -181,13 +129,6 @@ interface WindowRequest {
     readonly workspaceId: string;
     readonly startStep: number;
     readonly endStep: number;
-}
-
-interface PageRequest {
-    readonly workspaceId: string;
-    readonly limit: number;
-    readonly cursor?: string;
-    readonly filters: Readonly<Partial<Record<FilterName, string>>>;
 }
 
 function sendPlaytestingError(response: ServerResponse, status: number, code: string, message: string): void {
@@ -207,39 +148,18 @@ function decodeEntityId(value: string): string | null {
 function routeFor(pathname: string): ParsedRoute | null {
     if (!pathname.startsWith(CONTROL_PATH)) return null;
     const parts = pathname.slice(CONTROL_PATH.length).split("/");
-    if (parts.length === 1 && parts[0]) {
-        const resource = parts[0];
-        if (resource === "episodes") return null;
-        if (resource === "reviews") {
-            return {
-                resource: "reviews",
-                id: null,
-                windowId: null,
-                mediaId: null
-            };
-        }
-        if (!(CONTROL_API_PLAYTESTING_RESOURCES as readonly string[]).includes(resource)) {
-            return null;
-        }
-        return {
-            resource: resource as ControlApiPlaytestingResource,
-            id: null,
-            windowId: null,
-            mediaId: null
-        };
-    }
     if (parts.length === 4 && parts[0] === "episodes" && parts[1] && (parts[2] === "windows" || parts[2] === "media") && parts[3]) {
         const id = decodeEntityId(parts[1]);
         const assetId = decodeEntityId(parts[3]);
         if (id === null || assetId === null) return null;
         return parts[2] === "windows"
-            ? { resource: "episodes", id, windowId: assetId, mediaId: null }
-            : { resource: "episodes", id, windowId: null, mediaId: assetId };
+            ? { id, windowId: assetId, mediaId: null }
+            : { id, windowId: null, mediaId: assetId };
     }
     return null;
 }
 
-function oneValue(parameters: URLSearchParams, key: string, maximum = FILTER_VALUE_MAX_CHARS): string | undefined {
+function oneValue(parameters: URLSearchParams, key: string, maximum = QUERY_VALUE_MAX_CHARS): string | undefined {
     const values = parameters.getAll(key);
     if (values.length > 1) throw new TypeError(`Duplicate '${key}' query parameter.`);
     const value = values[0]?.trim();
@@ -247,73 +167,6 @@ function oneValue(parameters: URLSearchParams, key: string, maximum = FILTER_VAL
         throw new TypeError(`Invalid '${key}' query parameter.`);
     }
     return value;
-}
-
-function allowedFilterValues(resource: PlaytestingReadResource, name: string): readonly string[] | undefined {
-    if (name === "status") {
-        if (resource === "batches") return PLAYTESTS_BATCH_STATES;
-        if (resource === "findings") return PLAYTESTS_FINDING_STATUSES;
-    }
-    const domains: Readonly<Record<string, readonly string[]>> = {
-        severity: PLAYTESTS_SEVERITIES,
-        verificationStage: PLAYTESTS_VERIFICATION_STAGES,
-        evidenceStatus: FINDING_EVIDENCE_STATUSES,
-        decision: PLAYTESTS_DECISION_STATUSES,
-        state: PLAYTESTS_EXPERIMENT_STATES,
-        instrument: PLAYTESTS_HUMAN_INSTRUMENTS,
-        kind: REVIEW_KINDS
-    };
-    return domains[name];
-}
-
-function validateFilters(resource: PlaytestingReadResource, filters: Readonly<Partial<Record<FilterName, string>>>): void {
-    for (const [name, value] of Object.entries(filters)) {
-        if (value === undefined) continue;
-        const domain = allowedFilterValues(resource, name);
-        if (domain !== undefined && !domain.includes(value)) {
-            throw new TypeError(`Invalid '${name}' filter.`);
-        }
-        if ((name === "buildSha" || name === "referenceBuildSha") && !SHA_PATTERN.test(value)) {
-            throw new TypeError(`Invalid '${name}' filter.`);
-        }
-        if (name === "approved" && value !== "true" && value !== "false") {
-            throw new TypeError("Invalid 'approved' filter.");
-        }
-        if (name === "findingId" && !isPlaytestFindingId(value)) {
-            throw new TypeError("Invalid 'findingId' filter.");
-        }
-    }
-}
-
-function pageRequest(parameters: URLSearchParams, resource: PlaytestingReadResource): PageRequest {
-    const permitted = new Set<string>([...COMMON_FILTERS, ...RESOURCE_FILTERS[resource]]);
-    for (const key of parameters.keys()) {
-        if (!permitted.has(key)) throw new TypeError(`Unknown '${key}' query parameter.`);
-    }
-
-    const workspaceId = oneValue(parameters, "workspaceId");
-    if (!workspaceId || !WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        throw new TypeError(WORKSPACE_ID_REQUIRED);
-    }
-    const limitText = oneValue(parameters, "limit");
-    const limit = limitText === undefined ? DEFAULT_PAGE_LIMIT : Number(limitText);
-    if (limitText !== undefined && (!PAGE_LIMIT_PATTERN.test(limitText) || limit > MAX_PAGE_LIMIT)) {
-        throw new TypeError("'limit' must be an integer between 1 and 500.");
-    }
-    const cursor = oneValue(parameters, "cursor", CURSOR_MAX_CHARS);
-    const filters: Partial<Record<FilterName, string>> = {};
-    const filterNames = RESOURCE_FILTERS[resource];
-    for (const name of filterNames) {
-        const value = oneValue(parameters, name);
-        if (value !== undefined) filters[name as FilterName] = value;
-    }
-    validateFilters(resource, filters);
-    return {
-        workspaceId,
-        limit,
-        ...(cursor !== undefined && { cursor }),
-        filters
-    };
 }
 
 function episodeDetailWorkspace(parameters: URLSearchParams): string {
@@ -359,159 +212,6 @@ function windowRequest(parameters: URLSearchParams): WindowRequest {
     return { workspaceId, startStep, endStep };
 }
 
-function pageEnvelope<K extends ControlApiPlaytestingResource>(
-    workspaceId: string,
-    resource: K,
-    page: {
-        readonly rows: readonly ControlApiPlaytestingEntityMap[K][];
-        readonly total: number;
-        readonly nextCursor: string | null;
-    }
-): ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[K]> {
-    return {
-        schema: "autodev-control-playtesting-page-v1",
-        workspaceId,
-        resource,
-        readOnly: true,
-        page
-    };
-}
-
-function pageOptions(query: PageRequest) {
-    return {
-        limit: query.limit,
-        ...(query.cursor !== undefined && { cursor: query.cursor })
-    };
-}
-
-function readBatchPage(repository: PlaytestingReadRepository, query: PageRequest) {
-    const f = query.filters;
-    return repository.listBatches(
-        {
-            workspaceId: query.workspaceId,
-            ...(f.buildSha !== undefined && { buildSha: f.buildSha }),
-            ...(f.status !== undefined && {
-                status: f.status as (typeof PLAYTESTS_BATCH_STATES)[number]
-            })
-        },
-        pageOptions(query)
-    );
-}
-
-function readFindingPage(repository: PlaytestingReadRepository, query: PageRequest) {
-    const f = query.filters;
-    return repository.listFindings(
-        {
-            workspaceId: query.workspaceId,
-            ...(f.findingId !== undefined && { findingId: f.findingId }),
-            ...(f.severity !== undefined && {
-                severity: f.severity as PlaytestFinding["severity"]
-            }),
-            ...(f.status !== undefined && {
-                status: f.status as PlaytestFinding["status"]
-            }),
-            ...(f.verificationStage !== undefined && {
-                verificationStage: f.verificationStage as PlaytestFinding["verificationStage"]
-            }),
-            ...(f.evidenceStatus !== undefined && {
-                evidenceStatus: f.evidenceStatus as PlaytestFinding["evidenceStatus"]
-            })
-        },
-        pageOptions(query)
-    );
-}
-
-function readComparisonPage(repository: PlaytestingReadRepository, query: PageRequest) {
-    const f = query.filters;
-    return repository.listComparisons(
-        {
-            workspaceId: query.workspaceId,
-            ...(f.benchmarkId !== undefined && { benchmarkId: f.benchmarkId }),
-            ...(f.experimentId !== undefined && { experimentId: f.experimentId }),
-            ...(f.decision !== undefined && {
-                decision: f.decision as (typeof PLAYTESTS_DECISION_STATUSES)[number]
-            })
-        },
-        pageOptions(query)
-    );
-}
-
-function readBenchmarkPage(repository: PlaytestingReadRepository, query: PageRequest) {
-    const f = query.filters;
-    return repository.listBenchmarks(
-        {
-            workspaceId: query.workspaceId,
-            ...(f.referenceBuildSha !== undefined && {
-                referenceBuildSha: f.referenceBuildSha
-            }),
-            ...(f.measurementVersion !== undefined && {
-                measurementVersion: f.measurementVersion
-            })
-        },
-        pageOptions(query)
-    );
-}
-
-function readExperimentPage(repository: PlaytestingReadRepository, query: PageRequest) {
-    const f = query.filters;
-    return repository.listExperiments(
-        {
-            workspaceId: query.workspaceId,
-            ...(f.benchmarkId !== undefined && { benchmarkId: f.benchmarkId }),
-            ...(f.state !== undefined && {
-                state: f.state as (typeof PLAYTESTS_EXPERIMENT_STATES)[number]
-            })
-        },
-        pageOptions(query)
-    );
-}
-
-function readHumanStudyPage(repository: PlaytestingReadRepository, query: PageRequest) {
-    const f = query.filters;
-    return repository.listHumanStudies(
-        {
-            workspaceId: query.workspaceId,
-            ...(f.benchmarkId !== undefined && { benchmarkId: f.benchmarkId }),
-            ...(f.instrument !== undefined && {
-                instrument: f.instrument as (typeof PLAYTESTS_HUMAN_INSTRUMENTS)[number]
-            }),
-            ...(f.approved !== undefined && { approved: f.approved === "true" })
-        },
-        pageOptions(query)
-    );
-}
-
-async function readPage(
-    repository: PlaytestingReadRepository,
-    resource: PlaytestingPageResource,
-    query: PageRequest
-): Promise<ControlApiPlaytestingPageResponse<unknown>> {
-    switch (resource) {
-        case "batches": {
-            return pageEnvelope(query.workspaceId, resource, await readBatchPage(repository, query));
-        }
-        case "findings": {
-            return pageEnvelope(query.workspaceId, resource, await readFindingPage(repository, query));
-        }
-        case "comparisons": {
-            return pageEnvelope(query.workspaceId, resource, await readComparisonPage(repository, query));
-        }
-        case "benchmarks": {
-            return pageEnvelope(query.workspaceId, resource, await readBenchmarkPage(repository, query));
-        }
-        case "experiments": {
-            return pageEnvelope(query.workspaceId, resource, await readExperimentPage(repository, query));
-        }
-        case "human-studies": {
-            return pageEnvelope(query.workspaceId, resource, await readHumanStudyPage(repository, query));
-        }
-        default: {
-            const exhaustive: never = resource;
-            throw new TypeError("Unsupported Playtesting resource: " + exhaustive);
-        }
-    }
-}
-
 function didRespondQueryFailure(response: ServerResponse, error: unknown): true {
     sendPlaytestingError(
         response,
@@ -520,24 +220,6 @@ function didRespondQueryFailure(response: ServerResponse, error: unknown): true 
         error instanceof Error ? error.message : "Playtesting query is invalid."
     );
     return true;
-}
-
-function parseQuery(route: ParsedRoute, parameters: URLSearchParams, response: ServerResponse): PageRequest | WindowRequest | null {
-    try {
-        if (route.windowId !== null) return windowRequest(parameters);
-        if (route.mediaId !== null) {
-            return {
-                workspaceId: episodeDetailWorkspace(parameters),
-                limit: 1,
-                filters: {}
-            };
-        }
-        if (route.resource === "episodes") return null;
-        return pageRequest(parameters, route.resource);
-    } catch (error) {
-        didRespondQueryFailure(response, error);
-        return null;
-    }
 }
 
 function entryStep(value: unknown): number | null {
@@ -591,14 +273,14 @@ function parseWindowEntries(
 }
 
 async function readEpisodeWindow(
-    repository: PlaytestingReadRepository,
+    repository: PlaytestingControlRepository,
     route: ParsedRoute,
     query: WindowRequest,
     artifactStoreForWorkspace: (workspaceId: string) => PlaytestArtifactStore
 ): Promise<ControlApiPlaytestingWindowResponse | null> {
     const episodeId = route.id;
     const artifactId = route.windowId;
-    if (episodeId === null || artifactId === null) return null;
+    if (artifactId === null) return null;
     const episode = await repository.getEpisode(query.workspaceId, episodeId);
     if (episode === null || episode.trace?.id !== artifactId) return null;
     const store = artifactStoreForWorkspace(query.workspaceId);
@@ -650,14 +332,14 @@ function doesMatchImageSignature(mediaType: string, bytes: Uint8Array): boolean 
 }
 
 async function readEpisodeFrame(
-    repository: PlaytestingReadRepository,
+    repository: PlaytestingControlRepository,
     route: ParsedRoute,
     workspaceId: string,
     artifactStoreForWorkspace: (workspaceId: string) => PlaytestArtifactStore
 ): Promise<{ readonly mediaType: string; readonly bytes: Uint8Array } | null> {
     const episodeId = route.id;
     const mediaId = route.mediaId;
-    if (episodeId === null || mediaId === null) return null;
+    if (mediaId === null) return null;
     const episode = await repository.getEpisode(workspaceId, episodeId);
     const isEpisodeMedia =
         episode !== null &&
@@ -693,51 +375,15 @@ function sendFrame(response: ServerResponse, frame: { readonly mediaType: string
     response.end(Buffer.from(frame.bytes));
 }
 
-/**
-The workspace's persisted analyst reviews.
-
-The analyst-run envelope the Console also reads lives in the Runtime
-process, so it is lost on restart. A review is persisted, so this read
-is what lets a reader see what the analyst concluded after the Runtime
-that produced it has been replaced.
-*/
-async function readReviews(repository: PlaytestingControlRepository, query: PageRequest): Promise<ControlApiPlaytestingReviewsResponse> {
-    const f = query.filters;
-    const kind = f.kind;
-    const page = await repository.listReviews(
-        {
-            workspaceId: query.workspaceId,
-            ...(f.episodeId !== undefined && { episodeId: f.episodeId }),
-            ...(kind !== undefined && { kind: kind as "discovery" | "confirmatory" })
-        },
-        {
-            limit: query.limit,
-            ...(query.cursor !== undefined && { cursor: query.cursor })
-        }
-    );
-    return {
-        schema: "autodev-control-playtesting-reviews-v2",
-        workspaceId: query.workspaceId,
-        total: page.total,
-        rows: page.rows,
-        nextCursor: page.nextCursor
-    };
-}
-
 function readDataResponse(
     repository: PlaytestingControlRepository,
     route: ParsedRoute,
-    query: PageRequest | WindowRequest,
+    query: WindowRequest | { readonly workspaceId: string },
     artifactStoreForWorkspace: (workspaceId: string) => PlaytestArtifactStore
-): Promise<ControlApiPlaytestingPageResponse<unknown> | ControlApiPlaytestingWindowResponse | ControlApiPlaytestingReviewsResponse | null> {
-    if (route.resource === "reviews") {
-        return "limit" in query ? readReviews(repository, query) : Promise.resolve(null);
-    }
+): Promise<ControlApiPlaytestingWindowResponse | null> {
     if (route.windowId !== null && "startStep" in query) {
         return readEpisodeWindow(repository, route, query, artifactStoreForWorkspace);
     }
-    if (route.resource === "episodes") return Promise.resolve(null);
-    if ("limit" in query) return readPage(repository, route.resource, query);
     return Promise.resolve(null);
 }
 
@@ -746,10 +392,6 @@ function isDataUnavailable(error: unknown): error is Error {
 }
 
 function didRespondDataFailure(response: ServerResponse, error: unknown): boolean {
-    if (error instanceof PlaytestInvalidCursorError) {
-        sendPlaytestingError(response, 400, "autodev_control_playtesting_invalid_cursor", error.message);
-        return true;
-    }
     if (isDataUnavailable(error)) {
         sendPlaytestingError(response, 503, "autodev_control_playtesting_source_unavailable", "The Playtesting data source is unavailable.");
         return true;
@@ -782,177 +424,28 @@ function didRespondDataFailure(response: ServerResponse, error: unknown): boolea
     return false;
 }
 
-function parseReadinessWorkspace(parameters: URLSearchParams, response: ServerResponse): string | null {
-    try {
-        for (const key of parameters.keys()) {
-            if (key !== "workspaceId") {
-                throw new TypeError(`Unknown '${key}' query parameter.`);
-            }
-        }
-        const workspaceId = oneValue(parameters, "workspaceId");
-        if (!workspaceId || !WORKSPACE_ID_PATTERN.test(workspaceId)) {
-            throw new TypeError(WORKSPACE_ID_REQUIRED);
-        }
-        return workspaceId;
-    } catch (error) {
-        sendPlaytestingError(
-            response,
-            400,
-            "autodev_control_playtesting_invalid_request",
-            error instanceof Error ? error.message : "Invalid readiness request."
-        );
-        return null;
-    }
-}
-
-function readinessWorkspaceId(parameters: URLSearchParams, response: ServerResponse, options: PlaytestingControlApiOptions): string | null {
-    const workspaceId = parseReadinessWorkspace(parameters, response);
-    if (workspaceId === null) return null;
-    const readWorkspaceCatalog = options.readWorkspaceCatalog ?? (() => new ConfigRepository(options.repositoryRoot).readWorkspaceCatalog());
-    const catalog = readWorkspaceCatalog();
-    if (catalog.status !== "valid") {
-        sendPlaytestingError(
-            response,
-            503,
-            "autodev_control_playtesting_workspace_catalog_unavailable",
-            "The canonical workspace catalog is unavailable."
-        );
-        return null;
-    }
-    if (!doesWorkspaceExist(workspaceId, catalog)) {
-        sendPlaytestingError(response, 404, "autodev_control_playtesting_workspace_not_found", "The requested workspace was not found.");
-        return null;
-    }
-    return workspaceId;
-}
-
-function sendPlaytestingReadiness(response: ServerResponse, workspaceId: string, status: "initializing" | "ready"): void {
-    sendJson(
-        response,
-        200,
-        {
-            schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
-            workspaceId,
-            status
-        },
-        {
-            "cache-control": "no-store",
-            ...(status === "initializing" && { "retry-after": "1" })
-        }
-    );
-}
-
-function didHandlePlaytestingReadinessRequest(
-    request: IncomingMessage,
-    response: ServerResponse,
-    parameters: URLSearchParams,
-    actor: PlaytestingControlActor,
-    options: PlaytestingControlApiOptions
-): boolean {
-    if ((request.method ?? "GET") !== "GET") {
-        request.resume();
-        response.setHeader("allow", "GET");
-        sendPlaytestingError(response, 405, "autodev_control_playtesting_read_only", "Playtesting readiness is a GET-only resource.");
-        return true;
-    }
-    if (actor.role !== "viewer" && actor.role !== "operator") {
-        sendPlaytestingError(response, 403, "autodev_control_playtesting_forbidden", "Playtesting read access is not authorized.");
-        return true;
-    }
-    const workspaceId = readinessWorkspaceId(parameters, response, options);
-    if (workspaceId === null) return true;
-
-    if (options.repository !== undefined) {
-        sendPlaytestingReadiness(response, workspaceId, "ready");
-        return true;
-    }
-    if (defaultPlaytestingRepositoryState.schemaState === "idle") {
-        startDefaultPlaytestingRepositoryWarmup();
-    }
-    const status = defaultPlaytestingRepositoryReadiness();
-    if (status === "unavailable") {
-        sendPlaytestingError(
-            response,
-            503,
-            "autodev_control_playtesting_source_unavailable",
-            "The Playtesting Data source could not initialize its schema. An operator can retry initialization."
-        );
-        return true;
-    }
-    sendPlaytestingReadiness(response, workspaceId, status);
-    return true;
-}
-
-function didHandlePlaytestingInitializationRequest(
-    request: IncomingMessage,
-    response: ServerResponse,
-    parameters: URLSearchParams,
-    actor: PlaytestingControlActor,
-    options: PlaytestingControlApiOptions
-): boolean {
-    if ((request.method ?? "GET") !== "POST") {
-        request.resume();
-        response.setHeader("allow", "POST");
-        sendPlaytestingError(
-            response,
-            405,
-            "autodev_control_playtesting_initialization_method_not_allowed",
-            "Playtesting schema initialization accepts POST only."
-        );
-        return true;
-    }
-    if (actor.role !== "operator") {
-        sendPlaytestingError(
-            response,
-            403,
-            "autodev_control_playtesting_initialization_forbidden",
-            "Only an operator can retry Playtesting schema initialization."
-        );
-        request.resume();
-        return true;
-    }
-    const hasBody =
-        request.headers["transfer-encoding"] !== undefined ||
-        (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0");
-    if (hasBody) {
-        request.resume();
-        sendPlaytestingError(
-            response,
-            400,
-            "autodev_control_playtesting_invalid_request",
-            "Playtesting schema initialization does not accept a request body."
-        );
-        return true;
-    }
-    const workspaceId = readinessWorkspaceId(parameters, response, options);
-    if (workspaceId === null) return true;
-    if (options.repository !== undefined) {
-        sendPlaytestingReadiness(response, workspaceId, "ready");
-        return true;
-    }
-    startDefaultPlaytestingRepositoryWarmup();
-    const status = defaultPlaytestingRepositoryReadiness();
-    if (status === "unavailable") {
-        sendPlaytestingError(
-            response,
-            503,
-            "autodev_control_playtesting_source_unavailable",
-            "The Playtesting Data source could not initialize its schema."
-        );
-        return true;
-    }
-    sendPlaytestingReadiness(response, workspaceId, status);
-    return true;
-}
+type EpisodeRequest = WindowRequest | { readonly workspaceId: string };
 
 function playtestingReadQuery(
     response: ServerResponse,
     route: ParsedRoute,
     parameters: URLSearchParams,
     options: PlaytestingControlApiOptions
-): PageRequest | WindowRequest | null {
-    const query = parseQuery(route, parameters, response);
-    if (query === null) return null;
+): EpisodeRequest | null {
+    let query: EpisodeRequest;
+    try {
+        if (route.windowId !== null) {
+            query = windowRequest(parameters);
+        } else if (route.mediaId !== null) {
+            query = { workspaceId: episodeDetailWorkspace(parameters) };
+        } else {
+            return null;
+        }
+    } catch (error) {
+        didRespondQueryFailure(response, error);
+        return null;
+    }
+
     const readWorkspaceCatalog = options.readWorkspaceCatalog ?? (() => new ConfigRepository(options.repositoryRoot).readWorkspaceCatalog());
     const catalog = readWorkspaceCatalog();
     if (catalog.status !== "valid") {
@@ -1060,11 +553,5 @@ export function didHandlePlaytestingControlApiRequest(
 ): Promise<boolean> {
     const parsed = requestParameters(request, pathname);
     if (!parsed.pathname.startsWith(CONTROL_PATH)) return Promise.resolve(false);
-    if (parsed.pathname === `${CONTROL_PATH}readiness`) {
-        return Promise.resolve(didHandlePlaytestingReadinessRequest(request, response, parsed.params, actor, options));
-    }
-    if (parsed.pathname === `${CONTROL_PATH}initialize`) {
-        return Promise.resolve(didHandlePlaytestingInitializationRequest(request, response, parsed.params, actor, options));
-    }
     return didServePlaytestingResourceRead(request, response, parsed.pathname, actor, options);
 }

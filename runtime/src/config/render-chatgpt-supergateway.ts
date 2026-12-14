@@ -13,6 +13,7 @@ import {
     type PooledBackendSpec
 } from "../mcp/chatgpt-backend-pool.ts";
 import { WORKSPACE_CONTROL_SERVER, WORKSPACE_CONTROL_TOOLS } from "../mcp/workspace-control.ts";
+import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 import { hasRoleContract, roleContract } from "../shared/execution-contract.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import {
@@ -194,8 +195,12 @@ const WORKSPACE_DEPENDENT_SERVERS: ReadonlySet<string> = new Set([
     MCP_SERVER_XACPX
 ]);
 
+function hasWorkspaceDependentGrant(entries: readonly ValidatedExternalServer[]): boolean {
+    return entries.some((entry) => entry.poolSpec.kind === "stdio" && WORKSPACE_DEPENDENT_SERVERS.has(entry.name));
+}
+
 function workspaceControlEntry(role: string, entries: readonly ValidatedExternalServer[]): ValidatedExternalServer | null {
-    if (entries.every((entry) => entry.poolSpec.kind !== "stdio" || !WORKSPACE_DEPENDENT_SERVERS.has(entry.name))) return null;
+    if (!hasWorkspaceDependentGrant(entries)) return null;
     if (entries.some((entry) => entry.name === WORKSPACE_CONTROL_SERVER || entry.toolPrefix === WORKSPACE_CONTROL_SERVER + "__")) {
         throw new Error("Reserved gateway workspace lifecycle namespace");
     }
@@ -208,6 +213,25 @@ function workspaceControlEntry(role: string, entries: readonly ValidatedExternal
             server: WORKSPACE_CONTROL_SERVER,
             role,
             tools: [...WORKSPACE_CONTROL_TOOLS]
+        }
+    };
+}
+
+function workspaceGoalEntry(role: string, entries: readonly ValidatedExternalServer[]): ValidatedExternalServer | null {
+    if (!hasWorkspaceDependentGrant(entries)) return null;
+    const toolPrefix = WORKSPACE_GOAL_SERVER.replaceAll("-", "_") + "__";
+    if (entries.some((entry) => entry.name === WORKSPACE_GOAL_SERVER || entry.toolPrefix === toolPrefix)) {
+        throw new Error("Reserved gateway workspace goal namespace");
+    }
+    return {
+        name: WORKSPACE_GOAL_SERVER,
+        toolPrefix,
+        tools: [...WORKSPACE_GOAL_TOOL_NAMES],
+        poolSpec: {
+            kind: "workspace-goals",
+            server: WORKSPACE_GOAL_SERVER,
+            role,
+            tools: [...WORKSPACE_GOAL_TOOL_NAMES]
         }
     };
 }
@@ -396,7 +420,11 @@ function resolveRoleSurfaces(
     return surfaces.map((surface) => {
         const resolved = resolveValidatedExternalServers(catalogue, surface.grants, workspace, surface.reviewed, confinedBackend, surface.role);
         const control = workspaceControlEntry(surface.role, resolved);
-        if (control) resolved.push(control);
+        if (control) {
+            resolved.push(control);
+            const goals = workspaceGoalEntry(surface.role, resolved);
+            if (goals) resolved.push(goals);
+        }
         return { role: surface.role, resolved };
     });
 }

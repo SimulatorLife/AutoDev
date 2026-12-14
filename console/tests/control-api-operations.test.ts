@@ -34,6 +34,8 @@ import {
     fetchHooks,
     fetchMcps,
     fetchPermissions,
+    fetchPlaytestingActiveRuns,
+    fetchPlaytestingCapabilities,
     fetchRecoveryDiagnostics,
     fetchSessionDiagnostics,
     fetchTools,
@@ -90,6 +92,72 @@ test("Agents catalog reads the generated Incur operation", async () => {
     assert.equal(request.method, "GET");
     assert.equal(request.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
     assert.equal(request.headers.get("x-autodev-actor"), "autodev-local");
+});
+
+test("Playtesting capability and active-run reads use generated Incur operations", async () => {
+    const capabilities = {
+        workspaceId: "owner/game",
+        capabilityRevision: "c".repeat(64),
+        workspaceCatalog: "valid",
+        workspaceEnabled: true,
+        operatorActionsAvailable: true,
+        modeReadiness: {
+            "adapter-accelerated": { status: "ready", reasons: [] },
+            "autonomous-visual": { status: "ready", reasons: [], targetStore: "available", targets: [], policies: [] },
+            "scripted-regression": { status: "ready", reasons: [] }
+        },
+        approved: true,
+        approvalRevision: 1,
+        buildSha: "a".repeat(40),
+        gameBuild: null,
+        allowedScenarios: [],
+        approvedPolicies: [],
+        supportedPolicies: [],
+        runnablePolicies: [],
+        unsupportedApprovedPolicies: [],
+        configurationStatus: "validated",
+        maxBatchAssignments: 0,
+        runnableAssignments: [],
+        admissibleSeeds: null,
+        policyProfiles: [],
+        limits: null,
+        issueReporting: "disabled",
+        configuredIssueReporting: "disabled",
+        humanStudyAllowed: false,
+        revokedAt: null,
+        runPreflight: "required-at-start"
+    };
+    const capabilitiesFetch = stubbedFetch(incurSuccess(capabilities));
+    const fetchedCapabilities = await fetchPlaytestingCapabilities("owner/game", CONFIG, { fetchImpl: capabilitiesFetch.fetchImpl });
+    assert.deepEqual(fetchedCapabilities, { kind: "ok", data: capabilities });
+    const capabilitiesRequest = capabilitiesFetch.requests[0]!.request;
+    assert.equal(new URL(capabilitiesRequest.url).pathname, "/control/operations/playtesting/capabilities");
+    assert.equal(capabilitiesRequest.method, "POST");
+    assert.deepEqual(await capabilitiesRequest.json(), { workspaceId: "owner/game" });
+    assert.equal(capabilitiesRequest.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(capabilitiesRequest.headers.get("x-autodev-actor"), "autodev-local");
+    assert.equal(capabilitiesRequest.cache, "no-store");
+
+    const activeRunsFetch = stubbedFetch(incurSuccess({ runs: [] }));
+    const fetchedActiveRuns = await fetchPlaytestingActiveRuns("owner/game", CONFIG, { fetchImpl: activeRunsFetch.fetchImpl });
+    assert.deepEqual(fetchedActiveRuns, { kind: "ok", data: { runs: [] } });
+    const activeRunsRequest = activeRunsFetch.requests[0]!.request;
+    assert.equal(new URL(activeRunsRequest.url).pathname, "/control/operations/playtesting/activeRuns");
+    assert.equal(activeRunsRequest.method, "POST");
+    assert.deepEqual(await activeRunsRequest.json(), { workspaceId: "owner/game" });
+    assert.equal(activeRunsRequest.headers.get("authorization"), `Bearer ${CONFIG.serviceToken}`);
+    assert.equal(activeRunsRequest.headers.get("x-autodev-actor"), "autodev-local");
+    assert.equal(activeRunsRequest.cache, "no-store");
+
+    const wrongWorkspaceFetch = stubbedFetch(incurSuccess({ ...capabilities, workspaceId: "other/game" }));
+    const wrongWorkspace = await fetchPlaytestingCapabilities("owner/game", CONFIG, { fetchImpl: wrongWorkspaceFetch.fetchImpl });
+    assert.equal(wrongWorkspace.kind, "invalid-response");
+    assert.equal(wrongWorkspace.code, "autodev_control_playtesting_invalid_response");
+
+    const invalidWorkspaceFetch = stubbedFetch(incurSuccess({ runs: [] }));
+    const invalidWorkspace = await fetchPlaytestingActiveRuns("invalid", CONFIG, { fetchImpl: invalidWorkspaceFetch.fetchImpl });
+    assert.equal(invalidWorkspace.kind, "invalid-response");
+    assert.equal(invalidWorkspaceFetch.requests.length, 0);
 });
 
 test("Permissions reads the generated Incur operation", async () => {

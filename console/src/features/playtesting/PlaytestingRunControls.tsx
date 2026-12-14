@@ -1,7 +1,7 @@
 "use client";
 
 import {
-    type ControlApiPlaytestingCapabilitiesResponse,
+    type ControlApiPlaytestingCapabilitiesOperationOutput,
     type ControlApiPlaytestingRunRequestLookupResponse,
     type ControlApiPlaytestingRunStartedResponse,
     isControlApiPlaytestingRunState,
@@ -9,7 +9,8 @@ import {
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     type PlaytestLaunchRequest,
     type PlaytestSessionReference,
-    workspaceVisualPlaytestLimitsSchema} from "@simulatorlife/autodev-core";
+    workspaceVisualPlaytestLimitsSchema
+} from "@simulatorlife/autodev-core";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
 
@@ -24,10 +25,12 @@ import { MUTED_BODY_CLASS, MUTED_META_CLASS, SECTION_LABEL_CLASS } from "../../c
 import { responseMessage } from "./playtesting-run-messages.ts";
 import { initialPlaytestingSeed, isAdmissiblePlaytestingSeed, nextPlaytestingSeed } from "./playtesting-run-seeds.ts";
 
+type PlaytestingCapabilitiesOutput = ControlApiPlaytestingCapabilitiesOperationOutput;
+
 export type PlaytestingRunSetup =
     | {
           readonly kind: "available";
-          readonly capabilities: ControlApiPlaytestingCapabilitiesResponse;
+          readonly capabilities: PlaytestingCapabilitiesOutput;
       }
     | {
           readonly kind: "unavailable";
@@ -56,7 +59,7 @@ interface RunAssignmentDraft {
     readonly maxSteps: string;
 }
 
-function stepsFor(capabilities: ControlApiPlaytestingCapabilitiesResponse, scenarioId: string, policyId: string): number {
+function stepsFor(capabilities: PlaytestingCapabilitiesOutput, scenarioId: string, policyId: string): number {
     return (
         capabilities.runnableAssignments.find((assignment) => assignment.scenarioId === scenarioId && assignment.policyId === policyId)
             ?.maxStepsPerEpisode ?? 1
@@ -68,7 +71,7 @@ function RunRequestForm({
     pending,
     onSubmit
 }: {
-    readonly capabilities: ControlApiPlaytestingCapabilitiesResponse;
+    readonly capabilities: PlaytestingCapabilitiesOutput;
     readonly pending: boolean;
     readonly onSubmit: (request: RunSubmission) => void;
 }): React.JSX.Element {
@@ -895,7 +898,7 @@ async function postRunLaunch(launchRequest: RecoverablePlaytestLaunchRequest): P
 }
 
 async function submitPlaytestLaunch(input: {
-    readonly capabilities: ControlApiPlaytestingCapabilitiesResponse | null;
+    readonly capabilities: PlaytestingCapabilitiesOutput | null;
     readonly storageKey: string | null;
     readonly launchRequest: RecoverablePlaytestLaunchRequest;
     readonly setPending: (isPending: boolean) => void;
@@ -967,7 +970,7 @@ async function submitPlaytestLaunch(input: {
 }
 
 async function beginPlaytestLaunch(input: {
-    readonly capabilities: ControlApiPlaytestingCapabilitiesResponse | null;
+    readonly capabilities: PlaytestingCapabilitiesOutput | null;
     readonly storageKey: string | null;
     readonly launchPayload: PlaytestLaunchRequestDraft;
     readonly pendingLaunch: RecoverablePlaytestLaunchRequest | null;

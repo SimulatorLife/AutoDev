@@ -36,6 +36,7 @@ import { readExternalWorkspaceState, resolveSelectedExternalWorkspace, selectExt
 import { createGatewayAdmission, ensureLocalAdmission, gatewayXacpxCoordinatorSession, issueLaunchGrant } from "../src/mcp/gateway-admission.ts";
 import { SESSION_GRANT_META_KEY, SESSION_GRANT_TTL_MS } from "../src/mcp/session-grant.ts";
 import { createWorkspaceControlServer, nominatedWorkspacePaths, WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
+import { createWorkspaceGoalOperations, WORKSPACE_GOAL_TOOL_NAMES, type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
 import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
@@ -60,6 +61,22 @@ function fixture(directory: string) {
         repositoryRoot: projectA
     });
     return { home, codexHome, projectA, projectB, outside, policy };
+}
+
+async function connectGoalOperations(context: WorkspaceGoalOperationsContext) {
+    const cli = createWorkspaceGoalOperations(context);
+    const transport = new StreamableHTTPClientTransport(new URL("http://autodev-workspace-goals.local/mcp"), {
+        fetch: (input, init) => cli.fetch(input instanceof Request && init === undefined ? input : new Request(input, init))
+    });
+    const client = new Client({ name: "workspace-goals-test", version: "1.0.0" });
+    await client.connect(transport);
+    return {
+        client,
+        close: async () => {
+            await Promise.allSettled([client.close()]);
+            await transport.close();
+        }
+    };
 }
 
 test("standing project policy discovers unregistered workspaces without granting container or redirected paths", () => {
@@ -246,28 +263,47 @@ test("a restarted gateway retains probe receipts and recovers continuation settl
                         server: "workspace",
                         role: ROLE,
                         tools: [...WORKSPACE_CONTROL_TOOLS]
+                    },
+                    "orchestrator.workspace-goals": {
+                        kind: "workspace-goals",
+                        server: "workspace-goals",
+                        role: ROLE,
+                        tools: [...WORKSPACE_GOAL_TOOL_NAMES]
                     }
                 }
             },
             { gatewayEnv: { HOME: f.home, CODEX_HOME: f.codexHome }, admission }
         );
-        const client = new Client({ name: "goal-probe-restart-test", version: "1.0.0" });
+        const workspaceClient = new Client({ name: "goal-probe-restart-workspace", version: "1.0.0" });
+        const goalClient = new Client({ name: "goal-probe-restart-operations", version: "1.0.0" });
         const close = async () => {
-            await Promise.allSettled([client.close(), pool.close()]);
+            await Promise.allSettled([workspaceClient.close(), goalClient.close(), pool.close()]);
         };
         try {
-            await client.connect(
-                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`), {
-                    requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
-                })
-            );
+            await Promise.all([
+                workspaceClient.connect(
+                    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`), {
+                        requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+                    })
+                ),
+                goalClient.connect(
+                    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace-goals`), {
+                        requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+                    })
+                )
+            ]);
         } catch (error) {
             await close();
             throw error;
         }
+        const goalTools = new Set<string>(WORKSPACE_GOAL_TOOL_NAMES);
         return {
             call: (conversation: string, name: string, arguments_: Record<string, unknown>) =>
-                client.callTool({ name, arguments: arguments_, _meta: { "openai/session": conversation } }),
+                (goalTools.has(name) ? goalClient : workspaceClient).callTool({
+                    name,
+                    arguments: arguments_,
+                    _meta: { "openai/session": conversation }
+                }),
             close
         };
     };
@@ -549,10 +585,9 @@ test("workspace switching fences every goal operation until settlement", async (
     control.select(A, ROLE, f.projectA, false);
     let isChanging = false;
     let inspections = 0;
-    const server = createWorkspaceControlServer({
+    const goalConnection = await connectGoalOperations({
         role: ROLE,
         control,
-        tools: [...WORKSPACE_CONTROL_TOOLS],
         conversationKey: () => A,
         isWorkspaceChanging(key, role) {
             return key === A && role === ROLE && isChanging;
@@ -560,14 +595,10 @@ test("workspace switching fences every goal operation until settlement", async (
         inspectScopeActivity: () => {
             inspections++;
             return { busy: false };
-        },
-        changeWorkspace: async () => assert.fail("unexpected switch")
+        }
     });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "goal-fence-test", version: "1.0.0" });
+    const { client } = goalConnection;
     try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
         const call = (name: string, arguments_: Record<string, unknown>) => client.callTool({ name, arguments: arguments_ });
         const initial = {
             title: "Goal fence test",
@@ -739,7 +770,7 @@ test("workspace switching fences every goal operation until settlement", async (
         assert.partialDeepStrictEqual(external.structuredContent, { goalStatus: "blocked", stopReason: { code: "external_blocker" } });
         assert.match(control.goals.get(scope).goal?.stopReason?.message ?? "", /Operator must approve/u);
     } finally {
-        await Promise.allSettled([client.close(), server.close()]);
+        await goalConnection.close();
     }
 });
 
@@ -756,21 +787,18 @@ test("narrowed continuation grants cannot reserve a turn without an app bridge",
     });
     assert.ok(control);
     control.select(A, ROLE, f.projectA, false);
-    const server = createWorkspaceControlServer({
+    const goalConnection = await connectGoalOperations({
         role: ROLE,
         control,
-        tools: ["get_goal", "set_goal", "request_goal_continuation"],
         conversationKey: () => A,
-        changeWorkspace: async () => assert.fail("unexpected switch")
+        continuationWidget: false
     });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "narrowed-widget-test", version: "1" });
+    const { client } = goalConnection;
     try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
-        assert.equal(client.getServerCapabilities()?.resources, undefined);
+        assert.deepEqual(client.getServerCapabilities()?.resources, {});
         const listed = await client.listTools();
         assert.equal(listed.tools.find((tool) => tool.name === "request_goal_continuation")?._meta?.ui, undefined);
+        assert.deepEqual(listed.tools.find((tool) => tool.name === "set_goal")?._meta?.ui, { resourceUri: GOAL_UI_URI });
         const input = {
             title: "Test a narrowed role",
             rawCommand: "/goal Test a narrowed role",
@@ -811,7 +839,7 @@ test("narrowed continuation grants cannot reserve a turn without an app bridge",
             goal: { inFlightDispatch: null }
         });
     } finally {
-        await Promise.allSettled([client.close(), server.close()]);
+        await goalConnection.close();
     }
 });
 
@@ -830,29 +858,24 @@ test("only the conversation that received an enrollment challenge verifies its b
     control.select(A, ROLE, f.projectA, false);
     let conversation = A;
     let recoveryObservation: ChatgptTurnState | null = null;
-    const server = createWorkspaceControlServer({
+    const browserDriver = {
+        observe: async (target: { readonly pageId: string }) => {
+            assert.equal(target.pageId, "RECOVERED-PAGE");
+            return recoveryObservation ?? assert.fail("unexpected browser observation");
+        },
+        send: async () => assert.fail("unexpected submission"),
+        unbind: async () => assert.fail("unexpected unbind")
+    };
+    const goalConnection = await connectGoalOperations({
         role: ROLE,
         control,
-        browserDriver: {
-            observe: async (target) => {
-                assert.equal(target.pageId, "RECOVERED-PAGE");
-                return recoveryObservation ?? assert.fail("unexpected browser observation");
-            },
-            send: async () => assert.fail("unexpected submission"),
-
-            unbind: async () => assert.fail("unexpected unbind")
-        },
-        tools: ["get_goal", "set_goal", "request_goal_continuation"],
+        browserDriver,
         conversationKey: () => conversation,
         conversationIdentity: () => `raw-${conversation}`,
-        inspectScopeActivity: () => ({ busy: false }),
-        changeWorkspace: async () => assert.fail("unexpected switch")
+        inspectScopeActivity: () => ({ busy: false })
     });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "browser-enrollment-test", version: "1" });
+    const { client } = goalConnection;
     try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
         const { challenge } = control.browserTabs.begin({
             browserConversationId: "6b119978-6f5c-83e8-950b-a11aa23bc2a2",
             openCliSession: "autodev-goal-0123456789ab",
@@ -1017,7 +1040,7 @@ test("only the conversation that received an enrollment challenge verifies its b
         assert.equal(control.browserTabs.verifiedFor(A, ROLE)?.recoveryTurn?.confirmedPromptId, "recovery-prompt");
         assert.equal(control.goals.get(scope).goal?.observedUsage.continuationsDispatched, 1);
     } finally {
-        await Promise.allSettled([client.close(), server.close()]);
+        await goalConnection.close();
     }
 });
 
@@ -1031,25 +1054,22 @@ test("a full continuation permit pool leaves no stranded goal reservation", asyn
         workspace,
         session: "session-" + conversationKey
     });
-    const server = createWorkspaceControlServer({
+    const control = {
+        goals,
+        list: () => [{ name: "Fixture", workspace }],
+        resolve: () => workspace,
+        get: (key: string) => scope(key),
+        select: () => assert.fail("fixture workspace has already been assigned")
+    };
+    const goalConnection = await connectGoalOperations({
         role: ROLE,
-        control: {
-            goals,
-            list: () => [{ name: "Fixture", workspace }],
-            resolve: () => workspace,
-            get: (key) => scope(key),
-            select: () => assert.fail("fixture workspace has already been assigned")
-        },
-        tools: [...WORKSPACE_CONTROL_TOOLS],
+        control,
+        continuationWidget: true,
         conversationKey: (metadata) => (isRecord(metadata) && typeof metadata.conversationKey === "string" ? metadata.conversationKey : null),
-        inspectScopeActivity: () => ({ busy: false }),
-        changeWorkspace: async () => assert.fail("unexpected switch")
+        inspectScopeActivity: () => ({ busy: false })
     });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "goal-permit-capacity-test", version: "1.0.0" });
+    const { client } = goalConnection;
     try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
         const call = (conversationKey: string, name: string, arguments_: Record<string, unknown>) =>
             client.callTool({ name, arguments: arguments_, _meta: { conversationKey } });
         const reserve = (conversationKey: string) => call(conversationKey, "request_goal_continuation", { expectedRevision: 1 });
@@ -1087,7 +1107,7 @@ test("a full continuation permit pool leaves no stranded goal reservation", asyn
             continuationsRemaining: 19
         });
     } finally {
-        await Promise.allSettled([client.close(), server.close()]);
+        await goalConnection.close();
     }
 });
 
@@ -1113,25 +1133,37 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
     let isSwitching = false;
     let shouldSwitchDuringInspection = false;
     let inspections = 0;
+    const inspectScopeActivity = async () => {
+        inspections++;
+        if (shouldSwitchDuringInspection) isSwitching = true;
+        return { busy: isBusy, requiresHumanInput };
+    };
     const server = createWorkspaceControlServer({
         role: ROLE,
         control,
         tools: [...WORKSPACE_CONTROL_TOOLS],
         conversationKey: () => A,
         isWorkspaceChanging: () => isSwitching,
-        inspectScopeActivity: async () => {
-            inspections++;
-            if (shouldSwitchDuringInspection) isSwitching = true;
-            return { busy: isBusy, requiresHumanInput };
-        },
+        inspectScopeActivity,
         changeWorkspace: async () => assert.fail("unexpected switch")
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "continuation-fence-test", version: "1.0.0" });
+    const workspaceClient = new Client({ name: "continuation-bridge-test", version: "1.0.0" });
+    const goalConnection = await connectGoalOperations({
+        role: ROLE,
+        control,
+        conversationKey: () => A,
+        continuationWidget: true,
+        isWorkspaceChanging: () => isSwitching,
+        inspectScopeActivity
+    });
     try {
         await server.connect(serverTransport);
-        await client.connect(clientTransport);
-        const call = (name: string, arguments_: Record<string, unknown>) => client.callTool({ name, arguments: arguments_ });
+        await workspaceClient.connect(clientTransport);
+        const call = (name: string, arguments_: Record<string, unknown>) =>
+            name === GOAL_CONTINUE_BRIDGE_TOOL
+                ? workspaceClient.callTool({ name, arguments: arguments_ })
+                : goalConnection.client.callTool({ name, arguments: arguments_ });
         const refused = await call("set_goal", {
             title: "Unqualified unattended goal",
             rawCommand: "/goal Continue without manual nudges",
@@ -1353,7 +1385,8 @@ test("a goal binds the sole eligible workspace and continuation claims recheck w
         await reserve(5);
         assert.equal((await getDispatchGoal(acknowledged.dispatchId)).isError, true);
     } finally {
-        await Promise.allSettled([client.close(), server.close()]);
+        await Promise.allSettled([workspaceClient.close(), server.close()]);
+        await goalConnection.close();
     }
 });
 
@@ -1465,7 +1498,12 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
         {
             version: 1,
             servers: {
-                "orchestrator.workspace": { kind: "workspace-control", server: "workspace", role: ROLE, tools: [...WORKSPACE_CONTROL_TOOLS] },
+                "orchestrator.workspace-goals": {
+                    kind: "workspace-goals",
+                    server: "workspace-goals",
+                    role: ROLE,
+                    tools: [...WORKSPACE_GOAL_TOOL_NAMES]
+                },
                 "orchestrator.commands": { kind: "external-admitted", server: "commands", role: ROLE, tools: ["test"] }
             }
         },
@@ -1474,7 +1512,7 @@ test("a restarted gateway reconciles an uncollected hosted Commands result only 
     const client = new Client({ name: "hosted-goal-recovery", version: "1" });
     try {
         await client.connect(
-            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`), {
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace-goals`), {
                 requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
             })
         );
@@ -1582,11 +1620,11 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
         {
             version: 1,
             servers: {
-                "orchestrator.workspace": {
-                    kind: "workspace-control",
-                    server: "workspace",
+                "orchestrator.workspace-goals": {
+                    kind: "workspace-goals",
+                    server: "workspace-goals",
                     role: ROLE,
-                    tools: [...WORKSPACE_CONTROL_TOOLS]
+                    tools: [...WORKSPACE_GOAL_TOOL_NAMES]
                 }
             }
         },
@@ -1595,7 +1633,7 @@ test("a restarted gateway verifies a budget-paused goal after unfinished Command
     const client = new Client({ name: "goal-command-restart-test", version: "1.0.0" });
     try {
         await client.connect(
-            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`), {
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace-goals`), {
                 requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
             })
         );
@@ -1733,20 +1771,34 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
                     server: "workspace",
                     role: ROLE,
                     tools: [...WORKSPACE_CONTROL_TOOLS]
+                },
+                "orchestrator.workspace-goals": {
+                    kind: "workspace-goals",
+                    server: "workspace-goals",
+                    role: ROLE,
+                    tools: [...WORKSPACE_GOAL_TOOL_NAMES]
                 }
             }
         },
         { gatewayEnv: environment, admission, commandsScheduler: new CommandScheduler() }
     );
-    const client = new Client({ name: "goal-source-evidence-fixture", version: "1.0.0" });
+    const workspaceClient = new Client({ name: "goal-source-workspace", version: "1.0.0" });
+    const goalClient = new Client({ name: "goal-source-operations", version: "1.0.0" });
     try {
-        await client.connect(
-            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`), {
-                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
-            })
-        );
+        await Promise.all([
+            workspaceClient.connect(
+                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`), {
+                    requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+                })
+            ),
+            goalClient.connect(
+                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace-goals`), {
+                    requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+                })
+            )
+        ]);
         const complete = (key: string) =>
-            client.callTool({
+            goalClient.callTool({
                 name: "update_goal",
                 _meta: meta,
                 arguments: {
@@ -1767,8 +1819,8 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
         assert.equal(goals.get(binding).goal?.status, "open");
 
         const bridge = (arguments_: Record<string, unknown>) =>
-            client.callTool({ name: "goal_continuation_bridge", _meta: meta, arguments: arguments_ });
-        const remediation = await client.callTool({
+            workspaceClient.callTool({ name: GOAL_CONTINUE_BRIDGE_TOOL, _meta: meta, arguments: arguments_ });
+        const remediation = await goalClient.callTool({
             name: "request_goal_continuation",
             _meta: meta,
             arguments: { expectedRevision: goals.get(binding).revision }
@@ -1809,7 +1861,7 @@ test("[host] a gateway goal needs a fresh workspace revision after a direct edit
         assert.equal(goals.get(binding).goal?.workspaceRevisionFailure, undefined);
         assert.equal(goals.hasActiveGoalForWorkspace(f.projectA), false);
     } finally {
-        await Promise.allSettled([client.close(), pool.close()]);
+        await Promise.allSettled([workspaceClient.close(), goalClient.close(), pool.close()]);
     }
 });
 
@@ -1866,6 +1918,12 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
                     role: ROLE,
                     tools: [...WORKSPACE_CONTROL_TOOLS]
                 },
+                "orchestrator.workspace-goals": {
+                    kind: "workspace-goals",
+                    server: "workspace-goals",
+                    role: ROLE,
+                    tools: [...WORKSPACE_GOAL_TOOL_NAMES]
+                },
                 "orchestrator.xacpx": {
                     kind: "external-admitted",
                     server: "xacpx",
@@ -1885,7 +1943,8 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             admission
         }
     );
-    const client = new Client({ name: "goal-task-evidence-test", version: "1.0.0" });
+    const client = new Client({ name: "goal-task-evidence-workspace", version: "1.0.0" });
+    const goalClient = new Client({ name: "goal-task-evidence-operations", version: "1.0.0" });
     const commandsClient = new Client({ name: "goal-command-evidence-test", version: "1.0.0" });
     const delegationClient = new Client({ name: "goal-validator-evidence-test", version: "1.0.0" });
     const taskResults = path.join(f.projectA, "task-results.json");
@@ -1894,6 +1953,11 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
     try {
         await client.connect(
             new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace`), {
+                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+            })
+        );
+        await goalClient.connect(
+            new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/orchestrator.workspace-goals`), {
                 requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
             })
         );
@@ -1908,7 +1972,9 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
             })
         );
         const meta = { "openai/session": "goal-task-evidence" };
-        const call = (name: string, arguments_: Record<string, unknown>) => client.callTool({ name, arguments: arguments_, _meta: meta });
+        const goalTools = new Set<string>(WORKSPACE_GOAL_TOOL_NAMES);
+        const call = (name: string, arguments_: Record<string, unknown>) =>
+            (goalTools.has(name) ? goalClient : client).callTool({ name, arguments: arguments_, _meta: meta });
         assert.notEqual((await call("set_workspace", { workspace: f.projectA })).isError, true);
         assert.notEqual(
             (
@@ -2639,7 +2705,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
         assert.equal(providerReadinessReads, 2);
         assert.equal((await getGoal()).observedUsage.continuationsDispatched, 0);
     } finally {
-        await Promise.allSettled([client.close(), commandsClient.close(), delegationClient.close(), pool.close()]);
+        await Promise.allSettled([client.close(), goalClient.close(), commandsClient.close(), delegationClient.close(), pool.close()]);
     }
 });
 
@@ -3077,6 +3143,12 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
                     role: ROLE,
                     tools: [...WORKSPACE_CONTROL_TOOLS]
                 },
+                "orchestrator.workspace-goals": {
+                    kind: "workspace-goals",
+                    server: "workspace-goals",
+                    role: ROLE,
+                    tools: [...WORKSPACE_GOAL_TOOL_NAMES]
+                },
                 "orchestrator.filesystem": {
                     kind: "external-admitted",
                     server: "filesystem",
@@ -3121,6 +3193,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     };
     try {
         const workspace = await connect("workspace");
+        const goalOperations = await connect("workspace-goals");
         const files = await connect("filesystem");
         const rawA = "conversation-alpha";
         const rawB = "conversation-beta";
@@ -3130,8 +3203,9 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
             continuationTransport: "unqualified",
             userConfirmedContinuation: "configured"
         };
+        const goalToolNames = new Set<string>(WORKSPACE_GOAL_TOOL_NAMES);
         const callWorkspace = (name: string, arguments_: Record<string, unknown>, conversation: string) =>
-            workspace.callTool({
+            (goalToolNames.has(name) ? goalOperations : workspace).callTool({
                 name,
                 arguments: arguments_,
                 _meta: meta(conversation)
@@ -3247,7 +3321,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
         assert.equal((await callWorkspace(GOAL_UI_CLAIM_TOOL, probeClaim, diagnosticConversation)).isError, true);
         assert.match(content(await callWorkspace("get_workspace", {}, diagnosticConversation)), /unbound/u);
         assert.deepEqual(goalPayload(await callWorkspace("get_goal", {}, diagnosticConversation)), unboundStatus);
-        const missingIdentity = await workspace.callTool({ name: "get_goal", arguments: {} });
+        const missingIdentity = await goalOperations.callTool({ name: "get_goal", arguments: {} });
         assert.equal(missingIdentity.isError, true);
         assert.match(content(missingIdentity), /platform conversation identity is required/u);
         await assert.rejects(
@@ -3399,7 +3473,7 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
         assert.equal(goalPayload(firstUpdate).revision, 2);
         const retriedUpdate = await callWorkspace("update_goal", updateGoal, rawA);
         assert.equal(content(retriedUpdate), content(firstUpdate));
-        const updatedGoal = await workspace.callTool({
+        const updatedGoal = await goalOperations.callTool({
             name: "get_goal",
             arguments: {},
             _meta: meta(rawA)
@@ -3558,11 +3632,20 @@ test("the one ChatGPT surface lists every role's tools and runs each call as its
             version: 1,
             surface: {
                 primaryRole: ROLE,
-                servers: { workspace: { [ROLE]: "orchestrator.workspace", explorer: "explorer.workspace" } }
+                servers: {
+                    workspace: { [ROLE]: "orchestrator.workspace", explorer: "explorer.workspace" },
+                    "workspace-goals": { [ROLE]: "orchestrator.workspace-goals" }
+                }
             },
             servers: {
                 "orchestrator.workspace": { kind: "workspace-control", server: "workspace", role: ROLE, tools: [...WORKSPACE_CONTROL_TOOLS] },
-                "explorer.workspace": { kind: "workspace-control", server: "workspace", role: "explorer", tools: [...explorerTools] }
+                "explorer.workspace": { kind: "workspace-control", server: "workspace", role: "explorer", tools: [...explorerTools] },
+                "orchestrator.workspace-goals": {
+                    kind: "workspace-goals",
+                    server: "workspace-goals",
+                    role: ROLE,
+                    tools: [...WORKSPACE_GOAL_TOOL_NAMES]
+                }
             }
         },
         { gatewayEnv: { HOME: f.home, CODEX_HOME: f.codexHome }, admission }
@@ -3577,6 +3660,7 @@ test("the one ChatGPT surface lists every role's tools and runs each call as its
         // ChatGPT lists one tool set for the app: the union of the roles' tools.
         const listed = new Set((await client.listTools()).tools.map((tool) => tool.name));
         assert.ok(listed.has("set_workspace"));
+        assert.ok(listed.has("set_goal"));
         assert.ok(listed.has("bind_role"));
         const call = (conversation: string, name: string, arguments_: Record<string, unknown>) =>
             client.callTool({ name, arguments: arguments_, _meta: { "openai/session": conversation } });
@@ -3602,10 +3686,26 @@ test("the one ChatGPT surface lists every role's tools and runs each call as its
         );
         const listedByExplorer = await call("role-turn-conversation", "list_workspaces", {});
         assert.notEqual(listedByExplorer.isError, true, text(listedByExplorer));
+        const deniedGoal = await call("role-turn-conversation", "set_goal", {
+            title: "Explorer cannot register a goal",
+            rawCommand: "/goal Explorer cannot register a goal",
+            expectedRevision: 0,
+            idempotencyKey: "explorer-goal-denied"
+        });
+        assert.equal(deniedGoal.isError, true);
+        assert.match(text(deniedGoal), /workspace_goals__set_goal is not available to the explorer role/u);
 
         // A conversation with no binding is the operator's own: the primary role.
         const assigned = await call("operator-conversation", "set_workspace", { workspace: "AutoDev" });
         assert.notEqual(assigned.isError, true, text(assigned));
+        const goal = await call("operator-conversation", "set_goal", {
+            title: "Operator registers a goal",
+            rawCommand: "/goal Operator registers a goal",
+            expectedRevision: 0,
+            idempotencyKey: "operator-goal-allowed",
+            allowUserConfirmedFallback: true
+        });
+        assert.notEqual(goal.isError, true, text(goal));
     } finally {
         await Promise.allSettled([client.close(), pool.close()]);
     }

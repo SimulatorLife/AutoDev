@@ -9,7 +9,8 @@ import { compareStrings } from "./sorting.ts";
 
 export const RUNTIME_SOURCE_GENERATION_PREFIX = ".src-";
 export const RUNTIME_WORKER_ENTRY = path.join("router", "server.ts");
-const SOURCE_GENERATION_PATTERN = /^\.src-[a-f0-9]{16}(?:-[a-f0-9]{16})?$/u;
+const SOURCE_GENERATION_PATTERN = /^\.src-[a-f0-9]{16}$/u;
+const SOURCE_INCARNATION_PATTERN = /^\.src-[a-f0-9]{16}-[a-f0-9]{16}$/u;
 const DEPENDENCY_CLOSURE_PATTERN = /^\.deps-[a-f0-9]{16}$/u;
 
 export interface RuntimeSourceTree {
@@ -24,7 +25,7 @@ export interface RuntimeWorkerRelease {
 }
 
 export function isRuntimeSourceGenerationName(name: string): boolean {
-    return SOURCE_GENERATION_PATTERN.test(name);
+    return SOURCE_GENERATION_PATTERN.test(name) || SOURCE_INCARNATION_PATTERN.test(name);
 }
 
 /**
@@ -47,7 +48,7 @@ export function runtimeSourceGenerationName(tree: RuntimeSourceTree): string {
 /**
 Accept a canonical content name or an incarnation name for the same bytes.
 */
-export function runtimeSourceGenerationNameMatchesTree(name: string, tree: RuntimeSourceTree): boolean {
+export function isRuntimeSourceGenerationNameMatchingTree(name: string, tree: RuntimeSourceTree): boolean {
     const contentName = runtimeSourceGenerationName(tree);
     return isRuntimeSourceGenerationName(name) && (name === contentName || name.startsWith(contentName + "-"));
 }
@@ -129,7 +130,7 @@ export async function readVerifiedRuntimeRelease(release: RuntimeWorkerRelease):
     ) {
         throw new Error("Incomplete Runtime release: " + name);
     }
-    if (!runtimeSourceGenerationNameMatchesTree(name, { files, nodeModules })) {
+    if (!isRuntimeSourceGenerationNameMatchingTree(name, { files, nodeModules })) {
         throw new Error("Runtime release content does not match its name: " + name);
     }
     return { files, nodeModules };

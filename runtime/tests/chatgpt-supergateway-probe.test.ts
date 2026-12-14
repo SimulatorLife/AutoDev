@@ -20,7 +20,7 @@ import { z } from "zod";
 
 import {
     GOAL_CONTINUE_BRIDGE_TOOL,
-    GOAL_CONTINUE_TOOL,
+    GOAL_ENROLLMENT_PROOF_TOOL,
     GOAL_UI_CLAIM_TOOL,
     GOAL_UI_HTML,
     GOAL_UI_MIME,
@@ -36,8 +36,12 @@ import {
     chatgptGoalMutationOutputSchema,
     chatgptGoalStartOutputSchema,
     chatgptGoalStartToolInputSchema,
-    chatgptGoalUpdateToolInputSchema
+    chatgptGoalUpdateToolInputSchema,
+    GOAL_CONTINUE_TOOL,
+    requestContinuationInputSchema,
+    requestContinuationOutputSchema
 } from "../src/mcp/chatgpt-goals.ts";
+import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../src/operations/workspace-goals.ts";
 import { inspectLiveMcpInventory, preflightFailureKind, verifyApprovedMcpInventory } from "../src/mcp/chatgpt-supergateway-probe.ts";
 import {
     continuationBridgeInputSchema,
@@ -48,11 +52,18 @@ import {
     probeBridgeOutputSchema,
     renderGoalProbeInputSchema,
     renderGoalProbeOutputSchema,
-    requestContinuationInputSchema,
-    requestContinuationOutputSchema
+    goalEnrollmentProofInputSchema,
+    goalEnrollmentProofOutputSchema
 } from "../src/mcp/workspace-control.ts";
 
 const workspacePrefix = "workspace__";
+const goalOperationsPrefix = WORKSPACE_GOAL_SERVER.replaceAll("-", "_") + "__";
+
+function withoutMetadata(tool: Tool): Tool {
+    const result: Tool = { ...tool };
+    delete result._meta;
+    return result;
+}
 const toolName = workspacePrefix + GOAL_UI_TOOL;
 const expectedTools = ["filesystem__read_text_file", toolName];
 const probeInput = advertisedInput(probeBridgeInputSchema);
@@ -212,20 +223,19 @@ test("advertised bridge schemas require the fields of exactly one action", () =>
     }
 });
 
-test("installer inventory verifies the advertised lifecycle schemas", async () => {
-    const advertisedOutputs: Partial<Record<string, z.ZodObject>> = {
-        get_goal: chatgptGoalLookupOutputSchema,
-        set_goal: chatgptGoalStartOutputSchema
-    };
+test("installer inventory verifies all canonical workspace goal operation schemas", async () => {
+    const operationContracts = [
+        ["get_goal", chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
+        ["set_goal", chatgptGoalStartToolInputSchema, chatgptGoalStartOutputSchema],
+        ["update_goal", chatgptGoalUpdateToolInputSchema, chatgptGoalMutationOutputSchema],
+        ["clear_goal", chatgptGoalClearToolInputSchema, chatgptGoalMutationOutputSchema],
+        [GOAL_CONTINUE_TOOL, requestContinuationInputSchema, requestContinuationOutputSchema]
+    ] as const;
+    assert.deepEqual([...WORKSPACE_GOAL_TOOL_NAMES].sort(), operationContracts.map(([name]) => name).sort());
+
     const { tools } = await fixture().listTools();
-    for (const [shortName, input] of [
-        ["get_goal", chatgptGoalLookupInputSchema],
-        ["set_goal", chatgptGoalStartToolInputSchema],
-        ["update_goal", chatgptGoalUpdateToolInputSchema],
-        ["clear_goal", chatgptGoalClearToolInputSchema]
-    ] as const) {
-        const name = workspacePrefix + shortName;
-        const output = advertisedOutputs[shortName] ?? chatgptGoalMutationOutputSchema;
+    for (const [shortName, input, output] of operationContracts) {
+        const name = goalOperationsPrefix + shortName;
         const descriptor: Tool = {
             name,
             inputSchema: advertisedInput(input),
@@ -235,22 +245,14 @@ test("installer inventory verifies the advertised lifecycle schemas", async () =
         const verify = (tool: Tool) =>
             verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools: [...tools, tool] }) }), [...expectedTools, name], workspacePrefix);
         await verify(descriptor);
-        const { rawCommand: _rawCommand, ...oldProperties } = descriptor.inputSchema.properties ?? {};
-        const properties = shortName === "get_goal" ? {} : oldProperties;
-        await assert.rejects(
-            verify({
-                ...descriptor,
-                inputSchema: { ...descriptor.inputSchema, properties }
-            }),
-            /goal input schema/u
-        );
+        await assert.rejects(verify({ ...descriptor, inputSchema: { type: "object", properties: {} } }), /goal input schema/u);
         await assert.rejects(verify({ ...descriptor, outputSchema: undefined }), /goal output schema/u);
     }
 });
 
 test("installer inventory rejects an absent or stale enrollment widget link even when the probe is correct", async () => {
     const { tools } = await fixture().listTools();
-    const name = workspacePrefix + "set_goal";
+    const name = goalOperationsPrefix + "set_goal";
     const descriptor: Tool = {
         name,
         inputSchema: advertisedInput(chatgptGoalStartToolInputSchema),
@@ -263,6 +265,35 @@ test("installer inventory rejects an absent or stale enrollment widget link even
     for (const meta of [{}, { ui: {} }, { ui: { resourceUri: "ui://autodev/stale.html" } }]) {
         await assert.rejects(verify({ ...descriptor, _meta: meta }), /goal UI tool metadata/u);
     }
+});
+
+test("installer inventory derives continuation app metadata from its app-only bridge grant", async () => {
+    const bridgeName = workspacePrefix + GOAL_CONTINUE_BRIDGE_TOOL;
+    const continuationName = goalOperationsPrefix + GOAL_CONTINUE_TOOL;
+    const { tools } = await fixture().listTools();
+    const bridge = {
+        name: bridgeName,
+        inputSchema: continuationInput,
+        outputSchema: outputSchema(continuationBridgeOutputSchema),
+        _meta: { ui: { visibility: ["app"] } }
+    };
+    const continuation = {
+        name: continuationName,
+        inputSchema: advertisedInput(requestContinuationInputSchema),
+        outputSchema: outputSchema(requestContinuationOutputSchema),
+        _meta: { ui: { resourceUri: GOAL_UI_URI } }
+    };
+    const expected = [...expectedTools, bridgeName, continuationName];
+    const verify = (bridgeTool: Tool, continuationTool: Tool) =>
+        verifyApprovedMcpInventory(
+            fixture({ listTools: async () => ({ tools: [...tools, bridgeTool, continuationTool] }) }),
+            expected,
+            workspacePrefix
+        );
+
+    await verify(bridge, continuation);
+    await assert.rejects(verify(bridge, withoutMetadata(continuation)), /goal UI tool metadata/u);
+    await assert.rejects(verify(withoutMetadata(bridge), continuation), /app-only tool metadata/u);
 });
 
 test("installer inventory preserves the app-only diagnostic claim metadata", async () => {
@@ -304,6 +335,25 @@ test("installer inventory preserves the app-only diagnostic claim metadata", asy
     }
 });
 
+test("installer inventory validates the private enrollment proof bridge schema and app-only boundary", async () => {
+    const name = workspacePrefix + GOAL_ENROLLMENT_PROOF_TOOL;
+    const { tools } = await fixture().listTools();
+    const descriptor = {
+        name,
+        inputSchema: advertisedInput(goalEnrollmentProofInputSchema),
+        outputSchema: outputSchema(goalEnrollmentProofOutputSchema),
+        _meta: { ui: { visibility: ["app"] } }
+    };
+    const expected = [...expectedTools, name];
+    const verify = (proofTool: Tool) =>
+        verifyApprovedMcpInventory(fixture({ listTools: async () => ({ tools: [...tools, proofTool] }) }), expected, workspacePrefix);
+
+    await verify(descriptor);
+    await assert.rejects(verify(withoutMetadata(descriptor)), /app-only tool metadata/u);
+    await assert.rejects(verify({ ...descriptor, inputSchema: { type: "object", properties: {} } }), /goal input schema/u);
+    await assert.rejects(verify({ ...descriptor, outputSchema: { type: "object" } }), /goal output schema/u);
+});
+
 test("installer inventory preserves the model-only read-only diagnostic status contract", async () => {
     const name = "workspace__" + GOAL_UI_STATUS_TOOL;
     const { tools } = await fixture().listTools();
@@ -343,7 +393,7 @@ test("installer inventory preserves the model-only read-only diagnostic status c
 test("installer inventory requires the reviewed continuation widget and app-only bridge", async () => {
     const { tools } = await fixture().listTools();
     const request = {
-        name: "workspace__" + GOAL_CONTINUE_TOOL,
+        name: goalOperationsPrefix + GOAL_CONTINUE_TOOL,
         inputSchema: advertisedInput(requestContinuationInputSchema),
         outputSchema: outputSchema(requestContinuationOutputSchema),
         _meta: { ui: { resourceUri: GOAL_UI_URI } }
@@ -372,7 +422,7 @@ test("installer inventory requires the reviewed continuation widget and app-only
 
 test("installer inventory accepts a continuation-only role and rejects a widget for a missing bridge", async () => {
     const request = {
-        name: workspacePrefix + GOAL_CONTINUE_TOOL,
+        name: goalOperationsPrefix + GOAL_CONTINUE_TOOL,
         inputSchema: advertisedInput(requestContinuationInputSchema),
         outputSchema: outputSchema(requestContinuationOutputSchema),
         _meta: { ui: { resourceUri: GOAL_UI_URI } }
@@ -389,7 +439,7 @@ test("installer inventory accepts a continuation-only role and rejects a widget 
         workspacePrefix
     );
     const requestWithoutBridge = fixture({
-        getServerCapabilities: () => ({ tools: {} }),
+        getServerCapabilities: () => ({ tools: {}, resources: {} }),
         listTools: async () => ({ tools: [request] })
     });
     await assert.rejects(verifyApprovedMcpInventory(requestWithoutBridge, [request.name], workspacePrefix), /goal UI tool metadata/u);

@@ -45,6 +45,8 @@ const PROBE_RECEIPT_RETENTION_MS = 10 * 60_000;
 const MAX_PROBE_RECEIPTS = 256;
 export const CONTINUATION_PERMIT_TTL_MS = 15 * 60_000;
 export const CONTINUATION_SETTLEMENT_WINDOW_MS = 60_000;
+export const GOAL_CONTINUATION_PERMIT_LIMIT = "The goal continuation permit limit is reached.";
+const MAX_CONTINUATION_PERMITS = 256;
 const GOAL_RECORD_NAME = /^[0-9a-f]{64}\.json$/u;
 const ROLE_PATTERN = /^[a-z0-9-]+$/u;
 const SESSION_PATTERN = /^[A-Za-z0-9_.:-]{8,128}$/u;
@@ -733,8 +735,38 @@ One-time browser tab enrollment challenge (see chatgpt-browser-enrollments.ts).
 export const BROWSER_ENROLLMENT_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
 export const chatgptGoalLookupInputSchema = z.strictObject({
     dispatchId: z.string().uuid().optional(),
-    enrollmentChallenge: z.string().regex(BROWSER_ENROLLMENT_CHALLENGE_PATTERN).optional(),
-    enrollmentProofFor: z.string().uuid().optional()
+    enrollmentChallenge: z.string().regex(BROWSER_ENROLLMENT_CHALLENGE_PATTERN).optional()
+});
+
+export const GOAL_CONTINUE_TOOL = "request_goal_continuation";
+
+export const requestContinuationInputSchema = z.strictObject({
+    expectedRevision: z.number().int().nonnegative().safe(),
+    mode: z.enum(["user_confirmed", "automatic"]).default("user_confirmed"),
+    providerBlockedReason: z
+        .string()
+        .trim()
+        .min(1)
+        .max(240)
+        .refine((value) => !value.includes("\0"))
+        .describe("Report a known provider blocker to stop this goal. The gateway cannot observe ChatGPT account quota.")
+        .optional()
+});
+
+export const requestContinuationOutputSchema = z.strictObject({
+    continuationReady: z.boolean(),
+    continuationTransport: z.enum(["unqualified", "user_confirmed_only", "qualified", "unavailable"]),
+    expectedRevision: z.number().int().nonnegative().safe(),
+    continuationsRemaining: z.number().int().nonnegative(),
+    dispatchId: z.string().uuid().optional(),
+    continuationPermit: z.string().uuid().optional(),
+    goalTitle: z.string().optional(),
+    remainingWorkCount: z.number().int().nonnegative().optional(),
+    stopped: z.boolean().optional(),
+    waitReason: z.string().optional(),
+    requiresReconciliation: z.boolean().optional(),
+    stopCode: z.string().optional(),
+    message: z.string().optional()
 });
 const pendingEnrollmentOutputSchema = z.strictObject({
     enrollmentId: z.string().uuid(),
@@ -753,7 +785,7 @@ export const chatgptGoalLookupOutputSchema = z.strictObject({
         })
         .nullable(),
     evidence: goalEvidenceSummarySchema.optional(),
-    remainingBudget: goalRemainingBudgetSchema.optional(),
+    remainingBudget: goalRemainingBudgetSchema.nullable().optional(),
     continuationTransport: z.enum(["unqualified", "enrolled_browser_tab"]),
     userConfirmedContinuation: z.enum(["configured", "unavailable"]),
     identityVerified: z.boolean().optional(),
@@ -842,6 +874,14 @@ const settlementReceiptSchema = z.strictObject({
     expiresAt: z.number().int().nonnegative().safe()
 });
 
+const continuationPermitSchema = z.strictObject({
+    dispatchId: z.string().uuid(),
+    revision: revisionSchema,
+    tokenDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+    prompt: z.string().max(MAX_RECORD_BYTES),
+    expiresAt: z.number().int().nonnegative().safe()
+});
+
 const storedGoalV2Schema = z
     .strictObject({
         version: z.literal(2),
@@ -858,6 +898,7 @@ const storedGoalV2Schema = z
             .regex(/^[0-9a-f]{64}$/u)
             .optional(),
         settlementReceipts: z.array(settlementReceiptSchema).max(MAX_RECENT_DISPATCHES).optional(),
+        continuationPermit: continuationPermitSchema.optional(),
         lastOperatorClear: chatgptGoalOperatorClearReceiptSchema.optional()
     })
     .refine(
@@ -1137,8 +1178,17 @@ const commandMutationSchema = z.strictObject({
 const commandMutationsSchema = z.array(commandMutationSchema).max(MAX_SCOPES);
 type PendingCommandMutation = z.infer<typeof commandMutationSchema>;
 
+export interface ChatgptGoalContinuationPermitStore {
+    hasCapacity(binding: ChatgptGoalScope, now?: number): boolean;
+    hasUnclaimed(binding: ChatgptGoalScope, dispatchId: string, revision: number, now?: number): boolean;
+    issue(binding: ChatgptGoalScope, dispatchId: string, revision: number, prompt: string, now?: number): string;
+    claim(binding: ChatgptGoalScope, dispatchId: string, token: string, revision: number, now?: number): { readonly prompt: string } | null;
+    invalidate(binding: ChatgptGoalScope, attempt: { readonly dispatchId: string } | { readonly revision: number }): void;
+}
+
 export interface ChatgptGoalStore {
     readonly probeReceipts: GoalProbeReceiptStore;
+    readonly continuationPermits: ChatgptGoalContinuationPermitStore;
     assertUnboundRegistration(conversationKey: string, expectedRevision: number): void;
     get(binding: ChatgptGoalScope): {
         readonly status: "set" | "empty";
@@ -2651,7 +2701,14 @@ export function createChatgptGoalStore(
                       ...record,
                       ...(record.goal?.inFlightDispatch?.status !== "claimed" &&
                           record.goal?.inFlightDispatch?.lateReceiptEligible !== true && { settlementDigest: undefined }),
-                      ...(record.goal === null && { settlementReceipts: undefined })
+                      ...(record.goal === null && { settlementReceipts: undefined }),
+                      ...(record.continuationPermit &&
+                          (record.goal?.status !== "open" ||
+                              record.ownerScopeDigest === null ||
+                              record.revision !== record.continuationPermit.revision ||
+                              record.goal.inFlightDispatch?.status !== "pending" ||
+                              record.goal.inFlightDispatch.dispatchId !== record.continuationPermit.dispatchId ||
+                              record.goal.inFlightDispatch.revision !== record.continuationPermit.revision) && { continuationPermit: undefined })
                   }
                 : record
         );
@@ -2911,6 +2968,122 @@ export function createChatgptGoalStore(
 
     return {
         probeReceipts,
+        continuationPermits: {
+            hasCapacity(binding, now = Date.now()) {
+                const { conversation, scope } = goalBindingDigests(binding);
+                return withWriteLock(() => {
+                    const own = readRecordFile(conversation);
+                    if (own?.version === 2 && own.ownerScopeDigest === scope && (own.continuationPermit?.expiresAt ?? 0) > now) {
+                        return true;
+                    }
+                    const activePermits = listRecords({ includeLegacy: false }).filter(
+                        ({ record }) => record.version === 2 && (record.continuationPermit?.expiresAt ?? 0) > now
+                    ).length;
+                    return activePermits < MAX_CONTINUATION_PERMITS;
+                });
+            },
+
+            hasUnclaimed(binding, dispatchId, revision, now = Date.now()) {
+                const { conversation, scope } = goalBindingDigests(binding);
+                return withWriteLock(() => {
+                    const record = readRecordFile(conversation);
+                    return (
+                        record?.version === 2 &&
+                        record.ownerScopeDigest === scope &&
+                        record.goal?.status === "open" &&
+                        record.revision === revision &&
+                        record.goal.inFlightDispatch?.status === "pending" &&
+                        record.goal.inFlightDispatch.dispatchId === dispatchId &&
+                        record.goal.inFlightDispatch.revision === revision &&
+                        record.continuationPermit?.dispatchId === dispatchId &&
+                        record.continuationPermit.revision === revision &&
+                        record.continuationPermit.expiresAt > now
+                    );
+                });
+            },
+
+            issue(binding, dispatchId, revision, prompt, now = Date.now()) {
+                const { conversation, scope } = goalBindingDigests(binding);
+                return withWriteLock(() => {
+                    const record = readRecordFile(conversation);
+                    if (
+                        record?.version !== 2 ||
+                        !record.goal ||
+                        record.ownerScopeDigest !== scope ||
+                        record.goal.status !== "open" ||
+                        record.revision !== revision ||
+                        record.goal.inFlightDispatch?.status !== "pending" ||
+                        record.goal.inFlightDispatch.dispatchId !== dispatchId ||
+                        record.goal.inFlightDispatch.revision !== revision
+                    ) {
+                        throw new Error("Continuation permit is no longer valid for the active goal revision.");
+                    }
+                    const existingPermitIsCurrent = (record.continuationPermit?.expiresAt ?? 0) > now;
+                    const activePermits = listRecords({ includeLegacy: false }).filter(
+                        ({ record: candidate }) => candidate.version === 2 && (candidate.continuationPermit?.expiresAt ?? 0) > now
+                    ).length;
+                    if (!existingPermitIsCurrent && activePermits >= MAX_CONTINUATION_PERMITS) {
+                        throw new Error(GOAL_CONTINUATION_PERMIT_LIMIT);
+                    }
+                    const token = randomUUID();
+                    write({
+                        ...record,
+                        continuationPermit: {
+                            dispatchId,
+                            revision,
+                            tokenDigest: digest(token),
+                            prompt,
+                            expiresAt: now + CONTINUATION_PERMIT_TTL_MS
+                        }
+                    });
+                    return token;
+                });
+            },
+
+            claim(binding, dispatchId, token, revision, now = Date.now()) {
+                const { conversation, scope } = goalBindingDigests(binding);
+                return withWriteLock(() => {
+                    const record = readRecordFile(conversation);
+                    const permit = record?.version === 2 ? record.continuationPermit : undefined;
+                    if (
+                        record?.version !== 2 ||
+                        record.ownerScopeDigest !== scope ||
+                        record.goal?.status !== "open" ||
+                        record.revision !== revision ||
+                        record.goal.inFlightDispatch?.status !== "pending" ||
+                        record.goal.inFlightDispatch.dispatchId !== dispatchId ||
+                        record.goal.inFlightDispatch.revision !== revision ||
+                        permit?.dispatchId !== dispatchId ||
+                        permit.revision !== revision ||
+                        permit.expiresAt <= now
+                    ) {
+                        return null;
+                    }
+                    const tokenDigest = Buffer.from(permit.tokenDigest, "hex");
+                    const suppliedDigest = Buffer.from(digest(token), "hex");
+                    if (!timingSafeEqual(tokenDigest, suppliedDigest)) return null;
+                    write({ ...record, continuationPermit: undefined });
+                    return { prompt: permit.prompt };
+                });
+            },
+
+            invalidate(binding, attempt) {
+                const { conversation, scope } = goalBindingDigests(binding);
+                withWriteLock(() => {
+                    const record = readRecordFile(conversation);
+                    const permit = record?.version === 2 ? record.continuationPermit : undefined;
+                    if (
+                        record?.version !== 2 ||
+                        record.ownerScopeDigest !== scope ||
+                        !permit ||
+                        !("dispatchId" in attempt ? permit.dispatchId === attempt.dispatchId : permit.revision === attempt.revision)
+                    ) {
+                        return;
+                    }
+                    write({ ...record, continuationPermit: undefined });
+                });
+            }
+        },
 
         assertUnboundRegistration(conversationKey, expectedRevision) {
             if (!isChatgptConversationDigest(conversationKey)) {

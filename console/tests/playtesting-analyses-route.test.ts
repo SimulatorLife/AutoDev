@@ -5,8 +5,57 @@ import { NextRequest } from "next/server.js";
 
 import { GET, POST } from "../app/api/playtesting/analyses/route.ts";
 
+import {
+    CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID
+} from "@simulatorlife/autodev-core";
+
 const WORKSPACE_ID = "owner/game";
 const API_PATH = "http://console.test/api/playtesting/analyses";
+const OPERATION_PATH = "/control/operations/playtesting/";
+const CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
+
+function dispatchResponse(episodeIds: readonly string[], requireFindings = false) {
+    const packets = episodeIds.length > 0 ? [{ episodeId: episodeIds[0]!, batchId: "batch-1", packetId: "packet-a" }] : [];
+    const receipts = episodeIds.slice(packets.length).map((episodeId) => ({
+        episodeId,
+        batchId: "batch-1",
+        reason: "unknown-session",
+        detail: "The session does not exist in the authorized workspace."
+    }));
+    return {
+        schema: CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+        operation: "dispatch",
+        workspaceId: WORKSPACE_ID,
+        requested: episodeIds.length,
+        packets,
+        receipts,
+        budget: [],
+        analysis:
+            packets.length === 0
+                ? null
+                : {
+                      analysisId: "analysis-1",
+                      workspaceId: WORKSPACE_ID,
+                      status: "running",
+                      createdAt: "2026-10-14T12:00:00.000Z",
+                      finishedAt: null,
+                      requestedEpisodeIds: [...episodeIds],
+                      packets,
+                      receipts,
+                      budget: [],
+                      reviews: [],
+                      synthesisId: null,
+                      error: null,
+                      ...(requireFindings && { analysisKind: "confirmatory", requireFindings: true })
+                  }
+    };
+}
+
+function incurSuccess(data: unknown): Response {
+    return Response.json({ ok: true, data });
+}
+
 
 function request(workspaceId: string, episodeIds: unknown, init: { origin?: string; requireFindings?: string } = {}): NextRequest {
     const body = new URLSearchParams({
@@ -40,94 +89,40 @@ async function withToken<T>(run: () => Promise<T>): Promise<T> {
     }
 }
 
+function requestUrl(input: RequestInfo | URL): string {
+    return input instanceof Request ? input.url : String(input);
+}
+
+async function requestBody(input: RequestInfo | URL, init?: RequestInit): Promise<string> {
+    if (typeof init?.body === "string") return init.body;
+    return input instanceof Request ? input.clone().text() : "";
+}
+
 test("the route dispatches the selected packets and returns every receipt", async () => {
     await withToken(async () => {
+        const selected = ["episode-a", "episode-b", "episode-c"] as const;
         let forwarded: unknown = null;
-        const fetchMock1 = mock.method(globalThis, "fetch", (async (_input, init) => {
-            forwarded = JSON.parse(String(init?.body));
-            return Response.json({
-                schema: "autodev-control-playtesting-analysis-v1",
-                operation: "dispatch",
-                workspaceId: WORKSPACE_ID,
-                requested: 3,
-                packets: [{ episodeId: "episode-a", batchId: "batch-1", packetId: "packet-a" }],
-                receipts: [
-                    {
-                        episodeId: "episode-b",
-                        batchId: "batch-1",
-                        reason: "excluded-ineligible-session",
-                        detail: "The session crashed."
-                    },
-                    {
-                        episodeId: "episode-c",
-                        batchId: null,
-                        reason: "unknown-session",
-                        detail: "The session does not exist in the authorized workspace."
-                    }
-                ],
-                budget: [
-                    {
-                        batchId: "batch-1",
-                        reviewCap: 4,
-                        actualCritiques: 0,
-                        reserved: 1,
-                        requested: 2,
-                        remaining: 3
-                    }
-                ],
-                analysis: {
-                    analysisId: "analysis-1",
-                    workspaceId: WORKSPACE_ID,
-                    status: "running",
-                    createdAt: "2026-10-14T12:00:00.000Z",
-                    finishedAt: null,
-                    requestedEpisodeIds: ["episode-a", "episode-b", "episode-c"],
-                    packets: [{ episodeId: "episode-a", batchId: "batch-1", packetId: "packet-a" }],
-                    receipts: [
-                        {
-                            episodeId: "episode-b",
-                            batchId: "batch-1",
-                            reason: "excluded-ineligible-session",
-                            detail: "The session crashed."
-                        },
-                        {
-                            episodeId: "episode-c",
-                            batchId: null,
-                            reason: "unknown-session",
-                            detail: "The session does not exist in this workspace."
-                        }
-                    ],
-                    budget: [],
-                    reviews: [],
-                    synthesisId: null,
-                    error: null
-                }
-            });
+        let forwardedUrl = "";
+        const fetchMock = mock.method(globalThis, "fetch", (async (input, init) => {
+            forwardedUrl = requestUrl(input);
+            forwarded = JSON.parse(await requestBody(input, init));
+            return incurSuccess(dispatchResponse(selected));
         }) as typeof fetch);
         try {
-            const response = await POST(request(WORKSPACE_ID, ["episode-a", "episode-b", "episode-c"]));
+            const response = await POST(request(WORKSPACE_ID, selected));
             assert.equal(response.status, 202);
-            // The workspace travels in the query, so the two authorities cannot
-            // disagree; the body carries only the selection and which kind of
-            // review the operator asked for.
-            assert.deepEqual(forwarded, {
-                episodeIds: ["episode-a", "episode-b", "episode-c"],
-                operation: "dispatch",
-                requireFindings: false
-            });
+            assert.equal(new URL(forwardedUrl).pathname, OPERATION_PATH + "dispatchCrossSessionReview");
+            assert.deepEqual(forwarded, { workspaceId: WORKSPACE_ID, episodeIds: [...selected] });
             const body = (await response.json()) as {
                 kind: string;
-                data: {
-                    packets: readonly unknown[];
-                    receipts: readonly unknown[];
-                };
+                data: { packets: readonly unknown[]; receipts: readonly unknown[] };
             };
             assert.equal(body.kind, "ok");
             assert.equal(body.data.packets.length, 1);
             assert.equal(body.data.receipts.length, 2);
             assert.equal(response.headers.get("cache-control"), "no-store");
         } finally {
-            fetchMock1.mock.restore();
+            fetchMock.mock.restore();
         }
     });
 });
@@ -135,50 +130,16 @@ test("the route dispatches the selected packets and returns every receipt", asyn
 test("a findings request reaches the Runtime as a findings request", async () => {
     await withToken(async () => {
         let forwarded: unknown = null;
-        const fetchMock2 = mock.method(globalThis, "fetch", (async (_input, init) => {
-            forwarded = JSON.parse(String(init?.body));
-            return Response.json({
-                schema: "autodev-control-playtesting-analysis-v1",
-                operation: "dispatch",
-                workspaceId: WORKSPACE_ID,
-                requested: 1,
-                packets: [{ episodeId: "episode-a", batchId: "batch-1", packetId: "packet-a" }],
-                receipts: [],
-                budget: [],
-                analysis: {
-                    analysisId: "analysis-1",
-                    workspaceId: WORKSPACE_ID,
-                    analysisKind: "confirmatory",
-                    requireFindings: true,
-                    status: "running",
-                    createdAt: "2026-10-14T12:00:00.000Z",
-                    finishedAt: null,
-                    requestedEpisodeIds: ["episode-a"],
-                    packets: [
-                        {
-                            episodeId: "episode-a",
-                            batchId: "batch-1",
-                            packetId: "packet-a"
-                        }
-                    ],
-                    receipts: [],
-                    budget: [],
-                    reviews: [],
-                    synthesisId: null,
-                    error: null
-                }
-            });
+        const fetchMock = mock.method(globalThis, "fetch", (async (input, init) => {
+            forwarded = JSON.parse(await requestBody(input, init));
+            return incurSuccess(dispatchResponse(["episode-a"], true));
         }) as typeof fetch);
         try {
             const response = await POST(request(WORKSPACE_ID, ["episode-a"], { requireFindings: "true" }));
             assert.equal(response.status, 202);
-            assert.deepEqual(forwarded, {
-                episodeIds: ["episode-a"],
-                operation: "dispatch",
-                requireFindings: true
-            });
+            assert.deepEqual(forwarded, { workspaceId: WORKSPACE_ID, episodeIds: ["episode-a"], requireFindings: true });
         } finally {
-            fetchMock2.mock.restore();
+            fetchMock.mock.restore();
         }
     });
 });
@@ -186,9 +147,9 @@ test("a findings request reaches the Runtime as a findings request", async () =>
 test("a malformed findings flag is refused rather than read as a hypothesis review", async () => {
     await withToken(async () => {
         let calls = 0;
-        const fetchMock3 = mock.method(globalThis, "fetch", (async () => {
+        const fetchMock = mock.method(globalThis, "fetch", (async () => {
             calls += 1;
-            return Response.json({});
+            return incurSuccess({});
         }) as typeof fetch);
         try {
             for (const flag of ["yes", "1", "TRUE", ""]) {
@@ -197,51 +158,37 @@ test("a malformed findings flag is refused rather than read as a hypothesis revi
             }
             assert.equal(calls, 0);
         } finally {
-            fetchMock3.mock.restore();
+            fetchMock.mock.restore();
         }
     });
 });
 
 test("a response that drops a selected session is refused", async () => {
     await withToken(async () => {
-        const fetchMock4 = mock.method(globalThis, "fetch", (async () =>
-            Response.json({
-                schema: "autodev-control-playtesting-analysis-v1",
-                operation: "dispatch",
-                workspaceId: WORKSPACE_ID,
-                requested: 3,
-                // Two of three accounted for. Accepting this would let the Console
-                // report "analysed 1 of 3" from a selection it silently shrank.
-                packets: [{ episodeId: "episode-a", batchId: "batch-1" }],
-                receipts: [
-                    {
-                        episodeId: "episode-b",
-                        batchId: "batch-1",
-                        reason: "excluded-ineligible-session",
-                        detail: "The session crashed."
-                    }
-                ],
-                budget: [],
-                analysis: null
-            })) as typeof fetch);
+        const incomplete = {
+            ...dispatchResponse(["episode-a", "episode-b", "episode-c"]),
+            packets: [{ episodeId: "episode-a", batchId: "batch-1", packetId: "packet-a" }],
+            receipts: [{ episodeId: "episode-b", batchId: "batch-1", reason: "unknown-session", detail: "Missing third session." }]
+        };
+        const fetchMock = mock.method(globalThis, "fetch", (async () => incurSuccess(incomplete)) as typeof fetch);
         try {
             const response = await POST(request(WORKSPACE_ID, ["episode-a", "episode-b", "episode-c"]));
             assert.equal(response.status, 502);
-            // The code, not the status: several failures map to 502, so asserting
-            // the status alone would let this pass for the wrong reason.
             const body = (await response.json()) as { code: string };
             assert.equal(body.code, "autodev_control_playtesting_invalid_response");
         } finally {
-            fetchMock4.mock.restore();
+            fetchMock.mock.restore();
         }
     });
 });
 
 test("status reads are workspace-scoped and keep the Runtime run identity", async () => {
     await withToken(async () => {
-        const fetchMock5 = mock.method(globalThis, "fetch", (async () =>
-            Response.json({
-                schema: "autodev-control-playtesting-analyses-v1",
+        let requestedUrl = "";
+        const fetchMock = mock.method(globalThis, "fetch", (async (input) => {
+            requestedUrl = requestUrl(input);
+            return incurSuccess({
+                schema: CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
                 workspaceId: WORKSPACE_ID,
                 syntheses: [],
                 runs: [
@@ -252,13 +199,7 @@ test("status reads are workspace-scoped and keep the Runtime run identity", asyn
                         createdAt: "2026-10-14T12:00:00.000Z",
                         finishedAt: null,
                         requestedEpisodeIds: ["episode-a"],
-                        packets: [
-                            {
-                                episodeId: "episode-a",
-                                batchId: "batch-1",
-                                packetId: "packet-a"
-                            }
-                        ],
+                        packets: [{ episodeId: "episode-a", batchId: "batch-1", packetId: "packet-a" }],
                         receipts: [],
                         budget: [],
                         reviews: [],
@@ -266,18 +207,19 @@ test("status reads are workspace-scoped and keep the Runtime run identity", asyn
                         error: null
                     }
                 ]
-            })) as typeof fetch);
+            });
+        }) as typeof fetch);
         try {
             const statusRequest = new NextRequest(`${API_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`);
             const response = await GET(statusRequest);
             assert.equal(response.status, 200);
-            const body = (await response.json()) as {
-                data: { runs: readonly unknown[] };
-            };
+            assert.equal(new URL(requestedUrl).pathname, OPERATION_PATH + "listAnalystReviewRuns");
+            assert.equal(new URL(requestedUrl).searchParams.get("workspaceId"), WORKSPACE_ID);
+            const body = (await response.json()) as { data: { runs: readonly unknown[] } };
             assert.equal(body.data.runs.length, 1);
             assert.equal(response.headers.get("cache-control"), "no-store");
         } finally {
-            fetchMock5.mock.restore();
+            fetchMock.mock.restore();
         }
     });
 });
@@ -285,22 +227,29 @@ test("status reads are workspace-scoped and keep the Runtime run identity", asyn
 test("malformed and cross-origin selections are refused before any request", async () => {
     await withToken(async () => {
         let calls = 0;
-        const fetchMock6 = mock.method(globalThis, "fetch", (async () => {
+        const fetchMock = mock.method(globalThis, "fetch", (async () => {
             calls += 1;
-            return Response.json({});
+            return Response.json({ ok: false, error: { code: "autodev_control_api_validation_error", message: "The operation input is invalid." } }, { status: 400 });
         }) as typeof fetch);
         try {
-            for (const selection of [[], ["episode-a", "not valid"], "not-an-array", [123]]) {
+            for (const selection of ["not-an-array", [123]]) {
                 const response = await POST(request(WORKSPACE_ID, selection));
                 assert.equal(response.status, 400, JSON.stringify(selection));
             }
-            const notCanonical = await POST(request("not-canonical", ["episode-a"]));
-            assert.equal(notCanonical.status, 400);
+            for (const [workspaceId, selection] of [
+                [WORKSPACE_ID, []],
+                [WORKSPACE_ID, ["episode-a", "not valid"]],
+                [WORKSPACE_ID, ["episode-a", "episode-a"]],
+                ["not-canonical", ["episode-a"]]
+            ] as const) {
+                const response = await POST(request(workspaceId, selection));
+                assert.equal(response.status, 400, JSON.stringify({ workspaceId, selection }));
+            }
             const crossOrigin = await POST(request(WORKSPACE_ID, ["episode-a"], { origin: "http://evil.test" }));
             assert.equal(crossOrigin.status, 403);
-            assert.equal(calls, 0);
+            assert.equal(calls, 4, "schema-invalid operation inputs reach the canonical API definition");
         } finally {
-            fetchMock6.mock.restore();
+            fetchMock.mock.restore();
         }
     });
 });

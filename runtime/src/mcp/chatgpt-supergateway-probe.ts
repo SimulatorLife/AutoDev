@@ -43,7 +43,7 @@ import {
 } from "./chatgpt-backend-pool.ts";
 import {
     GOAL_CONTINUE_BRIDGE_TOOL,
-    GOAL_CONTINUE_TOOL,
+    GOAL_ENROLLMENT_PROOF_TOOL,
     GOAL_UI_CLAIM_TOOL,
     GOAL_UI_HTML,
     GOAL_UI_MIME,
@@ -62,7 +62,10 @@ import {
     chatgptGoalMutationOutputSchema,
     chatgptGoalStartOutputSchema,
     chatgptGoalStartToolInputSchema,
-    chatgptGoalUpdateToolInputSchema
+    chatgptGoalUpdateToolInputSchema,
+    GOAL_CONTINUE_TOOL,
+    requestContinuationInputSchema,
+    requestContinuationOutputSchema
 } from "./chatgpt-goals.ts";
 import { CommandScheduler } from "./command-scheduler.ts";
 import { createGatewayAdmission } from "./gateway-admission.ts";
@@ -76,10 +79,11 @@ import {
     probeBridgeOutputSchema,
     renderGoalProbeInputSchema,
     renderGoalProbeOutputSchema,
-    requestContinuationInputSchema,
-    requestContinuationOutputSchema,
+    goalEnrollmentProofInputSchema,
+    goalEnrollmentProofOutputSchema,
     WORKSPACE_CONTROL_SERVER
 } from "./workspace-control.ts";
+import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 
 async function allocateLoopbackPort(): Promise<number> {
     const server = createServer();
@@ -129,6 +133,7 @@ type SafeToolInventoryNamespace =
     | "playwright"
     | "xacpx"
     | "workspace-control"
+    | "workspace-goals"
     | "other";
 
 const SAFE_TOOL_INVENTORY_NAMESPACE_LABELS: Record<string, SafeToolInventoryNamespace> = {
@@ -146,7 +151,8 @@ const SAFE_TOOL_INVENTORY_NAMESPACE_LABELS: Record<string, SafeToolInventoryName
     [MCP_SERVER_PLAYTEST.replaceAll("-", "_")]: "playtest",
     [MCP_SERVER_PLAYWRIGHT.replaceAll("-", "_")]: "playwright",
     [MCP_SERVER_XACPX.replaceAll("-", "_")]: "xacpx",
-    [WORKSPACE_CONTROL_SERVER.replaceAll("-", "_")]: "workspace-control"
+    [WORKSPACE_CONTROL_SERVER.replaceAll("-", "_")]: "workspace-control",
+    [WORKSPACE_GOAL_SERVER.replaceAll("-", "_")]: "workspace-goals"
 };
 
 const SAFE_PREFLIGHT_DIAGNOSTIC_NAMESPACES = new Set<SafeToolInventoryNamespace>([...Object.values(SAFE_TOOL_INVENTORY_NAMESPACE_LABELS), "other"]);
@@ -252,6 +258,7 @@ const goalSchemas = {
     [GOAL_UI_TOOL]: [renderGoalProbeInputSchema, renderGoalProbeOutputSchema],
     [GOAL_UI_STATUS_TOOL]: [goalProbeStatusInputSchema, goalProbeStatusOutputSchema],
     [GOAL_UI_CLAIM_TOOL]: [probeBridgeInputSchema, probeBridgeOutputSchema],
+    [GOAL_ENROLLMENT_PROOF_TOOL]: [goalEnrollmentProofInputSchema, goalEnrollmentProofOutputSchema],
     [GOAL_CONTINUE_TOOL]: [requestContinuationInputSchema, requestContinuationOutputSchema],
     [GOAL_CONTINUE_BRIDGE_TOOL]: [continuationBridgeInputSchema, continuationBridgeOutputSchema]
 } satisfies Record<string, readonly [z.ZodObject, z.ZodObject]>;
@@ -280,15 +287,18 @@ function verifyGoalToolSchemas(tool: Tool, shortName: string): void {
 function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidget: boolean): void {
     if (!tool.name.startsWith(prefix)) return;
     const shortName = tool.name.slice(prefix.length);
-    const expectedUi = goalUiToolMetadata(shortName, hasContinuationWidget)._meta?.ui;
+    const expectedUi =
+        shortName === "set_goal" || (shortName === GOAL_CONTINUE_TOOL && hasContinuationWidget)
+            ? { resourceUri: GOAL_UI_URI }
+            : goalUiToolMetadata(shortName)._meta?.ui;
     if ((expectedUi || shortName === GOAL_CONTINUE_TOOL) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
         throw new ApprovedMcpInventoryError("goal_ui_tool_metadata_mismatch", "Approved goal UI tool metadata is missing or invalid");
     }
     if (
-        (shortName === GOAL_UI_CLAIM_TOOL || shortName === GOAL_CONTINUE_BRIDGE_TOOL) &&
+        (shortName === GOAL_UI_CLAIM_TOOL || shortName === GOAL_CONTINUE_BRIDGE_TOOL || shortName === GOAL_ENROLLMENT_PROOF_TOOL) &&
         !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
     ) {
-        throw new ApprovedMcpInventoryError("goal_probe_claim_metadata_mismatch", "Approved goal probe claim metadata is missing or invalid");
+        throw new ApprovedMcpInventoryError("goal_probe_claim_metadata_mismatch", "Approved goal app-only tool metadata is missing or invalid");
     }
     if (
         shortName === GOAL_UI_STATUS_TOOL &&
@@ -307,13 +317,23 @@ async function verifyListedMcpInventory(
     reportPhase?: (phase: string) => void
 ): Promise<void> {
     reportPhase?.("capability metadata and inventory validation");
-    const isApprovedWorkspace = approvedWorkspacePrefix !== undefined;
-    const prefix = approvedWorkspacePrefix ?? "";
-    const workspaceTools = new Set(
-        isApprovedWorkspace ? expectedTools.filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length)) : []
+    const goalOperationsPrefix = WORKSPACE_GOAL_SERVER.replaceAll("-", "_") + "__";
+    const goalOperationNames = new Set<string>(WORKSPACE_GOAL_TOOL_NAMES);
+    const workspaceGoalTools = expectedTools
+        .filter((name) => name.startsWith(goalOperationsPrefix) && goalOperationNames.has(name.slice(goalOperationsPrefix.length)))
+        .map((name) => name.slice(goalOperationsPrefix.length));
+    const isApprovedWorkspace = approvedWorkspacePrefix !== undefined || workspaceGoalTools.length > 0;
+    const controlTools = new Set(
+        approvedWorkspacePrefix === undefined
+            ? []
+            : expectedTools.filter((name) => name.startsWith(approvedWorkspacePrefix)).map((name) => name.slice(approvedWorkspacePrefix.length))
     );
-    const approvedResource = hasGoalUiResource(workspaceTools);
-    const continuationWidget = hasGoalContinuationWidget(workspaceTools);
+    const approvedResource = hasGoalUiResource(controlTools) || workspaceGoalTools.length > 0;
+    const continuationWidget = hasGoalContinuationWidget(controlTools);
+    const approvedPrefixes = [
+        ...(approvedWorkspacePrefix === undefined ? [] : [approvedWorkspacePrefix]),
+        ...(workspaceGoalTools.length > 0 ? [goalOperationsPrefix] : [])
+    ];
     const capabilities = client.getServerCapabilities();
     if (capabilities?.prompts || capabilities?.logging || capabilities?.completions) {
         throw new ApprovedMcpInventoryError("unreviewed_non_tool_capability", "Unreviewed non-tool MCP capability is exposed");
@@ -327,7 +347,10 @@ async function verifyListedMcpInventory(
     }
 
     if (isApprovedWorkspace) {
-        for (const tool of tools) verifyGoalToolMetadata(tool, prefix, continuationWidget);
+        for (const tool of tools) {
+            const prefix = approvedPrefixes.find((candidate) => tool.name.startsWith(candidate));
+            if (prefix) verifyGoalToolMetadata(tool, prefix, continuationWidget);
+        }
     }
     const toolNames = tools.map((tool) => tool.name).sort(compareStrings);
     if (!isDeepStrictEqual(toolNames, [...expectedTools].sort(compareStrings))) {

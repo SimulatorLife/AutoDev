@@ -109,7 +109,7 @@ export function usePlaytestingActiveRuns({ workspaceId, paused = false }: UsePla
                 const payload: unknown = await response.json();
                 if (isCancelled) return;
                 if (!response.ok) throw new Error(responseMessage(payload));
-                const next = readActiveRuns(payload, targetWorkspaceId);
+                const next = readActiveRuns(payload);
                 if (!next) {
                     throw new Error("The Runtime returned an incompatible runs response.");
                 }
@@ -125,7 +125,7 @@ export function usePlaytestingActiveRuns({ workspaceId, paused = false }: UsePla
                         if (!statusResponse.ok) {
                             throw new Error(responseMessage(statusPayload));
                         }
-                        const record = readRunStatus(statusPayload, targetWorkspaceId, run.batchId);
+                        const record = readRunStatus(statusPayload, run.batchId);
                         if (!record) {
                             throw new Error("The Runtime returned an incompatible run-status response.");
                         }

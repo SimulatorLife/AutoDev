@@ -69,7 +69,7 @@ function stepQuotedCharacter(command: string, index: number, quote: string): Quo
 /**
 Whether a heredoc opens at `index`.
 */
-function startsHeredoc(command: string, index: number): boolean {
+function hasHeredocOpening(command: string, index: number): boolean {
     return command[index] === "<" && command[index + 1] === "<";
 }
 
@@ -128,6 +128,31 @@ function maskHeredocBody(masked: string[], bodyStart: number, bodyEnd: number): 
 }
 
 /**
+The index the scan continues at after a heredoc was masked.
+*/
+interface MaskedHeredoc {
+    readonly nextIndex: number;
+}
+
+/**
+Mask the heredoc that opens at the given index, if one opens there.
+
+A here-string carries a word rather than a block, so it is skipped without
+masking.
+*/
+function maskHeredocAt(command: string, masked: string[], index: number): MaskedHeredoc | null {
+    if (!hasHeredocOpening(command, index)) return null;
+    if (command[index + 2] === "<") return { nextIndex: index + 3 };
+    const opening = readHeredocOpening(command, index);
+    if (!opening) return { nextIndex: index + 2 };
+    const bodyStart = command.indexOf("\n", opening.nextIndex);
+    if (bodyStart === -1) return { nextIndex: opening.nextIndex };
+    const bodyEnd = findHeredocBodyEnd(command, bodyStart, opening.delimiter);
+    maskHeredocBody(masked, bodyStart, bodyEnd);
+    return { nextIndex: bodyEnd };
+}
+
+/**
 Mask the body of every heredoc with spaces.
 
 A heredoc body is data, not commands: `cat <<'EOF' ... ccc ... EOF` runs
@@ -140,13 +165,13 @@ export function maskHeredocBodies(command: string): string {
     let quote: string | null = null;
     let index = 0;
     while (index < command.length) {
-        const ch = command[index]!;
         if (quote) {
             const step = stepQuotedCharacter(command, index, quote);
             quote = step.quote;
             index = step.index;
             continue;
         }
+        const ch = command[index]!;
         if (ch === "\\") {
             index += 2;
             continue;
@@ -156,28 +181,8 @@ export function maskHeredocBodies(command: string): string {
             index += 1;
             continue;
         }
-        if (!startsHeredoc(command, index)) {
-            index += 1;
-            continue;
-        }
-        // `<<<` is a here-string: its body is the next word, not a block.
-        if (command[index + 2] === "<") {
-            index += 3;
-            continue;
-        }
-        const opening = readHeredocOpening(command, index);
-        if (!opening) {
-            index += 2;
-            continue;
-        }
-        const bodyStart = command.indexOf("\n", opening.nextIndex);
-        if (bodyStart === -1) {
-            index = opening.nextIndex;
-            continue;
-        }
-        const bodyEnd = findHeredocBodyEnd(command, bodyStart, opening.delimiter);
-        maskHeredocBody(masked, bodyStart, bodyEnd);
-        index = bodyEnd;
+        const heredoc = maskHeredocAt(command, masked, index);
+        index = heredoc === null ? index + 1 : heredoc.nextIndex;
     }
     return masked.join("");
 }
@@ -296,16 +301,14 @@ function extractCommandString(payload: JsonObject): string {
 
     const rawArguments = call?.toolInput;
     if (typeof rawArguments === "string") return rawArguments;
-    if (rawArguments && typeof rawArguments === "object" && !Array.isArray(rawArguments)) {
-        const object = rawArguments as JsonObject;
-        for (const key of ["cmd", "command", "exec", "input"]) {
-            const value = object[key];
-            if (typeof value === "string") return value;
-            if (value && typeof value === "object" && !Array.isArray(value)) {
-                const nested = (value as JsonObject).cmd ?? (value as JsonObject).command;
-                if (typeof nested === "string") return nested;
-            }
-        }
+    if (!rawArguments || typeof rawArguments !== "object" || Array.isArray(rawArguments)) return "";
+    const object = rawArguments as JsonObject;
+    for (const key of ["cmd", "command", "exec", "input"]) {
+        const value = object[key];
+        if (typeof value === "string") return value;
+        if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+        const nested = (value as JsonObject).cmd ?? (value as JsonObject).command;
+        if (typeof nested === "string") return nested;
     }
     return "";
 }
@@ -353,10 +356,14 @@ export function runBlockCccCli(raw = readFileSync(0, "utf8"), arguments_: readon
     return 0;
 }
 
+function setExitCode(exitCode: number): void {
+    process.exitCode = exitCode;
+}
+
 if (isEntryPoint(import.meta.url)) {
     try {
-        process.exitCode = runBlockCccCli();
+        setExitCode(runBlockCccCli());
     } catch {
-        process.exitCode = 0;
+        setExitCode(0);
     }
 }

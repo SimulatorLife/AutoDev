@@ -159,7 +159,8 @@ import {
     workspaceVisualPlaytestTargetRevokeInputSchema,
     workspaceVisualPlaytestTargetRevokeOutputSchema,
     workspaceVisualPlaytestTargetsListInputSchema,
-    workspaceVisualPlaytestTargetsListOutputSchema} from "@simulatorlife/autodev-core";
+    workspaceVisualPlaytestTargetsListOutputSchema
+} from "@simulatorlife/autodev-core";
 import {
     EvaluationRepository,
     EvaluationSourceUnavailableError,
@@ -167,7 +168,8 @@ import {
     RULE_SYNC_COMMAND_HISTORY_PAGE_SIZE,
     WorkspaceCatalogConflictError,
     WorkspaceCatalogUnknownWorkspaceError,
-    WorkspaceCatalogValidationError} from "@simulatorlife/autodev-data";
+    WorkspaceCatalogValidationError
+} from "@simulatorlife/autodev-data";
 import { queryChangeAttribution } from "@simulatorlife/autodev-data/diagnostics";
 import {
     WorkspacePlaytestApprovalConflictError,
@@ -223,14 +225,16 @@ import {
     readPromptDetail,
     readPromptsCatalog,
     readPromptVersion,
-    readPromptVersions} from "../control-api/prompt-catalog.ts";
+    readPromptVersions
+} from "../control-api/prompt-catalog.ts";
 import {
     PROVIDER_CONTROL_AUDIT_ACTIONS,
     providerControlOperationAuditResource,
     resetProviderSettings,
     runProviderCheck,
     updateProviderHost,
-    updateProviderLimits} from "../control-api/provider-routing-mutations.ts";
+    updateProviderLimits
+} from "../control-api/provider-routing-mutations.ts";
 import { QualificationRunUnavailableError, qualificationView } from "../control-api/qualification.ts";
 import { readControlApiRoutingView } from "../control-api/routing-view.ts";
 import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
@@ -273,6 +277,7 @@ import {
     resolveAutoDevelopmentCodexHome
 } from "./autodev-diagnostics.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
+import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "./workspace-goals.ts";
 import { readToolsCatalog } from "./tools-catalog.ts";
 import {
     applyWorkspaceCatalogRemoval,
@@ -283,7 +288,8 @@ import {
     workspaceCatalogEntryAuditResource,
     workspaceCatalogRemovalResponse,
     workspaceCatalogUpdateResponse,
-    workspaceCatalogUpsertResponse} from "./workspace-catalog.ts";
+    workspaceCatalogUpsertResponse
+} from "./workspace-catalog.ts";
 import {
     manageWorkspaceCommandScripts,
     WorkspaceCommandScriptsError,
@@ -477,12 +483,22 @@ const sessionDiagnosticsOptionsSchema = z
     .strict();
 
 const recentSessionsOptionsSchema = z
-    .object({ limit: z.coerce.number().int().min(1).max(SESSION_RECENT_LIMIT).default(SESSION_RECENT_LIMIT) })
+    .object({
+        limit: z.coerce.number().int().min(1).max(SESSION_RECENT_LIMIT).default(SESSION_RECENT_LIMIT)
+    })
     .strict();
 
-const fleetSessionScanOptionsSchema = z.object({ limit: z.coerce.number().int().min(1).max(SESSION_FLEET_SCAN_LIMIT).default(10) }).strict();
+const fleetSessionScanOptionsSchema = z
+    .object({
+        limit: z.coerce.number().int().min(1).max(SESSION_FLEET_SCAN_LIMIT).default(10)
+    })
+    .strict();
 
-const hookDenialsOptionsSchema = z.object({ sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7) }).strict();
+const hookDenialsOptionsSchema = z
+    .object({
+        sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7)
+    })
+    .strict();
 
 const chatgptConversationIdOptionSchema = z
     .string()
@@ -687,6 +703,7 @@ export interface AutoDevelopmentOperationsOptions {
     readonly mcpToolInventory?: {
         readonly discoverServerTools?: typeof discoverMcpServerTools;
     };
+    readonly workspaceGoals?: WorkspaceGoalOperationsContext;
     readonly playtestingOptions?: NonNullable<Parameters<typeof createAutoDevelopmentPlaytestingOperations>[0]["overrides"]>;
 }
 
@@ -699,7 +716,12 @@ const providerSelectionSchema = z
         reasoningEffort: nullableString
     })
     .nullable();
-const rolePrioritySchema = z.object({ configured: providerPrioritySchema, effectiveGroup: z.number().nullable() }).strict();
+const rolePrioritySchema = z
+    .object({
+        configured: providerPrioritySchema,
+        effectiveGroup: z.number().nullable()
+    })
+    .strict();
 const providerPrioritiesSchema = z.object({ orchestrator: rolePrioritySchema, subagent: rolePrioritySchema }).strict();
 const assignedProviderModelSchema = z
     .object({
@@ -715,7 +737,13 @@ const effectiveProviderModelSchema = z
         selected: z.boolean()
     })
     .nullable();
-const providerEligibilitySchema = z.object({ status: z.string(), reason: z.string().nullable(), detail: z.string().nullable() }).strict();
+const providerEligibilitySchema = z
+    .object({
+        status: z.string(),
+        reason: z.string().nullable(),
+        detail: z.string().nullable()
+    })
+    .strict();
 const providerModelRecordSchema = z.record(z.string(), z.unknown());
 const providerDiscoverySchema = z.object({ status: z.string(), models: z.array(providerModelRecordSchema) }).strict();
 const providerLimitsSchema = z.record(z.string(), z.unknown()).nullable();
@@ -1150,6 +1178,7 @@ export function createAutoDevelopmentCli({
     chatgptBrowserTabDriver,
     chatgptTunnel,
     mcpToolInventory,
+    workspaceGoals,
     playtestingOptions
 }: AutoDevelopmentOperationsOptions = {}) {
     const readTunnelStatus = chatgptTunnel?.status ?? chatgptTunnelStatus;
@@ -1157,8 +1186,11 @@ export function createAutoDevelopmentCli({
     const socketPath = resolveXacpxOrchestrationSocketPath(undefined, environment);
     const playtestingOperations = createAutoDevelopmentPlaytestingOperations({
         environment,
-        ...(playtestingOptions !== undefined && { overrides: playtestingOptions })
+        ...(playtestingOptions !== undefined && {
+            overrides: playtestingOptions
+        })
     });
+    const workspaceGoalOperations = workspaceGoals ? createWorkspaceGoalOperations(workspaceGoals) : undefined;
     let registration: Promise<void> | undefined;
 
     const registerCoordinator = async (scope: AutoDevelopmentMcpScope): Promise<void> => {
@@ -1199,7 +1231,12 @@ export function createAutoDevelopmentCli({
     const operations = Cli.create("operations", {
         description: "AutoDev first-party operations.",
         version: "1.0.0",
-        mcp: { name: "autodev", stateless: true, tools: { discovery: "direct" } }
+        config: { flag: "config", files: [] },
+        mcp: {
+            name: "autodev",
+            stateless: true,
+            tools: { discovery: "direct" }
+        }
     })
         .command(CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME, {
             description: "Read the configured ChatGPT tunnel state and health.",
@@ -1208,7 +1245,10 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: CHATGPT_TUNNEL_STATUS_ERROR_STATUSES
             }),
             output: chatgptTunnelStatusSchema,
-            mcp: { title: "Get ChatGPT tunnel status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get ChatGPT tunnel status",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1231,7 +1271,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: CHATGPT_TUNNEL_UPDATE_ERROR_STATUSES
             }),
             output: chatgptTunnelStatusSchema,
-            mcp: operatorActor ? { title: "Update ChatGPT tunnel", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update ChatGPT tunnel",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error, request }) =>
                 execute({ error }, () =>
                     updateChatgptTunnel(environment, operatorActor, options, readTunnelStatus, runTunnelCommand, request?.signal)
@@ -1241,7 +1286,10 @@ export function createAutoDevelopmentCli({
             description: "Read current operational Router status without historical telemetry or routing event bodies.",
             options: z.object({}).strict(),
             output: routerRuntimeStatusSchema,
-            mcp: { title: "Get AutoDev Router status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev Router status",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -1252,7 +1300,10 @@ export function createAutoDevelopmentCli({
             description: "Read the source-backed Runtime lifecycle, concurrency, live activity, and telemetry observation status.",
             options: z.object({}).strict(),
             output: controlApiRuntimeResponseSchema,
-            mcp: { title: "Get AutoDev Runtime status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev Runtime status",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -1273,14 +1324,22 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: CONCURRENCY_CONTROL_ERROR_STATUSES
             }),
             output: controlApiConcurrencyUpdateResponseSchema,
-            mcp: operatorActor ? { title: "Update Runtime concurrency", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update Runtime concurrency",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) => execute({ error }, () => runConcurrencyControlOperation(environment, operatorActor, options))
         })
         .command("get-qualification-status", {
             description: "Read the last recorded qualification report and whether it is stale for the installed Runtime generation.",
             options: z.object({}).strict(),
             output: controlApiQualificationResponseSchema,
-            mcp: { title: "Get AutoDev qualification status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev qualification status",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -1303,7 +1362,10 @@ export function createAutoDevelopmentCli({
             description: "Read the current Control API contract identifier and version.",
             options: z.object({}).strict(),
             output: controlApiContractResponseSchema,
-            mcp: { title: "Get AutoDev API contract", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev API contract",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -1330,7 +1392,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: MODEL_ENABLEMENT_ERROR_STATUSES
             }),
             output: controlApiModelPatchResponseSchema,
-            mcp: operatorActor ? { title: "Update model enablement", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update model enablement",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -1352,7 +1419,10 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: z.object({}).strict(),
             output: controlApiModelsResponseSchema,
-            mcp: { title: "Get AutoDev model catalog", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev model catalog",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1367,7 +1437,10 @@ export function createAutoDevelopmentCli({
             description: "Read the Runtime provider catalog with routing, health, quota, and reconciliation observations.",
             options: z.object({}).strict(),
             output: controlApiProvidersResponseSchema,
-            mcp: { title: "Get AutoDev providers", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev providers",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1379,7 +1452,10 @@ export function createAutoDevelopmentCli({
             description: "Read the Runtime's current provider model discovery snapshots without starting discovery.",
             options: z.object({}).strict(),
             output: controlApiProviderModelsResponseSchema,
-            mcp: { title: "Get provider model discovery", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get provider model discovery",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1391,7 +1467,10 @@ export function createAutoDevelopmentCli({
             description: "Read the Runtime's latest provider CLI version observations without starting CLI reads.",
             options: z.object({}).strict(),
             output: controlApiProviderVersionsResponseSchema,
-            mcp: { title: "Get provider CLI versions", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get provider CLI versions",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1403,7 +1482,10 @@ export function createAutoDevelopmentCli({
             description: "Read the canonical permission policy and effective role capability matrix.",
             options: z.object({}).strict(),
             output: controlApiPermissionsResponseSchema,
-            mcp: { title: "Get AutoDev permissions", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev permissions",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1414,7 +1496,10 @@ export function createAutoDevelopmentCli({
             description: "Read the current router policy, active routes, cooldowns, and allocation verdicts.",
             options: z.object({}).strict(),
             output: controlApiRoutingResponseSchema,
-            mcp: { title: "Get AutoDev routing", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev routing",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -1425,7 +1510,10 @@ export function createAutoDevelopmentCli({
             description: "Read the canonical MCP declarations and workspace-scoped gateway trust state.",
             options: z.object({}).strict(),
             output: controlApiMcpsResponseSchema,
-            mcp: { title: "Get AutoDev MCP catalog", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev MCP catalog",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1436,14 +1524,20 @@ export function createAutoDevelopmentCli({
             description: "Read gateway observations of MCP calls, health, in-flight work and native task scopes.",
             options: z.object({}).strict(),
             output: controlApiMcpRuntimeResponseSchema,
-            mcp: { title: "Get MCP runtime observations", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get MCP runtime observations",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) => execute({ error }, () => mcpRuntimeView(resolveAutoDevelopmentCodexHome(environment)))
         })
         .command(CONTROL_API_MCP_APPLIED_OPERATION_NAME, {
             description: "Read the MCP launch configuration the Runtime applied, with its reconciliation against the canonical declaration.",
             options: z.object({}).strict(),
             output: controlApiMcpAppliedResponseSchema,
-            mcp: { title: "Get applied MCP configuration", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get applied MCP configuration",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1460,7 +1554,10 @@ export function createAutoDevelopmentCli({
                 }
             }),
             output: controlApiMcpToolInventoryResponseSchema,
-            mcp: { title: "Get MCP tool inventory", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get MCP tool inventory",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1498,9 +1595,17 @@ export function createAutoDevelopmentCli({
                     const roles = await Promise.all(
                         server.roles.map(async (role): Promise<McpToolInventoryRole> => {
                             try {
-                                return { role, ...(await discover(codexHome, role, options.server)) };
+                                return {
+                                    role,
+                                    ...(await discover(codexHome, role, options.server))
+                                };
                             } catch {
-                                return { role, status: "unavailable", reason: "gateway_unavailable", tools: [] };
+                                return {
+                                    role,
+                                    status: "unavailable",
+                                    reason: "gateway_unavailable",
+                                    tools: []
+                                };
                             }
                         })
                     );
@@ -1545,7 +1650,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: MCP_SERVER_MUTATION_ERROR_STATUSES
             }),
             output: controlApiMcpServerPatchResponseSchema,
-            mcp: operatorActor ? { title: "Update an MCP server", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update an MCP server",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1554,7 +1664,9 @@ export function createAutoDevelopmentCli({
                         return await updateMcpServer({
                             repositoryRoot: scope.workspace,
                             codexHome: defaultMcpCodexHome(environment),
-                            ...(environment.HOME !== undefined && { home: environment.HOME.trim() }),
+                            ...(environment.HOME !== undefined && {
+                                home: environment.HOME.trim()
+                            }),
                             actor,
                             request: options
                         });
@@ -1570,7 +1682,10 @@ export function createAutoDevelopmentCli({
             description: "Read the canonical tool catalog with source authority, role exposure, and source-observation status.",
             options: controlApiToolsRequestSchema,
             output: controlApiToolsResponseSchema,
-            mcp: { title: "Get AutoDev tools catalog", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev tools catalog",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1581,7 +1696,10 @@ export function createAutoDevelopmentCli({
             description: "Read configured agent roles, prompt availability, provider eligibility, and Runtime enablement state.",
             options: z.object({}).strict(),
             output: controlApiAgentsResponseSchema,
-            mcp: { title: "Get AutoDev agents", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev agents",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1597,7 +1715,10 @@ export function createAutoDevelopmentCli({
                 }
             }),
             output: controlApiAgentDetailResponseSchema,
-            mcp: { title: "Get AutoDev agent detail", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev agent detail",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1638,7 +1759,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: AGENT_ENABLEMENT_ERROR_STATUSES
             }),
             output: controlApiAgentEnablementPatchResponseSchema,
-            mcp: operatorActor ? { title: "Update Agent enablement", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update Agent enablement",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -1657,7 +1783,10 @@ export function createAutoDevelopmentCli({
             description: "Read the canonical hook declaration for the Runtime-managed Codex target.",
             options: z.object({}).strict(),
             output: controlApiHooksResponseSchema,
-            mcp: { title: "Get AutoDev hooks", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev hooks",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1668,7 +1797,10 @@ export function createAutoDevelopmentCli({
             description: "Read the Codex hook projection the Runtime applied alongside its canonical declaration.",
             options: z.object({}).strict(),
             output: controlApiHooksAppliedResponseSchema,
-            mcp: { title: "Get applied AutoDev hooks", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get applied AutoDev hooks",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1679,7 +1811,10 @@ export function createAutoDevelopmentCli({
             description: "Read the canonical RuleSync prompt collection.",
             options: z.object({}).strict(),
             output: controlApiPromptsResponseSchema,
-            mcp: { title: "Get AutoDev prompts", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev prompts",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1697,7 +1832,10 @@ export function createAutoDevelopmentCli({
                 })
                 .strict(),
             output: controlApiPromptDetailResponseSchema,
-            mcp: { title: "Get an AutoDev prompt", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get an AutoDev prompt",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1728,7 +1866,10 @@ export function createAutoDevelopmentCli({
                 })
                 .strict(),
             output: controlApiPromptVersionsResponseSchema,
-            mcp: { title: "List prompt versions", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "List prompt versions",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1759,7 +1900,10 @@ export function createAutoDevelopmentCli({
                 })
                 .strict(),
             output: controlApiPromptVersionResponseSchema,
-            mcp: { title: "Get a prompt version", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get a prompt version",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1775,7 +1919,10 @@ export function createAutoDevelopmentCli({
             description: "Read canonical RuleSync skills, Runtime install scopes and observed usage.",
             options: z.object({}).strict(),
             output: controlApiSkillsResponseSchema,
-            mcp: { title: "Get AutoDev skills", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev skills",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1793,7 +1940,10 @@ export function createAutoDevelopmentCli({
                 })
                 .strict(),
             output: controlApiSkillContentResponseSchema,
-            mcp: { title: "Get AutoDev skill content", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev skill content",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1806,7 +1956,10 @@ export function createAutoDevelopmentCli({
             description: "Read a bounded window of retained evaluation results from the telemetry store.",
             options: z.object({}).strict(),
             output: controlApiEvaluationsResponseSchema,
-            mcp: { title: "Get AutoDev evaluation results", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev evaluation results",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -1838,7 +1991,10 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: z.object({ role: z.string().trim().min(1).optional() }).strict(),
             output: providerInventorySchema,
-            mcp: { title: "List AutoDev model providers", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "List AutoDev model providers",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -1867,7 +2023,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
             output: controlApiProviderCheckResponseSchema,
-            mcp: operatorActor ? { title: "Refresh provider discovery", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Refresh provider discovery",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
                     runProviderControlOperation(environment, operatorActor, "Checking a provider requires an operator.", (actor) =>
@@ -1892,7 +2053,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
             output: controlApiProviderLimitsPatchResponseSchema,
-            mcp: operatorActor ? { title: "Update provider limits", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update provider limits",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
                     runProviderControlOperation(environment, operatorActor, "Changing provider agent limits requires an operator.", (actor) =>
@@ -1918,7 +2084,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
             output: controlApiProviderHostPatchResponseSchema,
-            mcp: operatorActor ? { title: "Update provider host", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update provider host",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
                     runProviderControlOperation(environment, operatorActor, "Changing a provider host requires an operator.", (actor) =>
@@ -1939,7 +2110,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
             output: controlApiProvidersResetResponseSchema,
-            mcp: operatorActor ? { title: "Reset provider settings", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Reset provider settings",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
                     runProviderControlOperation(environment, operatorActor, "Resetting provider settings requires an operator.", (actor) =>
@@ -1981,18 +2157,29 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
             output: providerRoutingUpdateOutputSchema,
-            mcp: { title: "Update AutoDev provider routing", annotations: ROUTING_UPDATE_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Update AutoDev provider routing",
+                annotations: ROUTING_UPDATE_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
                     await ensureCoordinator(scope);
                     const routingUpdate = {
                         provider: options.provider.trim(),
-                        ...(options.enabled !== undefined && { enabled: options.enabled }),
+                        ...(options.enabled !== undefined && {
+                            enabled: options.enabled
+                        }),
                         ...(options.scope && { scope: options.scope }),
-                        ...(options.agentRole && { agentRole: options.agentRole.trim() }),
-                        ...(options.priority !== undefined && { priority: options.priority }),
-                        ...(options.model !== undefined && { model: options.model === null ? null : options.model.trim() }),
+                        ...(options.agentRole && {
+                            agentRole: options.agentRole.trim()
+                        }),
+                        ...(options.priority !== undefined && {
+                            priority: options.priority
+                        }),
+                        ...(options.model !== undefined && {
+                            model: options.model === null ? null : options.model.trim()
+                        }),
                         ...(options.reasoningEffort !== undefined && {
                             reasoningEffort: options.reasoningEffort === null ? null : options.reasoningEffort.trim()
                         })
@@ -2001,7 +2188,9 @@ export function createAutoDevelopmentCli({
                         return providerRoutingUpdateOutputSchema.parse(
                             await callRouter(scope, "provider.update", {
                                 coordinatorSession: scope.coordinatorSession,
-                                ...(operatorActor?.trim() && { operatorActor: operatorActor.trim() }),
+                                ...(operatorActor?.trim() && {
+                                    operatorActor: operatorActor.trim()
+                                }),
                                 ...routingUpdate
                             })
                         );
@@ -2020,7 +2209,10 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: sessionDiagnosticsOptionsSchema,
             output: sessionDiagnosticsReportSchema,
-            mcp: { title: "Get AutoDev session diagnostics", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get AutoDev session diagnostics",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const { sessionId, ...queryOptions } = options;
@@ -2033,7 +2225,10 @@ export function createAutoDevelopmentCli({
             description: "List the newest bounded session summaries from the Runtime diagnostics engine.",
             options: recentSessionsOptionsSchema,
             output: sessionRecentListResponseSchema,
-            mcp: { title: "List recent AutoDev sessions", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "List recent AutoDev sessions",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "recent", limit: options.limit }, sessionRecentListResponseSchema))
         })
@@ -2041,7 +2236,10 @@ export function createAutoDevelopmentCli({
             description: "Read the bounded fleet diagnostics scan from the Runtime diagnostics engine.",
             options: fleetSessionScanOptionsSchema,
             output: sessionFleetScanResponseSchema,
-            mcp: { title: "Scan recent AutoDev sessions", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Scan recent AutoDev sessions",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "scan", limit: options.limit }, sessionFleetScanResponseSchema))
         });
@@ -2051,7 +2249,10 @@ export function createAutoDevelopmentCli({
             description: "Read the Runtime's PreToolUse denial summary for a bounded number of days.",
             options: hookDenialsOptionsSchema,
             output: sessionHookDenialsResponseSchema,
-            mcp: { title: "List recent AutoDev hook denials", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "List recent AutoDev hook denials",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => readDiagnostics({ kind: "hooks", sinceDays: options.sinceDays }, sessionHookDenialsResponseSchema))
         })
@@ -2059,7 +2260,10 @@ export function createAutoDevelopmentCli({
             description: "Read retained XACPX coordinator, command lease, and specialized turn recovery evidence.",
             options: recoveryDiagnosticsOptionsSchema,
             output: recoveryDiagnosticsReportSchema,
-            mcp: { title: "Read XACPX recovery diagnostics", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Read XACPX recovery diagnostics",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -2074,7 +2278,10 @@ export function createAutoDevelopmentCli({
             description: "Read the retained, bounded lifecycle evidence for one delegated task.",
             options: delegatedTaskLookupOptionsSchema,
             output: delegatedTaskLookupSchema,
-            mcp: { title: "Look up delegated task evidence", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Look up delegated task evidence",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -2093,7 +2300,10 @@ export function createAutoDevelopmentCli({
             description: "Read scoped, privacy-filtered file and commit change attribution evidence.",
             options: changeAttributionOptionsSchema,
             output: sessionChangeAttributionReportSchema,
-            mcp: { title: "Read change attribution", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Read change attribution",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -2130,15 +2340,31 @@ export function createAutoDevelopmentCli({
                     return sessionChangeAttributionReportSchema.parse(
                         queryChangeAttribution({
                             codexHome: root,
-                            ...(options.sessionId !== undefined && { sessionId: options.sessionId }),
+                            ...(options.sessionId !== undefined && {
+                                sessionId: options.sessionId
+                            }),
                             ...(taskWindow !== undefined && { taskWindow }),
-                            ...(options.goalId !== undefined && { goalId: options.goalId }),
-                            ...(options.workspace !== undefined && { workspace: options.workspace }),
-                            ...(options.role !== undefined && { role: options.role }),
-                            ...(options.provider !== undefined && { provider: options.provider }),
-                            ...(options.model !== undefined && { model: options.model }),
-                            ...(options.since !== undefined && { since: options.since }),
-                            ...(options.until !== undefined && { until: options.until }),
+                            ...(options.goalId !== undefined && {
+                                goalId: options.goalId
+                            }),
+                            ...(options.workspace !== undefined && {
+                                workspace: options.workspace
+                            }),
+                            ...(options.role !== undefined && {
+                                role: options.role
+                            }),
+                            ...(options.provider !== undefined && {
+                                provider: options.provider
+                            }),
+                            ...(options.model !== undefined && {
+                                model: options.model
+                            }),
+                            ...(options.since !== undefined && {
+                                since: options.since
+                            }),
+                            ...(options.until !== undefined && {
+                                until: options.until
+                            }),
                             limit: options.limit,
                             offset: options.offset
                         })
@@ -2146,12 +2372,15 @@ export function createAutoDevelopmentCli({
                 })
         });
 
-    return operationsTaskEvidence
+    operationsTaskEvidence
         .command("list-workspace-catalog", {
             description: "Read the canonical workspace catalog with configuration health, runtime observations and reconciliation history.",
             options: z.object({}).strict(),
             output: controlApiWorkspacesResponseSchema,
-            mcp: { title: "List configured workspaces", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "List configured workspaces",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2187,7 +2416,12 @@ export function createAutoDevelopmentCli({
                 }
             }),
             output: controlApiWorkspaceCatalogUpsertResponseSchema,
-            mcp: operatorActor ? { title: "Upsert a workspace catalog entry", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Upsert a workspace catalog entry",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2211,7 +2445,10 @@ export function createAutoDevelopmentCli({
                         action: "upsert_workspace_catalog_entry",
                         resource: workspaceCatalogEntryAuditResource(options.entry.id),
                         outcome: "ok",
-                        changes: { id: options.entry.id, revision: written.revision }
+                        changes: {
+                            id: options.entry.id,
+                            revision: written.revision
+                        }
                     });
                     return workspaceCatalogUpsertResponse(written);
                 })
@@ -2247,7 +2484,12 @@ export function createAutoDevelopmentCli({
                 }
             }),
             output: controlApiWorkspaceCatalogRemoveResponseSchema,
-            mcp: operatorActor ? { title: "Remove a workspace catalog entry", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Remove a workspace catalog entry",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2277,7 +2519,11 @@ export function createAutoDevelopmentCli({
                         action: "remove_workspace_catalog_entry",
                         resource: workspaceCatalogEntryAuditResource(options.workspaceId),
                         outcome: "ok",
-                        changes: { id: options.workspaceId, revision: written.revision, removed: true }
+                        changes: {
+                            id: options.workspaceId,
+                            revision: written.revision,
+                            removed: true
+                        }
                     });
                     return workspaceCatalogRemovalResponse(options.workspaceId, written);
                 })
@@ -2313,7 +2559,12 @@ export function createAutoDevelopmentCli({
                 }
             }),
             output: controlApiWorkspacePatchResponseSchema,
-            mcp: operatorActor ? { title: "Update a workspace configuration", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update a workspace configuration",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2343,7 +2594,10 @@ export function createAutoDevelopmentCli({
                         action: "update_workspace_catalog_entry",
                         resource: workspaceCatalogEntryAuditResource(options.workspaceId),
                         outcome: "ok",
-                        changes: { id: options.workspaceId, revision: written.revision }
+                        changes: {
+                            id: options.workspaceId,
+                            revision: written.revision
+                        }
                     });
                     return workspaceCatalogUpdateResponse(scope.workspace, written);
                 })
@@ -2355,7 +2609,10 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
             output: workspacePlaytestApprovalGetOutputSchema,
-            mcp: { title: "Get workspace playtesting approval", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get workspace playtesting approval",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2394,7 +2651,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
             output: workspacePlaytestApprovalApproveOutputSchema,
-            mcp: operatorActor ? { title: "Approve workspace Playtesting", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Approve workspace Playtesting",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2473,7 +2735,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
             output: workspacePlaytestApprovalRevokeOutputSchema,
-            mcp: operatorActor ? { title: "Revoke workspace Playtesting", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Revoke workspace Playtesting",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2518,7 +2785,10 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
             output: workspaceVisualPlaytestTargetsListOutputSchema,
-            mcp: { title: "List workspace visual Playtesting targets", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "List workspace visual Playtesting targets",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2560,7 +2830,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
             output: workspaceVisualPlaytestTargetApproveOutputSchema,
-            mcp: operatorActor ? { title: "Approve workspace visual Playtesting target", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Approve workspace visual Playtesting target",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2593,7 +2868,9 @@ export function createAutoDevelopmentCli({
                             sandboxProfile: "transient-browser-profile",
                             capturePolicy: "screenshots-only-redact-or-refuse",
                             limits: options.limits,
-                            ...(options.progressPolicy !== undefined && { progressPolicy: options.progressPolicy }),
+                            ...(options.progressPolicy !== undefined && {
+                                progressPolicy: options.progressPolicy
+                            }),
                             approvedAt: now,
                             approvedBy: actor,
                             revokedAt: null,
@@ -2654,7 +2931,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
             output: workspaceVisualPlaytestTargetRevokeOutputSchema,
-            mcp: operatorActor ? { title: "Revoke workspace visual Playtesting target", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Revoke workspace visual Playtesting target",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2711,7 +2993,9 @@ export function createAutoDevelopmentCli({
                         return workspaceId ? `workspace-command-scripts:${workspaceId}` : "workspace-command-scripts";
                     },
                     workspaceId: (input) => operationInputString(input, "workspaceId"),
-                    changes: (input) => ({ action: operationInputString(input, "action") }),
+                    changes: (input) => ({
+                        action: operationInputString(input, "action")
+                    }),
                     recordsOutcome: (status, errorCode) =>
                         status < 400 || (errorCode !== undefined && Object.hasOwn(WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES, errorCode)),
                     failureReason: (_status, errorCode) => {
@@ -2723,7 +3007,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: WORKSPACE_COMMAND_SCRIPTS_OPERATION_ERROR_STATUSES
             }),
             output: workspaceCommandScriptsOutputSchema,
-            mcp: operatorActor ? { title: "Manage workspace command script approval", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Manage workspace command script approval",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2738,7 +3027,12 @@ export function createAutoDevelopmentCli({
                             resource: `workspace-command-scripts:${options.workspaceId}`,
                             outcome: "ok",
                             changes:
-                                result.action === "approve" ? { scripts: result.scripts, approvedAt: result.approvedAt } : { revoked: result.revoked }
+                                result.action === "approve"
+                                    ? {
+                                          scripts: result.scripts,
+                                          approvedAt: result.approvedAt
+                                      }
+                                    : { revoked: result.revoked }
                         });
                         return result;
                     } catch (error_) {
@@ -2756,12 +3050,17 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: z.object({}).strict(),
             output: controlApiGithubResponseSchema,
-            mcp: { title: "Get GitHub workflows", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get GitHub workflows",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
                     return controlApiGithubResponseSchema.parse(
-                        await githubWorkflowsView(scope.workspace, { actorRole: githubActorRole(operatorActor) })
+                        await githubWorkflowsView(scope.workspace, {
+                            actorRole: githubActorRole(operatorActor)
+                        })
                     );
                 })
         })
@@ -2790,7 +3089,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: GITHUB_CONTROL_ERROR_STATUSES
             }),
             output: controlApiGithubWorkflowEnablementPatchResponseSchema,
-            mcp: operatorActor ? { title: "Update GitHub workflow enablement", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update GitHub workflow enablement",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2798,7 +3102,10 @@ export function createAutoDevelopmentCli({
                     const result = await updateGithubWorkflowEnablement(
                         scope.workspace,
                         options.workflowId,
-                        { enabled: options.enabled, expectedState: options.expectedState },
+                        {
+                            enabled: options.enabled,
+                            expectedState: options.expectedState
+                        },
                         actor
                     );
                     if (!result.ok) {
@@ -2821,7 +3128,11 @@ export function createAutoDevelopmentCli({
                         action: GITHUB_CONTROL_AUDIT_ACTIONS.workflowEnablement,
                         resource: githubWorkflowAuditResource(options.workflowId),
                         outcome: "ok",
-                        changes: { workflowId: options.workflowId, enabled: options.enabled, observedState: result.data.observedState }
+                        changes: {
+                            workflowId: options.workflowId,
+                            enabled: options.enabled,
+                            observedState: result.data.observedState
+                        }
                     });
                     return controlApiGithubWorkflowEnablementPatchResponseSchema.parse(result.data);
                 })
@@ -2851,7 +3162,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: GITHUB_CONTROL_ERROR_STATUSES
             }),
             output: controlApiGithubManagedJobPatchResponseSchema,
-            mcp: operatorActor ? { title: "Update a GitHub managed job", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Update a GitHub managed job",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const scope = resolveAutoDevelopmentMcpScope(environment);
@@ -2859,7 +3175,10 @@ export function createAutoDevelopmentCli({
                     const result = updateGithubManagedJobPolicy(
                         scope.workspace,
                         options.jobId,
-                        { enabled: options.enabled, expectedRevision: options.expectedRevision },
+                        {
+                            enabled: options.enabled,
+                            expectedRevision: options.expectedRevision
+                        },
                         actor
                     );
                     if (!result.ok) {
@@ -2882,7 +3201,11 @@ export function createAutoDevelopmentCli({
                         action: GITHUB_CONTROL_AUDIT_ACTIONS.managedJobEnablement,
                         resource: githubManagedJobAuditResource(options.jobId),
                         outcome: "ok",
-                        changes: { jobId: options.jobId, enabled: options.enabled, revision: result.data.revision }
+                        changes: {
+                            jobId: options.jobId,
+                            enabled: options.enabled,
+                            revision: result.data.revision
+                        }
                     });
                     return controlApiGithubManagedJobPatchResponseSchema.parse(result.data);
                 })
@@ -2891,7 +3214,12 @@ export function createAutoDevelopmentCli({
             description: "List verified ChatGPT conversation identities retained for diagnostics lookup.",
             options: registerAutoDevelopmentOperationPolicy(z.object({}).strict(), { requiredRole: "operator" }),
             output: chatgptConversationAliasesOutputSchema,
-            mcp: operatorActor ? { title: "List verified ChatGPT conversation identities", annotations: READ_ONLY_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "List verified ChatGPT conversation identities",
+                      annotations: READ_ONLY_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -2903,7 +3231,10 @@ export function createAutoDevelopmentCli({
                                 .list()
                                 .map((alias) => ({
                                     ...alias,
-                                    sessionId: nativeSessionIdentity({ client: "chatgpt", sessionId: alias.conversationKey })
+                                    sessionId: nativeSessionIdentity({
+                                        client: "chatgpt",
+                                        sessionId: alias.conversationKey
+                                    })
                                 }))
                         );
                     } catch {
@@ -2921,7 +3252,12 @@ export function createAutoDevelopmentCli({
             ].join(" "),
             options: beginChatgptConversationVerificationOptionsSchema,
             output: chatgptConversationVerificationOutputSchema,
-            mcp: operatorActor ? { title: "Begin ChatGPT conversation verification", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Begin ChatGPT conversation verification",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -2962,7 +3298,10 @@ export function createAutoDevelopmentCli({
             description: "Resolve a ChatGPT conversation UUID or supported URL using retained, challenge-verified identity evidence.",
             options: chatgptConversationLookupOptionsSchema,
             output: chatgptConversationLookupOutputSchema,
-            mcp: { title: "Look up a verified ChatGPT conversation", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Look up a verified ChatGPT conversation",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     resolveAutoDevelopmentMcpScope(environment);
@@ -2990,7 +3329,10 @@ export function createAutoDevelopmentCli({
                 })
                 .strict(),
             output: investigationComparisonSchema,
-            mcp: { title: "Compare session investigation metrics", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Compare session investigation metrics",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, async () => {
                     const beforeOptions = sessionDiagnosticsOptionsSchema.parse({
@@ -3017,7 +3359,10 @@ export function createAutoDevelopmentCli({
             description: "Read the current external conversation workspace bindings and pending admission requests.",
             options: z.object({}).strict(),
             output: externalWorkspaceAdmissionsStatusSchema,
-            mcp: { title: "List external workspace admissions", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "List external workspace admissions",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) => execute({ error }, () => externalWorkspaceAdmissionsView(environment))
         })
         .command("admit-external-workspace", {
@@ -3042,7 +3387,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: EXTERNAL_WORKSPACE_ERROR_STATUSES
             }),
             output: externalWorkspaceAdmissionsStatusSchema,
-            mcp: operatorActor ? { title: "Admit an external workspace", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Admit an external workspace",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     const admittedBy = requireExternalWorkspaceOperator(operatorActor);
@@ -3054,7 +3404,9 @@ export function createAutoDevelopmentCli({
                         workspace: options.workspace,
                         admittedBy,
                         expectedRevision: options.expectedRevision,
-                        ...(options.rebind !== undefined && { rebind: options.rebind })
+                        ...(options.rebind !== undefined && {
+                            rebind: options.rebind
+                        })
                     });
                     return externalWorkspaceAdmissionsView(environment);
                 })
@@ -3080,7 +3432,12 @@ export function createAutoDevelopmentCli({
                 httpErrorStatuses: EXTERNAL_WORKSPACE_ERROR_STATUSES
             }),
             output: externalWorkspaceAdmissionsStatusSchema,
-            mcp: operatorActor ? { title: "Revoke an external workspace", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Revoke an external workspace",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     requireExternalWorkspaceOperator(operatorActor);
@@ -3098,22 +3455,37 @@ export function createAutoDevelopmentCli({
             description: "Read the global ChatGPT goal status and list, including verified workspace bindings and settlement evidence.",
             options: z.object({}).strict(),
             output: chatgptGoalsStatusSchema,
-            mcp: { title: "Get global ChatGPT goal status", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get global ChatGPT goal status",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) => execute({ error }, () => readChatgptGoalStatus(environment))
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.probes, {
             description: "Read recent ChatGPT goal diagnostic probe evidence.",
             options: z.object({}).strict(),
             output: chatgptGoalProbeListOutputSchema,
-            mcp: { title: "List ChatGPT goal probes", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "List ChatGPT goal probes",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ error }) =>
-                execute({ error }, () => chatgptGoalProbeListOutputSchema.parse({ probes: readChatgptGoalStatus(environment).diagnosticProbes }))
+                execute({ error }, () =>
+                    chatgptGoalProbeListOutputSchema.parse({
+                        probes: readChatgptGoalStatus(environment).diagnosticProbes
+                    })
+                )
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.lastClear, {
             description: "Read the last operator clear receipt for one ChatGPT goal record.",
-            options: z.strictObject({ recordKey: z.string().regex(CHATGPT_GOAL_RECORD_KEY_PATTERN) }),
+            options: z.strictObject({
+                recordKey: z.string().regex(CHATGPT_GOAL_RECORD_KEY_PATTERN)
+            }),
             output: chatgptGoalLastClearOutputSchema,
-            mcp: { title: "Get ChatGPT goal clear receipt", annotations: READ_ONLY_MCP_ANNOTATIONS },
+            mcp: {
+                title: "Get ChatGPT goal clear receipt",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
             run: ({ options, error }) =>
                 execute({ error }, () => {
                     try {
@@ -3132,47 +3504,84 @@ export function createAutoDevelopmentCli({
             description: "Pause a ChatGPT goal at its expected revision. Requires an operator.",
             options: chatgptGoalRecordMutationOptionsSchema,
             output: chatgptGoalsStatusSchema,
-            mcp: operatorActor ? { title: "Pause a ChatGPT goal", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Pause a ChatGPT goal",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
-                    applyChatgptGoalOperatorAction(environment, operatorActor, { action: "pause", ...chatgptGoalOperatorTarget(options) })
+                    applyChatgptGoalOperatorAction(environment, operatorActor, {
+                        action: "pause",
+                        ...chatgptGoalOperatorTarget(options)
+                    })
                 )
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.resume, {
             description: "Resume a ChatGPT goal at its expected revision after verifying settled workspace work. Requires an operator.",
             options: chatgptGoalRecordMutationOptionsSchema,
             output: chatgptGoalsStatusSchema,
-            mcp: operatorActor ? { title: "Resume a ChatGPT goal", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Resume a ChatGPT goal",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
-                    applyChatgptGoalOperatorAction(environment, operatorActor, { action: "resume", ...chatgptGoalOperatorTarget(options) })
+                    applyChatgptGoalOperatorAction(environment, operatorActor, {
+                        action: "resume",
+                        ...chatgptGoalOperatorTarget(options)
+                    })
                 )
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.cancel, {
             description: "Cancel a ChatGPT goal at its expected revision. Requires an operator.",
             options: chatgptGoalRecordMutationOptionsSchema,
             output: chatgptGoalsStatusSchema,
-            mcp: operatorActor ? { title: "Cancel a ChatGPT goal", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Cancel a ChatGPT goal",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
-                    applyChatgptGoalOperatorAction(environment, operatorActor, { action: "cancel", ...chatgptGoalOperatorTarget(options) })
+                    applyChatgptGoalOperatorAction(environment, operatorActor, {
+                        action: "cancel",
+                        ...chatgptGoalOperatorTarget(options)
+                    })
                 )
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.clear, {
             description: "Clear a settled ChatGPT goal with a settlement note at its expected revision. Requires an operator.",
             options: chatgptGoalRecordMutationOptionsSchema,
             output: chatgptGoalsStatusSchema,
-            mcp: operatorActor ? { title: "Clear a ChatGPT goal", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Clear a ChatGPT goal",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
-                    applyChatgptGoalOperatorAction(environment, operatorActor, { action: "clear", ...chatgptGoalOperatorTarget(options) })
+                    applyChatgptGoalOperatorAction(environment, operatorActor, {
+                        action: "clear",
+                        ...chatgptGoalOperatorTarget(options)
+                    })
                 )
         })
         .command(CHATGPT_GOAL_OPERATOR_OPERATION_NAMES.reconcile, {
             description: "Reconcile an ambiguous ChatGPT goal continuation dispatch at its expected revision. Requires an operator.",
             options: chatgptGoalReconcileOptionsSchema,
             output: chatgptGoalsStatusSchema,
-            mcp: operatorActor ? { title: "Reconcile a ChatGPT goal dispatch", annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS } : false,
+            mcp: operatorActor
+                ? {
+                      title: "Reconcile a ChatGPT goal dispatch",
+                      annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
+                  }
+                : false,
             run: ({ options, error }) =>
                 execute({ error }, () =>
                     applyChatgptGoalOperatorAction(environment, operatorActor, {
@@ -3182,6 +3591,7 @@ export function createAutoDevelopmentCli({
                         outcome: options.outcome
                     })
                 )
-        })
-        .command(playtestingOperations);
+        });
+    if (!workspaceGoalOperations) return operations.command(playtestingOperations);
+    return operations.command(workspaceGoalOperations!).command(playtestingOperations);
 }

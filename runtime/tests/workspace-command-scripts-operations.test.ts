@@ -31,11 +31,7 @@ test("workspace script approval contract is generated into the operator HTTP and
     assert.ok(commands);
     const tool = Mcp.collectTools(commands, []).find((candidate) => candidate.name === OPERATION_NAME);
     assert.ok(tool);
-    assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).toSorted(NAME_COLLATOR.compare), [
-        "action",
-        "checkoutPath",
-        "workspaceId"
-    ]);
+    assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).toSorted(NAME_COLLATOR.compare), ["action", "checkoutPath", "workspaceId"]);
     assert.equal(tool.annotations?.readOnlyHint, false);
 
     const viewerCommands = Cli.toCommands.get(createAutoDevelopmentCli());

@@ -7,6 +7,7 @@ import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, type z as In
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, type AutoDevelopmentOperationPolicyMetadata } from "../operations/policy-metadata.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
+import { PLAYTEST_PROCESS_SESSION_HEADER } from "./playtesting-session-context.ts";
 
 type AutoDevelopmentOperationsFetch = (request: Request) => Response | Promise<Response>;
 
@@ -30,6 +31,7 @@ export interface AutoDevelopmentOperationsRouteOptions {
     readonly cli: IncurCli.Cli;
     readonly fetch: AutoDevelopmentOperationsFetch;
     readonly audit?: (record: AutoDevelopmentOperationAudit) => void;
+    readonly forwardTrustedPlaytestingSession?: boolean;
 }
 
 const CONTROL_VARY_HEADER = "Authorization, X-AutoDev-Actor";
@@ -314,6 +316,7 @@ const HTTP_STATUS_BY_OPERATION_ERROR = new Map<string, number>([
 interface OperationHttpOutcome {
     readonly status: number;
     readonly errorCode?: string;
+    readonly output?: unknown;
 }
 
 async function operationHttpOutcome(result: Response, policy: OperationPolicy): Promise<OperationHttpOutcome> {
@@ -325,7 +328,8 @@ async function operationHttpOutcome(result: Response, policy: OperationPolicy): 
         const policyStatus = errorCode === undefined ? undefined : policy.httpErrorStatuses?.[errorCode];
         const status =
             policyStatus ?? (errorCode && result.status >= 500 ? (HTTP_STATUS_BY_OPERATION_ERROR.get(errorCode) ?? result.status) : result.status);
-        return { status, ...(errorCode !== undefined && { errorCode }) };
+        const output = status < 400 && isRecord(payload) && Object.hasOwn(payload, "data") ? payload.data : undefined;
+        return { status, ...(errorCode !== undefined && { errorCode }), ...(output !== undefined && { output }) };
     } catch {
         return { status: result.status };
     }
@@ -471,9 +475,15 @@ async function parseOperationRequestBody(
     return { kind: "handled" };
 }
 
-function forwardedOperationHeaders(request: IncomingMessage, body: Record<string, unknown> | undefined): Headers {
+function forwardedOperationHeaders(
+    request: IncomingMessage,
+    body: Record<string, unknown> | undefined,
+    forwardTrustedPlaytestingSession: boolean
+): Headers {
     const headers = new Headers();
-    for (const name of ["accept", "mcp-protocol-version", "mcp-session-id", "last-event-id"]) {
+    const forwardedHeaders = ["accept", "mcp-protocol-version", "mcp-session-id", "last-event-id"];
+    if (forwardTrustedPlaytestingSession) forwardedHeaders.push(PLAYTEST_PROCESS_SESSION_HEADER);
+    for (const name of forwardedHeaders) {
         const value = request.headers[name];
         if (Array.isArray(value)) headers.set(name, value.join(", "));
         else if (typeof value === "string") headers.set(name, value);
@@ -487,12 +497,13 @@ function createForwardedOperationRequest(
     method: string,
     routePath: string,
     body: Record<string, unknown> | undefined,
-    signal: AbortSignal
+    signal: AbortSignal,
+    forwardTrustedPlaytestingSession: boolean
 ): Request {
     const requestUrl = new URL(request.url ?? routePath, "http://127.0.0.1");
     return new Request(new URL(routePath + requestUrl.search, "http://127.0.0.1"), {
         method,
-        headers: forwardedOperationHeaders(request, body),
+        headers: forwardedOperationHeaders(request, body, forwardTrustedPlaytestingSession),
         signal,
         ...(body !== undefined && { body: JSON.stringify(body) })
     });
@@ -520,14 +531,15 @@ function auditMutation(
     policy: OperationPolicy,
     outcome: AutoDevelopmentOperationAudit["outcome"],
     reason?: string,
-    body?: Record<string, unknown>
+    body?: Record<string, unknown>,
+    output?: unknown
 ): void {
     if (!policy.mutation) return;
     const auditPolicy = policy.audit;
     const resource = operationAuditResource(policy, body);
     const workspaceId = auditPolicy?.workspaceId?.(body);
     const action = typeof auditPolicy?.action === "function" ? auditPolicy.action(body) : auditPolicy?.action;
-    const changes = typeof auditPolicy?.changes === "function" ? auditPolicy.changes(body) : auditPolicy?.changes;
+    const changes = typeof auditPolicy?.changes === "function" ? auditPolicy.changes(body, output) : auditPolicy?.changes;
     options.audit?.({
         actor,
         operation: policy.operation,
@@ -588,7 +600,14 @@ async function forwardOperationRequest(
     if (request.aborted) abortController.abort();
 
     try {
-        const forwardedRequest = createForwardedOperationRequest(request, admission.method, admission.routePath, body, abortController.signal);
+        const forwardedRequest = createForwardedOperationRequest(
+            request,
+            admission.method,
+            admission.routePath,
+            body,
+            abortController.signal,
+            options.forwardTrustedPlaytestingSession === true
+        );
         const result = await options.fetch(forwardedRequest);
         if (abortController.signal.aborted) {
             auditMutation(options, actor, admission.policy, "error", undefined, body);
@@ -596,13 +615,21 @@ async function forwardOperationRequest(
             return;
         }
 
-        const { status, errorCode } = await operationHttpOutcome(result, admission.policy);
+        const { status, errorCode, output } = await operationHttpOutcome(result, admission.policy);
         await writeOperationResponse(response, result, status, abortController.signal);
         if (didOperationRecordItsOwnOutcome(status, errorCode, admission.policy)) {
             return;
         }
         const reason = operationAuditFailureReason(admission.policy, status, errorCode);
-        auditMutation(options, actor, admission.policy, status < 400 ? "ok" : "error", reason ?? undefined, body);
+        auditMutation(
+            options,
+            actor,
+            admission.policy,
+            status < 400 ? "ok" : "error",
+            reason ?? undefined,
+            body,
+            status < 400 ? output : undefined
+        );
     } catch {
         auditMutation(options, actor, admission.policy, "error", operationTransportFailureReason(admission.policy) ?? undefined, body);
         sendOperationFailure(response, abortController.signal);

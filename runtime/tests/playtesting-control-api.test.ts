@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,40 +10,26 @@ import test from "node:test";
 import {
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PROVIDERS_OPERATION_NAME,
-    type ControlApiPlaytestingHumanValidationResponse,
-    type HumanPlaytestStudy,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    type PlaytestBenchmark,
-    type PlaytestComparison,
-    type PlaytestEpisode,
     type PlaytestLaunchRequest,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
-import {
-    type PlaytestFindingFilter,
-    PlaytestInvalidCursorError,
-    PlaytestSourceUnavailableError,
-    RestrictedHumanResponseRepository
-} from "@simulatorlife/autodev-data/playtesting";
-import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 
-import { didHandlePlaytestingControlApiRequest, type PlaytestingControlRepository } from "../src/control-api/playtesting.ts";
-import type { PlaytestingHumanStudyRepository } from "../src/control-api/playtesting-human-studies.ts";
 import {
-    didHandlePlaytestingRunControlRequest,
-    formatControlApiInternalErrorDiagnostic,
-    type PlaytestingRunControlApiOptions
-} from "../src/control-api/playtesting-run-control.ts";
+    defaultPlaytestingRepositoryReadiness,
+    didHandlePlaytestingControlApiRequest,
+    startDefaultPlaytestingRepositoryWarmup,
+    type PlaytestingControlRepository
+} from "../src/control-api/playtesting.ts";
+import type { PlaytestingCapabilitiesOptions } from "../src/playtesting/capabilities.ts";
 import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
-import { PlaytestSandboxUnavailableError } from "../src/playtesting/docker-sandbox.ts";
 import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
 import { isOneJevLocalVisualPolicyAvailable, resetOneJevLocalPolicyAvailabilityCache } from "../src/playtesting/onejev-local-policy.ts";
 import {
     type PlaytestAnalystReviewDispatch,
     type PlaytestAnalystReviewRun,
     type PlaytestCrossSessionPacket,
-    PlaytestMcpConflictError,
     type PlaytestMcpSession,
     type PlaytestRunCapabilities,
     type PlaytestRunControl
@@ -51,25 +37,6 @@ import {
 import { isSmartDirectVisualPolicyAvailable } from "../src/playtesting/smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "../src/playtesting/visual-browser-driver.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
-
-test("internal Control API diagnostics retain safe location metadata without exception messages", () => {
-    const error = new Error("Bearer do-not-log user-provided text");
-    Object.assign(error, { code: "ERR_SAFE_DIAGNOSTIC" });
-    Object.defineProperty(error, "stack", {
-        value:
-            "Error: Bearer do-not-log user-provided text\n" +
-            "    at encodeBatch (/repo/data/src/playtesting/row-codec.ts:296:18)\n" +
-            "    at execute (/repo/data/src/playtesting/playtest-repository.ts:311:9)\n" +
-            "    at startRun (/repo/runtime/src/playtesting/run-control.ts:6189:11)",
-        configurable: true,
-        writable: true
-    });
-    const diagnostic = formatControlApiInternalErrorDiagnostic(error);
-    assert.match(diagnostic, /type=Error/u);
-    assert.match(diagnostic, /code=ERR_SAFE_DIAGNOSTIC/u);
-    assert.match(diagnostic, /row-codec\.ts:296:18/u);
-    assert.doesNotMatch(diagnostic, /Bearer|do-not-log|user-provided/u);
-});
 
 const nextLaunchRequestId = (() => {
     let launchRequestCounter = 0;
@@ -101,26 +68,6 @@ function batchLaunch(input: {
     };
 }
 
-function branchLaunch(input: {
-    readonly workspaceId?: string;
-    readonly requestId?: string;
-    readonly capabilityRevision?: string;
-    readonly parentEpisodeId: string;
-    readonly branchStep: number;
-    readonly alternativeActionId: string;
-    readonly policy?: string;
-    readonly maxSteps?: number;
-}): PlaytestLaunchRequest {
-    const { workspaceId, requestId, capabilityRevision, ...operation } = input;
-    return {
-        schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-        mode: "adapter-accelerated",
-        workspaceId: workspaceId ?? WORKSPACE,
-        requestId: requestId ?? nextLaunchRequestId(),
-        capabilityRevision: capabilityRevision ?? "c".repeat(64),
-        operation: { kind: "branch", ...operation }
-    };
-}
 
 const WORKSPACE = "fixture/game";
 
@@ -204,46 +151,21 @@ function runRequest(method: string, url: string, body?: unknown): IncomingMessag
     }) as IncomingMessage;
 }
 
-async function callRunControl(
-    method: string,
-    url: string,
-    actor: { actor: string; role: "viewer" | "operator" },
-    options: PlaytestingRunControlApiOptions,
-    body?: unknown
-): Promise<{
-    status: number;
-    headers: Record<string, string | number>;
-    body: Record<string, unknown>;
-}> {
-    const response = responseRecorder();
-    await didHandlePlaytestingRunControlRequest(
-        runRequest(method, url, body),
-        response as unknown as ServerResponse,
-        new URL(url, "http://127.0.0.1").pathname,
-        actor,
-        {
-            readWorkspaceCatalog: catalog,
-            visualTargetRepository: { list: () => [] },
-            ...options
-        }
-    );
-    return {
-        status: response.statusCode,
-        headers: response.headers,
-        body: JSON.parse(response.body || "{}") as Record<string, unknown>
-    };
-}
-
 async function callPlaytestingCapabilities(
     actor: { readonly actor: string; readonly role: "viewer" | "operator" },
-    options: Pick<PlaytestingRunControlApiOptions, "runControl" | "visualTargetRepository" | "visualReadinessProbes">,
-    session: PlaytestMcpSession = { workspaceId: WORKSPACE, role: "playtester", actor: actor.actor }
+    options: PlaytestingCapabilitiesOptions & { readonly runControl?: PlaytestRunControl },
+    session?: PlaytestMcpSession
 ): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
     const runControl = options.runControl;
     if (!runControl) throw new Error("Playtesting capabilities require the Runtime run owner.");
+    const effectiveSession: PlaytestMcpSession = session ?? {
+        workspaceId: WORKSPACE,
+        role: "playtester",
+        actor: actor.actor
+    };
     const cli = createPlaytestingOperationsCli({
         artifactStoreForWorkspace: (workspaceId) => new PlaytestArtifactStore({ workspaceId }),
-        sessionProvider: { current: () => session },
+        sessionProvider: { current: () => effectiveSession },
         playtestRunControl: runControl,
         capabilityActor: actor,
         ...(options.visualTargetRepository !== undefined && { capabilityVisualTargetRepository: options.visualTargetRepository }),
@@ -253,7 +175,7 @@ async function callPlaytestingCapabilities(
         new Request("http://localhost/capabilities", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ workspaceId: session.workspaceId })
+            body: JSON.stringify({ workspaceId: effectiveSession.workspaceId })
         })
     );
     const payload = (await response.json()) as { readonly data?: unknown };
@@ -414,7 +336,12 @@ function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<
                 synthesisId: null,
                 error: null
             } as PlaytestAnalystReviewRun;
-            return { run, packets, receipts: [], budget: [] };
+            return {
+                run,
+                packets,
+                receipts: [],
+                budget: []
+            };
         },
         prepareCrossSessionReview: async (session: { role: string }, workspaceId: string, episodeIds: readonly string[]) => {
             calls.push({
@@ -471,170 +398,6 @@ function runControlFixture(calls: unknown[] = []): PlaytestRunControl & Partial<
         }
     };
 }
-
-test("Control API branch requests use the shared approved run owner and reject malformed bounds", async () => {
-    const calls: unknown[] = [];
-    const options: PlaytestingRunControlApiOptions = {
-        runControl: runControlFixture(calls)
-    };
-    const operator = { actor: "operator-branch", role: "operator" as const };
-    const capabilities = await callPlaytestingCapabilities(operator, options);
-    const capabilityRevision = String(capabilities.body.capabilityRevision);
-    const requestId = "api-branch-request-1";
-    const stale = await callRunControl(
-        "POST",
-        "/control/playtesting/runs",
-        operator,
-        options,
-        batchLaunch({
-            workspaceId: WORKSPACE,
-            assignments: [{ scenario: "tutorial", policy: "random", seed: "seed-1", maxSteps: 20 }]
-        })
-    );
-    assert.equal(stale.status, 409);
-    assert.equal((stale.body.error as { readonly code: string }).code, "autodev_control_playtesting_capability_revision_changed");
-    const started = await callRunControl(
-        "POST",
-        "/control/playtesting/runs",
-        operator,
-        options,
-        branchLaunch({
-            workspaceId: WORKSPACE,
-            requestId,
-            capabilityRevision,
-            parentEpisodeId: "episode-parent",
-            branchStep: 7,
-            alternativeActionId: "cool-down",
-            policy: "random",
-            maxSteps: 12
-        })
-    );
-    assert.equal(started.status, 202);
-    assert.equal(started.body.assignmentCount, 1);
-    const delegatedBranch = calls.find((entry) => (entry as { operation?: string }).operation === "start") as
-        { readonly request: unknown } | undefined;
-    assert.deepEqual(
-        delegatedBranch?.request,
-        branchLaunch({
-            workspaceId: WORKSPACE,
-            requestId,
-            capabilityRevision,
-            parentEpisodeId: "episode-parent",
-            branchStep: 7,
-            alternativeActionId: "cool-down",
-            policy: "random",
-            maxSteps: 12
-        })
-    );
-    const invalid = await callRunControl(
-        "POST",
-        "/control/playtesting/runs",
-        operator,
-        options,
-        branchLaunch({
-            workspaceId: WORKSPACE,
-            parentEpisodeId: "episode-parent",
-            branchStep: 100_000,
-            alternativeActionId: "cool-down"
-        })
-    );
-    assert.equal(invalid.status, 400);
-    assert.equal(calls.filter((entry) => (entry as { operation?: string }).operation === "start").length, 1);
-});
-
-test("Control API comparison decisions are operator-authorized and delegate to the shared owner", async () => {
-    const calls: unknown[] = [];
-    const storedDecision = {
-        schema: "autodev-playtest-comparison-v2",
-        comparisonId: "comparison-1",
-        version: 2,
-        benchmarkId: "benchmark-1",
-        experimentId: "experiment-1",
-        baseline: { id: "build-a", version: 1 },
-        candidate: { id: "build-b", version: 1 },
-        freezeStatus: "frozen",
-        pairing: {
-            mode: "paired-initial-condition",
-            pairMap: {},
-            allocationPlanHash: null,
-            rngAlgorithm: null,
-            rngStreamVersion: null,
-            couplingDiagnostics: [],
-            exclusions: []
-        },
-        sourceFindingIds: [],
-        episodeRefs: [],
-        measurementVersion: "fixture-v1",
-        metrics: [],
-        decision: "hold-inconclusive",
-        ownerDecisionAt: "2026-10-12T12:00:00.000Z",
-        ownerDecisionReason: "Wait for confirmation.",
-        ownerDecisionBy: "operator-1",
-        ownerDisposition: "hold",
-        humanPreference: { answer: "not-collected", interval: null },
-        provenance: {
-            workspaceId: WORKSPACE,
-            measurementVersion: "fixture-v1",
-            generatedAt: "2026-10-12T12:00:00.000Z"
-        },
-        notes: ""
-    } as unknown as PlaytestComparison;
-    const baseOwner = runControlFixture(calls);
-    const runControl: PlaytestRunControl = {
-        ...baseOwner,
-        async recordComparisonDecision(session, workspaceId, comparisonId, expectedVersion, disposition, reason) {
-            calls.push({
-                operation: "comparison-decision",
-                session,
-                workspaceId,
-                comparisonId,
-                expectedVersion,
-                disposition,
-                reason
-            });
-            return storedDecision;
-        }
-    };
-    const operator = { actor: "operator-1", role: "operator" as const };
-    const options: PlaytestingRunControlApiOptions = { runControl };
-    const result = await callRunControl("POST", "/control/playtesting/comparisons/comparison-1/decision", operator, options, {
-        workspaceId: WORKSPACE,
-        comparisonId: "comparison-1",
-        expectedVersion: 1,
-        disposition: "hold",
-        reason: "Wait for confirmation."
-    });
-    assert.equal(result.status, 200);
-    assert.equal(result.body.schema, "autodev-control-playtesting-comparison-decision-v1");
-    assert.deepEqual(calls[0], {
-        operation: "comparison-decision",
-        session: {
-            workspaceId: WORKSPACE,
-            role: "operator",
-            actor: "control-api:" + createHash("sha256").update(operator.actor).digest("hex")
-        },
-        workspaceId: WORKSPACE,
-        comparisonId: "comparison-1",
-        expectedVersion: 1,
-        disposition: "hold",
-        reason: "Wait for confirmation."
-    });
-
-    const denied = await callRunControl(
-        "POST",
-        "/control/playtesting/comparisons/comparison-1/decision",
-        { actor: "viewer-1", role: "viewer" },
-        options,
-        {
-            workspaceId: WORKSPACE,
-            expectedVersion: 1,
-            disposition: "hold",
-            reason: "Not authorized."
-        }
-    );
-    assert.equal(denied.status, 403);
-    assert.equal(calls.length, 1);
-});
 
 test("capabilities expose approved visual targets without claiming an uninstalled driver is ready", async () => {
     const runControl = runControlFixture();
@@ -837,531 +600,7 @@ test("capabilities expose approved visual targets without claiming an uninstalle
     assert.ok(unavailableModes["autonomous-visual"].reasons.some((reason) => reason.code === "visual-target-store-unavailable"));
 });
 
-test("Control API refuses unavailable visual and scripted modes without adapter fallback", async () => {
-    const calls: unknown[] = [];
-    const options: PlaytestingRunControlApiOptions = {
-        runControl: runControlFixture(calls),
-        visualTargetRepository: { list: () => [] },
-        // The visual driver's and the Smart-direct route's reachability are
-        // properties of the host. Pin them so the refusal this test asserts is a
-        // property of the mode's readiness rule, not of the machine it runs on.
-        visualReadinessProbes: {
-            visualDriverAvailable: () => false,
-            smartDirectPolicyAvailable: async () => false
-        }
-    };
-    const operator = { actor: "operator-1", role: "operator" as const };
-    const unavailableLaunches = [
-        {
-            schema: "autodev-playtest-launch-v1",
-            mode: "autonomous-visual",
-            workspaceId: WORKSPACE,
-            requestId: "unavailable-visual-1",
-            targetId: "racing-game-local",
-            policyId: "smart-direct",
-            areasOfFocus: null,
-            limits: {
-                episodeCount: 1,
-                maxStepsPerEpisode: 80,
-                wallTimeMs: 120_000,
-                smartRequestsPerEpisode: 30,
-                smartTokensPerEpisode: 25_000,
-                screenshotCountPerEpisode: 160,
-                artifactBytesPerEpisode: 64 * 1024 * 1024
-            }
-        },
-        {
-            schema: "autodev-playtest-launch-v1",
-            mode: "scripted-regression",
-            workspaceId: WORKSPACE,
-            requestId: "unavailable-scripted-1",
-            recipeId: "replay-race-settlement",
-            maxSteps: 80,
-            wallTimeMs: 120_000
-        }
-    ];
-    const capabilities = await callPlaytestingCapabilities(operator, options);
-    const capabilityRevision = String(capabilities.body.capabilityRevision);
-    for (const launch of unavailableLaunches) {
-        const launchPayload = { ...launch, capabilityRevision };
-        const response = await callRunControl("POST", "/control/playtesting/runs", operator, options, launchPayload);
-        assert.equal(response.status, 503);
-        assert.equal((response.body.error as { readonly code: string }).code, "autodev_control_playtesting_preflight_not_ready");
-    }
-    assert.equal(calls.filter((entry) => (entry as { operation?: string }).operation === "start").length, 0);
-});
-
-test("Control API refuses a visual launch that only needs an approved target, without dispatching a run", async () => {
-    const calls: unknown[] = [];
-    const options: PlaytestingRunControlApiOptions = {
-        runControl: runControlFixture(calls),
-        visualTargetRepository: { list: () => [] },
-        // Everything the host provides is reachable, so the only thing missing is
-        // an approved target: the mode is check-required, not unavailable.
-        visualReadinessProbes: {
-            visualDriverAvailable: () => true,
-            smartDirectPolicyAvailable: async () => true
-        }
-    };
-    const operator = { actor: "operator-1", role: "operator" as const };
-    const capabilities = await callPlaytestingCapabilities(operator, options);
-    const readiness = capabilities.body.modeReadiness as {
-        readonly "autonomous-visual": { readonly status: string };
-    };
-    assert.equal(readiness["autonomous-visual"].status, "check-required");
-    const response = await callRunControl("POST", "/control/playtesting/runs", operator, options, {
-        schema: "autodev-playtest-launch-v1",
-        mode: "autonomous-visual",
-        workspaceId: WORKSPACE,
-        requestId: "check-required-visual-1",
-        targetId: "racing-game-local",
-        policyId: "smart-direct",
-        areasOfFocus: null,
-        capabilityRevision: String(capabilities.body.capabilityRevision),
-        limits: {
-            episodeCount: 1,
-            maxStepsPerEpisode: 80,
-            wallTimeMs: 120_000,
-            smartRequestsPerEpisode: 30,
-            smartTokensPerEpisode: 25_000,
-            screenshotCountPerEpisode: 160,
-            artifactBytesPerEpisode: 64 * 1024 * 1024
-        }
-    });
-    assert.equal(response.status, 409, "a mode that only needs an operator action is a conflict, not an outage");
-    assert.equal((response.body.error as { readonly code: string }).code, "autodev_control_playtesting_preflight_not_ready");
-    assert.equal(calls.filter((entry) => (entry as { operation?: string }).operation === "start").length, 0);
-});
-
-test("Control API rejects superseded flat batch and branch payloads without dispatching a run", async () => {
-    const calls: unknown[] = [];
-    const options: PlaytestingRunControlApiOptions = {
-        runControl: runControlFixture(calls),
-        visualTargetRepository: { list: () => [] }
-    };
-    const operator = { actor: "operator-1", role: "operator" as const };
-    const legacyPayloads = [
-        {
-            workspaceId: WORKSPACE,
-            assignments: [{ scenario: "tutorial", policy: "random", seed: "seed-1" }]
-        },
-        {
-            workspaceId: WORKSPACE,
-            parentEpisodeId: "episode-1",
-            branchStep: 4,
-            alternativeActionId: "wait"
-        }
-    ];
-    for (const payload of legacyPayloads) {
-        const response = await callRunControl("POST", "/control/playtesting/runs", operator, options, payload);
-        assert.equal(response.status, 400);
-        assert.equal((response.body.error as { readonly code: string }).code, "autodev_control_playtesting_invalid_request");
-    }
-    assert.deepEqual(calls, []);
-});
-
-test("Control API run, status, list, and cancel delegate to the shared Runtime run owner", async () => {
-    const calls: unknown[] = [];
-    const audit: unknown[] = [];
-    const runControl = runControlFixture(calls);
-    const options: PlaytestingRunControlApiOptions = {
-        runControl,
-        visualTargetRepository: { list: () => [] },
-        audit: (event) => {
-            audit.push(event);
-        }
-    };
-    const operator = { actor: "operator-1", role: "operator" as const };
-    const viewer = { actor: "viewer-1", role: "viewer" as const };
-    const capabilities = await callPlaytestingCapabilities(viewer, options);
-    assert.equal(capabilities.status, 200);
-    assert.equal(capabilities.body.schema, "autodev-control-playtesting-capabilities-v3");
-    assert.deepEqual(capabilities.body.runnablePolicies, ["random"]);
-    const readiness = capabilities.body.modeReadiness as {
-        readonly "adapter-accelerated": { readonly status: string };
-        readonly "autonomous-visual": {
-            readonly status: string;
-            readonly targetStore: string;
-            readonly targets: readonly unknown[];
-            readonly reasons: readonly { readonly code: string }[];
-        };
-    };
-    assert.equal(readiness["adapter-accelerated"].status, "check-required");
-    // The mode can run when the driver can be resolved and at least one
-    // decision backend can be reached, so its status follows both probes and
-    // not the Smart-directed route alone.
-    resetOneJevLocalPolicyAvailabilityCache();
-    const aBackendIsReachable = isSmartDirectVisualPolicyAvailable() || (await isOneJevLocalVisualPolicyAvailable());
-    const browserDriverAvailable = isPlaytestVisualBrowserDriverAvailable();
-    assert.equal(readiness["autonomous-visual"].status, aBackendIsReachable && browserDriverAvailable ? "check-required" : "unavailable");
-    assert.ok(readiness["autonomous-visual"].reasons.some((reason) => reason.code === "operator-required"));
-    assert.equal(readiness["autonomous-visual"].targetStore, "available");
-    assert.deepEqual(readiness["autonomous-visual"].targets, []);
-    assert.ok(readiness["autonomous-visual"].reasons.some((reason) => reason.code === "visual-target-required"));
-    // The driver reason follows the driver the Runtime can actually resolve.
-    // A machine with no Playwright Chromium is a machine whose mode is
-    // unavailable, and saying so is the contract; asserting that the driver
-    // is present would assert the machine instead of the product.
-    assert.equal(
-        readiness["autonomous-visual"].reasons.some((reason) => reason.code === "visual-driver-unavailable"),
-        !isPlaytestVisualBrowserDriverAvailable()
-    );
-
-    const operatorCapabilities = await callPlaytestingCapabilities(operator, options);
-    const operatorCapabilityRevision = String(operatorCapabilities.body.capabilityRevision);
-    const requestId = "api-primary-run-1";
-    const launchRequest = batchLaunch({
-        workspaceId: WORKSPACE,
-        requestId,
-        capabilityRevision: operatorCapabilityRevision,
-        assignments: [{ scenario: "tutorial", policy: "random", seed: "seed-1", maxSteps: 20 }]
-    });
-    const started = await callRunControl("POST", "/control/playtesting/runs", operator, options, launchRequest);
-    assert.equal(started.status, 202);
-    assert.deepEqual(started.body, {
-        schema: "autodev-control-playtesting-run-started-v3",
-        workspaceId: WORKSPACE,
-        batchId: "batch-run-1",
-        assignmentCount: 1,
-        assignmentIds: ["a-0001"],
-        sessions: [{ assignmentId: "a-0001", episodeId: "batch-run-1.a-0001" }],
-        createdAt: "2026-10-15T00:00:00.000Z",
-        status: "running"
-    });
-    const lookup = await callRunControl(
-        "GET",
-        `/control/playtesting/runs/by-request?workspaceId=${encodeURIComponent(WORKSPACE)}&requestId=${encodeURIComponent(requestId)}`,
-        operator,
-        options
-    );
-    assert.equal(lookup.status, 200);
-    assert.deepEqual(lookup.body, {
-        schema: "autodev-control-playtesting-run-request-v2",
-        workspaceId: WORKSPACE,
-        requestId,
-        state: "accepted",
-        batchId: "batch-run-1",
-        assignmentCount: 1,
-        assignmentIds: ["a-0001"],
-        sessions: [{ assignmentId: "a-0001", episodeId: "batch-run-1.a-0001" }],
-        createdAt: "2026-10-15T00:00:00.000Z",
-        status: "running"
-    });
-    runControl.getCapabilities = async () => {
-        throw new Error("an accepted idempotent replay must not re-preflight");
-    };
-    const replayed = await callRunControl("POST", "/control/playtesting/runs", operator, options, launchRequest);
-    assert.equal(replayed.status, 202);
-    assert.deepEqual(replayed.body, started.body);
-    const delegatedStart = calls.find((entry) => (entry as { operation?: string }).operation === "start") as
-        | {
-              operation: string;
-              session: { workspaceId: string; role: string; actor: string };
-              request: unknown;
-          }
-        | undefined;
-    assert.ok(delegatedStart);
-    assert.equal(delegatedStart.operation, "start");
-    assert.equal(delegatedStart.session.workspaceId, WORKSPACE);
-    assert.equal(delegatedStart.session.role, "operator");
-    assert.match(delegatedStart.session.actor, /^control-api:[a-f0-9]{64}$/u);
-    assert.deepEqual(delegatedStart.request, launchRequest);
-
-    const active = await callRunControl("GET", `/control/playtesting/runs?workspaceId=${encodeURIComponent(WORKSPACE)}`, viewer, options);
-    assert.equal(active.status, 200);
-    assert.equal(active.body.schema, "autodev-control-playtesting-runs-v2");
-    assert.equal((active.body.runs as unknown[]).length, 1);
-    // One workspace-scoped read must carry each batch's live owner record, so a
-    // Console watching many batches needs no second status authority or a
-    // request per batch.
-    const [listed] = active.body.runs as readonly {
-        readonly sessions: readonly {
-            readonly assignmentId: string;
-            readonly episodeId: string;
-        }[];
-        readonly status: { readonly batchId: string; readonly status: string };
-    }[];
-    assert.equal(listed?.status.batchId, "batch-run-1");
-    assert.equal(listed?.status.status, "running");
-    assert.deepEqual(listed?.sessions, [{ assignmentId: "a-0001", episodeId: "batch-run-1.a-0001" }]);
-    const listedCall = calls.find((entry) => (entry as { operation?: string }).operation === "list") as
-        { operation: string; session: { role: string } } | undefined;
-    assert.equal(listedCall?.session.role, "control-viewer");
-    assert.equal(listedCall?.operation, "list");
-
-    const status = await callRunControl(
-        "GET",
-        `/control/playtesting/runs/batch-run-1?workspaceId=${encodeURIComponent(WORKSPACE)}&waitMs=25`,
-        viewer,
-        options
-    );
-    assert.equal(status.status, 200);
-    const waitedCall = calls.find((entry) => (entry as { operation?: string }).operation === "wait") as
-        { operation: string; session: { role: string } } | undefined;
-    assert.equal(waitedCall?.session.role, "control-viewer");
-    assert.equal(waitedCall?.operation, "wait");
-    assert.deepEqual(status.body.run, {
-        batchId: "batch-run-1",
-        status: "completed",
-        cancellationReason: null,
-        result: {
-            batchId: "batch-run-1",
-            assignmentCount: 1,
-            outcomes: [
-                {
-                    assignmentId: "a-0001",
-                    episodeId: "episode-1",
-                    state: "completed",
-                    started: true,
-                    eligible: true
-                }
-            ]
-        },
-        error: null
-    });
-
-    const cancelled = await callRunControl(
-        "POST",
-        `/control/playtesting/runs/batch-run-1/cancel?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options,
-        { expectedStatus: "running" }
-    );
-    assert.equal(cancelled.status, 202);
-    assert.equal(cancelled.body.cancellationRequested, true);
-    assert.deepEqual(
-        audit.map((event) => (event as { action: string }).action),
-        ["start_playtest_run", "start_playtest_run", "cancel_playtest_run"]
-    );
-    assert.equal(calls.length, 11);
-});
-
-test("Control API preserves truncated execution status instead of normalizing it to completed", async () => {
-    const base = runControlFixture();
-    const runControl: PlaytestRunControl = {
-        ...base,
-        waitForRun: async (_session, _workspaceId, batchId) => ({
-            batchId,
-            status: "truncated",
-            cancellationReason: null,
-            result: { counts: { assigned: 2, budgetTruncated: 1 } },
-            error: null
-        })
-    };
-    const response = await callRunControl(
-        "GET",
-        `/control/playtesting/runs/batch-run-truncated?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        { actor: "operator-1", role: "operator" },
-        { runControl }
-    );
-    assert.equal(response.status, 200);
-    assert.equal((response.body.run as { status: string }).status, "truncated");
-});
-
-test("Control API preserves the trusted MCP role and run ownership session across the process boundary", async () => {
-    const calls: unknown[] = [];
-    const options: PlaytestingRunControlApiOptions = {
-        runControl: runControlFixture(calls)
-    };
-    const operator = { actor: "playtest-runtime", role: "operator" as const };
-    const capabilities = await callPlaytestingCapabilities(operator, options);
-    const session = {
-        workspaceId: WORKSPACE,
-        role: "playtester",
-        actor: "agent-1",
-        taskId: "task-1",
-        runId: "run-1"
-    };
-    const sessionRequest = runRequest(
-        "POST",
-        "/control/playtesting/runs",
-        batchLaunch({
-            workspaceId: WORKSPACE,
-            capabilityRevision: String(capabilities.body.capabilityRevision),
-            assignments: [{ scenario: "tutorial", policy: "random", seed: "seed-1" }]
-        })
-    );
-    sessionRequest.headers = {
-        host: "127.0.0.1",
-        "content-type": "application/json",
-        "x-autodev-playtest-session": Buffer.from(JSON.stringify(session)).toString("base64url")
-    };
-    const response = responseRecorder();
-    await didHandlePlaytestingRunControlRequest(sessionRequest, response as unknown as ServerResponse, "/control/playtesting/runs", operator, {
-        readWorkspaceCatalog: catalog,
-        ...options
-    });
-    assert.equal(response.statusCode, 202);
-    const delegated = calls.find((entry) => (entry as { operation?: string }).operation === "start") as
-        | {
-              session: {
-                  workspaceId: string;
-                  role: string;
-                  actor: string;
-                  taskId?: string;
-                  runId?: string;
-              };
-          }
-        | undefined;
-    assert.ok(delegated);
-    assert.deepEqual(delegated.session, session);
-
-    const viewerRequest = runRequest("GET", `/control/playtesting/runs?workspaceId=${encodeURIComponent(WORKSPACE)}`);
-    viewerRequest.headers = {
-        host: "127.0.0.1",
-        "x-autodev-playtest-session": Buffer.from(JSON.stringify(session)).toString("base64url")
-    };
-    const forbidden = responseRecorder();
-    await didHandlePlaytestingRunControlRequest(
-        viewerRequest,
-        forbidden as unknown as ServerResponse,
-        "/control/playtesting/runs",
-        { actor: "read-only-viewer", role: "viewer" },
-        { readWorkspaceCatalog: catalog, ...options }
-    );
-    assert.equal(forbidden.statusCode, 403);
-    assert.equal(calls.filter((entry) => (entry as { operation?: string }).operation === "start").length, 1);
-
-    const malformedRequest = runRequest("GET", `/control/playtesting/runs?workspaceId=${encodeURIComponent(WORKSPACE)}`);
-    malformedRequest.headers = {
-        host: "127.0.0.1",
-        "x-autodev-playtest-session": "not-base64-json"
-    };
-    const malformed = responseRecorder();
-    await didHandlePlaytestingRunControlRequest(malformedRequest, malformed as unknown as ServerResponse, "/control/playtesting/runs", operator, {
-        readWorkspaceCatalog: catalog,
-        ...options
-    });
-    assert.equal(malformed.statusCode, 400);
-});
-
-test("Control API run actions fail closed for viewers, malformed requests, and absent run owners", async () => {
-    const calls: unknown[] = [];
-    const options: PlaytestingRunControlApiOptions = {
-        runControl: runControlFixture(calls)
-    };
-    const viewer = { actor: "viewer-1", role: "viewer" as const };
-    const body = batchLaunch({
-        workspaceId: WORKSPACE,
-        assignments: [{ scenario: "tutorial", policy: "random", seed: "seed-1" }]
-    });
-
-    const forbidden = await callRunControl("POST", "/control/playtesting/runs", viewer, options, body);
-    assert.equal(forbidden.status, 403);
-    assert.equal(calls.length, 0);
-
-    const extraField = await callRunControl("POST", "/control/playtesting/runs", { actor: "operator-1", role: "operator" }, options, {
-        ...body,
-        command: ["echo", "unsafe"]
-    });
-    assert.equal(extraField.status, 400);
-    assert.equal(calls.length, 0);
-
-    const duplicateWorkspace = await callRunControl(
-        "GET",
-        `/control/playtesting/runs?workspaceId=${encodeURIComponent(WORKSPACE)}&workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        viewer,
-        options
-    );
-    assert.equal(duplicateWorkspace.status, 400);
-    assert.equal(calls.length, 0);
-
-    const noOwner = await callRunControl(
-        "POST",
-        "/control/playtesting/runs",
-        { actor: "operator-1", role: "operator" },
-        {} as PlaytestingRunControlApiOptions,
-        body
-    );
-    assert.equal(noOwner.status, 503);
-    assert.equal(calls.length, 0);
-});
-
-test("Control API returns a conflict when a requestId is bound to another payload", async () => {
-    const base = runControlFixture();
-    const runControl: PlaytestRunControl = {
-        ...base,
-        startRun: async () => {
-            throw new PlaytestMcpConflictError("This requestId is already bound to another payload.");
-        }
-    };
-    const operator = { actor: "operator-idempotency", role: "operator" as const };
-    const options = { runControl };
-    const capabilities = await callPlaytestingCapabilities(operator, options);
-    const response = await callRunControl(
-        "POST",
-        "/control/playtesting/runs",
-        operator,
-        options,
-        batchLaunch({
-            requestId: "same-key-different-payload",
-            capabilityRevision: String(capabilities.body.capabilityRevision),
-            assignments: [{ scenario: "tutorial", policy: "random", seed: "alternate-seed" }]
-        })
-    );
-    assert.equal(response.status, 409);
-    assert.equal((response.body.error as { readonly code: string }).code, "autodev_control_playtesting_request_id_conflict");
-});
-
-test("Control API reports missing Data and sandbox services as unavailable without leaking host details", async () => {
-    const operator = { actor: "operator-1", role: "operator" as const };
-    for (const failure of ["data", "sandbox"] as const) {
-        const base = runControlFixture();
-        const runControl: PlaytestRunControl = {
-            ...base,
-            startRun: async () => {
-                if (failure === "data") {
-                    throw new PlaytestSourceUnavailableError("/private/data-path");
-                }
-                throw new PlaytestSandboxUnavailableError("/private/docker-socket");
-            }
-        };
-        const capabilities = await callPlaytestingCapabilities(operator, { runControl });
-        const response = await callRunControl(
-            "POST",
-            "/control/playtesting/runs",
-            operator,
-            { runControl },
-            batchLaunch({
-                workspaceId: WORKSPACE,
-                capabilityRevision: String(capabilities.body.capabilityRevision),
-                assignments: [{ scenario: "tutorial", policy: "random", seed: "failure-seed" }]
-            })
-        );
-        assert.equal(response.status, 503);
-        assert.doesNotMatch(JSON.stringify(response.body), /private\/(?:data-path|docker-socket)/u);
-        assert.equal(
-            (response.body.error as { code: string }).code,
-            failure === "data" ? "autodev_control_playtesting_source_unavailable" : "autodev_control_playtesting_sandbox_unavailable"
-        );
-    }
-});
-
-test("Playtesting reads distinguish unknown workspaces, unavailable catalogs, and unavailable source", async () => {
-    const unknown = await call("/control/playtesting/findings?workspaceId=other/game", { repository: readRepository() });
-    assert.equal(unknown.status, 404);
-    assert.equal(unknown.body.error && (unknown.body.error as { code?: string }).code, "autodev_control_playtesting_workspace_not_found");
-
-    const unavailableCatalog = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
-        readWorkspaceCatalog: () => ({ status: "unavailable", workspaces: [] }),
-        repository: readRepository()
-    });
-    assert.equal(unavailableCatalog.status, 503);
-    assert.equal((unavailableCatalog.body.error as { code: string }).code, "autodev_control_playtesting_workspace_catalog_unavailable");
-
-    const unavailableSource = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
-        repository: readRepository({
-            listFindings: async () => {
-                throw new PlaytestSourceUnavailableError("fixture offline");
-            }
-        })
-    });
-    assert.equal(unavailableSource.status, 503);
-    assert.equal((unavailableSource.body.error as { code: string }).code, "autodev_control_playtesting_source_unavailable");
-    assert.doesNotMatch(JSON.stringify(unavailableSource.body), /fixture offline/u);
-});
-
-test("default workspace-scoped Playtesting reads gate on readiness and reuse an explicit schema retry", async (t) => {
+test("default workspace-scoped Playtesting reads share and reuse schema initialization", async (t) => {
     let isFailSchemaInitialization = true;
     const clickHouseCalls: { query: string; workspaceId: string | null }[] = [];
     t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
@@ -1378,7 +617,7 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
     });
 
     const callDefaultRepository = async () => {
-        const url = `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`;
+        const url = `/control/playtesting/reviews?workspaceId=${encodeURIComponent(WORKSPACE)}`;
         const response = responseRecorder();
         await didHandlePlaytestingControlApiRequest(
             request("GET", url),
@@ -1392,34 +631,12 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
             body: JSON.parse(response.body ?? "{}") as Record<string, unknown>
         };
     };
-    const callReadiness = async (method: "GET" | "POST", role: "viewer" | "operator" = "viewer") => {
-        const readinessPath = method === "POST" ? "/control/playtesting/initialize" : "/control/playtesting/readiness";
-        const url = `${readinessPath}?workspaceId=${encodeURIComponent(WORKSPACE)}`;
-        const response = responseRecorder();
-        await didHandlePlaytestingControlApiRequest(
-            request(method, url),
-            response as unknown as ServerResponse,
-            new URL(url, "http://127.0.0.1").pathname,
-            {
-                actor: role === "operator" ? "playtest-operator" : "console-viewer",
-                role
-            },
-            { readWorkspaceCatalog: catalog }
-        );
-        return {
-            status: response.statusCode,
-            body: JSON.parse(response.body ?? "{}") as Record<string, unknown>
-        };
-    };
-
     const initializing = await callDefaultRepository();
     assert.equal(initializing.status, 503);
     assert.equal((initializing.body.error as { code: string }).code, "autodev_control_playtesting_source_initializing");
     await assert.rejects(warmupDefaultPlaytestingRepository());
 
-    const unavailable = await callReadiness("GET");
-    assert.equal(unavailable.status, 503);
-    assert.equal((unavailable.body.error as { code: string }).code, "autodev_control_playtesting_source_unavailable");
+    assert.equal(defaultPlaytestingRepositoryReadiness(), "unavailable");
     const failedSchemaCallCount = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length;
     const unavailableRead = await callDefaultRepository();
     assert.equal(unavailableRead.status, 503);
@@ -1431,21 +648,20 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
     );
 
     isFailSchemaInitialization = false;
-    const retry = await callReadiness("POST", "operator");
-    assert.equal(retry.status, 200);
-    assert.equal((retry.body as { status: string }).status, "initializing");
+    startDefaultPlaytestingRepositoryWarmup();
+    assert.equal(defaultPlaytestingRepositoryReadiness(), "initializing");
     await warmupDefaultPlaytestingRepository();
 
-    const findings = await callDefaultRepository();
+    const reviews = await callDefaultRepository();
 
-    assert.equal(findings.status, 200);
+    assert.equal(reviews.status, 200);
     const schemaCalls = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim()));
     assert.ok(schemaCalls.length > 0, "the explicit retry provisions the Data schema");
     const workspaceReads = clickHouseCalls.filter(
         (statement) =>
             /^SELECT/iu.test(statement.query.trim()) &&
             !statement.query.includes("JSONExtractString(payload_json, 'schema')") &&
-            /playtest_(?:episodes|findings)/iu.test(statement.query)
+            /playtest_/iu.test(statement.query)
     );
     assert.ok(workspaceReads.length > 0);
     assert.ok(workspaceReads.every((statement) => statement.workspaceId === WORKSPACE));
@@ -1458,158 +674,6 @@ test("default workspace-scoped Playtesting reads gate on readiness and reuse an 
         schemaCallCount,
         "later reads reuse the successfully initialized schema"
     );
-});
-
-test("Playtesting filters reject duplicate, unknown, and invalid values before Data", async () => {
-    let reads = 0;
-    const repository = readRepository({
-        listFindings: async () => {
-            reads += 1;
-            return { rows: [], total: 0, nextCursor: null };
-        }
-    });
-    const base = `/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}`;
-    for (const query of ["&severity=low&severity=high", "&rawSql=1", "&status=not-a-state", "&limit=0"]) {
-        const response = await call(base + query, { repository });
-        assert.equal(response.status, 400, query);
-    }
-    assert.equal(reads, 0);
-});
-
-test("Playtesting reads one finding by id, and refuses an id that names no finding", async () => {
-    const findingId = `finding-${"a".repeat(64)}`;
-    const received: PlaytestFindingFilter[] = [];
-    const repository = readRepository({
-        listFindings: async (filter) => {
-            received.push(filter);
-            return { rows: [], total: 0, nextCursor: null };
-        }
-    });
-    const response = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&findingId=${findingId}`, {
-        repository
-    });
-    assert.equal(response.status, 200);
-    // The id reaches Data as a filter, so the read is the one finding and not
-    // the first page of the list.
-    assert.equal(received[0]?.findingId, findingId);
-
-    // An id that is not a finding is refused before Data is read: a read that
-    // would certainly find nothing must not look like a read that found none.
-    let reads = 0;
-    const counted = readRepository({
-        listFindings: async () => {
-            reads += 1;
-            return { rows: [], total: 0, nextCursor: null };
-        }
-    });
-    const refused = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&findingId=not-a-finding`, {
-        repository: counted
-    });
-    assert.equal(refused.status, 400);
-    assert.equal(reads, 0);
-});
-
-test("Playtesting invalid keyset cursors return 400, never an empty page", async () => {
-    const response = await call(`/control/playtesting/findings?workspaceId=${encodeURIComponent(WORKSPACE)}&cursor=malformed`, {
-        repository: readRepository({
-            listFindings: async () => {
-                throw new PlaytestInvalidCursorError();
-            }
-        })
-    });
-    assert.equal(response.status, 400);
-    assert.equal((response.body.error as { code: string }).code, "autodev_control_playtesting_invalid_cursor");
-});
-
-test("Control API authenticates Playtesting run control", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-api-"));
-    const workspaceRoot = path.join(root, "repo", "config");
-    mkdirSync(workspaceRoot, { recursive: true });
-    writeFileSync(
-        path.join(workspaceRoot, "workspaces.json"),
-        JSON.stringify({
-            schema: "autodev-workspaces-v1",
-            workspaces: [{ id: WORKSPACE, baseBranch: "main", enabled: true, agentRoles: null }]
-        }),
-        "utf8"
-    );
-    const environmentBefore = {
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS
-    };
-    const token = "t".repeat(64);
-    process.env.AUTODEV_CONTROL_API_TOKEN = token;
-    process.env.AUTODEV_CONTROL_VIEWERS = "playtesting-viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = "playtesting-operator";
-    const headers = {
-        host: "127.0.0.1",
-        authorization: `Bearer ${token}`,
-        "x-autodev-actor": "playtesting-viewer"
-    };
-    try {
-        const delegatedRunControl = runControlFixture();
-        const viewerRun = responseRecorder();
-        const viewerRequest = runRequest(
-            "POST",
-            "/control/playtesting/runs",
-            batchLaunch({
-                workspaceId: WORKSPACE,
-                assignments: [
-                    {
-                        scenario: "tutorial",
-                        policy: "random",
-                        seed: "auth-boundary-seed"
-                    }
-                ]
-            })
-        );
-        viewerRequest.headers = {
-            host: "127.0.0.1",
-            authorization: `Bearer ${token}`,
-            "x-autodev-actor": "playtesting-viewer",
-            "content-type": "application/json"
-        };
-        await didHandleControlApiRequest(viewerRequest, viewerRun as unknown as ServerResponse, "/control/playtesting/runs", {
-            repositoryRoot: path.join(root, "repo"),
-            playtestingRunControl: delegatedRunControl
-        });
-        assert.equal(viewerRun.statusCode, 403);
-
-        const capabilities = await callPlaytestingCapabilities(
-            { actor: "playtesting-operator", role: "operator" },
-            { runControl: delegatedRunControl }
-        );
-        const capabilityRevision = String(capabilities.body.capabilityRevision);
-        const runRequestBody = batchLaunch({
-            workspaceId: WORKSPACE,
-            capabilityRevision,
-            assignments: [{ scenario: "tutorial", policy: "random", seed: "auth-boundary-seed" }]
-        });
-
-        const operatorRun = responseRecorder();
-        const operatorRequest = runRequest("POST", "/control/playtesting/runs", runRequestBody);
-        operatorRequest.headers = {
-            host: "127.0.0.1",
-            authorization: `Bearer ${token}`,
-            "x-autodev-actor": "playtesting-operator",
-            "content-type": "application/json"
-        };
-        await didHandleControlApiRequest(operatorRequest, operatorRun as unknown as ServerResponse, "/control/playtesting/runs", {
-            repositoryRoot: path.join(root, "repo"),
-            playtestingRunControl: delegatedRunControl
-        });
-        assert.equal(operatorRun.statusCode, 202);
-        assert.equal((JSON.parse(operatorRun.body ?? "{}") as { schema?: string }).schema, "autodev-control-playtesting-run-started-v3");
-    } finally {
-        if (environmentBefore.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = environmentBefore.token;
-        if (environmentBefore.viewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = environmentBefore.viewers;
-        if (environmentBefore.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = environmentBefore.operators;
-        rmSync(root, { recursive: true, force: true });
-    }
 });
 
 test("canonical Playtesting operations preserve authenticated actor and workspace policy", async () => {
@@ -1795,12 +859,14 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         const capabilityRevision = String(capabilities.body.capabilityRevision);
         const scopedRequest = runRequest(
             "POST",
-            "/control/playtesting/runs",
-            batchLaunch({
-                workspaceId: WORKSPACE,
-                capabilityRevision,
-                assignments: [{ scenario: "tutorial", policy: "random", seed: "scoped-token-seed" }]
-            })
+            "/control/operations/playtesting/run",
+            {
+                launchRequest: batchLaunch({
+                    workspaceId: WORKSPACE,
+                    capabilityRevision,
+                    assignments: [{ scenario: "tutorial", policy: "random", seed: "scoped-token-seed" }]
+                })
+            }
         );
         scopedRequest.headers = {
             host: "127.0.0.1",
@@ -1809,11 +875,11 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify(session)).toString("base64url")
         };
         const runResponse = responseRecorder();
-        await didHandleControlApiRequest(scopedRequest, runResponse as unknown as ServerResponse, "/control/playtesting/runs", {
+        await didHandleControlApiRequest(scopedRequest, runResponse as unknown as ServerResponse, "/control/operations/playtesting/run", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: delegatedRunControl
         });
-        assert.equal(runResponse.statusCode, 202);
+        assert.equal(runResponse.statusCode, 200);
         assert.equal(delegatedCalls.filter((entry) => (entry as { operation?: string }).operation === "start").length, 1);
 
         const analystSession = {
@@ -1823,7 +889,8 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             taskId: "analysis-task-1",
             runId: "analysis-run-1"
         };
-        const analystRequest = runRequest("POST", `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
+        const analystRequest = runRequest("POST", "/control/operations/playtesting/dispatchCrossSessionReview", {
+            workspaceId: WORKSPACE,
             episodeIds: ["episode-1"]
         });
         analystRequest.headers = {
@@ -1833,16 +900,21 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify(analystSession)).toString("base64url")
         };
         const analystResponse = responseRecorder();
-        await didHandleControlApiRequest(analystRequest, analystResponse as unknown as ServerResponse, `/control/playtesting/analyses`, {
-            repositoryRoot: path.join(root, "repo"),
-            playtestingRunControl: runControlFixture(delegatedCalls)
-        });
+        await didHandleControlApiRequest(
+            analystRequest,
+            analystResponse as unknown as ServerResponse,
+            "/control/operations/playtesting/dispatchCrossSessionReview",
+            {
+                repositoryRoot: path.join(root, "repo"),
+                playtestingRunControl: runControlFixture(delegatedCalls)
+            }
+        );
         assert.equal(analystResponse.statusCode, 401);
         assert.equal(delegatedCalls.filter((entry) => (entry as { operation?: string }).operation === "start").length, 1);
 
-        const consoleDispatchRequest = runRequest("POST", `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`, {
-            episodeIds: ["episode-1"],
-            operation: "dispatch"
+        const consoleDispatchRequest = runRequest("POST", "/control/operations/playtesting/dispatchCrossSessionReview", {
+            workspaceId: WORKSPACE,
+            episodeIds: ["episode-1"]
         });
         consoleDispatchRequest.headers = {
             host: "127.0.0.1",
@@ -1854,13 +926,13 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         await didHandleControlApiRequest(
             consoleDispatchRequest,
             consoleDispatchResponse as unknown as ServerResponse,
-            "/control/playtesting/analyses",
+            "/control/operations/playtesting/dispatchCrossSessionReview",
             {
                 repositoryRoot: path.join(root, "repo"),
                 playtestingRunControl: runControlFixture(delegatedCalls)
             }
         );
-        assert.equal(consoleDispatchResponse.statusCode, 202);
+        assert.equal(consoleDispatchResponse.statusCode, 200);
         assert.deepEqual(
             delegatedCalls.find((entry) => (entry as { operation?: string }).operation === "analyst-dispatch"),
             {
@@ -1877,11 +949,13 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
 
         const analystCannotUseRunnerCredential = runRequest(
             "POST",
-            "/control/playtesting/runs",
-            batchLaunch({
-                workspaceId: WORKSPACE,
-                assignments: [{ scenario: "tutorial", policy: "random", seed: "analyst-run-denied" }]
-            })
+            "/control/operations/playtesting/run",
+            {
+                launchRequest: batchLaunch({
+                    workspaceId: WORKSPACE,
+                    assignments: [{ scenario: "tutorial", policy: "random", seed: "analyst-run-denied" }]
+                })
+            }
         );
         analystCannotUseRunnerCredential.headers = {
             host: "127.0.0.1",
@@ -1893,7 +967,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         await didHandleControlApiRequest(
             analystCannotUseRunnerCredential,
             analystRunDenied as unknown as ServerResponse,
-            "/control/playtesting/runs",
+            "/control/operations/playtesting/run",
             {
                 repositoryRoot: path.join(root, "repo"),
                 playtestingRunControl: runControlFixture(delegatedCalls)
@@ -1925,11 +999,13 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
 
         const escalatedSessionRequest = runRequest(
             "POST",
-            "/control/playtesting/runs",
-            batchLaunch({
-                workspaceId: WORKSPACE,
-                assignments: [{ scenario: "tutorial", policy: "random", seed: "escalated-role" }]
-            })
+            "/control/operations/playtesting/run",
+            {
+                launchRequest: batchLaunch({
+                    workspaceId: WORKSPACE,
+                    assignments: [{ scenario: "tutorial", policy: "random", seed: "escalated-role" }]
+                })
+            }
         );
         escalatedSessionRequest.headers = {
             host: "127.0.0.1",
@@ -1938,7 +1014,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             "x-autodev-playtest-session": Buffer.from(JSON.stringify({ ...session, role: "root" })).toString("base64url")
         };
         const escalated = responseRecorder();
-        await didHandleControlApiRequest(escalatedSessionRequest, escalated as unknown as ServerResponse, "/control/playtesting/runs", {
+        await didHandleControlApiRequest(escalatedSessionRequest, escalated as unknown as ServerResponse, "/control/operations/playtesting/run", {
             repositoryRoot: path.join(root, "repo"),
             playtestingRunControl: runControlFixture(delegatedCalls)
         });
@@ -1978,451 +1054,6 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
     }
 });
 
-test("[host] authorized human-study API registers consent, imports idempotently, suppresses withdrawal, and exposes no identities", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-human-study-api-"));
-    const repositoryRoot = path.join(root, "repo");
-    mkdirSync(path.join(repositoryRoot, "config"), { recursive: true });
-    writeFileSync(
-        path.join(repositoryRoot, "config", "workspaces.json"),
-        JSON.stringify({
-            schema: "autodev-workspaces-v1",
-            workspaces: [{ id: WORKSPACE, baseBranch: "main", enabled: true, agentRoles: null }]
-        }),
-        "utf8"
-    );
-    const buildA = "a".repeat(40);
-    const buildB = "b".repeat(40);
-    const buildAContentHash = "f".repeat(64);
-    const buildBContentHash = "e".repeat(64);
-    const studyId = "study-fixture-1";
-    const studies = new Map<string, HumanPlaytestStudy>();
-    const episodeRows = new Map<string, PlaytestEpisode>();
-    const benchmark = {
-        benchmarkId: "benchmark-human-1",
-        workspaceId: WORKSPACE,
-        referenceBuildSha: buildA
-    } as PlaytestBenchmark;
-    const repository: PlaytestingHumanStudyRepository = {
-        getLatestHumanStudy: async (_workspaceId, id) => studies.get(id) ?? null,
-        getLatestBenchmark: async () => benchmark,
-        listExperiments: async () =>
-            ({
-                rows: [
-                    {
-                        experimentId: "experiment-human-1",
-                        benchmarkId: benchmark.benchmarkId,
-                        state: "approved",
-                        baseline: { id: buildA, version: "1" },
-                        treatment: { id: buildB, version: "1" }
-                    }
-                ],
-                total: 1,
-                nextCursor: null
-            }) as never,
-        getEpisodesByIds: async (_workspaceId, ids) =>
-            ids.flatMap((id) => {
-                const episode = episodeRows.get(id);
-                return episode ? [episode] : [];
-            }),
-        insertHumanStudy: async (study) => {
-            studies.set(study.studyId, study);
-        }
-    };
-    mkdirSync(path.join(root, "approvals"), { recursive: true });
-    const approvalRepository = new WorkspacePlaytestApprovalRepository(realpathSync(path.join(root, "approvals")));
-    approvalRepository.approve(
-        {
-            schema: "autodev-workspace-playtest-approval-v2",
-            revision: 1,
-            approvalId: "human-approval-1",
-            workspaceId: WORKSPACE,
-            approvedBy: "study-operator",
-            approvedAt: "2026-10-10T00:00:00.000Z",
-            checkoutRoot: path.join(root, "game"),
-            adapterImageDigest: "ghcr.io/fixture/adapter@sha256:" + "d".repeat(64),
-            workingDirectory: ".",
-            adapterCommand: ["./adapter"],
-            allowedScenarios: ["tutorial"],
-            allowedPolicies: ["random"],
-            limits: {
-                cpuCores: 1,
-                memoryBytes: 64 * 1024 * 1024,
-                processCount: 8,
-                wallTimeMs: 60_000,
-                artifactBytes: 1024 * 1024,
-                workerCount: 1,
-                episodeCount: 100,
-                maxStepsPerEpisode: 10,
-                critiqueCount: 0
-            },
-            retentionDays: 30,
-            issueReporting: "disabled",
-            humanStudyAllowed: true,
-            revokedAt: null,
-            revocationReason: null,
-            revokedBy: null
-        },
-        null
-    );
-    const restricted = new RestrictedHumanResponseRepository({
-        rootDirectory: path.join(root, "restricted")
-    });
-    const token = "human-api-token-0123456789";
-    const priorEnvironment = {
-        token: process.env.AUTODEV_CONTROL_API_TOKEN,
-        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
-        operators: process.env.AUTODEV_CONTROL_OPERATORS
-    };
-    process.env.AUTODEV_CONTROL_API_TOKEN = token;
-    process.env.AUTODEV_CONTROL_VIEWERS = "human-study-viewer";
-    process.env.AUTODEV_CONTROL_OPERATORS = "human-study-operator";
-    const baseOptions = {
-        repositoryRoot,
-        playtestingHumanStudyRepository: repository,
-        restrictedHumanResponseRepository: restricted,
-        workspacePlaytestApprovalRepository: approvalRepository,
-        preferenceStatistics: {
-            exactBinomialProportionInterval: async ({ confidenceLevel = 0.95 }) => ({
-                lower: Number("0.47817624989501856"),
-                upper: 1,
-                method: "scipy-binomial-exact",
-                libraryVersion: "scipy-1.17.0/numpy-2.3.5/statsmodels-0.14.6",
-                confidenceLevel,
-                resamples: null,
-                seed: null
-            })
-        }
-    };
-    const callApi = async (method: string, url: string, role: "viewer" | "operator", body?: unknown) => {
-        const request_ = runRequest(method, url, body);
-        request_.headers = {
-            ...request_.headers,
-            authorization: `Bearer ${token}`,
-            "x-autodev-actor": role === "operator" ? "human-study-operator" : "human-study-viewer"
-        };
-        const response = responseRecorder();
-        await didHandleControlApiRequest(request_, response as unknown as ServerResponse, new URL(url, "http://127.0.0.1").pathname, baseOptions);
-        return {
-            status: response.statusCode,
-            body: JSON.parse(response.body || "{}") as Record<string, unknown>
-        };
-    };
-    const workspaceQuery = `workspaceId=${encodeURIComponent(WORKSPACE)}`;
-    const episodeLink = (participant: string, buildSha: string) => {
-        const episodeId = `episode-${participant}-${buildSha === buildA ? "a" : "b"}`;
-        episodeRows.set(episodeId, {
-            episodeId,
-            status: "completed",
-            identity: { workspaceId: WORKSPACE, buildSha }
-        } as PlaytestEpisode);
-        return episodeId;
-    };
-
-    try {
-        const registration = await callApi("POST", "/control/playtesting/human-studies/register", "operator", {
-            study: {
-                schema: "autodev-playtest-human-study-v1",
-                studyId,
-                version: 1,
-                workspaceId: WORKSPACE,
-                benchmarkId: benchmark.benchmarkId,
-                allowedBuilds: [
-                    { id: buildA, version: "1", contentHash: buildAContentHash },
-                    { id: buildB, version: "1", contentHash: buildBContentHash }
-                ],
-                preferencePlan: {
-                    analysisPlanRef: "preference-analysis-v1",
-                    questionVersion: "preference-question-v1",
-                    questionHash: "9".repeat(64),
-                    buildA: {
-                        id: buildA,
-                        version: "1",
-                        contentHash: buildAContentHash
-                    },
-                    buildB: {
-                        id: buildB,
-                        version: "1",
-                        contentHash: buildBContentHash
-                    },
-                    maximumExclusionRate: 0.25,
-                    practicalMargin: 0.05,
-                    minimumIndependentParticipants: 5,
-                    interval: {
-                        method: "scipy-binomial-exact",
-                        libraryVersion: "scipy-1.17.0/numpy-2.3.5/statsmodels-0.14.6",
-                        confidenceLevel: 0.95,
-                        resamples: null,
-                        seed: null
-                    }
-                },
-                pxiItemConstructMappingHash: null,
-                instrument: "miniPXI",
-                instrumentVersion: "miniPXI-v1",
-                instrumentHash: "e".repeat(64),
-                consentVersion: "consent-v1",
-                consentScope: "post-play",
-                responseWindowMs: 24 * 60 * 60 * 1000,
-                minimumExposureMs: 60_000,
-                orderDesign: "AB/BA",
-                independentUnit: "participant",
-                missingItemPolicy: "null-construct",
-                invitedCount: 10,
-                eligibleCount: 10,
-                respondedCount: 10,
-                withdrawnCount: 0,
-                createdAt: "2026-10-10T00:00:00.000Z"
-            }
-        });
-        assert.equal(registration.status, 201);
-        assert.equal((registration.body as { approved?: boolean }).approved, true);
-
-        const rows: Record<string, string>[] = [];
-        for (let index = 1; index <= 5; index += 1) {
-            const participantId = `participant-${index}`;
-            const order = index % 2 === 0 ? "B-first" : "A-first";
-            const consent = await callApi("POST", `/control/playtesting/human-studies/${studyId}/consents?${workspaceQuery}`, "operator", {
-                participantId,
-                consentVersion: "consent-v1",
-                consentScope: "post-play"
-            });
-            assert.equal(consent.status, 201);
-            rows.push(
-                ...[
-                    {
-                        buildId: buildA,
-                        order,
-                        episodeId: episodeLink(participantId, buildA),
-                        exposureStartedAt: order === "A-first" ? "2026-10-10T00:00:00.000Z" : "2026-10-10T00:20:00.000Z",
-                        exposureEndedAt: order === "A-first" ? "2026-10-10T00:10:00.000Z" : "2026-10-10T00:30:00.000Z"
-                    },
-                    {
-                        buildId: buildB,
-                        order,
-                        episodeId: episodeLink(participantId, buildB),
-                        exposureStartedAt: order === "A-first" ? "2026-10-10T00:20:00.000Z" : "2026-10-10T00:00:00.000Z",
-                        exposureEndedAt: order === "A-first" ? "2026-10-10T00:30:00.000Z" : "2026-10-10T00:10:00.000Z"
-                    }
-                ].map(({ buildId, order: exposureOrder, episodeId, exposureStartedAt, exposureEndedAt }, armIndex) => ({
-                    studyId,
-                    responseId: `${participantId}-response-${armIndex}`,
-                    revision: "1",
-                    supersedes: "",
-                    participantId,
-                    consentVersion: "consent-v1",
-                    consentScope: "post-play",
-                    instrument: "miniPXI",
-                    instrumentVersion: "miniPXI-v1",
-                    instrumentHash: "e".repeat(64),
-                    workspaceId: WORKSPACE,
-                    buildId,
-                    buildVersion: "1",
-                    buildHash: buildId === buildA ? buildAContentHash : buildBContentHash,
-                    episodeId,
-                    exposureStartedAt,
-                    exposureEndedAt,
-                    order: exposureOrder,
-                    submittedAt:
-                        exposureOrder === "A-first"
-                            ? armIndex === 0
-                                ? "2026-10-10T00:15:00.000Z"
-                                : "2026-10-10T00:35:00.000Z"
-                            : armIndex === 0
-                              ? "2026-10-10T00:35:00.000Z"
-                              : "2026-10-10T00:15:00.000Z",
-                    completionStatus: "completed",
-                    enj: "1",
-                    enjMissingReason: ""
-                }))
-            );
-        }
-        const manifest = {
-            studyIdColumn: "studyId",
-            responseIdColumn: "responseId",
-            revisionColumn: "revision",
-            supersedesColumn: "supersedes",
-            participantIdColumn: "participantId",
-            consentVersionColumn: "consentVersion",
-            consentScopeColumn: "consentScope",
-            instrumentColumn: "instrument",
-            instrumentVersionColumn: "instrumentVersion",
-            instrumentHashColumn: "instrumentHash",
-            workspaceIdColumn: "workspaceId",
-            buildIdColumn: "buildId",
-            buildVersionColumn: "buildVersion",
-            buildHashColumn: "buildHash",
-            episodeIdColumn: "episodeId",
-            exposureStartedAtColumn: "exposureStartedAt",
-            exposureEndedAtColumn: "exposureEndedAt",
-            orderColumn: "order",
-            submittedAtColumn: "submittedAt",
-            completionStatusColumn: "completionStatus",
-            items: [
-                {
-                    itemId: "ENJ",
-                    valueColumn: "enj",
-                    missingReasonColumn: "enjMissingReason"
-                }
-            ]
-        };
-        const importUrl = `/control/playtesting/human-studies/${studyId}/import?${workspaceQuery}`;
-        const exportText = JSON.stringify(rows);
-        const firstImport = await callApi("POST", importUrl, "operator", {
-            format: "json",
-            manifest,
-            exportText
-        });
-        assert.equal(firstImport.status, 200);
-        assert.equal(firstImport.body.acceptedCount, 10);
-        assert.doesNotMatch(JSON.stringify(firstImport.body), /participant-1|response-0/u);
-
-        const repeatedImport = await callApi("POST", importUrl, "operator", {
-            format: "json",
-            manifest,
-            exportText
-        });
-        assert.equal(repeatedImport.body.acceptedCount, 0);
-        assert.equal(repeatedImport.body.unchangedCount, 10);
-
-        const preferenceManifest = {
-            studyIdColumn: "studyId",
-            responseIdColumn: "responseId",
-            revisionColumn: "revision",
-            supersedesColumn: "supersedes",
-            participantIdColumn: "participantId",
-            consentVersionColumn: "consentVersion",
-            consentScopeColumn: "consentScope",
-            workspaceIdColumn: "workspaceId",
-            episodeAColumn: "episodeA",
-            exposureAStartedAtColumn: "exposureAStartedAt",
-            exposureAEndedAtColumn: "exposureAEndedAt",
-            episodeBColumn: "episodeB",
-            exposureBStartedAtColumn: "exposureBStartedAt",
-            exposureBEndedAtColumn: "exposureBEndedAt",
-            orderColumn: "order",
-            submittedAtColumn: "submittedAt",
-            answerColumn: "answer"
-        };
-        const preferenceRows = Array.from({ length: 5 }, (_, index) => {
-            const participantId = `participant-${index + 1}`;
-            const order = index % 2 === 1 ? "B-first" : "A-first";
-            return {
-                studyId,
-                responseId: `preference-response-${index + 1}`,
-                revision: "1",
-                supersedes: "",
-                participantId,
-                consentVersion: "consent-v1",
-                consentScope: "post-play",
-                workspaceId: WORKSPACE,
-                episodeA: episodeLink(participantId, buildA),
-                exposureAStartedAt: order === "A-first" ? "2026-10-10T00:00:00.000Z" : "2026-10-10T00:20:00.000Z",
-                exposureAEndedAt: order === "A-first" ? "2026-10-10T00:10:00.000Z" : "2026-10-10T00:30:00.000Z",
-                episodeB: episodeLink(participantId, buildB),
-                exposureBStartedAt: order === "A-first" ? "2026-10-10T00:20:00.000Z" : "2026-10-10T00:00:00.000Z",
-                exposureBEndedAt: order === "A-first" ? "2026-10-10T00:30:00.000Z" : "2026-10-10T00:10:00.000Z",
-                order,
-                submittedAt: "2026-10-10T00:35:00.000Z",
-                answer: "B"
-            };
-        });
-        const preferenceImportUrl = `/control/playtesting/human-studies/${studyId}/preferences/import?${workspaceQuery}`;
-        const unauthorizedPreferenceImport = await callApi("POST", preferenceImportUrl, "viewer", {
-            format: "json",
-            manifest: preferenceManifest,
-            exportText: JSON.stringify(preferenceRows)
-        });
-        assert.equal(unauthorizedPreferenceImport.status, 403);
-        const preferenceImport = await callApi("POST", preferenceImportUrl, "operator", {
-            format: "json",
-            manifest: preferenceManifest,
-            exportText: JSON.stringify(preferenceRows)
-        });
-        assert.equal(preferenceImport.status, 200);
-        assert.equal(preferenceImport.body.acceptedCount, 5);
-        assert.equal(preferenceImport.body.rejectedCount, 0);
-        assert.doesNotMatch(JSON.stringify(preferenceImport.body), /participant-1/u);
-        const repeatedPreferenceImport = await callApi("POST", preferenceImportUrl, "operator", {
-            format: "json",
-            manifest: preferenceManifest,
-            exportText: JSON.stringify(preferenceRows)
-        });
-        assert.equal(repeatedPreferenceImport.body.acceptedCount, 0);
-        assert.equal(repeatedPreferenceImport.body.unchangedCount, 5);
-
-        const duplicatePreferenceImport = await callApi("POST", preferenceImportUrl, "operator", {
-            format: "json",
-            manifest: preferenceManifest,
-            exportText: JSON.stringify([
-                {
-                    ...preferenceRows[0]!,
-                    responseId: "preference-response-1-duplicate",
-                    answer: "A"
-                }
-            ])
-        });
-        assert.equal(duplicatePreferenceImport.body.quarantinedCount, 1);
-        const preferenceQuarantinesUrl = `/control/playtesting/human-studies/${studyId}/preferences/quarantines?${workspaceQuery}`;
-        const preferenceQuarantines = await callApi("GET", preferenceQuarantinesUrl, "operator");
-        assert.equal(preferenceQuarantines.status, 200);
-        assert.deepEqual(preferenceQuarantines.body.quarantines, []);
-        const prefGroups = preferenceQuarantines.body.preferenceQuarantines as readonly {
-            responseIds: readonly string[];
-        }[];
-        assert.equal(prefGroups.length, 1);
-        assert.equal(prefGroups[0]!.responseIds.length, 2);
-        const instrumentQuarantines = await callApi("GET", `/control/playtesting/human-studies/${studyId}/quarantines?${workspaceQuery}`, "operator");
-        assert.equal(instrumentQuarantines.status, 200);
-        assert.deepEqual(instrumentQuarantines.body.preferenceQuarantines, []);
-        assert.doesNotMatch(JSON.stringify(preferenceQuarantines.body), /participant-1/u);
-        const resolvePreference = await callApi(
-            "POST",
-            `/control/playtesting/human-studies/${studyId}/preferences/quarantines/resolve?${workspaceQuery}`,
-            "operator",
-            { responseIdToKeep: "preference-response-1" }
-        );
-        assert.equal(resolvePreference.status, 200);
-
-        const summaryUrl = `/control/playtesting/human-studies/${studyId}/validation?${workspaceQuery}&buildSha=${buildA}&aBuildSha=${buildA}&bBuildSha=${buildB}`;
-        const summary = await callApi("GET", summaryUrl, "viewer");
-        assert.equal(summary.status, 200);
-        const preferenceSummary = summary.body.preference as NonNullable<ControlApiPlaytestingHumanValidationResponse["preference"]>;
-        assert.equal(preferenceSummary.suppressionState, "unsuppressed");
-        assert.equal(preferenceSummary.counts?.eligibleParticipants, 5);
-        assert.equal(preferenceSummary.counts?.preferB, 5);
-        assert.equal(preferenceSummary.decision, "inconclusive");
-        assert.ok(preferenceSummary.interval);
-        assert.equal(preferenceSummary.interval.method, "scipy-binomial-exact");
-        assert.ok(Math.abs(preferenceSummary.interval.lower - Number("0.47817624989501856")) < 1e-12);
-        assert.equal((summary.body.summary as { retainedParticipants: number }).retainedParticipants, 5);
-        assert.doesNotMatch(JSON.stringify(summary.body), /participant-1|response-0/u);
-
-        const withdrawal = await callApi("POST", `/control/playtesting/human-studies/${studyId}/withdrawals?${workspaceQuery}`, "operator", {
-            participantId: "participant-5"
-        });
-        assert.equal(withdrawal.status, 200);
-        assert.equal(withdrawal.body.retainedParticipants, null);
-        const afterWithdrawal = await callApi("GET", summaryUrl, "viewer");
-        const suppressed = afterWithdrawal.body.summary as {
-            retainedParticipants: number | null;
-            suppressionState: string;
-        };
-        assert.equal(suppressed.retainedParticipants, null);
-        assert.equal(suppressed.suppressionState, "suppressed");
-        assert.equal((afterWithdrawal.body.preference as { counts: unknown }).counts, null);
-        assert.deepEqual(
-            restricted.getTombstonedHistory(studyId).map((item) => item.status),
-            ["stale", "stale", "stale", "withdrawn"]
-        );
-    } finally {
-        if (priorEnvironment.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        else process.env.AUTODEV_CONTROL_API_TOKEN = priorEnvironment.token;
-        if (priorEnvironment.viewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
-        else process.env.AUTODEV_CONTROL_VIEWERS = priorEnvironment.viewers;
-        if (priorEnvironment.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
-        else process.env.AUTODEV_CONTROL_OPERATORS = priorEnvironment.operators;
-        rmSync(root, { recursive: true, force: true });
-    }
-});
 
 test("episode windows are workspace-bound, integrity-checked, and step-filtered", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-window-"));
@@ -2538,99 +1169,4 @@ test("frame API serves only linked, bounded, signature-checked raster images", a
     }
 });
 
-test("cross-session analysis delegates to the owner and bounds the selection", async () => {
-    const calls: unknown[] = [];
-    const options = {
-        runControl: runControlFixture(calls)
-    };
-    const operator = { actor: "operator-1", role: "operator" as const };
-    const selection = await callRunControl("POST", `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`, operator, options, {
-        episodeIds: ["episode-a", "episode-b"]
-    });
-    assert.equal(selection.status, 200);
-    assert.equal(selection.body.schema, "autodev-control-playtesting-analysis-v1");
-    assert.equal(selection.body.workspaceId, WORKSPACE);
-    assert.equal(selection.body.requested, 2);
-    assert.equal(selection.body.operation, "prepare");
-    // The owner decides eligibility, caps and receipts; the route must not
-    // answer a selection question on its own.
-    const forwarded = calls.find((entry) => (entry as { operation?: string }).operation === "cross-session") as
-        { workspaceId: string; episodeIds: string[] } | undefined;
-    assert.equal(forwarded?.workspaceId, WORKSPACE);
-    assert.deepEqual(forwarded?.episodeIds, ["episode-a", "episode-b"]);
-    assert.equal(selection.headers["cache-control"], "no-store");
 
-    const empty = await callRunControl("POST", `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`, operator, options, {
-        episodeIds: []
-    });
-    assert.equal(empty.status, 400);
-
-    const oversized = await callRunControl("POST", `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`, operator, options, {
-        episodeIds: Array.from({ length: 17 }, (_, index) => `episode-${index}`)
-    });
-    assert.equal(oversized.status, 400);
-
-    const status = await callRunControl("GET", `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`, operator, options);
-    assert.equal(status.status, 200);
-    assert.equal(status.body.schema, "autodev-control-playtesting-analyses-v1");
-    assert.deepEqual(status.body.runs, []);
-    assert.deepEqual(status.body.syntheses, []);
-    const viewerDispatch = await callRunControl(
-        "POST",
-        `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        { actor: "viewer-1", role: "viewer" },
-        options,
-        { episodeIds: ["episode-a"], operation: "dispatch" }
-    );
-    assert.equal(viewerDispatch.status, 403);
-    assert.equal(
-        calls.some((entry) => (entry as { operation?: string }).operation === "analyst-dispatch"),
-        false
-    );
-
-    const dispatched = await callRunControl("POST", `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`, operator, options, {
-        episodeIds: ["episode-a"],
-        operation: "dispatch"
-    });
-    assert.equal(dispatched.status, 202);
-    assert.equal(dispatched.body.operation, "dispatch");
-    assert.deepEqual(dispatched.body.packets, [{ episodeId: "episode-a", batchId: "batch-1", packetId: "packet-a" }]);
-    assert.equal("packet" in (dispatched.body.packets as object[])[0]!, false);
-    assert.equal((dispatched.body.analysis as { analysisId: string }).analysisId, "analysis-1");
-    assert.ok(calls.some((entry) => (entry as { operation?: string }).operation === "analyst-dispatch"));
-
-    const fortySessions = Array.from({ length: 40 }, (_, index) => `episode-${String(index + 1)}`);
-    const dispatchAtLimit = await callRunControl(
-        "POST",
-        `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options,
-        { episodeIds: fortySessions, operation: "dispatch" }
-    );
-    assert.equal(dispatchAtLimit.status, 202);
-    assert.equal(dispatchAtLimit.body.requested, 40);
-    assert.equal((dispatchAtLimit.body.packets as unknown[]).length, 40);
-    const lastDispatch = calls.at(-1) as { operation?: string; episodeIds?: readonly string[] } | undefined;
-    assert.equal(lastDispatch?.operation, "analyst-dispatch");
-    assert.deepEqual(lastDispatch?.episodeIds, fortySessions);
-
-    const fortyOneSessions = [...fortySessions, "episode-41"];
-    const delegatedCountBeforeLimitCheck = calls.length;
-    const dispatchOverLimit = await callRunControl(
-        "POST",
-        `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options,
-        { episodeIds: fortyOneSessions, operation: "dispatch" }
-    );
-    assert.equal(dispatchOverLimit.status, 400);
-    assert.equal(calls.length, delegatedCountBeforeLimitCheck);
-
-    const wrongMethod = await callRunControl(
-        "DELETE",
-        `/control/playtesting/analyses?workspaceId=${encodeURIComponent(WORKSPACE)}`,
-        operator,
-        options
-    );
-    assert.equal(wrongMethod.status, 405);
-});

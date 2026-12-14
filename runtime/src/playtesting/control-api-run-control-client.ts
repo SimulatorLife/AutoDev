@@ -4,47 +4,53 @@ MCP-side client for the single Runtime Control API run owner.
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
     CONTROL_API_OPERATIONS_PATH,
-    CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
-    type ControlApiPlaytestingActiveRunsResponse,
-    type ControlApiPlaytestingCapabilitiesResponse,
-    type ControlApiPlaytestingComparisonDecisionResponse,
-    type ControlApiPlaytestingRunCancellationResponse,
-    type ControlApiPlaytestingRunRequestLookupResponse,
-    type ControlApiPlaytestingRunStartedResponse,
-    type ControlApiPlaytestingRunStatusResponse,
-    isControlApiPlaytestingRunState,
+    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+    controlApiPlaytestingAnalysesResponseSchema,
+    controlApiPlaytestingAnalysisDispatchResponseSchema,
     playtestEpisodeRecordId,
     PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS,
     type PlaytestSessionReference,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
 
+import { PLAYTEST_PROCESS_SESSION_HEADER } from "../control-api/playtesting-session-context.ts";
 import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import { PlaytestSandboxApprovalError } from "./docker-sandbox.ts";
+import {
+    playtestActiveRunsOutputSchema,
+    playtestCapabilitiesOutputSchema,
+    playtestComparisonOutputSchema,
+    playtestCrossSessionReviewPreparationOutputSchema,
+    playtestRunCancellationOutputSchema,
+    playtestRunRequestLookupOutputSchema,
+    playtestRunStartedOutputSchema,
+    playtestRunStatusOutputSchema
+} from "./operation-output-schemas.ts";
 import {
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
     type PlaytestMcpSession,
     PlaytestMcpUnavailableError,
     PlaytestMcpValidationError,
+    type PlaytestAnalystPacketReference,
+    type PlaytestAnalystReviewDispatch,
+    type PlaytestAnalystReviewRun,
+    type PlaytestAnalystReviewStatus,
+    type PlaytestCrossSessionPacket,
+    type PlaytestCrossSessionBudget,
+    type PlaytestCrossSessionReceipt,
     type PlaytestRunCapabilities,
     type PlaytestRunControl,
     type PlaytestRunStatus
 } from "./run-control.ts";
 
-const RUNS_PATH = "/control/playtesting/runs";
-const REQUEST_LOOKUP_PATH = RUNS_PATH + "/by-request";
 const PLAYTESTING_OPERATIONS_PATH = CONTROL_API_OPERATIONS_PATH + "/playtesting";
-const COMPARISONS_PATH = "/control/playtesting/comparisons";
-const ANALYSES_PATH = "/control/playtesting/analyses";
-const SESSION_HEADER = "x-autodev-playtest-session";
 const ACTOR_PATTERN = /^[A-Za-z0-9@._:+-]{1,128}$/u;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const CAPABILITY_REVISION_PATTERN = /^[a-f\d]{64}$/u;
 const ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
-const PLAYTEST_CONTROL_ROLES = new Set(["playtester", "validator", "root", "operator"]);
+const PLAYTEST_CONTROL_ROLES = new Set(["playtester", "playtest-analyst", "validator", "root", "operator"]);
 const CAPABILITY_READINESS_STATUSES: ReadonlySet<unknown> = new Set(["ready", "check-required", "unavailable"]);
 const MAX_RESPONSE_BYTES = 1_000_000;
 const MAX_ACTIVE_RUNS = 64;
@@ -54,7 +60,7 @@ export interface PlaytestControlApiRunClientOptions {
     readonly baseUrl: string;
     readonly serviceToken: string;
     readonly actor: string;
-    readonly sessionRole: "playtester" | "validator" | "root" | "operator";
+    readonly sessionRole: "playtester" | "playtest-analyst" | "validator" | "root" | "operator";
     readonly fetcher?: typeof fetch;
 }
 
@@ -179,14 +185,6 @@ function errorForResponse(status: number, value: unknown): Error {
     return new PlaytestMcpUnavailableError(message);
 }
 
-function assertResponse<T>(value: unknown, expectedSchema: string, workspaceId: string): T {
-    const payload = record(value);
-    if (!payload || payload.schema !== expectedSchema || payload.workspaceId !== workspaceId) {
-        throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incompatible playtest response.");
-    }
-    return payload as T;
-}
-
 function sessionHeader(session: PlaytestMcpSession): string {
     const processSession = {
         workspaceId: session.workspaceId,
@@ -204,7 +202,9 @@ server forwards only typed operations and its trusted host-bound session;
 it does not create a second runner, scheduler, budget map, or cancellation
 registry.
 */
-export function createPlaytestControlApiRunClient(options: PlaytestControlApiRunClientOptions): PlaytestRunControl {
+export function createPlaytestControlApiRunClient(
+    options: PlaytestControlApiRunClientOptions
+): PlaytestRunControl & PlaytestAnalystReviewDispatch<PlaytestAnalystPacketReference> {
     const baseUrl = loopbackBaseUrl(options.baseUrl);
     const token = options.serviceToken.trim();
     const actor = options.actor.trim();
@@ -225,7 +225,7 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
                 headers: {
                     authorization: "Bearer " + token,
                     "x-autodev-actor": actor,
-                    [SESSION_HEADER]: sessionHeader(session),
+                    [PLAYTEST_PROCESS_SESSION_HEADER]: sessionHeader(session),
                     ...(body !== undefined && { "content-type": "application/json" })
                 },
                 ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -257,51 +257,93 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
                     `Packet preparation requires 1-${String(PLAYTESTS_MAX_CROSS_SESSION_PACKET_SESSIONS)} distinct sessions.`
                 );
             }
-            const response = await request("POST", `${ANALYSES_PATH}?${new URLSearchParams({ workspaceId }).toString()}`, session, { episodeIds });
-            const data = assertResponse<Record<string, unknown>>(response, "autodev-control-playtesting-analysis-v1", workspaceId);
-            if (data.operation !== "prepare" || !Array.isArray(data.packets) || !Array.isArray(data.receipts)) {
-                throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid analysis response.");
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/prepareCrossSessionReview", session, { workspaceId, episodeIds })
+            );
+            const parsed = playtestCrossSessionReviewPreparationOutputSchema.safeParse(envelope?.data);
+            if (envelope?.ok !== true || !parsed.success || parsed.data.requested !== episodeIds.length) {
+                throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid packet-preparation response.");
             }
             return {
-                packets: data.packets as Awaited<ReturnType<PlaytestRunControl["prepareCrossSessionReview"]>>["packets"],
-                receipts: data.receipts as Awaited<ReturnType<PlaytestRunControl["prepareCrossSessionReview"]>>["receipts"],
-                budget: data.budget as Awaited<ReturnType<PlaytestRunControl["prepareCrossSessionReview"]>>["budget"]
+                packets: parsed.data.packets as unknown as readonly PlaytestCrossSessionPacket[],
+                receipts: parsed.data.receipts as readonly PlaytestCrossSessionReceipt[],
+                budget: parsed.data.budget as readonly PlaytestCrossSessionBudget[]
+            };
+        },
+        async listAnalystReviewRuns(session, workspaceId) {
+            const query = new URLSearchParams({ workspaceId });
+            const envelope = record(await request("GET", PLAYTESTING_OPERATIONS_PATH + "/listAnalystReviewRuns?" + query, session));
+            const parsed = controlApiPlaytestingAnalysesResponseSchema.safeParse(envelope?.data);
+            if (envelope?.ok !== true || !parsed.success || parsed.data.workspaceId !== workspaceId) {
+                throw new PlaytestMcpUnavailableError("The Runtime Control API returned invalid analyst review status.");
+            }
+            const runs = parsed.data.runs.map(({ analysisKind, requireFindings, ...run }) => ({
+                ...run,
+                ...(analysisKind !== undefined && { analysisKind }),
+                ...(requireFindings !== undefined && { requireFindings })
+            }));
+            return {
+                runs: runs as PlaytestAnalystReviewStatus["runs"],
+                syntheses: parsed.data.syntheses
+            };
+        },
+        async dispatchCrossSessionReview(session, workspaceId, episodeIds, requestOptions) {
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/dispatchCrossSessionReview", session, {
+                    workspaceId,
+                    episodeIds,
+                    ...(requestOptions?.requireFindings !== undefined && { requireFindings: requestOptions.requireFindings })
+                })
+            );
+            const parsed = controlApiPlaytestingAnalysisDispatchResponseSchema.safeParse(envelope?.data);
+            if (
+                envelope?.ok !== true ||
+                !parsed.success ||
+                parsed.data.schema !== CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID ||
+                parsed.data.workspaceId !== workspaceId ||
+                parsed.data.operation !== "dispatch" ||
+                parsed.data.requested !== episodeIds.length
+            ) {
+                throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid analyst dispatch response.");
+            }
+            return {
+                run: parsed.data.analysis as PlaytestAnalystReviewRun | null,
+                packets: parsed.data.packets as readonly PlaytestAnalystPacketReference[],
+                receipts: parsed.data.receipts as readonly PlaytestCrossSessionReceipt[],
+                budget: parsed.data.budget as readonly PlaytestCrossSessionBudget[]
             };
         },
         async recordComparisonDecision(session, workspaceId, comparisonId, expectedVersion, disposition, reason) {
-            const response = assertResponse<ControlApiPlaytestingComparisonDecisionResponse>(
-                await request("POST", COMPARISONS_PATH + "/" + encodeURIComponent(comparisonId) + "/decision", session, {
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/decideComparison", session, {
                     workspaceId,
                     comparisonId,
                     expectedVersion,
                     disposition,
                     reason
-                }),
-                "autodev-control-playtesting-comparison-decision-v1",
-                workspaceId
+                })
             );
+            const parsed = playtestComparisonOutputSchema.safeParse(envelope?.data);
             if (
-                response.comparison.comparisonId !== comparisonId ||
-                response.comparison.version !== expectedVersion + 1 ||
-                response.comparison.ownerDecisionBy !== session.actor ||
-                response.comparison.ownerDisposition !== disposition ||
-                response.comparison.ownerDecisionReason !== reason
+                envelope?.ok !== true ||
+                !parsed.success ||
+                parsed.data.comparisonId !== comparisonId ||
+                parsed.data.version !== expectedVersion + 1 ||
+                parsed.data.ownerDecisionBy !== session.actor ||
+                parsed.data.ownerDisposition !== disposition ||
+                parsed.data.ownerDecisionReason !== reason
             ) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned a mismatched comparison-decision acknowledgement.");
             }
-            return response.comparison;
+            return parsed.data;
         },
         async getCapabilities(session, workspaceId): Promise<PlaytestRunCapabilities> {
             const envelope = record(await request("POST", PLAYTESTING_OPERATIONS_PATH + "/capabilities", session, { workspaceId }));
-            const data = record(envelope?.data);
-            if (!data || envelope?.ok !== true || data.workspaceId !== workspaceId) {
+            const parsed = playtestCapabilitiesOutputSchema.safeParse(envelope?.data);
+            if (envelope?.ok !== true || !parsed.success || parsed.data.workspaceId !== workspaceId) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incompatible playtest response.");
             }
-            const response = assertResponse<ControlApiPlaytestingCapabilitiesResponse>(
-                { ...data, schema: CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID },
-                CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
-                workspaceId
-            );
+            const response = parsed.data;
             const modes = record(response.modeReadiness);
             const requiredModes = ["adapter-accelerated", "autonomous-visual", "scripted-regression"] as const;
             if (
@@ -343,106 +385,49 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
             return response;
         },
         async startRun(session, requestBody) {
-            const workspaceId = requestBody.workspaceId;
-            const response = assertResponse<ControlApiPlaytestingRunStartedResponse>(
-                await request("POST", RUNS_PATH, session, requestBody),
-                "autodev-control-playtesting-run-started-v3",
-                workspaceId
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/run", session, { launchRequest: requestBody })
             );
+            const parsed = playtestRunStartedOutputSchema.safeParse(envelope?.data);
+            if (envelope?.ok !== true || !parsed.success) {
+                throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid batch acknowledgement.");
+            }
+            const response = parsed.data;
             if (
-                !["running", "persisting", "completed", "failed", "cancelled", "truncated"].includes(response.status) ||
-                typeof response.batchId !== "string" ||
-                !Number.isSafeInteger(response.assignmentCount) ||
-                response.assignmentCount < 1 ||
-                !Array.isArray(response.assignmentIds) ||
                 response.assignmentIds.length !== response.assignmentCount ||
                 new Set(response.assignmentIds).size !== response.assignmentIds.length ||
                 response.assignmentIds.some((id) => !ASSIGNMENT_ID_PATTERN.test(id)) ||
                 !areValidSessionReferences(response.sessions, response.assignmentIds) ||
-                !areSessionReferencesMatchingLaunch(response.sessions, requestBody.mode, response.batchId) ||
-                typeof response.createdAt !== "string" ||
-                !Number.isFinite(Date.parse(response.createdAt))
+                !areSessionReferencesMatchingLaunch(response.sessions, requestBody.mode, response.batchId)
             ) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid batch acknowledgement.");
             }
-            return {
-                batchId: response.batchId,
-                assignmentCount: response.assignmentCount,
-                assignmentIds: response.assignmentIds,
-                sessions: response.sessions,
-                createdAt: response.createdAt,
-                status: response.status
-            };
+            return response;
         },
         async lookupRunByRequest(session, workspaceId, requestId) {
             if (!REQUEST_ID_PATTERN.test(requestId)) {
                 throw new PlaytestMcpValidationError("requestId is invalid.");
             }
-            const query = new URLSearchParams({ workspaceId, requestId });
-            const response = assertResponse<ControlApiPlaytestingRunRequestLookupResponse>(
-                await request("GET", REQUEST_LOOKUP_PATH + "?" + query, session),
-                "autodev-control-playtesting-run-request-v2",
-                workspaceId
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/lookupRequest", session, { workspaceId, requestId })
             );
-            if (
-                response.requestId !== requestId ||
-                !["not-found", "expired", "pending", "accepted"].includes(response.state) ||
-                !Array.isArray(response.assignmentIds) ||
-                response.assignmentIds.some((id) => typeof id !== "string" || !ASSIGNMENT_ID_PATTERN.test(id)) ||
-                !areValidSessionReferences(response.sessions, response.assignmentIds)
-            ) {
+            const parsed = playtestRunRequestLookupOutputSchema.safeParse(envelope?.data);
+            if (envelope?.ok !== true || !parsed.success || parsed.data.requestId !== requestId) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid request-recovery receipt.");
             }
-            if (response.state === "accepted") {
-                if (
-                    typeof response.batchId !== "string" ||
-                    !Number.isSafeInteger(response.assignmentCount) ||
-                    typeof response.assignmentCount !== "number" ||
-                    response.assignmentCount < 1 ||
-                    response.assignmentIds.length !== response.assignmentCount ||
-                    !isControlApiPlaytestingRunState(response.status) ||
-                    typeof response.createdAt !== "string" ||
-                    !Number.isFinite(Date.parse(response.createdAt))
-                ) {
-                    throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incomplete accepted request receipt.");
-                }
-            } else if (response.state === "pending") {
-                if (
-                    typeof response.batchId !== "string" ||
-                    !Number.isSafeInteger(response.assignmentCount) ||
-                    typeof response.assignmentCount !== "number" ||
-                    response.assignmentCount < 1 ||
-                    response.assignmentIds.length > 0 ||
-                    response.status !== null ||
-                    typeof response.createdAt !== "string" ||
-                    !Number.isFinite(Date.parse(response.createdAt))
-                ) {
-                    throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incomplete pending request receipt.");
-                }
-            } else if (
-                response.batchId !== null ||
-                response.assignmentCount !== null ||
-                response.assignmentIds.length > 0 ||
-                response.createdAt !== null ||
-                response.status !== null
-            ) {
-                throw new PlaytestMcpUnavailableError("The Runtime Control API returned an inconsistent empty request receipt.");
+            if (parsed.data.assignmentIds.some((id) => !ASSIGNMENT_ID_PATTERN.test(id)) || !areValidSessionReferences(parsed.data.sessions, parsed.data.assignmentIds)) {
+                throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid request-recovery receipt.");
             }
-            return response;
+            return parsed.data;
         },
         async listActiveRuns(session, workspaceId) {
             const envelope = record(await request("POST", PLAYTESTING_OPERATIONS_PATH + "/activeRuns", session, { workspaceId }));
-            const data = record(envelope?.data);
-            if (!data || envelope?.ok !== true || (data.workspaceId !== undefined && data.workspaceId !== workspaceId)) {
+            const parsed = playtestActiveRunsOutputSchema.safeParse(envelope?.data);
+            if (envelope?.ok !== true || !parsed.success || parsed.data.runs.length > MAX_ACTIVE_RUNS) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an incompatible playtest response.");
             }
-            const response = assertResponse<ControlApiPlaytestingActiveRunsResponse>(
-                { ...data, schema: CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID, workspaceId },
-                CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
-                workspaceId
-            );
+            const response = parsed.data;
             if (
-                !Array.isArray(response.runs) ||
                 response.runs.length > MAX_ACTIVE_RUNS ||
                 // Every entry now drives live progress rendering, so one malformed
                 // status record fails the whole read rather than a partial view.
@@ -466,34 +451,24 @@ export function createPlaytestControlApiRunClient(options: PlaytestControlApiRun
             return response.runs;
         },
         async cancelRun(session, workspaceId, batchId) {
-            const query = new URLSearchParams({ workspaceId });
-            const response = assertResponse<ControlApiPlaytestingRunCancellationResponse>(
-                await request("POST", RUNS_PATH + "/" + encodeURIComponent(batchId) + "/cancel?" + query, session, { expectedStatus: "running" }),
-                "autodev-control-playtesting-run-cancellation-v1",
-                workspaceId
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/cancel", session, { workspaceId, batchId })
             );
-            if (response.batchId !== batchId || typeof response.cancellationRequested !== "boolean") {
+            const parsed = playtestRunCancellationOutputSchema.safeParse(envelope?.data);
+            if (envelope?.ok !== true || !parsed.success || parsed.data.batchId !== batchId) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned an invalid cancellation acknowledgement.");
             }
-            return {
-                batchId: response.batchId,
-                cancellationRequested: response.cancellationRequested
-            };
+            return parsed.data;
         },
         async waitForRun(session, workspaceId, batchId, waitMs): Promise<PlaytestRunStatus> {
-            const query = new URLSearchParams({
-                workspaceId,
-                waitMs: String(waitMs)
-            });
-            const response = assertResponse<ControlApiPlaytestingRunStatusResponse>(
-                await request("GET", RUNS_PATH + "/" + encodeURIComponent(batchId) + "?" + query, session, undefined, waitMs),
-                "autodev-control-playtesting-run-status-v1",
-                workspaceId
+            const envelope = record(
+                await request("POST", PLAYTESTING_OPERATIONS_PATH + "/wait", session, { workspaceId, batchId, waitMs }, waitMs)
             );
-            if (response.run.batchId !== batchId || !["running", "persisting", "completed", "failed", "cancelled"].includes(response.run.status)) {
+            const parsed = playtestRunStatusOutputSchema.safeParse(envelope?.data);
+            if (envelope?.ok !== true || !parsed.success || parsed.data.batchId !== batchId) {
                 throw new PlaytestMcpUnavailableError("The Runtime Control API returned a mismatched run identifier.");
             }
-            return response.run;
+            return parsed.data;
         }
     };
 }
@@ -504,7 +479,7 @@ Build the process client only when the secured local Control API is configured.
 export function playtestControlApiRunClientFromEnvironment(
     environment: NodeJS.ProcessEnv = process.env,
     fetcher?: typeof fetch
-): PlaytestRunControl | null {
+): (PlaytestRunControl & PlaytestAnalystReviewDispatch<PlaytestAnalystPacketReference>) | null {
     const sessionRole = environment.AUTODEV_PLAYTEST_CONTROL_API_ROLE?.trim() ?? "";
     const configuredMcpRole = environment.AUTODEV_PLAYTEST_ROLE?.trim() ?? "";
     if (configuredMcpRole === "playtest-analyst") {

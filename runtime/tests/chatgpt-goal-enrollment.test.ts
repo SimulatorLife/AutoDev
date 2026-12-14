@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 
 import { browserEnrollmentPrompt, createBrowserContinuationCoordinator, requestGoalTabEnrollment } from "../src/mcp/chatgpt-browser-continuation.ts";
@@ -27,10 +28,11 @@ import {
     type ChatgptTurnState,
     isChatgptTurnInProgress
 } from "../src/mcp/chatgpt-browser-turns.ts";
-import { GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
+import { GOAL_ENROLLMENT_PROOF_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, CONTINUATION_PROMPT_PREFIX } from "../src/mcp/chatgpt-goals.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { createWorkspaceControlServer, settleEnrolledGoalRegistration, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
+import { createWorkspaceControlServer, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
+import { createWorkspaceGoalOperations, settleEnrolledGoalRegistration } from "../src/operations/workspace-goals.ts";
 
 const A = "1234567890abcdef12345678";
 const B = "abcdef1234567890abcdef12";
@@ -511,21 +513,34 @@ async function gatewayHarness(
     // The store's own confirmations use the wall clock.
     const clock = { now: Date.now() };
     let conversation = A;
-    const server = createWorkspaceControlServer({
+    const cli = createWorkspaceGoalOperations({
         role: ROLE,
         control,
-        tools: ["get_goal", "set_goal", "clear_goal", "request_goal_continuation"],
         conversationKey: () => conversation,
         conversationIdentity: () => `raw-${conversation}`,
         browserDriver: driver,
+        continuationWidget: true,
         ...(inspectScopeActivity && { inspectScopeActivity }),
-        changeWorkspace: async () => assert.fail("unexpected switch"),
         requestGoalEnrollment: (request) => requestGoalTabEnrollment({ enrollments: control.browserTabs, driver }, request)
     });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const cliTransport = new StreamableHTTPClientTransport(new URL("http://autodev-goal-enrollment.local/mcp"), {
+        fetch: (input, init) => cli.fetch(input instanceof Request && init === undefined ? input : new Request(input, init))
+    });
     const client = new Client({ name: "goal-enrollment-test", version: "1" });
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    await client.connect(cliTransport);
+    const proofServer = createWorkspaceControlServer({
+        role: ROLE,
+        control,
+        tools: [GOAL_ENROLLMENT_PROOF_TOOL],
+        conversationKey: () => conversation,
+        conversationIdentity: () => `raw-${conversation}`,
+        browserDriver: driver,
+        changeWorkspace: async () => assert.fail("unexpected switch")
+    });
+    const [proofClientTransport, proofServerTransport] = InMemoryTransport.createLinkedPair();
+    const proofClient = new Client({ name: "goal-enrollment-proof-test", version: "1" });
+    await proofServer.connect(proofServerTransport);
+    await proofClient.connect(proofClientTransport);
     const decisions: string[] = [];
     const coordinator = () =>
         createBrowserContinuationCoordinator({
@@ -550,11 +565,17 @@ async function gatewayHarness(
     const call = async (as: string, name: string, arguments_: Record<string, unknown>) => {
         conversation = as;
         const result = await client.callTool({ name, arguments: arguments_ });
-        if (shouldAutoProof && name === "set_goal" && isRecord(result._meta)) {
-            const proof = result._meta.autodevEnrollmentProof;
-            if (isRecord(proof) && typeof proof.token === "string") {
+        if (shouldAutoProof && name === "set_goal" && isRecord(result.structuredContent)) {
+            const enrollment = result.structuredContent.enrollment;
+            assert.equal(result._meta?.autodevEnrollmentProof, undefined);
+            if (isRecord(enrollment) && typeof enrollment.enrollmentId === "string") {
+                const proofResult = await proofClient.callTool({
+                    name: GOAL_ENROLLMENT_PROOF_TOOL,
+                    arguments: { enrollmentId: enrollment.enrollmentId }
+                });
+                const proof = proofResult._meta?.autodevEnrollmentProof;
                 const id = as === A ? BROWSER_A : as === B ? BROWSER_B : null;
-                if (id) driver.receiveProof(proof.token, id);
+                if (id && isRecord(proof) && typeof proof.token === "string") driver.receiveProof(proof.token, id);
             }
         }
         return result;
@@ -564,13 +585,21 @@ async function gatewayHarness(
         decisions,
         coordinator,
         call,
+        proof: async (as: string, enrollmentId: string) => {
+            conversation = as;
+            return proofClient.callTool({ name: GOAL_ENROLLMENT_PROOF_TOOL, arguments: { enrollmentId } });
+        },
         structured: async (as: string, name: string, arguments_: Record<string, unknown>) => {
             const result = await call(as, name, arguments_);
             assert.notEqual(result.isError, true, JSON.stringify(result.content));
             assert.ok(isRecord(result.structuredContent));
             return result.structuredContent;
         },
-        close: () => Promise.allSettled([client.close(), server.close()])
+        close: async () => {
+            const results = await Promise.allSettled([client.close(), proofClient.close(), proofServer.close()]);
+            await cliTransport.close();
+            return results;
+        }
     };
 }
 
@@ -606,23 +635,26 @@ test("authenticated proof refresh recovers a bridge outage without re-registerin
         assert.equal(first.isError, undefined);
         assert.ok(isRecord(first.structuredContent) && isRecord(first.structuredContent.enrollment));
         const enrollment = first.structuredContent.enrollment;
+        assert.ok(isRecord(enrollment) && typeof enrollment.enrollmentId === "string");
+        const enrollmentId = enrollment.enrollmentId;
         assert.equal(first._meta?.autodevEnrollmentProof, undefined);
         driver.enrollmentProofTarget = discover;
-        const foreign = await h.call(B, "get_goal", { enrollmentProofFor: enrollment.enrollmentId });
+        const foreign = await h.proof(B, enrollmentId);
         assert.equal(foreign.isError, true);
         assert.equal(foreign._meta?.autodevEnrollmentProof, undefined);
-        const restored = await h.call(A, "get_goal", { enrollmentProofFor: enrollment.enrollmentId });
+        const restored = await h.proof(A, enrollmentId);
         assert.ok(!restored.isError && isRecord(restored._meta?.autodevEnrollmentProof));
+        assert.deepEqual(restored.structuredContent, { proofReady: true });
         const proof = restored._meta.autodevEnrollmentProof;
-        assert.equal(proof.enrollmentId, enrollment.enrollmentId);
+        assert.equal(proof.enrollmentId, enrollmentId);
         assert.equal(proof.expiresAt, enrollment.expiresAt);
         assert.equal(JSON.stringify(restored.structuredContent).includes(String(proof.token)), false);
         assert.equal(control.browserTabs.listPendingIdentity().length, 1);
         const scope = { conversationKey: A, role: ROLE, ...control.get(A, ROLE)! };
         const before = control.goals.get(scope);
         assert.equal(before.goal?.id, first.structuredContent.goalId);
-        control.browserTabs.revokePendingIdentity(String(enrollment.enrollmentId), "Operator cancelled");
-        assert.equal((await h.call(A, "get_goal", { enrollmentProofFor: enrollment.enrollmentId })).isError, true);
+        control.browserTabs.revokePendingIdentity(enrollmentId, "Operator cancelled");
+        assert.equal((await h.proof(A, enrollmentId)).isError, true);
         assert.equal(control.browserTabs.listPendingIdentity().length, 0);
         assert.equal(control.goals.get(scope).goal?.id, before.goal?.id);
         assert.equal(control.goals.get(scope).revision, before.revision);
@@ -988,19 +1020,18 @@ test("closed tabs, expiry and composer refusals preserve registered goals", asyn
 test("without a browser bridge a /goal registers and allows first-turn work", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-enroll-nobridge-"));
     const { control } = gatewayFixture(root.path);
-    const server = createWorkspaceControlServer({
+    const cli = createWorkspaceGoalOperations({
         role: ROLE,
         control,
-        tools: ["get_goal", "set_goal"],
         conversationKey: () => A,
-        conversationIdentity: () => `raw-${A}`,
-        changeWorkspace: async () => assert.fail("unexpected switch")
+        conversationIdentity: () => `raw-${A}`
     });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const transport = new StreamableHTTPClientTransport(new URL("http://autodev-goal-enrollment.local/mcp"), {
+        fetch: (input, init) => cli.fetch(input instanceof Request && init === undefined ? input : new Request(input, init))
+    });
     const client = new Client({ name: "goal-enrollment-nobridge", version: "1" });
     try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
+        await client.connect(transport);
         const { tools } = await client.listTools();
         assert.deepEqual(tools.find((tool) => tool.name === "set_goal")?._meta?.ui, { resourceUri: GOAL_UI_URI });
         assert.equal((await client.listResources()).resources[0]?.uri, GOAL_UI_URI);
@@ -1014,6 +1045,7 @@ test("without a browser bridge a /goal registers and allows first-turn work", as
         assert.ok(binding);
         assert.ok(control.goals.get({ conversationKey: A, role: ROLE, ...binding }).goal);
     } finally {
-        await Promise.allSettled([client.close(), server.close()]);
+        await Promise.allSettled([client.close()]);
+        await transport.close();
     }
 });

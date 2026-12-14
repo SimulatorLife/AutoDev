@@ -18,11 +18,11 @@ import {
     fetchPlaytestingHumanValidation,
     fetchPlaytestingPage,
     fetchPlaytestingReadiness,
+    fetchPlaytestingReviews,
     fetchPlaytestingWindow,
-    playtestingReadinessFailure,
-    startPlaytestingRun
+    playtestingReadinessFailure
 } from "../app/playtesting/playtesting-server.ts";
-import { fetchControlApiBinary } from "../src/lib/server/control-api.ts";
+import { fetchControlApiBinary, startPlaytestingRun } from "../src/lib/server/control-api.ts";
 
 const config = {
     baseUrl: "http://127.0.0.1:4101",
@@ -30,24 +30,37 @@ const config = {
 };
 const workspaceId = "owner/game";
 
-test("run client forwards the canonical maximum batch and rejects a larger inventory before fetch", async () => {
-    let body: unknown = null;
+test("run client forwards typed input through the generated operation and leaves validation to Runtime", async () => {
+    let requestedUrl = "";
+    let requestedMethod = "";
+    const bodies: unknown[] = [];
     let calls = 0;
-    const fetchImpl: typeof fetch = async (_input, init) => {
+    const fetchImpl: typeof fetch = async (input, init) => {
+        const upstream = input instanceof Request ? input.clone() : new Request(input, init);
         calls += 1;
-        body = JSON.parse(String(init?.body));
+        requestedUrl = upstream.url;
+        requestedMethod = upstream.method;
+        const body = await upstream.json();
+        bodies.push(body);
+        const launch = (body as { readonly launchRequest: { readonly capabilityRevision: string; readonly operation: { readonly assignments: readonly unknown[] } } })
+            .launchRequest;
+        if (launch.operation.assignments.length > PLAYTESTS_MAX_BATCH_ASSIGNMENTS || launch.capabilityRevision === "stale") {
+            return Response.json({ error: { code: "autodev_control_api_validation_error", message: "The launch request is invalid." } }, { status: 400 });
+        }
         return response({
-            schema: "autodev-control-playtesting-run-started-v3",
-            workspaceId,
-            batchId: "batch-1000",
-            assignmentCount: PLAYTESTS_MAX_BATCH_ASSIGNMENTS,
-            assignmentIds: Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => `a-${String(index + 1).padStart(4, "0")}`),
-            sessions: Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => {
-                const assignmentId = `a-${String(index + 1).padStart(4, "0")}`;
-                return { assignmentId, episodeId: `batch-1000.${assignmentId}` };
-            }),
-            createdAt: "2026-10-16T12:00:00.000Z",
-            status: "running"
+            ok: true,
+            data: {
+                batchId: "batch-1000",
+                assignmentCount: PLAYTESTS_MAX_BATCH_ASSIGNMENTS,
+                assignmentIds: Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => `a-${String(index + 1).padStart(4, "0")}`),
+                sessions: Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => {
+                    const assignmentId = `a-${String(index + 1).padStart(4, "0")}`;
+                    return { assignmentId, episodeId: `batch-1000.${assignmentId}` };
+                }),
+                createdAt: "2026-10-16T12:00:00.000Z",
+                status: "running"
+            },
+            meta: { command: "playtesting.run", duration: "0ms" }
         });
     };
     const assignments = Array.from({ length: PLAYTESTS_MAX_BATCH_ASSIGNMENTS }, (_, index) => ({
@@ -56,33 +69,35 @@ test("run client forwards the canonical maximum batch and rejects a larger inven
         seed: "seed-" + String(index + 1),
         maxSteps: 20
     }));
-    const launch = (batch: typeof assignments) => ({
+    const launch = (batch: typeof assignments, capabilityRevision = "f".repeat(64)) => ({
         schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
         mode: "adapter-accelerated" as const,
         workspaceId,
         requestId: "console-server-request-1",
-        capabilityRevision: "f".repeat(64),
+        capabilityRevision,
         operation: { kind: "batch" as const, assignments: batch }
     });
-    const started = await startPlaytestingRun(launch(assignments), config, {
-        fetchImpl
-    });
+    const started = await startPlaytestingRun({ launchRequest: launch(assignments) } as Parameters<typeof startPlaytestingRun>[0], config, { fetchImpl });
     assert.equal(started.kind, "ok");
-    assert.equal((body as { operation: { assignments: readonly unknown[] } }).operation.assignments.length, PLAYTESTS_MAX_BATCH_ASSIGNMENTS);
+    assert.equal(new URL(requestedUrl).pathname, "/control/operations/playtesting/run");
+    assert.equal(requestedMethod, "POST");
+    assert.deepEqual(bodies[0], { launchRequest: launch(assignments) });
+    if (started.kind === "ok") assert.equal(started.data.batchId, "batch-1000");
 
-    const oversized = await startPlaytestingRun(launch([...assignments, { ...assignments[0]!, seed: "extra" }]), config, { fetchImpl });
-    assert.equal(oversized.kind, "invalid-response");
-
-    const invalidRevision = await startPlaytestingRun(
-        {
-            ...launch(assignments.slice(0, 1)),
-            capabilityRevision: "stale"
-        },
+    const oversized = await startPlaytestingRun(
+        { launchRequest: launch([...assignments, { ...assignments[0]!, seed: "extra" }]) } as Parameters<typeof startPlaytestingRun>[0],
         config,
         { fetchImpl }
     );
-    assert.equal(invalidRevision.kind, "invalid-response");
-    assert.equal(calls, 1);
+    assert.equal(oversized.kind, "http-error");
+
+    const invalidRevision = await startPlaytestingRun(
+        { launchRequest: launch(assignments.slice(0, 1), "stale") } as Parameters<typeof startPlaytestingRun>[0],
+        config,
+        { fetchImpl }
+    );
+    assert.equal(invalidRevision.kind, "http-error");
+    assert.equal(calls, 3);
 });
 
 function response(payload: unknown): Response {
@@ -182,19 +197,25 @@ function adapterEpisodeRecord() {
 test("Playtesting readiness validates workspace and reports schema startup without waiting for Data", async () => {
     let requested = "";
     const result = await fetchPlaytestingReadiness(workspaceId, config, {
-        fetchImpl: (async (input) => {
-            requested = String(input);
+        fetchImpl: (async (input, init) => {
+            const upstreamRequest = input instanceof Request ? input : new Request(input, init);
+            requested = upstreamRequest.url;
             return response({
-                schema: "autodev-control-playtesting-readiness-v1",
-                workspaceId,
-                status: "initializing"
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-readiness-v1",
+                    workspaceId,
+                    status: "initializing"
+                },
+                meta: { command: "playtesting.readDataReadiness", duration: "1ms" }
             });
         }) as typeof fetch
     });
     assert.equal(result.kind, "ok");
     if (result.kind === "ok") assert.equal(result.data.status, "initializing");
-    assert.match(requested, /\/control\/playtesting\/readiness\?/u);
-    assert.match(requested, /workspaceId=owner%2Fgame/u);
+    const readinessUrl = new URL(requested);
+    assert.equal(readinessUrl.pathname, "/control/operations/playtesting/readDataReadiness");
+    assert.equal(readinessUrl.searchParams.get("workspaceId"), workspaceId);
 
     const rejected = await fetchPlaytestingReadiness("not-canonical", config, {
         fetchImpl: (async () => {
@@ -210,18 +231,23 @@ test("Playtesting readiness retry uses the operator-only initialization route", 
     const result = await fetchPlaytestingReadiness(workspaceId, config, {
         retry: true,
         fetchImpl: (async (input, init) => {
-            requested = String(input);
-            method = init?.method ?? "GET";
+            const upstreamRequest = input instanceof Request ? input : new Request(input, init);
+            requested = upstreamRequest.url;
+            method = upstreamRequest.method;
             return response({
-                schema: "autodev-control-playtesting-readiness-v1",
-                workspaceId,
-                status: "initializing"
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-readiness-v1",
+                    workspaceId,
+                    status: "initializing"
+                },
+                meta: { command: "playtesting.initializeData", duration: "1ms" }
             });
         }) as typeof fetch
     });
     assert.equal(result.kind, "ok");
     assert.equal(method, "POST");
-    assert.match(requested, /\/control\/playtesting\/initialize\?/u);
+    assert.equal(new URL(requested).pathname, "/control/operations/playtesting/initializeData");
 });
 
 test("Playtesting readiness rejects cross-workspace or malformed status responses", async () => {
@@ -366,41 +392,202 @@ test("Playtesting episode page rejects enum filters outside the generated operat
     assert.equal(calls, 0);
 });
 
-test("a finding is read by id, so a link that names it resolves to that finding", async () => {
+test("a finding is read by id through the generated findings operation", async () => {
     const findingId = `finding-${"a".repeat(64)}`;
     let requested = "";
+    let requestedMethod = "";
+    let requestedBody: Record<string, unknown> | null = null;
     const result = await fetchPlaytestingFinding(workspaceId, findingId, config, {
         fetchImpl: (async (input) => {
-            requested = String(input);
+            if (input instanceof Request) {
+                requested = input.url;
+                requestedMethod = input.method;
+                requestedBody = (await input.clone().json()) as Record<string, unknown>;
+            } else {
+                requested = String(input);
+            }
             return response({
-                schema: "autodev-control-playtesting-page-v1",
-                workspaceId,
-                resource: "findings",
-                readOnly: true,
-                page: { rows: [], total: 0, nextCursor: null }
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-page-v1",
+                    workspaceId,
+                    resource: "findings",
+                    readOnly: true,
+                    page: { rows: [], total: 0, nextCursor: null }
+                },
+                meta: { command: "playtest.findings", duration: "0ms" }
             });
         }) as typeof fetch
     });
     assert.equal(result.kind, "ok");
     if (result.kind !== "ok") return;
-    // The read names the finding rather than asking for the first page.
+    // The generated POST contract carries the finding lookup in its JSON body.
     const url = new URL(requested);
-    assert.equal(url.pathname, "/control/playtesting/findings");
-    assert.equal(url.searchParams.get("findingId"), findingId);
-    assert.equal(url.searchParams.get("workspaceId"), workspaceId);
+    assert.equal(url.pathname, "/control/operations/playtesting/findings");
+    assert.equal(requestedMethod, "POST");
+    assert.deepEqual(requestedBody, { workspaceId, limit: 1, findingId });
     // A finding that does not exist reads as no such finding, not as an error.
     assert.equal(result.data, null);
+});
+
+test("Playtesting pages use generated Incur paths and preserve their typed filters", async () => {
+    const findingId = `finding-${"b".repeat(64)}`;
+    const requests: URL[] = [];
+    const methods: string[] = [];
+    const bodies: (Record<string, unknown> | null)[] = [];
+    const pages = [
+        { resource: "batches", operation: "listBatches", filters: { buildSha: "a".repeat(40), status: "completed" } },
+        { resource: "findings", operation: "findings", filters: { severity: "major", evidenceStatus: "verified" }, findingId },
+        {
+            resource: "comparisons",
+            operation: "listComparisons",
+            filters: { benchmarkId: "benchmark-1", experimentId: "experiment-1", decision: "hold-not-comparable" }
+        },
+        { resource: "benchmarks", operation: "listBenchmarks", filters: { referenceBuildSha: "c".repeat(40), measurementVersion: "v1" } },
+        { resource: "experiments", operation: "listExperiments", filters: { benchmarkId: "benchmark-1", state: "completed" } },
+        {
+            resource: "human-studies",
+            operation: "listHumanStudies",
+            filters: { benchmarkId: "benchmark-1", instrument: "miniPXI", approved: "true" }
+        }
+    ] as const;
+
+    for (const page of pages) {
+        const result = await fetchPlaytestingPage(
+            page.resource,
+            {
+                workspaceId,
+                limit: 25,
+                filters: page.filters,
+                ...(page.resource === "findings" && { findingId })
+            },
+            config,
+            {
+                fetchImpl: (async (input, init) => {
+                    const inputRequest = input instanceof Request ? input : null;
+                    const url = new URL(inputRequest?.url ?? String(input));
+                    const method = inputRequest?.method ?? init?.method ?? "GET";
+                    methods.push(method);
+                    requests.push(url);
+                    const body =
+                        method === "GET"
+                            ? null
+                            : inputRequest !== null
+                              ? await inputRequest.clone().json()
+                              : init?.body === undefined
+                                ? null
+                                : JSON.parse(String(init.body));
+                    bodies.push(body as Record<string, unknown> | null);
+                    return response({
+                        ok: true,
+                        data: {
+                            schema: "autodev-control-playtesting-page-v1",
+                            workspaceId,
+                            resource: page.resource,
+                            readOnly: true,
+                            page: { rows: [], total: 0, nextCursor: null }
+                        },
+                        meta: { command: "playtest." + page.operation, duration: "0ms" }
+                    });
+                }) as typeof fetch
+            }
+        );
+        assert.equal(result.kind, "ok", page.resource + " accepts a valid canonical page response");
+    }
+
+    assert.deepEqual(
+        requests.map((url) => url.pathname),
+        pages.map((page) => "/control/operations/playtesting/" + page.operation)
+    );
+    assert.deepEqual(methods, ["GET", "POST", "GET", "GET", "GET", "GET"]);
+    for (const [index, url] of requests.entries()) {
+        if (index === 1) continue;
+        assert.equal(url.searchParams.get("workspaceId"), workspaceId);
+        assert.equal(url.searchParams.get("limit"), "25");
+    }
+    assert.equal(requests[0]?.searchParams.get("status"), "completed");
+    assert.deepEqual(bodies[1], {
+        workspaceId,
+        limit: 25,
+        severity: "major",
+        evidenceStatus: "verified",
+        findingId
+    });
+    assert.equal(requests[2]?.searchParams.get("decision"), "hold-not-comparable");
+    assert.equal(requests[3]?.searchParams.get("referenceBuildSha"), "c".repeat(40));
+    assert.equal(requests[4]?.searchParams.get("state"), "completed");
+    assert.equal(requests[5]?.searchParams.get("benchmarkId"), "benchmark-1");
+    assert.equal(requests[5]?.searchParams.get("instrument"), "miniPXI");
+    assert.equal(requests[5]?.searchParams.get("approved"), "true");
+});
+
+test("Playtesting persisted reviews use the generated Incur operation and Core response schema", async () => {
+    let requested = "";
+    let authorization = "";
+    let actor = "";
+    const result = await fetchPlaytestingReviews(workspaceId, config, {
+        fetchImpl: (async (input) => {
+            const request = input instanceof Request ? input : new Request(input);
+            requested = request.url;
+            authorization = request.headers.get("authorization") ?? "";
+            actor = request.headers.get("x-autodev-actor") ?? "";
+            return response({
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-reviews-v2",
+                    workspaceId,
+                    total: 1,
+                    rows: [
+                        {
+                            reviewId: "review-1",
+                            episodeId: "episode-1",
+                            workspaceId,
+                            kind: "discovery",
+                            status: "complete",
+                            createdAt: "2026-10-17T12:00:00.000Z",
+                            observationCount: 0,
+                            interpretationCount: 0,
+                            findingCount: 0,
+                            headline: "Review headline",
+                            summary: "Review summary.",
+                            hypotheses: [],
+                            findings: [],
+                            evidenceRefs: []
+                        }
+                    ],
+                    nextCursor: null
+                },
+                meta: { command: "playtesting.listReviews", duration: "0ms" }
+            });
+        }) as typeof fetch
+    }, 17);
+
+    assert.equal(result.kind, "ok");
+    if (result.kind === "ok") {
+        assert.equal(result.data.total, 1);
+        assert.equal(result.data.rows[0]?.kind, "discovery");
+    }
+    const url = new URL(requested);
+    assert.equal(url.pathname, "/control/operations/playtesting/listReviews");
+    assert.equal(url.searchParams.get("workspaceId"), workspaceId);
+    assert.equal(url.searchParams.get("limit"), "17");
+    assert.equal(authorization, `Bearer ${config.serviceToken}`);
+    assert.equal(actor, "autodev-local");
 });
 
 test("Playtesting page rejects a response for another workspace rather than rendering its rows", async () => {
     const result = await fetchPlaytestingPage("findings", { workspaceId, limit: 50 }, config, {
         fetchImpl: (async () =>
             response({
-                schema: "autodev-control-playtesting-page-v1",
-                workspaceId: "other/game",
-                resource: "findings",
-                readOnly: true,
-                page: { rows: [], total: 0, nextCursor: null }
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-page-v1",
+                    workspaceId: "other/game",
+                    resource: "findings",
+                    readOnly: true,
+                    page: { rows: [], total: 0, nextCursor: null }
+                },
+                meta: { command: "playtest.findings", duration: "0ms" }
             })) as typeof fetch
     });
     assert.equal(result.kind, "invalid-response");

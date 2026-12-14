@@ -1409,6 +1409,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playtesting/readDataReadiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read whether the Playtesting Data schema is ready for an existing workspace.
+        */
+        get: operations["getPlaytestingReadDataReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/initializeData": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Start or retry Playtesting Data schema initialization for an existing workspace. Requires an operator.
+        */
+        post: operations["postPlaytestingInitializeData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playtesting/capabilities": {
         parameters: {
             query?: never;
@@ -1517,6 +1555,120 @@ export interface paths {
         Cancel one active batch by its server-generated immutable batch id; every in-flight assignment stops.
         */
         post: operations["postPlaytestingCancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listBatches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List workspace Playtesting batches with validated filters and keyset pagination.
+        */
+        get: operations["getPlaytestingListBatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listComparisons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List workspace Playtesting comparisons with validated filters and keyset pagination.
+        */
+        get: operations["getPlaytestingListComparisons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listBenchmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List workspace Playtesting benchmarks with validated filters and keyset pagination.
+        */
+        get: operations["getPlaytestingListBenchmarks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listExperiments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List workspace Playtesting experiments with validated filters and keyset pagination.
+        */
+        get: operations["getPlaytestingListExperiments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listHumanStudies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List workspace human studies with validated filters and keyset pagination.
+        */
+        get: operations["getPlaytestingListHumanStudies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listReviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List persisted analyst reviews with validated filters and keyset pagination.
+        */
+        get: operations["getPlaytestingListReviews"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1669,6 +1821,44 @@ export interface paths {
         Prepare bounded evidence packets for an explicit selection of persisted sessions. Runtime owns eligibility, the per-batch critique cap, and a named receipt for every selected session that contributed no packet. This tool does not invoke a model. Each packet belongs to exactly one session, so later cross-session synthesis must cite each contributing session's own packet and be reported as cross-session.
         */
         post: operations["postPlaytestingPrepareCrossSessionReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listAnalystReviewRuns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List active Runtime analyst runs and persisted cross-session syntheses in one authorized workspace.
+        */
+        get: operations["getPlaytestingListAnalystReviewRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/dispatchCrossSessionReview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Dispatch one bounded analyst review over distinct persisted sessions. Runtime owns packet eligibility, budget reservation, analyst process lifecycle and cancellation; requires an operator.
+        */
+        post: operations["postPlaytestingDispatchCrossSessionReview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1846,6 +2036,196 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/playtesting/registerHumanStudy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Register an immutable human-study manifest for a workspace with active human-study approval.
+        */
+        post: operations["postPlaytestingRegisterHumanStudy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/recordHumanConsent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Record a participant's consent for an approved human study.
+        */
+        post: operations["postPlaytestingRecordHumanConsent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/importHumanResponses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Validate and import a consented human-study export into restricted response storage.
+        */
+        post: operations["postPlaytestingImportHumanResponses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/importHumanPreferenceResponses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Validate and import a paired-preference export for a study with a frozen preference plan.
+        */
+        post: operations["postPlaytestingImportHumanPreferenceResponses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/withdrawHumanParticipant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Withdraw a participant and apply the study's response-suppression rules.
+        */
+        post: operations["postPlaytestingWithdrawHumanParticipant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/humanValidationSummary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Read suppression-aware human validation aggregates for an approved study and build.
+        */
+        post: operations["postPlaytestingHumanValidationSummary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listHumanQuarantines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List unresolved instrument-response quarantine groups for an approved study.
+        */
+        get: operations["getPlaytestingListHumanQuarantines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/listHumanPreferenceQuarantines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        List unresolved paired-preference quarantine groups for an approved study.
+        */
+        get: operations["getPlaytestingListHumanPreferenceQuarantines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/resolveHumanQuarantine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Resolve one duplicate instrument-response quarantine group.
+        */
+        post: operations["postPlaytestingResolveHumanQuarantine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playtesting/resolveHumanPreferenceQuarantine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+        Resolve one duplicate paired-preference quarantine group.
+        */
+        post: operations["postPlaytestingResolveHumanPreferenceQuarantine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1866,7 +2246,7 @@ export interface components {
                     @enum {string}
                     */
                     status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
-                    cancellationReason: unknown | null;
+                    cancellationReason: ("cancelled" | "approval-revoked" | "workspace-disabled") | null;
                     result: components["schemas"]["IncurOutput_postPlaytestingActiveRuns_Definition_0"] | null;
                     error: {
                         code: string;
@@ -1886,7 +2266,7 @@ export interface components {
             @enum {string}
             */
             status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
-            cancellationReason: unknown | null;
+            cancellationReason: ("cancelled" | "approval-revoked" | "workspace-disabled") | null;
             result: components["schemas"]["IncurOutput_postPlaytestingWait_Definition_0"] | null;
             error: {
                 code: string;
@@ -20561,6 +20941,202 @@ export interface operations {
             };
         };
     };
+    getPlaytestingReadDataReadiness: {
+        parameters: {
+            query: {
+                workspaceId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-readiness-v1";
+                            workspaceId: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "initializing" | "ready";
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingInitializeData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-readiness-v1";
+                            workspaceId: string;
+                            /**
+                            @enum {string}
+                            */
+                            status: "initializing" | "ready";
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     postPlaytestingCapabilities: {
         parameters: {
             query?: never;
@@ -20719,7 +21295,17 @@ export interface operations {
                                 cohort: string;
                                 strategy: string;
                             }[];
-                            limits: unknown | null;
+                            limits: {
+                                cpuCores: number;
+                                memoryBytes: number;
+                                processCount: number;
+                                wallTimeMs: number;
+                                artifactBytes: number;
+                                workerCount: number;
+                                episodeCount: number;
+                                maxStepsPerEpisode: number;
+                                critiqueCount: number;
+                            } | null;
                             /**
                             @enum {string}
                             */
@@ -21312,6 +21898,705 @@ export interface operations {
                             cancellationRequested: boolean;
                         } & {
                             [key: string]: unknown;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListBatches: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+                buildSha?: string;
+                status?: "queued" | "running" | "completed" | "failed" | "cancelled" | "truncated";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "batches";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListComparisons: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+                benchmarkId?: string;
+                experimentId?: string;
+                decision?:
+                    "eligible-for-owner-promotion" | "hold-regression" | "hold-inconclusive" | "hold-not-comparable" | "owner-decided" | "denied";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "comparisons";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListBenchmarks: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+                referenceBuildSha?: string;
+                measurementVersion?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "benchmarks";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListExperiments: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+                benchmarkId?: string;
+                state?:
+                    | "draft"
+                    | "approved"
+                    | "running"
+                    | "completed"
+                    | "analyzed"
+                    | "owner-decided"
+                    | "denied"
+                    | "cancelled"
+                    | "execution-failed"
+                    | "inconclusive";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "experiments";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListHumanStudies: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+                benchmarkId?: string;
+                instrument?: "miniPXI" | "PXI" | "project-authored";
+                approved?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "human-studies";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListReviews: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                cursor?: string;
+                limit?: number | string;
+                episodeId?: string;
+                kind?: "discovery" | "confirmatory";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-reviews-v2";
+                            workspaceId: string;
+                            total: number;
+                            readonly rows: {
+                                reviewId: string;
+                                episodeId: string;
+                                workspaceId: string;
+                                /**
+                                @enum {string}
+                                */
+                                kind: "discovery" | "confirmatory";
+                                status: string;
+                                createdAt: string;
+                                observationCount: number;
+                                interpretationCount: number;
+                                findingCount: number;
+                                headline: string;
+                                summary: string;
+                                readonly hypotheses: {
+                                    hypothesisId: string;
+                                    text: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "hypothesis" | "not observed";
+                                }[];
+                                readonly findings: {
+                                    findingId: string;
+                                    title: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                }[];
+                                readonly evidenceRefs: {
+                                    /**
+                                    @enum {string}
+                                    */
+                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
+                                    id: string;
+                                    step?: number;
+                                    revision?: number;
+                                    frameIndex?: number;
+                                    phaseId?: string;
+                                }[];
+                            }[];
+                            nextCursor: string | null;
                         };
                         meta: {
                             command: string;
@@ -23716,6 +25001,314 @@ export interface operations {
             };
         };
     };
+    getPlaytestingListAnalystReviewRuns: {
+        parameters: {
+            query: {
+                workspaceId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-analyses-v1";
+                            workspaceId: string;
+                            readonly runs: {
+                                analysisId: string;
+                                workspaceId: string;
+                                /**
+                                @enum {string}
+                                */
+                                analysisKind?: "confirmatory" | "discovery";
+                                requireFindings?: boolean;
+                                /**
+                                @enum {string}
+                                */
+                                status: "running" | "completed" | "partial" | "failed";
+                                createdAt: string;
+                                finishedAt: string | null;
+                                readonly requestedEpisodeIds: string[];
+                                readonly packets: {
+                                    episodeId: string;
+                                    batchId: string;
+                                    packetId: string;
+                                }[];
+                                readonly receipts: {
+                                    episodeId: string;
+                                    batchId: string | null;
+                                    reason: string;
+                                    detail: string;
+                                }[];
+                                readonly budget: {
+                                    batchId: string;
+                                    reviewCap: number;
+                                    actualCritiques: number;
+                                    reserved: number;
+                                    requested: number;
+                                    remaining: number;
+                                }[];
+                                readonly reviews: {
+                                    episodeId: string;
+                                    reviewId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                }[];
+                                synthesisId: string | null;
+                                error: string | null;
+                            }[];
+                            readonly syntheses: unknown[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingDispatchCrossSessionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    episodeIds: string[];
+                    /**
+                    @default false
+                    */
+                    requireFindings?: boolean;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-analysis-v1";
+                            /**
+                            @constant
+                            */
+                            operation: "dispatch";
+                            workspaceId: string;
+                            requested: number;
+                            readonly packets: {
+                                episodeId: string;
+                                batchId: string;
+                                packetId: string;
+                            }[];
+                            readonly receipts: {
+                                episodeId: string;
+                                batchId: string | null;
+                                reason: string;
+                                detail: string;
+                            }[];
+                            readonly budget: {
+                                batchId: string;
+                                reviewCap: number;
+                                actualCritiques: number;
+                                reserved: number;
+                                requested: number;
+                                remaining: number;
+                            }[];
+                            analysis: {
+                                analysisId: string;
+                                workspaceId: string;
+                                /**
+                                @enum {string}
+                                */
+                                analysisKind?: "confirmatory" | "discovery";
+                                requireFindings?: boolean;
+                                /**
+                                @enum {string}
+                                */
+                                status: "running" | "completed" | "partial" | "failed";
+                                createdAt: string;
+                                finishedAt: string | null;
+                                readonly requestedEpisodeIds: string[];
+                                readonly packets: {
+                                    episodeId: string;
+                                    batchId: string;
+                                    packetId: string;
+                                }[];
+                                readonly receipts: {
+                                    episodeId: string;
+                                    batchId: string | null;
+                                    reason: string;
+                                    detail: string;
+                                }[];
+                                readonly budget: {
+                                    batchId: string;
+                                    reviewCap: number;
+                                    actualCritiques: number;
+                                    reserved: number;
+                                    requested: number;
+                                    remaining: number;
+                                }[];
+                                readonly reviews: {
+                                    episodeId: string;
+                                    reviewId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    status: "verified" | "corroborated" | "hypothesis" | "not observed";
+                                }[];
+                                synthesisId: string | null;
+                                error: string | null;
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
     postPlaytestingSubmitDiscoveryReview: {
         parameters: {
             query?: never;
@@ -24858,6 +26451,11 @@ export interface operations {
                     */
                     verificationStage?:
                         "not-yet-validated" | "fixed-on-reproduced-case" | "sustained-improvement" | "regressed-elsewhere" | "insufficient-evidence";
+                    /**
+                    @enum {string}
+                    */
+                    evidenceStatus?: "verified" | "corroborated" | "hypothesis" | "not observed";
+                    findingId?: string;
                     cursor?: string;
                     /**
                     @default 50
@@ -24880,75 +26478,25 @@ export interface operations {
                         @constant
                         */
                         ok: true;
-                        data: {
-                            readonly rows: {
-                                identity: {
-                                    /**
-                                    @constant
-                                    */
-                                    identitySchema: "autodev-playtest-finding-identity-v1";
-                                    workspaceId: string;
-                                    mechanicKey: string;
-                                    failureSignature: {
-                                        readonly events: string[];
-                                        action: string | null;
-                                        witness: string;
-                                    };
-                                    scope: {
-                                        scenarioFamily: string;
-                                        phase: string | null;
-                                        modality: ("headless" | "browser" | "native-visual" | "human-post-play") | null;
-                                    };
-                                };
-                                fingerprint: string;
-                                findingId: string;
-                                version: number;
-                                title: string;
-                                description: string;
-                                /**
-                                @enum {string}
-                                */
-                                severity: "catastrophic" | "major" | "minor" | "informational";
-                                /**
-                                @enum {string}
-                                */
-                                status: "open" | "fixed" | "regressed" | "withdrawn" | "stale";
-                                /**
-                                @enum {string}
-                                */
-                                verificationStage:
-                                    | "not-yet-validated"
-                                    | "fixed-on-reproduced-case"
-                                    | "sustained-improvement"
-                                    | "regressed-elsewhere"
-                                    | "insufficient-evidence";
-                                /**
-                                @enum {string}
-                                */
-                                evidenceStatus: "verified" | "corroborated" | "hypothesis" | "not observed";
-                                affectedEpisodes: number | null;
-                                totalEligibleEpisodes: number | null;
-                                affectedOpportunities: number | null;
-                                totalEligibleOpportunities: number | null;
-                                readonly affectedCohorts: string[];
-                                readonly evidenceRefs: {
-                                    /**
-                                    @enum {string}
-                                    */
-                                    kind: "episode" | "event" | "frame" | "replay-segment" | "review" | "finding" | "comparison" | "policy-validity";
-                                    id: string;
-                                    step?: number;
-                                    revision?: number;
-                                    frameIndex?: number;
-                                    phaseId?: string;
-                                }[];
-                                readonly experimentIds: string[];
-                                readonly issueRefs: string[];
-                                lastVerifiedBuild: string | null;
-                                nextReviewAt: string | null;
-                            }[];
-                            total: number;
-                            nextCursor: string | null;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-page-v1";
+                            workspaceId: string;
+                            /**
+                            @constant
+                            */
+                            resource: "findings";
+                            /**
+                            @constant
+                            */
+                            readOnly: true;
+                            readonly page: {
+                                readonly rows: unknown[];
+                                total: number;
+                                nextCursor: string | null;
+                            };
                         };
                         meta: {
                             command: string;
@@ -25780,6 +27328,1269 @@ export interface operations {
                             status: "running" | "persisting" | "completed" | "failed" | "cancelled" | "truncated";
                         } & {
                             [key: string]: unknown;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingRegisterHumanStudy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    study: {
+                        /**
+                        @constant
+                        */
+                        schema: "autodev-playtest-human-study-v1";
+                        studyId: string;
+                        version: number;
+                        workspaceId: string;
+                        benchmarkId: string;
+                        allowedBuilds: {
+                            id: string;
+                            version: string | number;
+                            contentHash?: string;
+                        }[];
+                        preferencePlan?: {
+                            analysisPlanRef: string;
+                            questionVersion: string;
+                            questionHash: string;
+                            buildA: {
+                                id: string;
+                                version: string | number;
+                                contentHash: string;
+                            };
+                            buildB: {
+                                id: string;
+                                version: string | number;
+                                contentHash: string;
+                            };
+                            maximumExclusionRate: number;
+                            practicalMargin: number;
+                            minimumIndependentParticipants: number;
+                            interval: {
+                                method: string;
+                                libraryVersion: string;
+                                confidenceLevel: number;
+                                resamples: number | null;
+                                seed: string | null;
+                            };
+                        };
+                        pxiItemConstructMappingHash: string | null;
+                        /**
+                        @enum {string}
+                        */
+                        instrument: "miniPXI" | "PXI" | "project-authored";
+                        instrumentVersion: string;
+                        instrumentHash: string;
+                        consentVersion: string;
+                        consentScope: string;
+                        responseWindowMs: number;
+                        minimumExposureMs: number;
+                        /**
+                        @enum {string}
+                        */
+                        orderDesign: "A/B" | "AB/BA" | "single-build";
+                        /**
+                        @enum {string}
+                        */
+                        independentUnit: "participant" | "participant-pair";
+                        /**
+                        @enum {string}
+                        */
+                        missingItemPolicy: "null-construct" | "item-wise";
+                        invitedCount: number;
+                        eligibleCount: number;
+                        respondedCount: number;
+                        withdrawnCount: number;
+                        createdAt: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-study-registration-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            benchmarkId: string;
+                            /**
+                            @constant
+                            */
+                            approved: true;
+                            idempotent: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingRecordHumanConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    studyId: string;
+                    participantId: string;
+                    consentVersion: string;
+                    consentScope: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-consent-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            /**
+                            @constant
+                            */
+                            recorded: true;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingImportHumanResponses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    studyId: string;
+                    /**
+                    @enum {string}
+                    */
+                    format: "csv" | "json";
+                    manifest: {
+                        studyIdColumn: string;
+                        responseIdColumn: string;
+                        revisionColumn: string;
+                        supersedesColumn: string;
+                        participantIdColumn: string;
+                        consentVersionColumn: string;
+                        consentScopeColumn: string;
+                        workspaceIdColumn: string;
+                        orderColumn: string;
+                        submittedAtColumn: string;
+                        instrumentColumn: string;
+                        instrumentVersionColumn: string;
+                        instrumentHashColumn: string;
+                        buildIdColumn: string;
+                        buildVersionColumn: string;
+                        buildHashColumn: string;
+                        episodeIdColumn: string;
+                        exposureStartedAtColumn: string;
+                        exposureEndedAtColumn: string;
+                        completionStatusColumn: string;
+                        nativeScale?: {
+                            minimum: number;
+                            maximum: number;
+                            unit: string;
+                        };
+                        pxiItemConstructMapping?: {
+                            instrumentHash: string;
+                            items: {
+                                itemId: string;
+                                constructId: string;
+                            }[];
+                        };
+                        items: {
+                            itemId: string;
+                            valueColumn: string;
+                            missingReasonColumn?: string;
+                        }[];
+                    };
+                    exportText: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-import-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            revision: number;
+                            acceptedCount: number;
+                            unchangedCount: number;
+                            rejectedCount: number;
+                            readonly rejectedByReason: {
+                                [key: string]: number;
+                            };
+                            quarantinedCount: number;
+                            retainedParticipants: number | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingImportHumanPreferenceResponses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    studyId: string;
+                    /**
+                    @enum {string}
+                    */
+                    format: "csv" | "json";
+                    manifest: {
+                        studyIdColumn: string;
+                        responseIdColumn: string;
+                        revisionColumn: string;
+                        supersedesColumn: string;
+                        participantIdColumn: string;
+                        consentVersionColumn: string;
+                        consentScopeColumn: string;
+                        workspaceIdColumn: string;
+                        orderColumn: string;
+                        submittedAtColumn: string;
+                        episodeAColumn: string;
+                        exposureAStartedAtColumn: string;
+                        exposureAEndedAtColumn: string;
+                        episodeBColumn: string;
+                        exposureBStartedAtColumn: string;
+                        exposureBEndedAtColumn: string;
+                        answerColumn: string;
+                    };
+                    exportText: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-import-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            revision: number;
+                            acceptedCount: number;
+                            unchangedCount: number;
+                            rejectedCount: number;
+                            readonly rejectedByReason: {
+                                [key: string]: number;
+                            };
+                            quarantinedCount: number;
+                            retainedParticipants: number | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingWithdrawHumanParticipant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    studyId: string;
+                    participantId: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-withdrawal-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            revision: number;
+                            retainedParticipants: number | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingHumanValidationSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    studyId: string;
+                    buildSha: string;
+                    aBuildSha?: string;
+                    bBuildSha?: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-validation-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            buildSha: string;
+                            preference: {
+                                analysisPlanRef: string;
+                                /**
+                                @enum {string}
+                                */
+                                suppressionState: "suppressed" | "unsuppressed";
+                                incompleteExposurePairs: number | null;
+                                counts: {
+                                    eligibleParticipants: number;
+                                    preferA: number;
+                                    preferB: number;
+                                    ties: number;
+                                    unableToJudge: number;
+                                    missing: number;
+                                } | null;
+                                interval: {
+                                    lower: number;
+                                    upper: number;
+                                    method: string;
+                                    libraryVersion: string;
+                                    confidenceLevel: number;
+                                    resamples: number | null;
+                                    seed: string | null;
+                                } | null;
+                                /**
+                                @enum {string}
+                                */
+                                decision: "supports-b-preference" | "supports-a-preference" | "no-material-preference" | "inconclusive";
+                                readonly reasons: string[];
+                            } | null;
+                            summary: {
+                                revision: number;
+                                benchmarkId: string | null;
+                                instrument: string;
+                                measurementVersion: string;
+                                /**
+                                @enum {string}
+                                */
+                                suppressionState: "suppressed" | "partially-suppressed" | "unsuppressed";
+                                retainedParticipants: number | null;
+                                readonly items: {
+                                    itemId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    suppressionState: "suppressed" | "partially-suppressed" | "unsuppressed";
+                                    mean: number | null;
+                                    respondentCount: number | null;
+                                    missingCount: number | null;
+                                    categoryCounts: {
+                                        [key: string]: number | null;
+                                    } | null;
+                                    unit: string;
+                                }[];
+                                readonly constructs: {
+                                    constructId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    suppressionState: "suppressed" | "partially-suppressed" | "unsuppressed";
+                                    mean: number | null;
+                                    respondentCount: number | null;
+                                    missingCount: number | null;
+                                    unit: string;
+                                }[];
+                                readonly pairedDifferences: {
+                                    itemId: string;
+                                    /**
+                                    @enum {string}
+                                    */
+                                    suppressionState: "suppressed" | "unsuppressed";
+                                    pairedParticipants: number | null;
+                                    meanDifference: number | null;
+                                }[];
+                            } | null;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListHumanQuarantines: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                studyId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-quarantines-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            readonly quarantines: {
+                                readonly responseIds: string[];
+                                instrument: string;
+                                /**
+                                @constant
+                                */
+                                reason: "duplicate-participant-episode-instrument";
+                            }[];
+                            readonly preferenceQuarantines: {
+                                readonly responseIds: string[];
+                                buildAId: string;
+                                buildBId: string;
+                                /**
+                                @constant
+                                */
+                                reason: "duplicate-participant-pair-preference";
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getPlaytestingListHumanPreferenceQuarantines: {
+        parameters: {
+            query: {
+                workspaceId: string;
+                studyId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        readonly data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-quarantines-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            readonly quarantines: {
+                                readonly responseIds: string[];
+                                instrument: string;
+                                /**
+                                @constant
+                                */
+                                reason: "duplicate-participant-episode-instrument";
+                            }[];
+                            readonly preferenceQuarantines: {
+                                readonly responseIds: string[];
+                                buildAId: string;
+                                buildBId: string;
+                                /**
+                                @constant
+                                */
+                                reason: "duplicate-participant-pair-preference";
+                            }[];
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingResolveHumanQuarantine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    studyId: string;
+                    responseIdToKeep: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-quarantine-resolution-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            /**
+                            @constant
+                            */
+                            resolved: true;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    postPlaytestingResolveHumanPreferenceQuarantine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    workspaceId: string;
+                    studyId: string;
+                    responseIdToKeep: string;
+                };
+            };
+        };
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-playtesting-human-quarantine-resolution-v1";
+                            workspaceId: string;
+                            studyId: string;
+                            /**
+                            @constant
+                            */
+                            resolved: true;
                         };
                         meta: {
                             command: string;

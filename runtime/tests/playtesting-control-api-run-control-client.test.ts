@@ -6,7 +6,13 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 
-import { PLAYTEST_LAUNCH_REQUEST_SCHEMA, type PlaytestLaunchRequest } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+    PLAYTEST_LAUNCH_REQUEST_SCHEMA,
+    PLAYTESTS_COMPARISON_SCHEMA,
+    type PlaytestLaunchRequest
+} from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
@@ -94,7 +100,6 @@ test("Playtest Control API client forwards typed run operations and host-bound s
     }> = [];
     const responses = [
         {
-            schema: "autodev-control-playtesting-capabilities-v3",
             workspaceId: WORKSPACE,
             capabilityRevision: "b".repeat(64),
             modeReadiness: {
@@ -145,6 +150,10 @@ test("Playtest Control API client forwards typed run operations and host-bound s
                             eligibility: "supported",
                             reasons: []
                         }
+                    ],
+                    policies: [
+                        { policyId: "smart-direct", status: "ready", reasons: [] },
+                        { policyId: "onejev-local", status: "ready", reasons: [] }
                     ]
                 },
                 "scripted-regression": {
@@ -211,8 +220,6 @@ test("Playtest Control API client forwards typed run operations and host-bound s
             runPreflight: "required-at-start"
         },
         {
-            schema: "autodev-control-playtesting-run-started-v3",
-            workspaceId: WORKSPACE,
             batchId: "batch-1",
             assignmentCount: 1,
             assignmentIds: ["a-0001"],
@@ -221,8 +228,6 @@ test("Playtest Control API client forwards typed run operations and host-bound s
             status: "running"
         },
         {
-            schema: "autodev-control-playtesting-run-request-v2",
-            workspaceId: WORKSPACE,
             requestId: "client-request-1",
             state: "accepted",
             batchId: "batch-1",
@@ -233,8 +238,6 @@ test("Playtest Control API client forwards typed run operations and host-bound s
             status: "running"
         },
         {
-            schema: "autodev-control-playtesting-runs-v2",
-            workspaceId: WORKSPACE,
             runs: [
                 {
                     batchId: "batch-1",
@@ -252,31 +255,25 @@ test("Playtest Control API client forwards typed run operations and host-bound s
             ]
         },
         {
-            schema: "autodev-control-playtesting-run-status-v1",
-            workspaceId: WORKSPACE,
-            run: {
+            batchId: "batch-1",
+            status: "completed",
+            cancellationReason: null,
+            result: {
                 batchId: "batch-1",
-                status: "completed",
-                cancellationReason: null,
-                result: {
-                    batchId: "batch-1",
-                    assignmentCount: 1,
-                    outcomes: [
-                        {
-                            assignmentId: "a-0001",
-                            episodeId: "episode-1",
-                            state: "completed",
-                            started: true,
-                            eligible: true
-                        }
-                    ]
-                },
-                error: null
-            }
+                assignmentCount: 1,
+                outcomes: [
+                    {
+                        assignmentId: "a-0001",
+                        episodeId: "episode-1",
+                        state: "completed",
+                        started: true,
+                        eligible: true
+                    }
+                ]
+            },
+            error: null
         },
         {
-            schema: "autodev-control-playtesting-run-cancellation-v1",
-            workspaceId: WORKSPACE,
             batchId: "batch-1",
             cancellationRequested: false
         }
@@ -290,12 +287,7 @@ test("Playtest Control API client forwards typed run operations and host-bound s
             body: typeof init?.body === "string" ? init.body : null
         });
         const responseBody = responses.shift();
-        const path = new URL(String(input)).pathname;
-        return jsonResponse(
-            path === "/control/operations/playtesting/capabilities" || path === "/control/operations/playtesting/activeRuns"
-                ? { ok: true, data: responseBody }
-                : responseBody
-        );
+        return jsonResponse({ ok: true, data: responseBody });
     };
     const client = createPlaytestControlApiRunClient({
         baseUrl: "http://127.0.0.1:4101",
@@ -345,7 +337,7 @@ test("Playtest Control API client forwards typed run operations and host-bound s
     assert.equal(calls[0]!.method, "POST");
     assert.deepEqual(JSON.parse(calls[0]!.body!), { workspaceId: WORKSPACE });
     assert.equal(calls[1]!.method, "POST");
-    assert.deepEqual(JSON.parse(calls[1]!.body!), launch);
+    assert.deepEqual(JSON.parse(calls[1]!.body!), { launchRequest: launch });
     for (const call of calls) {
         assert.equal(call.headers.get("authorization"), "Bearer private-service-token");
         assert.equal(call.headers.get("x-autodev-actor"), "playtest-runtime");
@@ -353,12 +345,18 @@ test("Playtest Control API client forwards typed run operations and host-bound s
         assert.deepEqual(session, SESSION);
         assert.equal(new URL(call.url).hostname, "127.0.0.1");
     }
-    assert.match(calls[2]!.url, /\/control\/playtesting\/runs\/by-request\?workspaceId=fixture%2Fgame&requestId=client-request-1/u);
+    assert.equal(calls[2]!.url, "http://127.0.0.1:4101/control/operations/playtesting/lookupRequest");
+    assert.equal(calls[2]!.method, "POST");
+    assert.deepEqual(JSON.parse(calls[2]!.body!), { workspaceId: WORKSPACE, requestId: "client-request-1" });
     assert.equal(calls[3]!.url, "http://127.0.0.1:4101/control/operations/playtesting/activeRuns");
     assert.equal(calls[3]!.method, "POST");
     assert.deepEqual(JSON.parse(calls[3]!.body!), { workspaceId: WORKSPACE });
-    assert.match(calls[4]!.url, /batch-1\?workspaceId=fixture%2Fgame&waitMs=100/u);
-    assert.match(calls[5]!.url, /batch-1\/cancel\?workspaceId=fixture%2Fgame/u);
+    assert.equal(calls[4]!.url, "http://127.0.0.1:4101/control/operations/playtesting/wait");
+    assert.equal(calls[4]!.method, "POST");
+    assert.deepEqual(JSON.parse(calls[4]!.body!), { workspaceId: WORKSPACE, batchId: "batch-1", waitMs: 100 });
+    assert.equal(calls[5]!.url, "http://127.0.0.1:4101/control/operations/playtesting/cancel");
+    assert.equal(calls[5]!.method, "POST");
+    assert.deepEqual(JSON.parse(calls[5]!.body!), { workspaceId: WORKSPACE, batchId: "batch-1" });
 });
 
 test("Playtest Control API rejects incomplete or duplicated session references", async () => {
@@ -369,17 +367,18 @@ test("Playtest Control API rejects incomplete or duplicated session references",
         sessionRole: "playtester",
         fetcher: async () =>
             jsonResponse({
-                schema: "autodev-control-playtesting-run-started-v3",
-                workspaceId: WORKSPACE,
-                batchId: "batch-invalid",
-                assignmentCount: 2,
-                assignmentIds: ["a-0001", "a-0002"],
-                sessions: [
-                    { assignmentId: "a-0001", episodeId: "batch-invalid.a-0001" },
-                    { assignmentId: "a-0002", episodeId: "batch-invalid.a-0001" }
-                ],
-                createdAt: "2026-10-10T00:00:00.000Z",
-                status: "running"
+                ok: true,
+                data: {
+                    batchId: "batch-invalid",
+                    assignmentCount: 2,
+                    assignmentIds: ["a-0001", "a-0002"],
+                    sessions: [
+                        { assignmentId: "a-0001", episodeId: "batch-invalid.a-0001" },
+                        { assignmentId: "a-0002", episodeId: "batch-invalid.a-0001" }
+                    ],
+                    createdAt: "2026-10-10T00:00:00.000Z",
+                    status: "running"
+                }
             })
     });
     await assert.rejects(
@@ -405,14 +404,15 @@ test("Playtest Control API requires the canonical episode ID for the requested l
         sessionRole: "playtester",
         fetcher: async () =>
             jsonResponse({
-                schema: "autodev-control-playtesting-run-started-v3",
-                workspaceId: WORKSPACE,
-                batchId: "batch-invalid",
-                assignmentCount: 1,
-                assignmentIds: ["a-0001"],
-                sessions: [{ assignmentId: "a-0001", episodeId: "episode-unrelated" }],
-                createdAt: "2026-10-10T00:00:00.000Z",
-                status: "running"
+                ok: true,
+                data: {
+                    batchId: "batch-invalid",
+                    assignmentCount: 1,
+                    assignmentIds: ["a-0001"],
+                    sessions: [{ assignmentId: "a-0001", episodeId: "episode-unrelated" }],
+                    createdAt: "2026-10-10T00:00:00.000Z",
+                    status: "running"
+                }
             })
     });
     await assert.rejects(
@@ -435,67 +435,141 @@ test("Playtest Control API rejects malformed active-session rows without throwin
         sessionRole: "playtester",
         fetcher: async () =>
             jsonResponse({
-                schema: "autodev-control-playtesting-runs-v2",
-                workspaceId: WORKSPACE,
-                runs: [
-                    {
-                        batchId: "batch-invalid",
-                        assignmentCount: 1,
-                        createdAt: "2026-10-10T00:00:00.000Z",
-                        sessions: [null],
-                        status: {
+                ok: true,
+                data: {
+                    runs: [
+                        {
                             batchId: "batch-invalid",
-                            status: "running",
-                            cancellationReason: null,
-                            result: null,
-                            error: null
+                            assignmentCount: 1,
+                            createdAt: "2026-10-10T00:00:00.000Z",
+                            sessions: [null],
+                            status: {
+                                batchId: "batch-invalid",
+                                status: "running",
+                                cancellationReason: null,
+                                result: null,
+                                error: null
+                            }
                         }
-                    }
-                ]
+                    ]
+                }
             })
     });
     await assert.rejects(async () => client.listActiveRuns(SESSION, WORKSPACE), PlaytestMcpUnavailableError);
 });
 
-test("MCP packet preparation accepts only the packet-preparation response variant", async () => {
+test("MCP packet preparation uses the canonical operation contract", async () => {
     const session: PlaytestMcpSession = {
         ...SESSION,
         role: "operator"
     };
     const response = {
-        schema: "autodev-control-playtesting-analysis-v1",
-        operation: "prepare",
-        workspaceId: WORKSPACE,
+        schema: "autodev-playtest-cross-session-v1",
         requested: 1,
         packets: [],
         receipts: [],
-        budget: [],
-        analysis: null
+        budget: []
     };
     let body = "";
+    let requestedUrl = "";
+    let sessionHeader = "";
     const client = createPlaytestControlApiRunClient({
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "analyst-service-token",
         actor: "playtest-runtime",
         sessionRole: "operator",
-        fetcher: async (_input, init) => {
+        fetcher: async (input, init) => {
+            requestedUrl = String(input);
             body = String(init?.body ?? "");
-            return jsonResponse(response);
+            sessionHeader = new Headers(init?.headers).get("x-autodev-playtest-session") ?? "";
+            return jsonResponse({ ok: true, data: response });
         }
     });
-    assert.deepEqual(await client.prepareCrossSessionReview(session, WORKSPACE, ["episode-1"]), { packets: [], receipts: [], budget: [] });
-    assert.deepEqual(JSON.parse(body), { episodeIds: ["episode-1"] });
+    assert.deepEqual(await client.prepareCrossSessionReview(session, WORKSPACE, ["episode-1"]), {
+        packets: [],
+        receipts: [],
+        budget: []
+    });
+    assert.equal(new URL(requestedUrl).pathname, "/control/operations/playtesting/prepareCrossSessionReview");
+    assert.deepEqual(JSON.parse(body), { workspaceId: WORKSPACE, episodeIds: ["episode-1"] });
+    assert.notEqual(sessionHeader, "");
 
     const wrongOperation = createPlaytestControlApiRunClient({
         baseUrl: "http://127.0.0.1:4101",
         serviceToken: "analyst-service-token",
         actor: "playtest-runtime",
         sessionRole: "operator",
-        fetcher: async () => jsonResponse({ ...response, operation: "dispatch" })
+        fetcher: async () => jsonResponse({ ok: true, data: { ...response, schema: "wrong-schema" } })
     });
     await assert.rejects(wrongOperation.prepareCrossSessionReview(session, WORKSPACE, ["episode-1"]), PlaytestMcpUnavailableError);
 });
 
+test("analyst listing and dispatch use their canonical operations", async () => {
+    const analystSession: PlaytestMcpSession = {
+        ...SESSION,
+        role: "playtest-analyst"
+    };
+    const status = {
+        schema: CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+        workspaceId: WORKSPACE,
+        runs: [],
+        syntheses: []
+    };
+    const statusRequests: string[] = [];
+    const analystClient = createPlaytestControlApiRunClient({
+        baseUrl: "http://127.0.0.1:4101",
+        serviceToken: "analyst-service-token",
+        actor: "playtest-runtime",
+        sessionRole: "playtest-analyst",
+        fetcher: async (input) => {
+            statusRequests.push(String(input));
+            return jsonResponse({ ok: true, data: status });
+        }
+    });
+    assert.deepEqual(await analystClient.listAnalystReviewRuns(analystSession, WORKSPACE), { runs: [], syntheses: [] });
+    assert.match(statusRequests[0]!, /\/control\/operations\/playtesting\/listAnalystReviewRuns\?workspaceId=fixture%2Fgame$/u);
+
+    const operatorSession: PlaytestMcpSession = {
+        ...SESSION,
+        role: "operator"
+    };
+    const dispatch = {
+        schema: CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+        operation: "dispatch",
+        workspaceId: WORKSPACE,
+        requested: 1,
+        packets: [],
+        receipts: [{ episodeId: "episode-1", batchId: null, reason: "unknown-session", detail: "No persisted episode exists." }],
+        budget: [],
+        analysis: null
+    };
+    let dispatchRequest: { url: string; body: unknown; authorization: string | null } | null = null;
+    const operatorClient = createPlaytestControlApiRunClient({
+        baseUrl: "http://127.0.0.1:4101",
+        serviceToken: "operator-service-token",
+        actor: "playtest-runtime",
+        sessionRole: "operator",
+        fetcher: async (input, init) => {
+            dispatchRequest = {
+                url: String(input),
+                body: JSON.parse(String(init?.body ?? "null")) as unknown,
+                authorization: new Headers(init?.headers).get("authorization")
+            };
+            return jsonResponse({ ok: true, data: dispatch });
+        }
+    });
+    assert.deepEqual(await operatorClient.dispatchCrossSessionReview(operatorSession, WORKSPACE, ["episode-1"]), {
+        run: null,
+        packets: [],
+        receipts: dispatch.receipts,
+        budget: []
+    });
+    assert.deepEqual(dispatchRequest, {
+        url: "http://127.0.0.1:4101/control/operations/playtesting/dispatchCrossSessionReview",
+        body: { workspaceId: WORKSPACE, episodeIds: ["episode-1"] },
+        authorization: "Bearer operator-service-token"
+    });
+});
 test("full packet preparation retains its separate 16-session response bound", async () => {
     let fetchCount = 0;
     const client = createPlaytestControlApiRunClient({
@@ -638,23 +712,56 @@ test("Playtesting Control API client forwards an attributed, expected-revision o
             requestUrl = String(input);
             requestInit = init;
             return jsonResponse({
-                schema: "autodev-control-playtesting-comparison-decision-v1",
-                workspaceId: WORKSPACE,
-                comparison: {
+                ok: true,
+                data: {
+                    schema: PLAYTESTS_COMPARISON_SCHEMA,
                     comparisonId: "comparison-1",
                     version: 3,
+                    benchmarkId: "benchmark-1",
+                    experimentId: null,
+                    baseline: { id: "baseline-build", version: 1 },
+                    candidate: { id: "candidate-build", version: 1 },
+                    freezeStatus: "frozen",
+                    pairing: {
+                        mode: "observational",
+                        pairMap: {},
+                        allocationPlanHash: null,
+                        rngAlgorithm: null,
+                        rngStreamVersion: null,
+                        couplingDiagnostics: [],
+                        exclusions: []
+                    },
+                    sourceFindingIds: [],
+                    episodeRefs: [],
+                    measurementVersion: "playtesting-measurement-v2",
+                    metrics: [],
+                    decision: "hold-inconclusive",
+                    ownerDecisionAt: "2026-10-16T00:00:00.000Z",
+                    ownerDecisionReason: "Wait for the independent confirmation run.",
                     ownerDecisionBy: actor,
                     ownerDisposition: "hold",
-                    ownerDecisionReason: "Wait for the independent confirmation run."
+                    humanPreference: { answer: "not-collected", interval: null },
+                    provenance: {
+                        workspaceId: WORKSPACE,
+                        measurementVersion: "playtesting-measurement-v2",
+                        generatedAt: "2026-10-16T00:00:00.000Z"
+                    },
+                    notes: ""
                 }
             });
         }
     });
     const result = await client.recordComparisonDecision(session, WORKSPACE, "comparison-1", 2, "hold", "Wait for the independent confirmation run.");
     assert.equal(result.version, 3);
-    assert.equal(requestUrl, "http://127.0.0.1:4101/control/playtesting/comparisons/comparison-1/decision");
+    assert.equal(requestUrl, "http://127.0.0.1:4101/control/operations/playtesting/decideComparison");
     assert.equal(requestInit?.method, "POST");
-    assert.equal(JSON.parse(String(requestInit?.body)).expectedVersion, 2);
+    assert.deepEqual(JSON.parse(String(requestInit?.body)), {
+        workspaceId: WORKSPACE,
+        comparisonId: "comparison-1",
+        expectedVersion: 2,
+        disposition: "hold",
+        reason: "Wait for the independent confirmation run."
+    });
     const headers = new Headers(requestInit?.headers);
     assert.equal(headers.get("x-autodev-actor"), "runtime-service");
     const sessionHeader = headers.get("x-autodev-playtest-session")!;
@@ -690,6 +797,7 @@ test("Playtesting MCP delegates run lifecycle through the authenticated shared C
         runId: "run-remote-1"
     };
     const delegated: unknown[] = [];
+    let capabilitiesHttpResponse = "";
     const runOwner: PlaytestRunControl = {
         async recordComparisonDecision() {
             throw new Error("Owner-decision route is not used by this run-only fixture.");
@@ -835,6 +943,9 @@ test("Playtesting MCP delegates run lifecycle through the authenticated shared C
             playtestingRunControl: runOwner
         });
         assert.equal(handled, true);
+        if (url.pathname.endsWith("/capabilities")) {
+            capabilitiesHttpResponse = `${response.statusCode} ${response.body}`;
+        }
         return Response.json(JSON.parse(response.body || "{}"), {
             status: response.statusCode
         });
@@ -847,6 +958,7 @@ test("Playtesting MCP delegates run lifecycle through the authenticated shared C
             sessionRole: "playtester",
             fetcher
         });
+        await assert.rejects(async () => runControl.getCapabilities({ ...session, role: "operator" }, WORKSPACE), PlaytestMcpAuthorizationError);
         const artifacts = new PlaytestArtifactStore({
             workspaceId: WORKSPACE,
             rootDirectory: path.join(root, "artifacts")
@@ -862,7 +974,7 @@ test("Playtesting MCP delegates run lifecycle through the authenticated shared C
             workspaceId: WORKSPACE
         });
         const capabilityRevision = JSON.parse(capabilitiesResponse.content[0].text).capabilityRevision as string;
-
+        assert.match(capabilitiesHttpResponse, /^200 /u);
         const runResponse = await tool("playtest.run")({
             launchRequest: batchLaunch({
                 capabilityRevision,

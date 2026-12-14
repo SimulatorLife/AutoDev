@@ -340,7 +340,7 @@ export function createGatewayAdmission(context: GatewayAdmissionContext): Gatewa
                 workspaceCatalog: catalog
             }).workspaceId;
             let commandProfile =
-                catalog.status === "valid" && resolvedWorkspaceId
+                resolvedWorkspaceId && catalog.status === "valid"
                     ? (catalog.workspaces.find((entry) => entry.id === resolvedWorkspaceId)?.commandProfile ?? null)
                     : null;
             if (!commandProfile) {

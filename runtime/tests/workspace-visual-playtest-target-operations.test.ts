@@ -10,9 +10,11 @@ import {
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
-    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME} from "@simulatorlife/autodev-core";
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME
+} from "@simulatorlife/autodev-core";
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
@@ -126,6 +128,115 @@ async function call(
     };
 }
 
+type CanonicalOperationCli = ReturnType<typeof createAutoDevelopmentCli>;
+
+function operationCli(root: string, coordinatorSession: string): CanonicalOperationCli {
+    return createAutoDevelopmentCli({
+        environment: {
+            ...process.env,
+            CODEX_HOME: root,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: root,
+            AUTODEV_INTERNAL_REPO_ROOT: root,
+            AUTODEV_XACPX_COORDINATOR_SESSION: coordinatorSession
+        },
+        operatorActor: "workspace-operator"
+    });
+}
+
+async function runCliOperation(cli: CanonicalOperationCli, name: string, args: readonly string[]): Promise<Record<string, unknown>> {
+    const chunks: string[] = [];
+    let exitCode = 0;
+    await cli.serve([name, ...args, "--json"], {
+        exit: (code) => {
+            exitCode = code;
+        },
+        stdout: (chunk) => {
+            chunks.push(chunk);
+        }
+    });
+    assert.equal(exitCode, 0);
+    const envelope = JSON.parse(chunks.join("")) as {
+        readonly ok?: boolean;
+        readonly data?: Record<string, unknown>;
+    } & Record<string, unknown>;
+    const data = envelope.ok === true ? envelope.data : envelope;
+    assert.ok(data);
+    return data;
+}
+
+async function runCliOperationFailure(cli: CanonicalOperationCli, name: string, args: readonly string[]): Promise<string> {
+    const chunks: string[] = [];
+    let exitCode = 0;
+    await cli.serve([name, ...args, "--json"], {
+        exit: (code) => {
+            exitCode = code;
+        },
+        stdout: (chunk) => {
+            chunks.push(chunk);
+        }
+    });
+    assert.notEqual(exitCode, 0);
+    return chunks.join("");
+}
+
+async function callMcpOperationFailure(cli: CanonicalOperationCli, name: string, input: Record<string, unknown>): Promise<string> {
+    const response = await cli.fetch(
+        new Request("http://autodev.test/mcp", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name, arguments: input }
+            })
+        })
+    );
+    assert.equal(response.status, 200);
+    const envelope = (await response.json()) as {
+        readonly result?: {
+            readonly isError?: boolean;
+            readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+        };
+    };
+    assert.equal(envelope.result?.isError, true);
+    const text = envelope.result?.content?.find((content) => content.type === "text")?.text;
+    assert.ok(text);
+    return text;
+}
+
+function diagnosticCode(value: unknown): string | undefined {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    return /autodev_[a-z0-9_]+/u.exec(text)?.[0];
+}
+
+async function callMcpOperation(cli: CanonicalOperationCli, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const response = await cli.fetch(
+        new Request("http://autodev.test/mcp", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: { name, arguments: input }
+            })
+        })
+    );
+    assert.equal(response.status, 200);
+    const envelope = (await response.json()) as {
+        readonly result?: {
+            readonly isError?: boolean;
+            readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+        };
+    };
+    assert.notEqual(envelope.result?.isError, true);
+    const text = envelope.result?.content?.find((content) => content.type === "text")?.text;
+    assert.ok(text);
+    return JSON.parse(text) as Record<string, unknown>;
+}
+
 test("visual target operations are operator-only, separate, revisioned, and revocable", async () => {
     const rawRoot = mkdtempSync(path.join(tmpdir(), "visual-target-control-api-"));
     const root = realpathSync(rawRoot);
@@ -231,6 +342,54 @@ test("visual target operations bind workspace scope and refuse unsafe URLs and u
         );
         const disabled = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", approvalBody(null));
         assert.equal(disabled.status, 409);
+    } finally {
+        environment_.restore();
+        rmSync(rawRoot, { recursive: true, force: true });
+    }
+});
+
+test("visual target listing returns the same result through CLI, MCP, and authenticated HTTP", async () => {
+    const rawRoot = mkdtempSync(path.join(tmpdir(), "visual-target-operation-parity-"));
+    const root = realpathSync(rawRoot);
+    const environment_ = environment(root);
+    const repository = new WorkspaceVisualPlaytestTargetRepository();
+    const cli = operationCli(root, "workspace-visual-target-operation-parity");
+    try {
+        const approved = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", approvalBody(null));
+        assert.equal(approved.status, 200);
+
+        const http = await call(root, repository, "GET", `${LIST_TARGETS_PATH}?workspaceId=${encodeURIComponent(WORKSPACE_ID)}`, "workspace-viewer");
+        assert.equal(http.status, 200);
+        const cliData = await runCliOperation(cli, CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME, [
+            "--workspace-id",
+            WORKSPACE_ID
+        ]);
+        const mcpData = await callMcpOperation(cli, CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME, {
+            workspaceId: WORKSPACE_ID
+        });
+
+        assert.deepEqual(cliData, http.body);
+        assert.deepEqual(mcpData, http.body);
+        assert.deepEqual(http.body.targets, approved.body.targets);
+
+        const missingWorkspaceId = "other/game";
+        const missingWorkspaceRoute = `${LIST_TARGETS_PATH}?workspaceId=${encodeURIComponent(missingWorkspaceId)}`;
+        const cliError = await runCliOperationFailure(cli, CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME, [
+            "--workspace-id",
+            missingWorkspaceId
+        ]);
+        const mcpError = await callMcpOperationFailure(cli, CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME, {
+            workspaceId: missingWorkspaceId
+        });
+        const httpError = await call(root, repository, "GET", missingWorkspaceRoute, "workspace-viewer");
+
+        assert.equal(httpError.status, 404);
+        const canonicalErrorMessage = "The requested workspace was not found.";
+        assert.equal(diagnosticCode(cliError), "autodev_workspace_not_found");
+        assert.ok(cliError.includes(canonicalErrorMessage));
+        assert.ok(mcpError.includes(canonicalErrorMessage));
+        assert.equal(diagnosticCode(httpError.body), "autodev_workspace_not_found");
+        assert.ok(JSON.stringify(httpError.body).includes(canonicalErrorMessage));
     } finally {
         environment_.restore();
         rmSync(rawRoot, { recursive: true, force: true });

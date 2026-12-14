@@ -5,69 +5,30 @@ Every Control API payload is validated against its owning Zod schema from
 `@simulatorlife/autodev-core` rather than re-spelled in local guards.
 */
 import {
-    CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
-    CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_RUN_CANCELLATION_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_RUN_REQUEST_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_RUN_STARTED_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_RUN_STATUS_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID,
-    type ControlApiPlaytestingActiveRunsResponse,
-    controlApiPlaytestingActiveRunsResponseSchema,
-    type ControlApiPlaytestingAnalysesResponse,
-    controlApiPlaytestingAnalysesResponseSchema,
-    type ControlApiPlaytestingAnalysisDispatchResponse,
-    controlApiPlaytestingAnalysisDispatchResponseSchema,
-    type ControlApiPlaytestingCapabilitiesResponse,
-    controlApiPlaytestingCapabilitiesResponseSchema,
-    type ControlApiPlaytestingComparisonDecisionRequest,
-    controlApiPlaytestingComparisonDecisionRequestSchema,
-    type ControlApiPlaytestingComparisonDecisionResponse,
-    controlApiPlaytestingComparisonDecisionResponseSchema,
     type ControlApiPlaytestingEntityMap,
     type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingHumanValidationResponse,
     controlApiPlaytestingHumanValidationResponseSchema,
     type ControlApiPlaytestingPageResponse,
-    controlApiPlaytestingPageResponseSchema,
     type ControlApiPlaytestingReadinessResponse,
     controlApiPlaytestingReadinessResponseSchema,
     type ControlApiPlaytestingResource,
     type ControlApiPlaytestingReviewsResponse,
-    controlApiPlaytestingReviewsResponseSchema,
-    type ControlApiPlaytestingRunCancellationResponse,
-    controlApiPlaytestingRunCancellationResponseSchema,
-    type ControlApiPlaytestingRunRequestLookupResponse,
-    controlApiPlaytestingRunRequestLookupResponseSchema,
-    type ControlApiPlaytestingRunStartedResponse,
-    controlApiPlaytestingRunStartedResponseSchema,
-    type ControlApiPlaytestingRunStatusResponse,
-    controlApiPlaytestingRunStatusResponseSchema,
     type ControlApiPlaytestingWindowResponse,
     controlApiPlaytestingWindowResponseSchema,
-    PLAYTEST_CAPABILITY_REVISION_PATTERN,
     PLAYTEST_ENTITY_ID_PATTERN,
-    PLAYTEST_REQUEST_ID_PATTERN,
-    PLAYTEST_RUN_ID_PATTERN,
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
     type PlaytestFinding,
-    type PlaytestLaunchRequest,
     PLAYTESTS_EPISODE_STATES,
-    PLAYTESTS_GAME_OUTCOMES,
-    PLAYTESTS_MAX_ANALYSIS_SESSIONS,
-    PLAYTESTS_MAX_BATCH_ASSIGNMENTS
+    PLAYTESTS_GAME_OUTCOMES
 } from "@simulatorlife/autodev-core";
 
-import { PLAYTESTING_FILTERS_BY_RESOURCE, type PlaytestingFilterKey } from "../../src/features/playtesting/playtesting-url.ts";
+import type { PlaytestingFilterKey } from "../../src/features/playtesting/playtesting-url.ts";
 import {
     CONTROL_API_PATHS,
     type ControlApiBinaryData,
@@ -79,9 +40,23 @@ import {
     type FetchControlApiOptions,
     fetchPlaytestingEpisodeDetail,
     fetchPlaytestingEpisodes,
+    fetchPlaytestingBatches,
+    fetchPlaytestingComparisons,
+    fetchPlaytestingBenchmarks,
+    fetchPlaytestingExperiments,
+    fetchPlaytestingFindings,
+    fetchPlaytestingHumanStudies,
+    fetchPlaytestingReviews as fetchPlaytestingReviewsOperation,
+    fetchPlaytestingDataReadinessOperation,
     PLAYTESTING_CONTROL_API_TIMEOUT_MS,
     type PlaytestingEpisodesQuery,
-    postControlApi
+    type PlaytestingBatchesQuery,
+    type PlaytestingComparisonsQuery,
+    type PlaytestingBenchmarksQuery,
+    type PlaytestingExperimentsQuery,
+    type PlaytestingFindingsQuery,
+    type PlaytestingHumanStudiesQuery,
+    type PlaytestingReviewsQuery
 } from "../../src/lib/server/control-api.ts";
 
 /**
@@ -132,10 +107,10 @@ export async function fetchPlaytestingReadiness(
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
         return invalidResponse("Playtesting readiness", CANONICAL_WORKSPACE_REQUIREMENT);
     }
-    const path = `${options.retry ? CONTROL_API_PATHS.playtestingInitialization : CONTROL_API_PATHS.playtestingReadiness}?workspaceId=${encodeURIComponent(workspaceId)}`;
-    const result = options.retry
-        ? await postControlApi<unknown>(path, undefined, config, playtestingControlApiOptions(options))
-        : await fetchControlApi<unknown>(path, config, playtestingControlApiOptions(options));
+    const result = await fetchPlaytestingDataReadinessOperation(workspaceId, config, {
+        ...playtestingControlApiOptions(options),
+        ...(options.retry !== undefined && { retry: options.retry })
+    });
     if (result.kind !== "ok") return result;
     return parsePlaytestingResponse(
         controlApiPlaytestingReadinessResponseSchema,
@@ -170,9 +145,8 @@ export interface PlaytestingPageRequest {
     readonly cursor?: string | null;
     readonly filters?: Readonly<Partial<Record<PlaytestingFilterKey, string>>>;
     /**
-  One finding by id, for the findings resource.
-
-  It is a request field rather than a filter because it is a selection, not
+    e finding by id, for the findings resource.
+   It is a request field rather than a filter because it is a selection, not
   a narrowing: a finding is opened by id from a link that names it, and the
   list's own filters are the reader's, not the selection's.
   */
@@ -187,28 +161,17 @@ export interface PlaytestingWindowRequest {
     readonly endStep: number;
 }
 
-type DirectPlaytestingPageResource = Exclude<ControlApiPlaytestingResource, "episodes">;
+type PlaytestingPageResource = Exclude<ControlApiPlaytestingResource, "episodes">;
 
-function pagePath(request: PlaytestingPageRequest, resource: DirectPlaytestingPageResource): string {
-    const parameters = new URLSearchParams({
+function operationPageQuery(request: PlaytestingPageRequest) {
+    return {
         workspaceId: request.workspaceId,
-        limit: String(request.limit)
-    });
-    if (request.cursor) parameters.set("cursor", request.cursor);
-    const filterKeys = PLAYTESTING_FILTERS_BY_RESOURCE[resource];
-    for (const key of filterKeys) {
-        const value = request.filters?.[key];
-        if (value) parameters.set(key, value);
-    }
-    // A selected finding is read by id, so it is asked for on the findings
-    // resource only; another resource has no such selection to honour.
-    if (resource === "findings" && request.findingId) {
-        parameters.set("findingId", request.findingId);
-    }
-    return `${CONTROL_API_PATHS.playtesting}/${resource}?${parameters.toString()}`;
+        limit: request.limit,
+        ...(request.cursor && { cursor: request.cursor })
+    };
 }
 
-export async function fetchPlaytestingPage<R extends DirectPlaytestingPageResource>(
+export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
     resource: R,
     request: PlaytestingPageRequest,
     config: ControlApiConfig,
@@ -217,15 +180,93 @@ export async function fetchPlaytestingPage<R extends DirectPlaytestingPageResour
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId)) {
         return invalidResponse("Playtesting page", CANONICAL_WORKSPACE_REQUIREMENT);
     }
-    const result = await fetchControlApi<unknown>(pagePath(request, resource), config, playtestingControlApiOptions(options));
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingPageResponseSchema(resource),
-        result.data,
-        resource,
-        CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
-        (data) => data.workspaceId === request.workspaceId
-    );
+
+    const operationOptions = playtestingControlApiOptions(options);
+    switch (resource) {
+        case "batches": {
+            const query: PlaytestingBatchesQuery = {
+                ...operationPageQuery(request),
+                ...(request.filters?.buildSha && { buildSha: request.filters.buildSha }),
+                ...(request.filters?.status && {
+                    status: request.filters.status as NonNullable<PlaytestingBatchesQuery["status"]>
+                })
+            };
+            return (await fetchPlaytestingBatches(query, config, operationOptions)) as ControlApiResult<
+                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+            >;
+        }
+        case "findings": {
+            const query: PlaytestingFindingsQuery = {
+                ...operationPageQuery(request),
+                ...(request.filters?.severity && {
+                    severity: request.filters.severity as NonNullable<PlaytestingFindingsQuery["severity"]>
+                }),
+                ...(request.filters?.status && {
+                    status: request.filters.status as NonNullable<PlaytestingFindingsQuery["status"]>
+                }),
+                ...(request.filters?.verificationStage && {
+                    verificationStage: request.filters.verificationStage as NonNullable<PlaytestingFindingsQuery["verificationStage"]>
+                }),
+                ...(request.filters?.evidenceStatus && {
+                    evidenceStatus: request.filters.evidenceStatus as NonNullable<PlaytestingFindingsQuery["evidenceStatus"]>
+                }),
+                ...(request.findingId && { findingId: request.findingId })
+            };
+            return (await fetchPlaytestingFindings(query, config, operationOptions)) as ControlApiResult<
+                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+            >;
+        }
+        case "comparisons": {
+            const query: PlaytestingComparisonsQuery = {
+                ...operationPageQuery(request),
+                ...(request.filters?.benchmarkId && { benchmarkId: request.filters.benchmarkId }),
+                ...(request.filters?.experimentId && { experimentId: request.filters.experimentId }),
+                ...(request.filters?.decision && {
+                    decision: request.filters.decision as NonNullable<PlaytestingComparisonsQuery["decision"]>
+                })
+            };
+            return (await fetchPlaytestingComparisons(query, config, operationOptions)) as ControlApiResult<
+                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+            >;
+        }
+        case "benchmarks": {
+            const query: PlaytestingBenchmarksQuery = {
+                ...operationPageQuery(request),
+                ...(request.filters?.referenceBuildSha && { referenceBuildSha: request.filters.referenceBuildSha }),
+                ...(request.filters?.measurementVersion && { measurementVersion: request.filters.measurementVersion })
+            };
+            return (await fetchPlaytestingBenchmarks(query, config, operationOptions)) as ControlApiResult<
+                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+            >;
+        }
+        case "experiments": {
+            const query: PlaytestingExperimentsQuery = {
+                ...operationPageQuery(request),
+                ...(request.filters?.benchmarkId && { benchmarkId: request.filters.benchmarkId }),
+                ...(request.filters?.state && {
+                    state: request.filters.state as NonNullable<PlaytestingExperimentsQuery["state"]>
+                })
+            };
+            return (await fetchPlaytestingExperiments(query, config, operationOptions)) as ControlApiResult<
+                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+            >;
+        }
+        case "human-studies": {
+            const query: PlaytestingHumanStudiesQuery = {
+                ...operationPageQuery(request),
+                ...(request.filters?.benchmarkId && { benchmarkId: request.filters.benchmarkId }),
+                ...(request.filters?.instrument && {
+                    instrument: request.filters.instrument as NonNullable<PlaytestingHumanStudiesQuery["instrument"]>
+                }),
+                ...(request.filters?.approved && {
+                    approved: request.filters.approved as NonNullable<PlaytestingHumanStudiesQuery["approved"]>
+                })
+            };
+            return (await fetchPlaytestingHumanStudies(query, config, operationOptions)) as ControlApiResult<
+                ControlApiPlaytestingPageResponse<ControlApiPlaytestingEntityMap[R]>
+            >;
+        }
+    }
 }
 
 function episodeFilterValue<const Values extends readonly string[]>(values: Values, value: string): Values[number] | undefined {
@@ -359,74 +400,6 @@ export async function fetchPlaytestingWindow(
     );
 }
 
-export async function fetchPlaytestingRunCapabilities(
-    workspaceId: string,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingCapabilitiesResponse>> {
-    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        return invalidResponse("Playtesting capabilities", CANONICAL_WORKSPACE_REQUIREMENT);
-    }
-    const path = `${CONTROL_API_PATHS.playtesting}/capabilities?workspaceId=${encodeURIComponent(workspaceId)}`;
-    const result = await fetchControlApi<unknown>(path, config, playtestingControlApiOptions(options));
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingCapabilitiesResponseSchema,
-        result.data,
-        "Playtesting capabilities",
-        CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
-        (data) => data.workspaceId === workspaceId
-    );
-}
-
-export async function fetchPlaytestingActiveRuns(
-    workspaceId: string,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingActiveRunsResponse>> {
-    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        return invalidResponse("Playtesting active runs", "a canonical workspace identifier");
-    }
-    const parameters = new URLSearchParams({ workspaceId });
-    const result = await fetchControlApi<unknown>(
-        `${CONTROL_API_PATHS.playtesting}/runs?${parameters}`,
-        config,
-        playtestingControlApiOptions(options)
-    );
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingActiveRunsResponseSchema,
-        result.data,
-        "Playtesting active runs",
-        CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
-        (data) => data.workspaceId === workspaceId
-    );
-}
-
-export async function listPlaytestingAnalyses(
-    workspaceId: string,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingAnalysesResponse>> {
-    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        return invalidResponse("Playtesting analyst status", CANONICAL_WORKSPACE_REQUIREMENT);
-    }
-    const parameters = new URLSearchParams({ workspaceId });
-    const result = await fetchControlApi<unknown>(
-        `${CONTROL_API_PATHS.playtesting}/analyses?${parameters}`,
-        config,
-        playtestingControlApiOptions(options)
-    );
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingAnalysesResponseSchema,
-        result.data,
-        "Playtesting analyst status",
-        CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
-        (data) => data.workspaceId === workspaceId
-    );
-}
-
 /**
 The workspace's persisted analyst reviews.
 
@@ -442,188 +415,11 @@ export async function fetchPlaytestingReviews(
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
         return invalidResponse("Playtesting reviews", CANONICAL_WORKSPACE_REQUIREMENT);
     }
-    const parameters = new URLSearchParams({ workspaceId });
-    if (limit !== undefined) parameters.set("limit", String(limit));
-    const result = await fetchControlApi<unknown>(
-        `${CONTROL_API_PATHS.playtesting}/reviews?${parameters}`,
-        config,
-        playtestingControlApiOptions(options)
-    );
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingReviewsResponseSchema,
-        result.data,
-        "Playtesting reviews",
-        CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
-        (data) => data.workspaceId === workspaceId
-    );
-}
-
-export async function requestPlaytestingAnalysis(
-    workspaceId: string,
-    episodeIds: readonly string[],
-    config: ControlApiConfig,
-    options: FetchControlApiOptions & {
-        readonly requireFindings?: boolean;
-    } = {}
-): Promise<ControlApiResult<ControlApiPlaytestingAnalysisDispatchResponse>> {
-    const { requireFindings = false, ...fetchOptions } = options;
-    const selected = [...new Set(episodeIds)];
-    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId) || selected.length === 0 || selected.length > PLAYTESTS_MAX_ANALYSIS_SESSIONS) {
-        return invalidResponse("Playtesting analysis", `1 to ${String(PLAYTESTS_MAX_ANALYSIS_SESSIONS)} distinct sessions`);
-    }
-    const parameters = new URLSearchParams({ workspaceId });
-    const result = await postControlApi<unknown>(
-        `${CONTROL_API_PATHS.playtesting}/analyses?${parameters}`,
-        {
-            episodeIds: selected,
-            operation: "dispatch",
-            requireFindings
-        },
-        config,
-        playtestingControlApiOptions(fetchOptions)
-    );
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingAnalysisDispatchResponseSchema,
-        result.data,
-        "Playtesting analysis",
-        CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
-        (data) => {
-            const selectedSet = new Set(selected);
-            const accounted = [...data.packets, ...data.receipts];
-            return (
-                data.workspaceId === workspaceId &&
-                data.requested === selected.length &&
-                accounted.every((entry) => selectedSet.has(entry.episodeId)) &&
-                (data.analysis === null || data.analysis.requestedEpisodeIds.every((id) => selectedSet.has(id)))
-            );
-        }
-    );
-}
-
-export async function startPlaytestingRun(
-    request: PlaytestLaunchRequest,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingRunStartedResponse>> {
-    if (
-        !PLAYTEST_WORKSPACE_ID_PATTERN.test(request.workspaceId) ||
-        !PLAYTEST_REQUEST_ID_PATTERN.test(request.requestId) ||
-        !PLAYTEST_CAPABILITY_REVISION_PATTERN.test(request.capabilityRevision) ||
-        (request.mode === "adapter-accelerated" &&
-            request.operation.kind === "batch" &&
-            (request.operation.assignments.length === 0 || request.operation.assignments.length > PLAYTESTS_MAX_BATCH_ASSIGNMENTS))
-    ) {
-        return invalidResponse("Playtesting batch", "a canonical workspaceId and 1-" + String(PLAYTESTS_MAX_BATCH_ASSIGNMENTS) + " assignments");
-    }
-    const result = await postControlApi<unknown>(`${CONTROL_API_PATHS.playtesting}/runs`, request, config, playtestingControlApiOptions(options));
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingRunStartedResponseSchema,
-        result.data,
-        "Playtesting run",
-        CONTROL_API_PLAYTESTING_RUN_STARTED_SCHEMA_ID,
-        (data) => data.workspaceId === request.workspaceId
-    );
-}
-
-export async function fetchPlaytestingRunRequest(
-    workspaceId: string,
-    requestId: string,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingRunRequestLookupResponse>> {
-    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId) || !PLAYTEST_REQUEST_ID_PATTERN.test(requestId)) {
-        return invalidResponse("Playtesting request recovery", "a canonical workspaceId and valid requestId");
-    }
-    const query = new URLSearchParams({ workspaceId, requestId });
-    const path = `${CONTROL_API_PATHS.playtesting}/runs/by-request?${query}`;
-    const result = await fetchControlApi<unknown>(path, config, playtestingControlApiOptions(options));
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingRunRequestLookupResponseSchema,
-        result.data,
-        "Playtesting request recovery",
-        CONTROL_API_PLAYTESTING_RUN_REQUEST_SCHEMA_ID,
-        (data) => data.workspaceId === workspaceId && data.requestId === requestId
-    );
-}
-
-export async function fetchPlaytestingRunStatus(
-    workspaceId: string,
-    batchId: string,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingRunStatusResponse>> {
-    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId) || !PLAYTEST_RUN_ID_PATTERN.test(batchId)) {
-        return invalidResponse("Playtesting run status", "a workspace and batch identifier");
-    }
-    const parameters = new URLSearchParams({ workspaceId, waitMs: "0" });
-    const result = await fetchControlApi<unknown>(
-        `${CONTROL_API_PATHS.playtesting}/runs/${encodeURIComponent(batchId)}?${parameters}`,
-        config,
-        playtestingControlApiOptions(options)
-    );
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingRunStatusResponseSchema,
-        result.data,
-        "Playtesting run status",
-        CONTROL_API_PLAYTESTING_RUN_STATUS_SCHEMA_ID,
-        (data) => data.workspaceId === workspaceId && data.run.batchId === batchId
-    );
-}
-
-export async function cancelPlaytestingRun(
-    workspaceId: string,
-    batchId: string,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingRunCancellationResponse>> {
-    if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId) || !PLAYTEST_RUN_ID_PATTERN.test(batchId)) {
-        return invalidResponse("Playtesting run cancellation", "a workspace and batch identifier");
-    }
-    const parameters = new URLSearchParams({ workspaceId });
-    const result = await postControlApi<unknown>(
-        `${CONTROL_API_PATHS.playtesting}/runs/${encodeURIComponent(batchId)}/cancel?${parameters}`,
-        { expectedStatus: "running" },
-        config,
-        playtestingControlApiOptions(options)
-    );
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingRunCancellationResponseSchema,
-        result.data,
-        "Playtesting cancellation",
-        CONTROL_API_PLAYTESTING_RUN_CANCELLATION_SCHEMA_ID,
-        (data) => data.workspaceId === workspaceId && data.batchId === batchId
-    );
-}
-
-export async function recordPlaytestingComparisonDecision(
-    request: ControlApiPlaytestingComparisonDecisionRequest,
-    config: ControlApiConfig,
-    options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingComparisonDecisionResponse>> {
-    if (!controlApiPlaytestingComparisonDecisionRequestSchema.safeParse(request).success) {
-        return invalidResponse("Playtesting comparison decision", "a bounded workspace, comparison revision, disposition, and reason");
-    }
-    const path = `${CONTROL_API_PATHS.playtesting}/comparisons/${encodeURIComponent(request.comparisonId)}/decision`;
-    const result = await postControlApi<unknown>(path, request, config, playtestingControlApiOptions(options));
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingComparisonDecisionResponseSchema,
-        result.data,
-        "Playtesting comparison decision",
-        CONTROL_API_PLAYTESTING_COMPARISON_DECISION_SCHEMA_ID,
-        (data) =>
-            data.workspaceId === request.workspaceId &&
-            data.comparison.comparisonId === request.comparisonId &&
-            data.comparison.version === request.expectedVersion + 1 &&
-            data.comparison.ownerDisposition === request.disposition &&
-            data.comparison.ownerDecisionReason === request.reason
-    );
+    const query: PlaytestingReviewsQuery = {
+        workspaceId,
+        ...(limit !== undefined && { limit })
+    };
+    return fetchPlaytestingReviewsOperation(query, config, playtestingControlApiOptions(options));
 }
 
 /**

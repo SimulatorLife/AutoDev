@@ -22,6 +22,7 @@ const evaluationsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_E
 const providersOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
 const providerModelsOperationPath = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`;
 const playtestingCapabilitiesOperationPath = `${CONTROL_API_OPERATIONS_PATH}/playtesting/capabilities`;
+const playtestingReadinessOperationPath = `${CONTROL_API_OPERATIONS_PATH}/playtesting/readDataReadiness`;
 const playtestingCapabilitiesData = {
     schema: "autodev-control-playtesting-capabilities-v3",
     workspaceId: "autodev-dev-probe/not-configured",
@@ -39,10 +40,10 @@ more than once. The fixture therefore hands out a fresh response per request.
 function controlApiFixture(overrides: Readonly<Record<string, () => Response>> = {}): {
     readonly fetch: typeof fetch;
     readonly paths: string[];
-    readonly requests: { readonly path: string; readonly method: string; readonly body: string }[];
+    readonly requests: { readonly path: string; readonly search: string; readonly method: string; readonly body: string }[];
 } {
     const paths: string[] = [];
-    const requests: { readonly path: string; readonly method: string; readonly body: string }[] = [];
+    const requests: { readonly path: string; readonly search: string; readonly method: string; readonly body: string }[] = [];
     const responses: Readonly<Record<string, () => Response>> = {
         [contractOperationPath]: () =>
             Response.json({
@@ -76,16 +77,16 @@ function controlApiFixture(overrides: Readonly<Record<string, () => Response>> =
                 ok: true,
                 data: playtestingCapabilitiesData
             }),
-        "/control/playtesting/readiness": () =>
-            Response.json(
-                {
-                    error: {
-                        code: "autodev_control_playtesting_workspace_not_found",
-                        message: "The probe workspace is not configured."
-                    }
+        [playtestingReadinessOperationPath]: () =>
+            Response.json({
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-readiness-v1",
+                    workspaceId: "autodev-dev-probe/not-configured",
+                    status: "initializing"
                 },
-                { status: 404 }
-            ),
+                meta: { command: "playtesting.readDataReadiness", duration: "1ms" }
+            }),
         [evaluationsOperationPath]: () =>
             Response.json({
                 data: {
@@ -104,6 +105,7 @@ function controlApiFixture(overrides: Readonly<Record<string, () => Response>> =
         paths.push(url.pathname);
         requests.push({
             path: url.pathname,
+            search: url.search,
             method: init?.method ?? "GET",
             body: typeof init?.body === "string" ? init.body : ""
         });
@@ -115,7 +117,7 @@ function controlApiFixture(overrides: Readonly<Record<string, () => Response>> =
     return { fetch, paths, requests };
 }
 
-test("Console compatibility requires and probes the typed Playtesting readiness route", async () => {
+test("Console compatibility probes the canonical Playtesting readiness operation", async () => {
     const fixture = controlApiFixture();
     await verifyControlApiCompatibility(config, fixture.fetch);
     assert.deepEqual(fixture.paths, [
@@ -123,13 +125,17 @@ test("Console compatibility requires and probes the typed Playtesting readiness 
         providersOperationPath,
         providerModelsOperationPath,
         playtestingCapabilitiesOperationPath,
-        "/control/playtesting/readiness",
+        playtestingReadinessOperationPath,
         evaluationsOperationPath
     ]);
     const capabilitiesProbe = fixture.requests.find(({ path }) => path === playtestingCapabilitiesOperationPath);
     assert.ok(capabilitiesProbe);
     assert.equal(capabilitiesProbe.method, "POST");
     assert.deepEqual(JSON.parse(capabilitiesProbe.body), { workspaceId: "autodev-dev-probe/not-configured" });
+    const readinessProbe = fixture.requests.find(({ path }) => path === playtestingReadinessOperationPath);
+    assert.ok(readinessProbe);
+    assert.equal(readinessProbe.method, "GET");
+    assert.equal(new URLSearchParams(readinessProbe.search).get("workspaceId"), "autodev-dev-probe/not-configured");
 });
 
 test("compatibility preflight requires the Incur operation data envelope", async () => {
@@ -182,20 +188,22 @@ test("the capabilities operation's typed refusal of the unregistered probe works
     );
 });
 
-test("an unknown Playtesting readiness path refuses Console startup", async () => {
+test("an unknown Playtesting readiness operation refuses Console startup", async () => {
     const fixture = controlApiFixture({
-        "/control/playtesting/readiness": () =>
+        [playtestingReadinessOperationPath]: () =>
             Response.json(
                 {
+                    ok: false,
                     error: {
-                        code: "autodev_control_playtesting_unknown_path",
-                        message: "Unknown Playtesting resource path."
-                    }
+                        code: "autodev_operation_failed",
+                        message: "Unknown operation."
+                    },
+                    meta: { command: "playtesting.readDataReadiness", duration: "1ms" }
                 },
                 { status: 404 }
             )
     });
-    await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /Playtesting readiness endpoint is missing/u);
+    await assert.rejects(verifyControlApiCompatibility(config, fixture.fetch), /Playtesting readiness operation response is missing/u);
 });
 
 test("startup wait retries transient Control API connection refusal until the router listens", async () => {
@@ -225,7 +233,7 @@ test("startup wait retries transient Control API connection refusal until the ro
         providersOperationPath,
         providerModelsOperationPath,
         playtestingCapabilitiesOperationPath,
-        "/control/playtesting/readiness",
+        playtestingReadinessOperationPath,
         evaluationsOperationPath
     ]);
 });

@@ -10,6 +10,7 @@ import {
     chatgptGoalSetInputSchema,
     chatgptGoalStartToolInputSchema,
     chatgptGoalUpdateInputSchema,
+    CONTINUATION_PERMIT_TTL_MS,
     CONTINUATION_PROMPT_PREFIX,
     createChatgptGoalStore,
     goalBindingDigests,
@@ -87,6 +88,64 @@ test("long multiline goal commands are admitted and retain their objective after
     assert.ok(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: boundary }).success);
     assert.deepEqual(parseChatgptGoalCommand(boundary + "x"), { kind: "none" });
     assert.equal(chatgptGoalStartToolInputSchema.safeParse({ ...setInput, rawCommand: boundary + "x" }).success, false);
+});
+
+test("durable continuation permits are binding-scoped, invalidation-safe and single-use across store instances", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-continuation-permit-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, setInput);
+    const now = Date.now();
+    const attempt = store.beginContinuationDispatch(BINDING_A, {
+        expectedRevision: revision,
+        mode: "user_confirmed",
+        transportState: "user_confirmed_only",
+        now
+    });
+    assert.ok(attempt.dispatched);
+
+    const prompt = "Continue the goal.";
+    const token = store.continuationPermits.issue(BINDING_A, attempt.dispatchId, revision, prompt, now);
+    const reopened = createChatgptGoalStore(root.path);
+    assert.equal(reopened.continuationPermits.hasUnclaimed(BINDING_A, attempt.dispatchId, revision, now), true);
+
+    reopened.continuationPermits.invalidate(BINDING_A, { dispatchId: "00000000-0000-4000-8000-000000000000" });
+    reopened.continuationPermits.invalidate(BINDING_A, { revision: revision - 1 });
+    reopened.continuationPermits.invalidate({ ...BINDING_A, session: "other-session" }, { revision });
+    assert.equal(reopened.continuationPermits.hasUnclaimed(BINDING_A, attempt.dispatchId, revision, now), true);
+
+    assert.equal(reopened.continuationPermits.claim(BINDING_B, attempt.dispatchId, token, revision, now), null);
+    assert.equal(reopened.continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision + 1, now), null);
+    assert.equal(reopened.continuationPermits.claim(BINDING_A, "00000000-0000-4000-8000-000000000000", token, revision, now), null);
+    assert.equal(reopened.continuationPermits.claim(BINDING_A, attempt.dispatchId, "wrong-token", revision, now), null);
+
+    const claims = await Promise.all([
+        Promise.resolve().then(() => store.continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now)),
+        Promise.resolve().then(() => reopened.continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now))
+    ]);
+    assert.deepEqual(
+        claims.filter((claim) => claim !== null),
+        [{ prompt }]
+    );
+    assert.equal(store.continuationPermits.hasUnclaimed(BINDING_A, attempt.dispatchId, revision, now), false);
+});
+
+test("durable continuation permits expire at their stored TTL", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-continuation-expiry-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, setInput);
+    const now = Date.now();
+    const attempt = store.beginContinuationDispatch(BINDING_A, {
+        expectedRevision: revision,
+        mode: "user_confirmed",
+        transportState: "user_confirmed_only",
+        now
+    });
+    assert.ok(attempt.dispatched);
+    const token = store.continuationPermits.issue(BINDING_A, attempt.dispatchId, revision, "Continue the goal.", now);
+    assert.equal(
+        createChatgptGoalStore(root.path).continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now + CONTINUATION_PERMIT_TTL_MS),
+        null
+    );
 });
 
 test("a required delegated role waits durably for authoritative readiness without charging continuation iterations", () => {

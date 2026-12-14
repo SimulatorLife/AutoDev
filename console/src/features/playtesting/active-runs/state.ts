@@ -5,9 +5,9 @@ response; nothing infers batch state, and nothing treats a failed read as
 an up-to-date one.
 */
 import {
-    controlApiPlaytestingActiveRunsResponseSchema,
+    controlApiPlaytestingActiveRunsOperationOutputSchema,
     type ControlApiPlaytestingRunRecord,
-    controlApiPlaytestingRunStatusResponseSchema,
+    controlApiPlaytestingRunRecordSchema,
     isRecord,
     type PlaytestCompletionCounts,
     playtestEpisodeRecordId,
@@ -83,14 +83,14 @@ function parseSessionReferences(value: unknown, batchId: string, assignmentCount
 }
 
 /**
-Read the active-runs envelope for exactly one workspace. Returns null rather
-than a partial list: one malformed entry fails the whole read, so the view
+Read the active-runs operation result. The operation request is scoped to
+one authorized workspace; a malformed entry fails the whole read so the view
 can never show a subset that looks complete.
 */
-export function readActiveRuns(value: unknown, workspaceId: string): readonly PlaytestingActiveRun[] | null {
+export function readActiveRuns(value: unknown): readonly PlaytestingActiveRun[] | null {
     if (!isRecord(value) || value.kind !== "ok") return null;
-    const response = controlApiPlaytestingActiveRunsResponseSchema.safeParse(value.data);
-    if (!response.success || response.data.workspaceId !== workspaceId) {
+    const response = controlApiPlaytestingActiveRunsOperationOutputSchema.safeParse(value.data);
+    if (!response.success) {
         return null;
     }
     const parsed: PlaytestingActiveRun[] = [];
@@ -142,14 +142,14 @@ export function cancellationAvailability(operatorActionsAvailable: boolean | nul
 }
 
 /**
-Read one run-status envelope for exactly this workspace and batch. The
-active-runs read lists only nonterminal batches, so a batch that finished
-between polls is resolved through this status read rather than dropped.
+Read one run record for the requested batch. The operation request is scoped
+to one authorized workspace; the active-runs read lists only nonterminal
+batches, so a batch that finished between polls is resolved here rather than dropped.
 */
-export function readRunStatus(value: unknown, workspaceId: string, batchId: string): ControlApiPlaytestingRunRecord | null {
+export function readRunStatus(value: unknown, batchId: string): ControlApiPlaytestingRunRecord | null {
     if (!isRecord(value) || value.kind !== "ok") return null;
-    const parsed = controlApiPlaytestingRunStatusResponseSchema.safeParse(value.data);
-    return parsed.success && parsed.data.workspaceId === workspaceId && parsed.data.run.batchId === batchId ? parsed.data.run : null;
+    const parsed = controlApiPlaytestingRunRecordSchema.safeParse(value.data);
+    return parsed.success && parsed.data.batchId === batchId ? parsed.data : null;
 }
 
 /**

@@ -23,6 +23,7 @@ import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/
 const CONTROL_API_CONTRACT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
 const CONTROL_API_EVALUATIONS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
 const CONTROL_API_PLAYTESTING_CAPABILITIES_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/playtesting/capabilities`;
+const CONTROL_API_PLAYTESTING_READINESS_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/playtesting/readDataReadiness`;
 const CONTROL_API_PROBE_TIMEOUT_MS = 10_000;
 /**
 The smallest budget a probe may start with. A probe that begins without a
@@ -206,17 +207,21 @@ async function verifyPlaytestingRoutes(request: ControlApiProbe): Promise<void> 
 
     let readiness: Awaited<ReturnType<typeof request>>;
     try {
-        readiness = await request(`/control/playtesting/readiness?${playtestingQuery.toString()}`);
+        readiness = await request(`${CONTROL_API_PLAYTESTING_READINESS_OPERATION_PATH}?${playtestingQuery.toString()}`);
     } catch {
-        throw unavailableError("the Playtesting readiness endpoint did not respond");
+        throw unavailableError("the Playtesting readiness operation did not respond");
     }
     if (readiness.response.status === 401 || readiness.response.status === 403) {
         throw authorizationError();
     }
-    const parsedReadiness = controlApiPlaytestingReadinessResponseSchema.safeParse(readiness.body);
-    const currentReadinessResponse = parsedReadiness.success && parsedReadiness.data.workspaceId === DEV_PROBE_WORKSPACE_ID;
+    if (readiness.response.status >= 500) {
+        throw unavailableError(`the Playtesting readiness operation returned HTTP ${readiness.response.status}`);
+    }
+    const readinessData = isRecord(readiness.body) ? readiness.body.data : undefined;
+    const parsedReadiness = controlApiPlaytestingReadinessResponseSchema.safeParse(readinessData);
+    const currentReadinessResponse = readiness.response.ok && parsedReadiness.success && parsedReadiness.data.workspaceId === DEV_PROBE_WORKSPACE_ID;
     if (!currentReadinessResponse && !isCurrentPlaytestingRefusal(readiness.body)) {
-        throw startupError("the Playtesting readiness endpoint is missing");
+        throw startupError("the current Playtesting readiness operation response is missing");
     }
 }
 

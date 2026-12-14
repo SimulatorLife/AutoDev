@@ -8,7 +8,7 @@ import { getControlApiProviderModelDiscoverySnapshot, setControlApiProviderModel
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
-import { type RouterPersistence,setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
+import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
@@ -131,11 +131,7 @@ test("model enablement is one operator operation across CLI, MCP, and the Contro
         const tool = tools.find((candidate) => candidate.name === CONTROL_API_MODEL_ENABLEMENT_UPDATE_OPERATION_NAME);
         assert.ok(tool, "operator MCP inventory contains model enablement");
         const inputSchema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] };
-        assert.deepEqual(Object.keys(inputSchema.properties ?? {}).toSorted(NAME_COLLATOR.compare), [
-            "enabled",
-            "model",
-            "provider"
-        ]);
+        assert.deepEqual(Object.keys(inputSchema.properties ?? {}).toSorted(NAME_COLLATOR.compare), ["enabled", "model", "provider"]);
         assert.deepEqual([...(inputSchema.required ?? [])].toSorted(NAME_COLLATOR.compare), ["enabled", "model", "provider"]);
         assert.equal((tool.annotations as Record<string, unknown>)?.readOnlyHint, false);
 

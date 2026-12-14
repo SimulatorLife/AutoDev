@@ -4,7 +4,8 @@ import test from "node:test";
 import { MetricReader } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 
-import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_CONTINUE_TOOL } from "../src/mcp/chatgpt-goal-ui.ts";
+import { GOAL_CONTINUE_BRIDGE_TOOL } from "../src/mcp/chatgpt-goal-ui.ts";
+import { GOAL_CONTINUE_TOOL } from "../src/mcp/chatgpt-goals.ts";
 import {
     configureCommandExecutionTelemetry,
     configureExternalMcpTelemetry,
