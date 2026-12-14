@@ -3,6 +3,8 @@ Shareable, workspace-scoped address state for Playtesting lists and replay.
 */
 import { type ControlApiPlaytestingResource, hasControlCharacters, PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "@simulatorlife/autodev-core";
 
+import { type RawQueryValue, singleQueryValue } from "../../lib/routes.ts";
+
 const PLAYTESTING_VIEWS = ["overview", "sessions", "findings", "compare"] as const;
 export type PlaytestingView = (typeof PLAYTESTING_VIEWS)[number];
 export type PlaytestingLayout = "list" | "grid";
@@ -159,12 +161,7 @@ function parseSessionSelection(value: string | undefined): {
     return { episodeIds, invalid: false };
 }
 
-function singleValue(value: string | readonly string[] | undefined): string | undefined {
-    if (value === undefined || typeof value === "string") return value;
-    return value.length === 1 ? value[0] : undefined;
-}
-
-function hasRepeatedValues(value: string | readonly string[] | undefined): boolean {
+function hasRepeatedValues(value: RawQueryValue): boolean {
     return Array.isArray(value) && value.length > 1;
 }
 
@@ -173,7 +170,7 @@ function isView(value: string | undefined): value is PlaytestingView {
 }
 
 function normalizedFilters(
-    input: Record<string, string | readonly string[] | undefined>,
+    input: Record<string, RawQueryValue>,
     view: PlaytestingView
 ): {
     readonly filters: Partial<Record<PlaytestingFilterKey, string>>;
@@ -184,7 +181,7 @@ function normalizedFilters(
     let isInvalid = false;
     for (const key of orderedPresentFilterKeys(input)) {
         const raw = input[key];
-        const candidate = singleValue(raw);
+        const candidate = singleQueryValue(raw);
         if (hasRepeatedValues(raw)) isInvalid = true;
         if (!candidate) continue;
         const value = candidate.trim();
@@ -230,18 +227,18 @@ function parseStep(value: string | undefined): {
     return { step: Number(value), invalid: false };
 }
 
-export function parsePlaytestingScope(input: Record<string, string | readonly string[] | undefined>): PlaytestingScope {
-    const rawView = singleValue(input.view);
-    const rawLayout = singleValue(input.layout);
-    const rawWorkspace = singleValue(input.workspaceId);
-    const rawLimit = singleValue(input.limit);
-    const rawCursor = singleValue(input.cursor);
-    const rawStep = singleValue(input.step);
-    const rawReturnFinding = singleValue(input.returnFinding);
-    const rawReview = singleValue(input.review);
-    const rawFinding = singleValue(input.finding);
-    const rawLiveBatch = singleValue(input.liveBatch);
-    const rawSelection = singleValue(input.sessions);
+export function parsePlaytestingScope(input: Record<string, RawQueryValue>): PlaytestingScope {
+    const rawView = singleQueryValue(input.view);
+    const rawLayout = singleQueryValue(input.layout);
+    const rawWorkspace = singleQueryValue(input.workspaceId);
+    const rawLimit = singleQueryValue(input.limit);
+    const rawCursor = singleQueryValue(input.cursor);
+    const rawStep = singleQueryValue(input.step);
+    const rawReturnFinding = singleQueryValue(input.returnFinding);
+    const rawReview = singleQueryValue(input.review);
+    const rawFinding = singleQueryValue(input.finding);
+    const rawLiveBatch = singleQueryValue(input.liveBatch);
+    const rawSelection = singleQueryValue(input.sessions);
     const view = isView(rawView) ? rawView : "overview";
     const layout = rawLayout === "grid" ? "grid" : "list";
     const isLayoutInvalid = rawLayout !== undefined && !["list", "grid"].includes(rawLayout);

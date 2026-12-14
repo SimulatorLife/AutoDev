@@ -15,8 +15,8 @@ import {
 } from "@simulatorlife/autodev-core";
 import { boundReconciliationError } from "@simulatorlife/autodev-data";
 import { parseRuleSyncSubagent, SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { ROUTES, ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 
-import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";
 import { findLatestAuditFor, historyForResource } from "./operation-audit.ts";
 import { defaultCodexHomeForReconciliation, promptReconciliationView, rolePromptProjection } from "./prompt-catalog.ts";

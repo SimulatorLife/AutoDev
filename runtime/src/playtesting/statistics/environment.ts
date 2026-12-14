@@ -20,6 +20,9 @@ import { accessSync, constants as fsConstants, readFileSync, realpathSync, statS
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isRecord } from "@simulatorlife/autodev-core";
+import { parse as parseToml } from "smol-toml";
+
 import { EXPECTED_SCIENTIFIC_LOCK } from "./lock-manifest.ts";
 
 const SHA256_HEX_LENGTH = 64;
@@ -84,8 +87,8 @@ export interface ResolvedPlaytestStatEnvironment {
 }
 
 export class PlaytestStatEnvironmentError extends Error {
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, options?: ErrorOptions) {
+        super(message, options);
         this.name = "PlaytestStatEnvironmentError";
     }
 }
@@ -118,11 +121,24 @@ function assertReadable(label: string, candidate: string): void {
     }
 }
 
+const EXACT_PIN_PATTERN = /^([A-Za-z0-9_.-]+)==([A-Za-z0-9._<>=!~+,\\-]+)$/u;
+
+function parsePyProjectManifest(source: string): Record<string, unknown> {
+    let parsed: unknown;
+    try {
+        parsed = parseToml(source);
+    } catch (error) {
+        throw new PlaytestStatEnvironmentError("pyproject.toml is not valid TOML.", { cause: error });
+    }
+    if (!isRecord(parsed) || !isRecord(parsed.project)) {
+        throw new PlaytestStatEnvironmentError("pyproject.toml is missing the [project] table.");
+    }
+    return parsed.project;
+}
+
 /**
 Check that the declared pins (in pyproject.toml) match the contract's
-exact-pinned versions. The parser below understands the small subset
-of TOML we emit in pyproject.toml: `name = "value"` and
-`dependencies = [ "name==version", ... ]`. Anything stricter than a
+exact-pinned versions via `smol-toml`. Anything stricter than a
 `uv.lock`/SciPy version drift should fail the lifecycle gate rather
 than silently re-pinning in production.
 */
@@ -132,12 +148,22 @@ export function assertDeclaredPinsMatchContract(pyprojectSource: string): {
     statsmodels: string;
     python: string;
 } {
-    const python = readStringAssignment(pyprojectSource, "requires-python");
-    const dependencies = readDependenciesArray(pyprojectSource);
+    const project = parsePyProjectManifest(pyprojectSource);
+    const python = project["requires-python"];
+    if (typeof python !== "string") {
+        throw new PlaytestStatEnvironmentError("pyproject.toml is missing the requires-python assignment.");
+    }
+    const rawDependencies = project.dependencies;
+    if (!Array.isArray(rawDependencies)) {
+        throw new PlaytestStatEnvironmentError("pyproject.toml has no `dependencies = [...]` block.");
+    }
 
     const pins: Record<string, string> = {};
-    for (const entry of dependencies) {
-        pins[entry.name] = entry.specifier;
+    for (const entry of rawDependencies) {
+        if (typeof entry !== "string") continue;
+        const match = EXACT_PIN_PATTERN.exec(entry.trim());
+        if (!match || !match[1] || !match[2]) continue;
+        pins[match[1]] = `==${match[2]}`;
     }
 
     const numpySpec = pins.numpy;
@@ -167,55 +193,6 @@ export function assertDeclaredPinsMatchContract(pyprojectSource: string): {
         statsmodels: EXPECTED_SCIENTIFIC_LOCK.statsmodels,
         python: EXPECTED_SCIENTIFIC_LOCK.python
     };
-}
-
-/**
-Parse `name = "value"` style scalar assignments.
-*/
-function readStringAssignment(source: string, name: string): string {
-    const re = new RegExp("^" + name + String.raw`\s*=\s*["']([^"']*)["']\s*$`, "mu");
-    const match = re.exec(source);
-    if (!match || match[1] === undefined) {
-        throw new PlaytestStatEnvironmentError(`pyproject.toml is missing the ${name} assignment.`);
-    }
-    return match[1];
-}
-
-interface DependencyEntry {
-    readonly name: string;
-    readonly specifier: string;
-}
-
-const DEPENDENCIES_HEAD_RE = /^\s*dependencies\s*=\s*\[/mu;
-const DEPENDENCY_ENTRY_RE = /"([A-Za-z0-9_.-]+)==([A-Za-z0-9._<>=!~+,\\-]+)"/gu;
-
-/**
-Parse `name = [ "spec>=x.y.z", ... ]` style arrays.
-*/
-function readDependenciesArray(source: string): readonly DependencyEntry[] {
-    const head = DEPENDENCIES_HEAD_RE.exec(source);
-    if (!head) {
-        throw new PlaytestStatEnvironmentError("pyproject.toml has no `dependencies = [...]` block.");
-    }
-    const tail = source.indexOf("]", head.index);
-    if (tail === -1) {
-        throw new PlaytestStatEnvironmentError("pyproject.toml dependencies block is missing its closing ']'.");
-    }
-    // Only the bracketed body is scanned; the rest of the file is excluded
-    // so a long preamble cannot grow the regex's working set exponentially.
-    const body = source.slice(head.index, tail + 1);
-    // The match captures either a bare word or a name `== specifier`
-    // pair, which is the only shape this build emits.
-    DEPENDENCY_ENTRY_RE.lastIndex = 0;
-    const entries: DependencyEntry[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = DEPENDENCY_ENTRY_RE.exec(body)) !== null) {
-        const name = match[1];
-        const specifierRaw = match[2];
-        if (!name || !specifierRaw) continue;
-        entries.push({ name, specifier: "==" + specifierRaw });
-    }
-    return entries;
 }
 
 /**

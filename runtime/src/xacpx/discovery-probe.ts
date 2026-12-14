@@ -12,7 +12,14 @@ gateway catalogue controller use this private discovery-only instance of the
 canonical orchestration IPC server. A short physical path also fits macOS's
 Unix socket path limit.
 */
-export async function startXacpxDiscoveryProbe(workspace: string, repositoryRoot: string): Promise<{ socketPath: string; close(): Promise<void> }> {
+export async function startXacpxDiscoveryProbe(
+    workspace: string,
+    repositoryRoot: string,
+    catalog?: {
+        readonly readProviderCatalogSnapshot?: () => unknown;
+        readonly readModelCatalog?: () => unknown;
+    }
+): Promise<{ socketPath: string; close(): Promise<void> }> {
     const directory = createShortTemporaryDirectory("adxp-", Buffer.byteLength(`${path.sep}ipc.sock`));
     const socketPath = path.join(directory, "ipc.sock");
     try {
@@ -21,7 +28,9 @@ export async function startXacpxDiscoveryProbe(workspace: string, repositoryRoot
             manager: new XacpxSessionManager(),
             discoveryOnly: true,
             authorizedWorkspaceRoot: workspace,
-            repositoryRoot
+            repositoryRoot,
+            ...(catalog?.readProviderCatalogSnapshot && { readProviderCatalogSnapshot: catalog.readProviderCatalogSnapshot }),
+            ...(catalog?.readModelCatalog && { readModelCatalog: catalog.readModelCatalog })
         });
         return {
             socketPath,

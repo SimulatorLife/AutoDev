@@ -123,6 +123,30 @@ test("assertDeclaredPinsMatchContract rejects drifted pins", () => {
     });
 });
 
+test("assertDeclaredPinsMatchContract handles full TOML syntax via smol-toml and rejects malformed TOML", () => {
+    const withCommentsAndSingleQuotes = [
+        "[project]",
+        'name = "autodev-playtest-statistics"',
+        'version = "0.1.0"',
+        `requires-python = '${EXPECTED_SCIENTIFIC_LOCK.python}'`,
+        "dependencies = [",
+        "    # brackets [inside] comments must not truncate the array",
+        `    'numpy==${EXPECTED_SCIENTIFIC_LOCK.numpy}',`,
+        `    "scipy==${EXPECTED_SCIENTIFIC_LOCK.scipy}",`,
+        `    "statsmodels==${EXPECTED_SCIENTIFIC_LOCK.statsmodels}",`,
+        "]"
+    ].join("\n");
+    assert.deepEqual(assertDeclaredPinsMatchContract(withCommentsAndSingleQuotes), {
+        numpy: EXPECTED_SCIENTIFIC_LOCK.numpy,
+        scipy: EXPECTED_SCIENTIFIC_LOCK.scipy,
+        statsmodels: EXPECTED_SCIENTIFIC_LOCK.statsmodels,
+        python: EXPECTED_SCIENTIFIC_LOCK.python
+    });
+
+    assert.throws(() => assertDeclaredPinsMatchContract("[project\nbroken = ["), /not valid TOML/u);
+    assert.throws(() => assertDeclaredPinsMatchContract('requires-python = ">=3.12,<3.14"\n'), /missing the \[project\] table/u);
+});
+
 test("resolvePlaytestStatEnvironment exposes a stable fingerprint for the on-disk project", () => {
     const environment = resolvePlaytestStatEnvironment();
     assert.equal(environment.declaredPins.scipy, EXPECTED_SCIENTIFIC_LOCK.scipy);

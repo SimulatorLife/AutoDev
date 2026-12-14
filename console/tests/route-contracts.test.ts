@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+    firstQueryValue,
     isProvidersReturnPath,
     isWorkspaceId,
     isWorkspacesReturnPath,
     modelPath,
     providerPath,
     providersPath,
+    singleQueryValue,
     workspaceConfigPath,
     workspacePath,
     workspacePlaytestApprovalPath,
@@ -47,4 +49,17 @@ test("workspace URLs use canonical owner/repository segments and same-origin API
     assert.ok(!isWorkspacesReturnPath("/workspaces/Acme/Fixture/extra"));
     assert.ok(!isWorkspacesReturnPath("https://example.test/workspaces/Acme/Fixture"));
     assert.ok(!isWorkspacesReturnPath(null));
+});
+
+test("query value helpers normalize scalar and repeated URL parameters consistently", () => {
+    assert.equal(firstQueryValue(undefined), undefined);
+    assert.equal(firstQueryValue([]), undefined);
+    assert.equal(firstQueryValue("alpha"), "alpha");
+    assert.equal(firstQueryValue(["alpha", "beta"]), "alpha");
+
+    assert.equal(singleQueryValue(undefined), undefined);
+    assert.equal(singleQueryValue([]), undefined);
+    assert.equal(singleQueryValue("alpha"), "alpha");
+    assert.equal(singleQueryValue(["alpha"]), "alpha");
+    assert.equal(singleQueryValue(["alpha", "beta"]), undefined);
 });

@@ -299,7 +299,7 @@ test("live session navigation and columns have a shared owner outside both featu
     const overview = readFileSync(new URL("../src/features/overview/OverviewSignals.ts", import.meta.url), "utf8");
     const usage = readFileSync(new URL("../src/features/usage/UsageView.ts", import.meta.url), "utf8");
     const columns = readFileSync(new URL("../src/components/tables/live-session-columns.ts", import.meta.url), "utf8");
-    const sessionLink = readFileSync(new URL("../src/components/navigation/SessionIdentityLink.ts", import.meta.url), "utf8");
+    const sessionLink = readFileSync(new URL("../src/components/navigation/EntityLink.ts", import.meta.url), "utf8");
     for (const source of [overview, usage]) {
         assert.match(source, /components\/tables\/live-session-columns\.ts/u);
     }

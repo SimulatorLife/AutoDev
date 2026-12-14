@@ -1475,3 +1475,27 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
     }, "Episode detail must satisfy episode, review, and visual assignment invariants.");
 
 export type ControlApiPlaytestingEpisodeDetailResponse = z.infer<typeof controlApiPlaytestingEpisodeDetailResponseSchema>;
+
+const WHITESPACE_PATTERN = /\s/u;
+
+function isCanonicalBase64(value: string): boolean {
+    if (value.length % 4 !== 0 || WHITESPACE_PATTERN.test(value)) return false;
+    try {
+        return btoa(atob(value)) === value;
+    } catch {
+        return false;
+    }
+}
+
+export const controlApiPlaytestingWindowReadOutputSchema = z.object({
+    artifactId: z.string().min(1),
+    sourceSha256: z.string().regex(/^[a-f\d]{64}$/iu),
+    contentSha256: z.string().regex(/^[a-f\d]{64}$/iu),
+    bytes: nonNegativeIntSchema,
+    fromStep: nonNegativeIntSchema,
+    toStep: nonNegativeIntSchema,
+    lineCount: nonNegativeIntSchema,
+    bytesBase64: z.string().refine(isCanonicalBase64)
+});
+
+export type PlaytestingReadWindowOutput = z.infer<typeof controlApiPlaytestingWindowReadOutputSchema>;

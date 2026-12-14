@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
 import { ensureModelRouter, ingressControlSocketPath, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
-import { startRouterServer } from "@simulatorlife/autodev-runtime/router/server";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
     type IngressActivationResponse,
@@ -12,6 +11,7 @@ import {
     uniqueGenerationId
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
 
+import { startRouterServer } from "../router/server-api.ts";
 import { isChoice, unsupportedChoice } from "./command-choice.ts";
 
 /**

@@ -1,5 +1,7 @@
 import type { PromptAsset } from "@simulatorlife/autodev-core";
 
+import { firstQueryValue, type RawQueryValue } from "../../lib/routes.ts";
+
 /**
 The one owner of the prompts list's address.
 
@@ -27,10 +29,8 @@ The query the address carries, if any.
 A repeated parameter takes its first value, which is what the browser's own
 form submission produces and what the other list surfaces read.
 */
-export function readPromptsQuery(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): string {
-    const raw = parameters.q;
-    const value = Array.isArray(raw) ? raw[0] : raw;
-    return typeof value === "string" ? value.trim() : "";
+export function readPromptsQuery(parameters: Readonly<Record<string, RawQueryValue>>): string {
+    return (firstQueryValue(parameters.q) ?? "").trim();
 }
 
 /**

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
 
 import { isRecord, ManagedTurnReservations } from "@simulatorlife/autodev-core";
+import { isOpencliProvider, queryOpencliRoleTurn } from "@simulatorlife/autodev-runtime/providers/opencli-role";
 import { type ConcurrencyDenialRecord, SUBAGENT_SLOT_KIND } from "@simulatorlife/autodev-runtime/router/concurrency";
 import {
     type CooldownEntry,
@@ -13,7 +14,6 @@ import {
 import { effectiveStateFile, RouterPersistence } from "@simulatorlife/autodev-runtime/router/persistence";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
-import { isOpencliProvider, queryOpencliRoleTurn } from "../providers/opencli-role.ts";
 import {
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
     SHARED_ROUTER_STATE_RPC_ACTIONS,
@@ -161,7 +161,7 @@ const PASS_THROUGH_PERSISTED_KEYS = [
 ] as const;
 
 function cloneRecord<T>(value: T): T {
-    return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
+    return value === undefined ? value : (structuredClone(value) as T);
 }
 
 function applyCooldownMapDelta<T>(current: Record<string, T>, input: unknown): Record<string, T> {
@@ -319,32 +319,39 @@ export class SharedRouterStateServer {
                 cooldown: (provider, now, model) => cooldowns.get(provider, now, model)
             }
         });
-        // The persisted discovery cache contains provider-confirmed model IDs.
-        const discovery = this.persistedSections.providerModelDiscovery;
-        if (isRecord(discovery) && Array.isArray(discovery.providers)) {
-            for (const entry of discovery.providers) {
-                if (!isRecord(entry) || typeof entry.provider !== "string" || !Array.isArray(entry.models)) continue;
-                const provider = entry.provider;
-                const discovered: DiscoveredProviderModel[] = [];
-                for (const model of entry.models) {
-                    if (!isRecord(model) || typeof model.id !== "string") continue;
-                    discovered.push({
-                        provider,
-                        id: model.id,
-                        displayName: typeof model.displayName === "string" ? model.displayName : null,
-                        routeability: policy.modelRouteability(provider, model.id)
-                    });
-                }
-                policy.setDiscoveredProviderModels(provider, discovered, {
-                    ...(policy.modelApiFor(provider) !== null && {
-                        exhaustive: true,
-                        status: typeof entry.reason === "string" ? "stale" : "observed"
-                    })
-                });
-            }
-        }
+        this.restoreDiscoveredProviderModels(policy);
         policy.restoreRuntimeState(this.persistedSections, { fromSync: true });
         return policy;
+    }
+
+    /**
+    The persisted discovery cache contains provider-confirmed model IDs. Each
+    confirmed model is restored with the routeability the current policy
+    gives it, so a restored catalogue never claims a route the policy refuses.
+    */
+    private restoreDiscoveredProviderModels(policy: RoutingPolicy): void {
+        const discovery = this.persistedSections.providerModelDiscovery;
+        if (!isRecord(discovery) || !Array.isArray(discovery.providers)) return;
+        for (const entry of discovery.providers) {
+            if (!isRecord(entry) || typeof entry.provider !== "string" || !Array.isArray(entry.models)) continue;
+            const provider = entry.provider;
+            const discovered: DiscoveredProviderModel[] = [];
+            for (const model of entry.models) {
+                if (!isRecord(model) || typeof model.id !== "string") continue;
+                discovered.push({
+                    provider,
+                    id: model.id,
+                    displayName: typeof model.displayName === "string" ? model.displayName : null,
+                    routeability: policy.modelRouteability(provider, model.id)
+                });
+            }
+            policy.setDiscoveredProviderModels(provider, discovered, {
+                ...(policy.modelApiFor(provider) !== null && {
+                    exhaustive: true,
+                    status: typeof entry.reason === "string" ? "stale" : "observed"
+                })
+            });
+        }
     }
 
     private buildDiskSnapshot(): Record<string, unknown> {
@@ -374,49 +381,12 @@ export class SharedRouterStateServer {
 
     private restoreDiskSection(section: string, value: unknown): void {
         if (section === "concurrency" && isRecord(value)) {
-            if (Number.isSafeInteger(value.denials) && (value.denials as number) >= 0) {
-                this.concurrency.denials = value.denials as number;
-            }
-            if (isRecord(value.denialsByReason)) {
-                const clean: Record<string, number> = {};
-                for (const [reason, count] of Object.entries(value.denialsByReason)) {
-                    if (typeof count === "number" && Number.isFinite(count) && count >= 0) {
-                        clean[reason] = count;
-                    }
-                }
-                this.concurrency.denialsByReason = clean;
-            }
-            if (value.lastDenial === null || isRecord(value.lastDenial)) {
-                this.concurrency.lastDenial = value.lastDenial as ConcurrencyDenialRecord | null;
-            }
-            if ("storedLimit" in value) {
-                const limit = value.storedLimit;
-                if (limit === null || (typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0)) {
-                    this.concurrency.storedLimit = limit;
-                }
-            }
-            if (typeof value.revision === "number" && Number.isSafeInteger(value.revision)) {
-                this.concurrency.revision = value.revision;
-            }
+            this.restoreConcurrencySection(value);
             return;
         }
 
         if (section === "providerCooldowns" && Array.isArray(value)) {
-            const now = Date.now();
-            for (const entry of value) {
-                if (!isRecord(entry) || entry.kind !== "hard" || typeof entry.provider !== "string") {
-                    continue;
-                }
-                const until = Number(entry.until);
-                if (!Number.isFinite(until) || until <= now) continue;
-                this.cooldowns.cooldowns[entry.provider] = {
-                    until,
-                    kind: "hard",
-                    failureClass: typeof entry.failureClass === "string" ? entry.failureClass : null,
-                    resetsAt: typeof entry.resetsAt === "string" ? entry.resetsAt : null,
-                    since: typeof entry.since === "number" ? entry.since : now
-                };
-            }
+            this.restoreProviderCooldownsSection(value);
             return;
         }
 
@@ -424,6 +394,59 @@ export class SharedRouterStateServer {
             this.quotaPoll.restore(value);
         }
         this.persistedSections[section] = value;
+    }
+
+    /**
+    The concurrency counters the disk carried. A counter the disk cannot vouch
+    for is left alone rather than restored as zero.
+    */
+    private restoreConcurrencySection(value: Record<string, unknown>): void {
+        if (Number.isSafeInteger(value.denials) && (value.denials as number) >= 0) {
+            this.concurrency.denials = value.denials as number;
+        }
+        if (isRecord(value.denialsByReason)) {
+            const clean: Record<string, number> = {};
+            for (const [reason, count] of Object.entries(value.denialsByReason)) {
+                if (typeof count === "number" && Number.isFinite(count) && count >= 0) {
+                    clean[reason] = count;
+                }
+            }
+            this.concurrency.denialsByReason = clean;
+        }
+        if (value.lastDenial === null || isRecord(value.lastDenial)) {
+            this.concurrency.lastDenial = value.lastDenial as ConcurrencyDenialRecord | null;
+        }
+        if ("storedLimit" in value) {
+            const limit = value.storedLimit;
+            if (limit === null || (typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0)) {
+                this.concurrency.storedLimit = limit;
+            }
+        }
+        if (typeof value.revision === "number" && Number.isSafeInteger(value.revision)) {
+            this.concurrency.revision = value.revision;
+        }
+    }
+
+    /**
+    The hard cooldowns the disk carried. A cooldown that already expired is
+    not restored: the provider is no longer in the backoff it recorded.
+    */
+    private restoreProviderCooldownsSection(value: readonly unknown[]): void {
+        const now = Date.now();
+        for (const entry of value) {
+            if (!isRecord(entry) || entry.kind !== "hard" || typeof entry.provider !== "string") {
+                continue;
+            }
+            const until = Number(entry.until);
+            if (!Number.isFinite(until) || until <= now) continue;
+            this.cooldowns.cooldowns[entry.provider] = {
+                until,
+                kind: "hard",
+                failureClass: typeof entry.failureClass === "string" ? entry.failureClass : null,
+                resetsAt: typeof entry.resetsAt === "string" ? entry.resetsAt : null,
+                since: typeof entry.since === "number" ? entry.since : now
+            };
+        }
     }
 
     private totalSubagentSlotsForSession(sessionKey: string): number {
@@ -802,7 +825,7 @@ export class SharedRouterStateServer {
         const subagentSlotsByGeneration: Record<string, Record<string, number>> = {};
         for (const [sessionKey, slots] of this.subagentSlotsBySession) {
             for (const slot of slots) {
-                const perGeneration = subagentSlotsByGeneration[slot.generationId] ?? (subagentSlotsByGeneration[slot.generationId] = {});
+                const perGeneration = (subagentSlotsByGeneration[slot.generationId] ??= {});
                 perGeneration[sessionKey] = (perGeneration[sessionKey] ?? 0) + 1;
             }
         }
@@ -1006,6 +1029,49 @@ export class SharedRouterStateClient {
         this.clientKind = options.clientKind;
     }
 
+    /**
+    One inbound line from the ingress: an RPC reply settles the call that
+    waits for it, and a sync broadcast is published only once the ingress has
+    been negotiated. The returned value is the sync still waiting to be
+    published.
+    */
+    private applyIncomingMessage(
+        line: string,
+        isNegotiated: boolean,
+        pendingSync: SharedRouterStateSnapshot | null
+    ): SharedRouterStateSnapshot | null {
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(line);
+        } catch {
+            return pendingSync;
+        }
+        if (!isRecord(parsed)) return pendingSync;
+        if (parsed.type === "rpc_result" && typeof parsed.id === "string") {
+            const waiter = this.pending.get(parsed.id);
+            if (!waiter) return pendingSync;
+            this.pending.delete(parsed.id);
+            if (parsed.ok === true) {
+                waiter.resolve(parsed.result);
+            } else {
+                waiter.reject(new Error(typeof parsed.error === "string" ? parsed.error : "Shared state RPC failed"));
+            }
+            return pendingSync;
+        }
+        if (parsed.type === "sync" && isRecord(parsed.snapshot)) {
+            const snapshot = parsed.snapshot as unknown as SharedRouterStateSnapshot;
+            if (isNegotiated) {
+                this.latestSnapshot = snapshot;
+                this.onSync(snapshot);
+                return pendingSync;
+            }
+            // Do not publish state from an unqualified ingress, including a
+            // broadcast arriving before its hello response has been checked.
+            return snapshot;
+        }
+        return pendingSync;
+    }
+
     get disconnectSignal(): AbortSignal {
         return this.disconnected.signal;
     }
@@ -1042,33 +1108,7 @@ export class SharedRouterStateClient {
                 const line = buffer.slice(0, newlineIndex).trim();
                 buffer = buffer.slice(newlineIndex + 1);
                 if (!line) continue;
-                let parsed: unknown;
-                try {
-                    parsed = JSON.parse(line);
-                } catch {
-                    continue;
-                }
-                if (!isRecord(parsed)) continue;
-                if (parsed.type === "rpc_result" && typeof parsed.id === "string") {
-                    const waiter = this.pending.get(parsed.id);
-                    if (!waiter) continue;
-                    this.pending.delete(parsed.id);
-                    if (parsed.ok === true) {
-                        waiter.resolve(parsed.result);
-                    } else {
-                        waiter.reject(new Error(typeof parsed.error === "string" ? parsed.error : "Shared state RPC failed"));
-                    }
-                } else if (parsed.type === "sync" && isRecord(parsed.snapshot)) {
-                    const snapshot = parsed.snapshot as unknown as SharedRouterStateSnapshot;
-                    if (isNegotiated) {
-                        this.latestSnapshot = snapshot;
-                        this.onSync(snapshot);
-                    } else {
-                        // Do not publish state from an unqualified ingress, including a
-                        // broadcast arriving before its hello response has been checked.
-                        pendingSync = snapshot;
-                    }
-                }
+                pendingSync = this.applyIncomingMessage(line, isNegotiated, pendingSync);
             }
         });
         socket.once("close", () => {

@@ -3,8 +3,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
 import { agentDetailHref, modelPath, providerPath } from "../../lib/routes.ts";
-import { EntityLink } from "../navigation/EntityLink.ts";
-import { SessionIdentityLink } from "../navigation/SessionIdentityLink.ts";
+import { EntityLink, SessionIdentityLink } from "../navigation/EntityLink.ts";
 import { NOT_OBSERVED_VALUE } from "../status/StatusBadge.ts";
 import { InstantDisplay } from "../ui/InstantDisplay.ts";
 import type { DataTableFeatures } from "./DataTable.ts";

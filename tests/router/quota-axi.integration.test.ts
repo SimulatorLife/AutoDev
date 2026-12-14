@@ -8,7 +8,12 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { type ControlApiProvidersResponse, publicQuotaEntry } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_OPERATIONS_PATH,
+    CONTROL_API_PROVIDERS_OPERATION_NAME,
+    type ControlApiProvidersResponse,
+    publicQuotaEntry
+} from "@simulatorlife/autodev-core";
 
 import { quotaAxiArguments } from "../../runtime/src/router/quota-poll.ts";
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
@@ -57,6 +62,18 @@ async function stopRouter(child: ChildProcess): Promise<void> {
     if (outcome !== "timeout") return;
     child.kill("SIGKILL");
     await exited;
+}
+
+function providersEndpoint(port: number): string {
+    return `http://127.0.0.1:${port}${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`;
+}
+
+async function readProvidersReport(response: Response): Promise<ControlApiProvidersResponse | null> {
+    const payload = (await response.json()) as {
+        readonly ok?: boolean;
+        readonly data?: ControlApiProvidersResponse;
+    };
+    return payload.ok === true && payload.data ? payload.data : null;
 }
 
 test("the router publishes the quota-axi CLI output with the audit tier removed on the providers API", async () => {
@@ -114,7 +131,7 @@ test("the router publishes the quota-axi CLI output with the audit tier removed 
     });
 
     try {
-        const endpoint = `http://127.0.0.1:${address.port}/control/providers`;
+        const endpoint = providersEndpoint(address.port);
         let report: ControlApiProvidersResponse | null = null;
         let lastResponse = "no response";
         for (let attempt = 0; attempt < 150; attempt += 1) {
@@ -129,12 +146,12 @@ test("the router publishes the quota-axi CLI output with the audit tier removed 
                     }
                 });
                 if (response.ok) {
-                    const body = (await response.json()) as ControlApiProvidersResponse;
-                    if (body.quotaAxi !== null) {
+                    const body = await readProvidersReport(response);
+                    if (body && body.quotaAxi !== null) {
                         report = body;
                         break;
                     }
-                    lastResponse = `200 with null quotaAxi`;
+                    lastResponse = body ? "200 with null quotaAxi" : "200 without operation data";
                 } else {
                     lastResponse = `${response.status}: ${await response.text()}`;
                 }
@@ -318,7 +335,7 @@ test("the router includes the resolved agy CLI directory on quota-axi PATH", asy
     });
 
     try {
-        const endpoint = `http://127.0.0.1:${address.port}/control/providers`;
+        const endpoint = providersEndpoint(address.port);
         let report: ControlApiProvidersResponse | null = null;
         let lastResponse = "no response";
         for (let attempt = 0; attempt < 150; attempt += 1) {
@@ -333,12 +350,12 @@ test("the router includes the resolved agy CLI directory on quota-axi PATH", asy
                     }
                 });
                 if (response.ok) {
-                    const body = (await response.json()) as ControlApiProvidersResponse;
-                    if (body.quotaAxi !== null) {
+                    const body = await readProvidersReport(response);
+                    if (body && body.quotaAxi !== null) {
                         report = body;
                         break;
                     }
-                    lastResponse = "200 with null quotaAxi";
+                    lastResponse = body ? "200 with null quotaAxi" : "200 without operation data";
                 } else {
                     lastResponse = `${response.status}: ${await response.text()}`;
                 }
@@ -429,7 +446,7 @@ test("a quota read that fails publishes no report and leaves the router serving"
     });
 
     try {
-        const endpoint = `http://127.0.0.1:${address.port}/control/providers`;
+        const endpoint = providersEndpoint(address.port);
         let isFailureObserved = false;
         let lastResponse = "no response";
         for (let attempt = 0; attempt < 150; attempt += 1) {
@@ -442,7 +459,8 @@ test("a quota read that fails publishes no report and leaves the router serving"
                     }
                 });
                 assert.equal(response.status, 200);
-                const body = (await response.json()) as ControlApiProvidersResponse;
+                const body = await readProvidersReport(response);
+                assert.ok(body);
                 // A read that produced no report must not be papered over with one.
                 assert.equal(body.quotaAxi, null);
                 lastResponse = "200 with null quotaAxi";
@@ -467,7 +485,8 @@ test("a quota read that fails publishes no report and leaves the router serving"
             }
         });
         assert.equal(response.status, 200);
-        const body = (await response.json()) as ControlApiProvidersResponse;
+        const body = await readProvidersReport(response);
+        assert.ok(body);
         assert.equal(body.quotaAxi, null);
         assert.equal(child.exitCode, null);
     } finally {

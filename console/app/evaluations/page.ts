@@ -12,10 +12,10 @@ import {
     parseEvaluationsFilters,
     resolveEvaluationsPage,
     resolveEvaluationsTab,
-    singleValue,
     unreadWindow
 } from "../../src/features/evaluations/evaluations-url.ts";
 import { EvaluationsView, type EvaluationTraceLookup } from "../../src/features/evaluations/EvaluationsView.ts";
+import { singleQueryValue } from "../../src/lib/routes.ts";
 import { controlApiFailureCode, fetchEvaluations } from "../../src/lib/server/control-api.ts";
 import { loadOpenLITTrace } from "../../src/lib/server/openlit-usage.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
@@ -97,10 +97,10 @@ export default async function EvaluationsPage({ searchParams }: EvaluationsPageP
     const filters = parseEvaluationsFilters(parameters);
     const tab = resolveEvaluationsTab(parameters.tab);
     const page = resolveEvaluationsPage(parameters[EVALUATIONS_PAGE_PARAM]);
-    const selectedResult = singleValue(parameters[EVALUATION_RESULT_PARAM]);
+    const selectedResult = singleQueryValue(parameters[EVALUATION_RESULT_PARAM]);
 
     const spanIdValues = parameters[EVALUATION_SPAN_PARAM];
-    const requestedSpanId = singleValue(spanIdValues);
+    const requestedSpanId = singleQueryValue(spanIdValues);
     const hasInvalidSpanSelection = spanIdValues !== undefined && !isOpenTelemetrySpanId(requestedSpanId);
 
     const { section, config } = readNodeContext("/evaluations");

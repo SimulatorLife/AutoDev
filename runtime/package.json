@@ -77,6 +77,7 @@
         "./router/routing": "./src/router/routing.ts",
         "./router/routing-state": "./src/router/routing-state.ts",
         "./router/server": "./src/router/server.ts",
+        "./router/server-api": "./src/router/server-api.ts",
         "./router/status": "./src/router/status.ts",
         "./router/telemetry": "./src/router/telemetry.ts",
         "./router/usage": "./src/router/usage.ts",

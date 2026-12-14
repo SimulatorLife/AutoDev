@@ -1,5 +1,7 @@
 import type { GithubWorkflowDefinition, GithubWorkflowRun } from "@simulatorlife/autodev-core";
 
+import { firstQueryValue, type RawQueryValue } from "../../lib/routes.ts";
+
 /**
 The one owner of the GitHub page's list state.
 
@@ -75,12 +77,12 @@ export function withGithubMutationOutcome(returnTo: string, notice: GithubMutati
     return `${GITHUB_LIST_PATH}?${parameters.toString()}`;
 }
 
-export function readGithubMutationNotice(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): GithubMutationNotice | null {
-    const outcome = firstValue(parameters.mutation).trim();
+export function readGithubMutationNotice(parameters: Readonly<Record<string, RawQueryValue>>): GithubMutationNotice | null {
+    const outcome = (firstQueryValue(parameters.mutation) ?? "").trim();
     if (!GITHUB_MUTATION_OUTCOMES.has(outcome)) return null;
-    const kind = firstValue(parameters.mutationKind).trim();
+    const kind = (firstQueryValue(parameters.mutationKind) ?? "").trim();
     if (kind !== "workflow" && kind !== "job") return null;
-    const target = firstValue(parameters.mutationTarget).trim();
+    const target = (firstQueryValue(parameters.mutationTarget) ?? "").trim();
     if (!target || target.length > 160) return null;
     return {
         outcome: outcome as GithubMutationOutcome,
@@ -153,28 +155,17 @@ export const WORKFLOW_STATE_LABELS: Readonly<Record<WorkflowStateFilter, string>
 };
 
 /**
-The value of a query parameter.
-
-A repeated parameter takes its first value, which is what the browser's own
-form submission produces and what the other list surfaces read.
-*/
-function firstValue(value: string | readonly string[] | undefined): string {
-    if (typeof value === "string") return value;
-    if (value === undefined) return "";
-    return value[0] ?? "";
-}
-
-/**
 The filters an address asks for.
 
-An outcome the page does not have is reported rather than quietly answered
-with everything: the same rule the tool catalogue applies to a source it
-cannot honour.
+A repeated parameter takes its first value, which is what the browser's own
+form submission produces. An outcome the page does not have is reported rather
+than quietly answered with everything: the same rule the tool catalogue
+applies to a source it cannot honour.
 */
-export function readGithubFilters(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): GithubListFilters {
-    const requested = firstValue(parameters.outcome).trim();
+export function readGithubFilters(parameters: Readonly<Record<string, RawQueryValue>>): GithubListFilters {
+    const requested = (firstQueryValue(parameters.outcome) ?? "").trim();
     const outcome = RUN_OUTCOME_FILTERS.find((value) => value === requested);
-    const requestedState = firstValue(parameters.state).trim();
+    const requestedState = (firstQueryValue(parameters.state) ?? "").trim();
     const state = WORKFLOW_STATE_FILTERS.find((value) => value === requestedState);
     return {
         outcome: outcome ?? "all",

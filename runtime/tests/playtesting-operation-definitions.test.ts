@@ -2079,6 +2079,98 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         assert.ok(envelope);
         return { statusCode: recordedResponse.statusCode, data: envelope.data, body: recordedResponse.body };
     };
+    const assertOperationSpecificParity = (
+        operation: RequiredInputOperation,
+        gatewayResult: { readonly statusCode: number; readonly data?: unknown; readonly body: string }
+    ): void => {
+        if (operation.command === "listReviews") {
+            const reviewRows = (gatewayResult.data as { readonly rows: readonly { readonly kind: string }[] }).rows;
+            assert.deepEqual(
+                reviewRows.map((row) => row.kind),
+                [operation.input.kind]
+            );
+        } else if (operation.command === "importHumanResponses" || operation.command === "importHumanPreferenceResponses") {
+            const canonicalCommand = canonicalMcpTools.find((tool) => tool.name === operation.mcpName)?.command as
+                Record<string, unknown> | undefined;
+            const policy = canonicalCommand?.options ? AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(canonicalCommand.options as never) : undefined;
+            const changes = policy?.audit?.changes;
+            assert.equal(typeof changes, "function", operation.mcpName + " derives audit changes from the canonical operation result");
+            if (typeof changes === "function") {
+                assert.deepEqual(changes(operation.input, gatewayResult.data), {
+                    studyId: humanStudyDefinition.studyId,
+                    acceptedCount: 0,
+                    unchangedCount: 0,
+                    rejectedCount: 0,
+                    quarantinedCount: 0
+                });
+                assert.equal(changes(undefined, undefined), null, "viewer-denial audit omits unavailable result counts");
+            }
+        } else if (operation.command === "readEpisode") {
+            const detail = controlApiPlaytestingEpisodeDetailResponseSchema.parse(gatewayResult.data);
+            assert.equal(detail.schema, CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID);
+            assert.equal(detail.workspaceId, WORKSPACE_ID);
+            assert.ok(Object.hasOwn(detail, "record"));
+            assert.ok(Object.hasOwn(detail, "latestReview"));
+            assert.ok(Object.hasOwn(detail, "latestDiscoveryReview"));
+            assert.ok(Object.hasOwn(detail, "visualAssignment"));
+            if (operation.input.episodeId === DISCOVERY_EPISODE_ID) {
+                assert.deepEqual(detail.visualAssignment, {
+                    targetId: "fixture-target",
+                    targetApprovalId: "fixture-approval",
+                    targetRevision: 1,
+                    targetOrigin: "http://127.0.0.1:5173",
+                    areasOfFocus: "Inspect race setup choices."
+                });
+            } else {
+                assert.equal(detail.visualAssignment, null);
+            }
+        }
+    };
+    const runParityOperation = async (operation: RequiredInputOperation): Promise<void> => {
+        const priorSession = sessionState.current;
+        sessionState.current = { ...sessionState.current, role: operation.role, ...operation.session };
+        try {
+            const cliArguments = Object.entries(operation.input)
+                .filter(([name]) => operation.cliConfigOptions === undefined || !Object.hasOwn(operation.cliConfigOptions, name))
+                .flatMap(([name, value]) => {
+                    const flag = "--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase());
+                    if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
+                        return value.flatMap((entry) => [flag, entry]);
+                    }
+                    return [flag, typeof value === "string" ? value : (JSON.stringify(value) ?? "undefined")];
+                });
+            const cliResult = await cliOperationResult(operation.command, cliArguments, operation.cliConfigOptions);
+            if (operation.command === "registerHumanStudy") {
+                humanStudies.delete(humanStudyDefinition.studyId);
+            }
+            const operationMcpResult = await callIncurMcpTool(rootCli, operation.mcpName, operation.input);
+            assert.notEqual(
+                operationMcpResult.isError,
+                true,
+                operation.mcpName + " MCP execution succeeds: " + (operationMcpResult.content?.[0]?.text ?? "missing error details")
+            );
+            const mcpData = normalizePlaytestingParityResult(
+                operationMcpResult.structuredContent ?? JSON.parse(operationMcpResult.content?.[0]?.text ?? "null")
+            );
+            if (operation.command === "registerHumanStudy") {
+                humanStudies.delete(humanStudyDefinition.studyId);
+            }
+            const gatewayResult = await gatewayOperationResult(operation);
+            assertOperationSpecificParity(operation, gatewayResult);
+
+            assert.equal(cliResult.exitCode, 0, operation.mcpName + " CLI execution succeeds: " + cliResult.output);
+            const cliEnvelope = JSON.parse(cliResult.output) as { readonly data?: unknown };
+            const cliData = normalizePlaytestingParityResult(cliEnvelope.data ?? cliEnvelope);
+            assert.deepEqual(mcpData, cliData, operation.mcpName + " MCP result matches the CLI");
+            assert.deepEqual(
+                normalizePlaytestingParityResult(gatewayResult.data),
+                cliData,
+                operation.mcpName + " authenticated HTTP result matches the CLI"
+            );
+        } finally {
+            sessionState.current = priorSession;
+        }
+    };
 
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousViewers = process.env.AUTODEV_CONTROL_VIEWERS;
@@ -2088,92 +2180,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
     process.env.AUTODEV_CONTROL_OPERATORS = TRUSTED_ACTOR;
     try {
         for (const operation of [...requiredInputOperations, ...optionalInputOperations]) {
-            const priorSession = sessionState.current;
-            sessionState.current = { ...sessionState.current, role: operation.role, ...operation.session };
-            try {
-                const cliArguments = Object.entries(operation.input)
-                    .filter(([name]) => operation.cliConfigOptions === undefined || !Object.hasOwn(operation.cliConfigOptions, name))
-                    .flatMap(([name, value]) => {
-                        const flag = "--" + name.replaceAll(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase());
-                        if (Array.isArray(value) && value.every((entry) => typeof entry === "string")) {
-                            return value.flatMap((entry) => [flag, entry]);
-                        }
-                        return [flag, typeof value === "string" ? value : (JSON.stringify(value) ?? "undefined")];
-                    });
-                const cliResult = await cliOperationResult(operation.command, cliArguments, operation.cliConfigOptions);
-                if (operation.command === "registerHumanStudy") {
-                    humanStudies.delete(humanStudyDefinition.studyId);
-                }
-                const operationMcpResult = await callIncurMcpTool(rootCli, operation.mcpName, operation.input);
-                assert.notEqual(
-                    operationMcpResult.isError,
-                    true,
-                    operation.mcpName + " MCP execution succeeds: " + (operationMcpResult.content?.[0]?.text ?? "missing error details")
-                );
-                const mcpData = normalizePlaytestingParityResult(
-                    operationMcpResult.structuredContent ?? JSON.parse(operationMcpResult.content?.[0]?.text ?? "null")
-                );
-                if (operation.command === "registerHumanStudy") {
-                    humanStudies.delete(humanStudyDefinition.studyId);
-                }
-                const gatewayResult = await gatewayOperationResult(operation);
-                if (operation.command === "listReviews") {
-                    const reviewRows = (gatewayResult.data as { readonly rows: readonly { readonly kind: string }[] }).rows;
-                    assert.deepEqual(
-                        reviewRows.map((row) => row.kind),
-                        [operation.input.kind]
-                    );
-                } else if (operation.command === "importHumanResponses" || operation.command === "importHumanPreferenceResponses") {
-                    const canonicalCommand = canonicalMcpTools.find((tool) => tool.name === operation.mcpName)?.command as
-                        Record<string, unknown> | undefined;
-                    const policy = canonicalCommand?.options
-                        ? AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(canonicalCommand.options as never)
-                        : undefined;
-                    const changes = policy?.audit?.changes;
-                    assert.equal(typeof changes, "function", operation.mcpName + " derives audit changes from the canonical operation result");
-                    if (typeof changes === "function") {
-                        assert.deepEqual(changes(operation.input, gatewayResult.data), {
-                            studyId: humanStudyDefinition.studyId,
-                            acceptedCount: 0,
-                            unchangedCount: 0,
-                            rejectedCount: 0,
-                            quarantinedCount: 0
-                        });
-                        assert.equal(changes(undefined, undefined), null, "viewer-denial audit omits unavailable result counts");
-                    }
-                } else if (operation.command === "readEpisode") {
-                    const detail = controlApiPlaytestingEpisodeDetailResponseSchema.parse(gatewayResult.data);
-                    assert.equal(detail.schema, CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID);
-                    assert.equal(detail.workspaceId, WORKSPACE_ID);
-                    assert.ok(Object.hasOwn(detail, "record"));
-                    assert.ok(Object.hasOwn(detail, "latestReview"));
-                    assert.ok(Object.hasOwn(detail, "latestDiscoveryReview"));
-                    assert.ok(Object.hasOwn(detail, "visualAssignment"));
-                    if (operation.input.episodeId === DISCOVERY_EPISODE_ID) {
-                        assert.deepEqual(detail.visualAssignment, {
-                            targetId: "fixture-target",
-                            targetApprovalId: "fixture-approval",
-                            targetRevision: 1,
-                            targetOrigin: "http://127.0.0.1:5173",
-                            areasOfFocus: "Inspect race setup choices."
-                        });
-                    } else {
-                        assert.equal(detail.visualAssignment, null);
-                    }
-                }
-
-                assert.equal(cliResult.exitCode, 0, operation.mcpName + " CLI execution succeeds: " + cliResult.output);
-                const cliEnvelope = JSON.parse(cliResult.output) as { readonly data?: unknown };
-                const cliData = normalizePlaytestingParityResult(cliEnvelope.data ?? cliEnvelope);
-                assert.deepEqual(mcpData, cliData, operation.mcpName + " MCP result matches the CLI");
-                assert.deepEqual(
-                    normalizePlaytestingParityResult(gatewayResult.data),
-                    cliData,
-                    operation.mcpName + " authenticated HTTP result matches the CLI"
-                );
-            } finally {
-                sessionState.current = priorSession;
-            }
+            await runParityOperation(operation);
         }
 
         for (const invalidCase of [

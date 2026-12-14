@@ -29,6 +29,7 @@ import {
     type OpenLITUsageResult
 } from "@simulatorlife/autodev-data/usage";
 
+import { firstQueryValue, type RawQueryValue } from "../routes.ts";
 import { readSecretFromFile } from "./secret-file.ts";
 
 const DEFAULT_OPENLIT_USAGE_BASE_URL = "http://127.0.0.1:3000";
@@ -177,10 +178,10 @@ export function loadOpenLITTrace(spanId: string, environment: OpenLITUsageEnviro
     return new OpenLITUsageClient(config).queryTrace(spanId);
 }
 
-export type UsageSearchParameters = Readonly<Record<string, string | readonly string[] | undefined>>;
+export type UsageSearchParameters = Readonly<Record<string, RawQueryValue>>;
 
 export function usageSelectionFromSearchParameters(searchParameters: UsageSearchParameters, now = new Date()): UsageFilterSelection {
-    const rawRange = first(searchParameters.range);
+    const rawRange = firstQueryValue(searchParameters.range) ?? "";
     const range: UsageTimeRange = VALID_RANGES.has(rawRange as UsageTimeRange) ? (rawRange as UsageTimeRange) : "24H";
     const values: Partial<Record<UsageVariableId, readonly string[]>> = {};
     for (const id of USAGE_VARIABLE_IDS) {
@@ -190,8 +191,8 @@ export function usageSelectionFromSearchParameters(searchParameters: UsageSearch
         if (normalized.length > 0) values[id] = normalized;
     }
     const customRange: UsageCustomRange = {
-        startDate: first(searchParameters.startDate) || calendarDate(now, 14),
-        endDate: first(searchParameters.endDate) || calendarDate(now, 0)
+        startDate: firstQueryValue(searchParameters.startDate) || calendarDate(now, 14),
+        endDate: firstQueryValue(searchParameters.endDate) || calendarDate(now, 0)
     };
     if (range === "CUSTOM") return { range, values, customRange };
     // The live-session scope carries no bounds. Defaulting `customRange` onto it
@@ -251,10 +252,6 @@ export function changeAttributionWindowForSelection(
 function calendarDate(now: Date, daysBefore: number): string {
     const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysBefore));
     return date.toISOString().slice(0, 10);
-}
-
-function first(value: string | readonly string[] | undefined): string {
-    return (Array.isArray(value) ? value[0] : value) ?? "";
 }
 
 /**
@@ -328,13 +325,13 @@ fleet-wide query can be skipped entirely when it is present.
 */
 export function usageViewStateFromSearchParameters(searchParameters: UsageSearchParameters, now = new Date()): UsageViewState {
     const selection = usageSelectionFromSearchParameters(searchParameters, now);
-    const rawSessionId = first(searchParameters.sessionId).trim();
-    const validatedThreadId = first(searchParameters.threadId).trim();
+    const rawSessionId = (firstQueryValue(searchParameters.sessionId) ?? "").trim();
+    const validatedThreadId = (firstQueryValue(searchParameters.threadId) ?? "").trim();
     const threadId = safeAutoDevelopmentSessionId(validatedThreadId) ?? undefined;
-    const rawFailureCategory = first(searchParameters.failureCategory).trim();
-    const rawView = first(searchParameters.view);
-    const rawTab = first(searchParameters.tab);
-    const rawSpanSort = first(searchParameters.spanSort);
+    const rawFailureCategory = (firstQueryValue(searchParameters.failureCategory) ?? "").trim();
+    const rawView = firstQueryValue(searchParameters.view) ?? "";
+    const rawTab = firstQueryValue(searchParameters.tab) ?? "";
+    const rawSpanSort = firstQueryValue(searchParameters.spanSort) ?? "";
     return {
         selection,
         rawSessionId,
@@ -342,16 +339,16 @@ export function usageViewStateFromSearchParameters(searchParameters: UsageSearch
         sessionId: safeAutoDevelopmentSessionId(rawSessionId),
         view: FLEET_VIEWS.has(rawView as UsageFleetView) ? (rawView as UsageFleetView) : "overview",
         tab: SESSION_TABS.has(rawTab as UsageSessionTab) ? (rawTab as UsageSessionTab) : "overview",
-        spanOffset: offsetValue(first(searchParameters.spanOffset)),
-        spanLimit: oneOf(first(searchParameters.spanLimit), SPAN_LIMITS, 50),
+        spanOffset: offsetValue(firstQueryValue(searchParameters.spanOffset) ?? ""),
+        spanLimit: oneOf(firstQueryValue(searchParameters.spanLimit) ?? "", SPAN_LIMITS, 50),
         spanSort: rawSpanSort === "asc" ? "asc" : "desc",
-        eventsOffset: offsetValue(first(searchParameters.eventsOffset)),
-        eventsLimit: oneOf(first(searchParameters.eventsLimit), SMALL_PAGE_LIMITS, 50),
-        itemsOffset: offsetValue(first(searchParameters.itemsOffset)),
-        itemsLimit: oneOf(first(searchParameters.itemsLimit), SMALL_PAGE_LIMITS, 50),
-        changesOffset: offsetValue(first(searchParameters.changesOffset)),
+        eventsOffset: offsetValue(firstQueryValue(searchParameters.eventsOffset) ?? ""),
+        eventsLimit: oneOf(firstQueryValue(searchParameters.eventsLimit) ?? "", SMALL_PAGE_LIMITS, 50),
+        itemsOffset: offsetValue(firstQueryValue(searchParameters.itemsOffset) ?? ""),
+        itemsLimit: oneOf(firstQueryValue(searchParameters.itemsLimit) ?? "", SMALL_PAGE_LIMITS, 50),
+        changesOffset: offsetValue(firstQueryValue(searchParameters.changesOffset) ?? ""),
         threadId,
         failureCategory: isToolFailureCategory(rawFailureCategory) ? rawFailureCategory : undefined,
-        hooksSinceDays: oneOf(first(searchParameters.hooksSinceDays), HOOK_WINDOWS, 7)
+        hooksSinceDays: oneOf(firstQueryValue(searchParameters.hooksSinceDays) ?? "", HOOK_WINDOWS, 7)
     };
 }

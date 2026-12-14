@@ -60,9 +60,11 @@ import {
     getDefaultExecutionContract,
     setExecutionContractForTests
 } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { SHARED_XACPX_SESSION_MANAGER } from "@simulatorlife/autodev-runtime/xacpx/http";
 
-import { readControlApiModelCatalog, setControlApiProviderModelDiscoverySource } from "../../runtime/src/control-api/model-catalog.ts";
+import { modelResource, readControlApiModelCatalog, setControlApiProviderModelDiscoverySource } from "../../runtime/src/control-api/model-catalog.ts";
 import {
+    readControlApiProviderCatalogSnapshot,
     readControlApiProviderModelsView,
     readControlApiProvidersView,
     setControlApiProviderQuotaAxiSource
@@ -74,7 +76,9 @@ import {
 } from "../../runtime/src/control-api/provider-routing-mutations.ts";
 import { createAutoDevelopmentCli, PROVIDER_ROUTING_OPERATION_NAME } from "../../runtime/src/operations/autodev.ts";
 import { ProviderModelDiscoveryService } from "../../runtime/src/providers/model-discovery.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
 import { XacpxOrchestrationError } from "../../runtime/src/xacpx/orchestration-client.ts";
+import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
 import { useNonDelegatingContract } from "./non-delegating-contract.ts";
 
 // Disabling a role is a priority, not a boolean: `disabled` is a member of
@@ -283,6 +287,12 @@ interface ControlApiCallOptions extends ControlApiRequestOptions {
 
 async function call(method: string, url: string, options: ControlApiCallOptions = {}) {
     const { actor, token, body, roleHeader, ...runtimeOptions } = options;
+    const requestOptions = {
+        ...(actor !== undefined && { actor }),
+        ...(token !== undefined && { token }),
+        ...(body !== undefined && { body }),
+        ...(roleHeader !== undefined && { roleHeader })
+    };
     const response = makeResponse();
     const pathname = new URL(url, "http://127.0.0.1").pathname;
     const previousPlaytestRole = process.env.AUTODEV_PLAYTEST_ROLE;
@@ -290,12 +300,7 @@ async function call(method: string, url: string, options: ControlApiCallOptions 
     if (isOperationRequest && previousPlaytestRole === undefined) process.env.AUTODEV_PLAYTEST_ROLE = "playtest-analyst";
 
     try {
-        const handled = await didHandleControlApiRequest(
-            makeRequest(method, url, { actor, token, body, roleHeader }) as any,
-            response as any,
-            pathname,
-            runtimeOptions
-        );
+        const handled = await didHandleControlApiRequest(makeRequest(method, url, requestOptions) as any, response as any, pathname, runtimeOptions);
         if (response.writableEnded && !response.writableFinished) {
             await new Promise<void>((resolve) => response.once("finish", resolve));
         }
@@ -320,11 +325,7 @@ async function callMcpCatalog(options: ControlApiCallOptions = {}) {
     return { ...operation, body: operation.body?.data ?? null };
 }
 
-async function callIncurReadOperation(
-    path: string,
-    query: Readonly<Record<string, string | number>>,
-    options: ControlApiCallOptions = {}
-) {
+async function callIncurReadOperation(path: string, query: Readonly<Record<string, string | number>>, options: ControlApiCallOptions = {}) {
     const search = new URLSearchParams();
     for (const [name, value] of Object.entries(query)) search.set(name, String(value));
     const route = `${path}${search.size > 0 ? `?${search.toString()}` : ""}`;
@@ -512,6 +513,17 @@ test("Control API requires a service credential and rejects missing or untrusted
 
 test("Control API authenticates the local actor for canonical provider reads", async () => {
     const saved = saveEnvironment();
+    const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
+    const socketDirectory = createShortTemporaryDirectory("ctrl-local-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = join(socketDirectory, "xacpx.sock");
+    const orchestration = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        discoveryOnly: true,
+        manager: SHARED_XACPX_SESSION_MANAGER,
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        readModelCatalog: readControlApiModelCatalog
+    });
+    process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
     try {
         process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
         delete process.env.AUTODEV_CONTROL_VIEWERS;
@@ -521,6 +533,8 @@ test("Control API authenticates the local actor for canonical provider reads", a
             actor: LOCAL_CONTROL_API_ACTOR
         });
         assert.equal(local.response.statusCode, 200);
+        assert.equal(local.body?.ok, true);
+        assert.equal(local.body?.data?.schema, "autodev-control-providers-v5");
 
         const impersonated = await call("GET", PROVIDERS_OPERATION_PATH, {
             actor: "different-local-actor"
@@ -531,6 +545,10 @@ test("Control API authenticates the local actor for canonical provider reads", a
         const localWithExternalPolicy = await call("GET", PROVIDERS_OPERATION_PATH, { actor: LOCAL_CONTROL_API_ACTOR });
         assert.equal(localWithExternalPolicy.response.statusCode, 403);
     } finally {
+        if (previousSocket === undefined) delete process.env.XACPX_ORCHESTRATION_SOCKET;
+        else process.env.XACPX_ORCHESTRATION_SOCKET = previousSocket;
+        await orchestration.close();
+        rmSync(socketDirectory, { recursive: true, force: true });
         restoreEnvironment(saved);
     }
 });
@@ -1983,7 +2001,7 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
         assert.equal(persistCalls, 1);
         const audit = captured.lines.map((line) => JSON.parse(line)).find((entry) => entry.schema === "autodev-control-api-audit-v1");
         assert.equal(audit.action, "patch_model");
-        assert.equal(audit.resource, path);
+        assert.equal(audit.resource, modelResource(provider, model));
         assert.deepEqual(audit.changes, { enabled: false, previous: true });
         assert.equal(audit.desiredGeneration, "enabled=false");
         assert.equal(audit.observedGeneration, audit.desiredGeneration);
@@ -1997,7 +2015,7 @@ test("operator model PATCH validates, persists, audits, and rolls back on persis
         isFailPersist = true;
         const failed = await callIncurMutationOperation(path, "PATCH", {
             actor: "operator-a",
-            body: { provider: "copilot", model, enabled: true }
+            body: { provider, model, enabled: true }
         });
         assert.equal(failed.response.statusCode, 500);
         assert.equal(ROUTING_POLICY.isModelEnabled(provider, model), false, "a failed persist rolls the model back to its previous state");
@@ -2075,9 +2093,14 @@ test("Copilot declared models support assignment and independent enablement for 
         assert.equal(assigned.response.statusCode, 200);
         assert.equal(assigned.body.model, model);
         assert.equal(ROUTING_POLICY.roleCandidates("worker").find(({ provider }) => provider === "copilot")?.model, model);
-        const agent = await callProviderRoutingOperation("copilot", { scope: "subagent", agentRole: "worker", model });
+        const capturedAgent = await captureAudit(() => callProviderRoutingOperation("copilot", { scope: "subagent", agentRole: "worker", model }));
+        const agent = capturedAgent.result;
         assert.equal(agent.response.statusCode, 200);
+        assert.equal(agent.body.schema, "autodev-control-provider-agent-model-v1");
+        assert.equal(agent.body.role, "worker");
         assert.equal(agent.body.model, model);
+        const agentAudit = capturedAgent.lines.map((line) => JSON.parse(line)).find((entry) => entry.schema === "autodev-control-api-audit-v1");
+        assert.equal(agentAudit?.action, "patch_provider_agent_model");
 
         const changed = await callIncurMutationOperation(path, "PATCH", {
             actor: "operator-a",
@@ -3450,11 +3473,11 @@ test("Control API exposes bounded Git prompt history and selected-version diff a
         assert.match(version.body.diff, /-Review the source\./u);
         assert.match(version.body.diff, /\+Review the current source\./u);
 
-        const mutation = await call(
-            "PATCH",
-            `${PROMPT_VERSION_OPERATION_PATH}?name=audit&versionHash=${revision}`,
-            { actor: "operator-a", body: {}, ...options }
-        );
+        const mutation = await call("PATCH", `${PROMPT_VERSION_OPERATION_PATH}?name=audit&versionHash=${revision}`, {
+            actor: "operator-a",
+            body: {},
+            ...options
+        });
         assert.equal(mutation.response.statusCode, 405);
         assert.equal(mutation.response.headers.allow, "GET");
 
@@ -3619,11 +3642,11 @@ test("a canonical command is read-only: a write is refused and the source is unt
         // refuses every write. The refusal is the same for every actor: there is
         // no operator role that may write it, because the repository is.
         for (const actor of ["viewer-a", "operator-a"]) {
-            const attempt = await call(
-                "PATCH",
-                `${PROMPT_DETAIL_OPERATION_PATH}?name=dry`,
-                { actor, body: { content, expectedRevision: current.revision }, ...runtimeOptions }
-            );
+            const attempt = await call("PATCH", `${PROMPT_DETAIL_OPERATION_PATH}?name=dry`, {
+                actor,
+                body: { content, expectedRevision: current.revision },
+                ...runtimeOptions
+            });
             assert.equal(attempt.response.statusCode, 405, actor);
             assert.equal(attempt.response.headers.allow, "GET", actor);
             assert.equal(attempt.body.error.code, "autodev_control_api_method_not_allowed");

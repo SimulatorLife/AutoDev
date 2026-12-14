@@ -4,8 +4,8 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { readToolsFilters, ToolsView } from "../src/features/tools/index.ts";
-import { filterTools, toolDetailHref, toolsListHref, toolsRoleHref, toolsSourceHref } from "../src/features/tools/tools-list-url.ts";
+import { readToolsFilters, toolsListHref, ToolsView } from "../src/features/tools/index.ts";
+import { filterTools, toolDetailHref, toolsRoleHref, toolsSourceHref } from "../src/features/tools/tools-list-url.ts";
 
 /**
 The tool catalogue can be narrowed.

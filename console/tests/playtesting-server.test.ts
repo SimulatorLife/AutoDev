@@ -482,8 +482,8 @@ test("Playtesting pages use generated Incur paths and preserve their typed filte
                             ? null
                             : inputRequest === null
                               ? init?.body === undefined
-                                ? null
-                                : JSON.parse(String(init.body))
+                                  ? null
+                                  : JSON.parse(String(init.body))
                               : await inputRequest.clone().json();
                     bodies.push(body as Record<string, unknown> | null);
                     return response({

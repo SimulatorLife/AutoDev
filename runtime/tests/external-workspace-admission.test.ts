@@ -889,8 +889,9 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
             });
             assert.equal(viewerTools.status, 200);
             const viewerToolNames =
-                (viewerTools.body?.result as { readonly tools?: readonly { readonly name?: string }[] } | undefined)?.tools?.map((tool) => tool.name) ??
-                [];
+                (viewerTools.body?.result as { readonly tools?: readonly { readonly name?: string }[] } | undefined)?.tools?.map(
+                    (tool) => tool.name
+                ) ?? [];
             assert.ok(viewerToolNames.includes("list-external-workspace-admissions"));
             assert.ok(!viewerToolNames.includes("admit-external-workspace"));
             assert.ok(!viewerToolNames.includes("revoke-external-workspace"));

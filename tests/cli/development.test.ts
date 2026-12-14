@@ -499,7 +499,7 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
     let server: Server | undefined;
     try {
         const [{ createControlApiServer }, { startXacpxOrchestrationIpcServer }] = await Promise.all([
-            import("@simulatorlife/autodev-runtime/router/server"),
+            import("@simulatorlife/autodev-runtime/router/server-api"),
             import("@simulatorlife/autodev-runtime/xacpx/orchestration-ipc")
         ]);
         orchestration = await startXacpxOrchestrationIpcServer({

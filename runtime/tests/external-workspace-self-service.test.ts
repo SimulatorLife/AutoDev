@@ -3625,14 +3625,12 @@ test("the ChatGPT gateway exposes workspace and goal operations on their role-sc
     const goalClient = new Client({ name: "conversation-role-goals", version: "1.0.0" });
     const goalToolNames = new Set<string>(WORKSPACE_GOAL_TOOL_NAMES);
     try {
-        const workspaceTransport = new StreamableHTTPClientTransport(
-            new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace`),
-            { requestInit: { headers: { Authorization: `Bearer ${pool.token}` } } }
-        );
-        const goalTransport = new StreamableHTTPClientTransport(
-            new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace-goals`),
-            { requestInit: { headers: { Authorization: `Bearer ${pool.token}` } } }
-        );
+        const workspaceTransport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace`), {
+            requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+        });
+        const goalTransport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace-goals`), {
+            requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+        });
         await Promise.all([workspaceClient.connect(workspaceTransport), goalClient.connect(goalTransport)]);
         const [workspaceTools, goalTools] = await Promise.all([workspaceClient.listTools(), goalClient.listTools()]);
         assert.ok(workspaceTools.tools.some((tool) => tool.name === "set_workspace"));

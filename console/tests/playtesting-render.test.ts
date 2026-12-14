@@ -13,6 +13,7 @@ import {
     type PlaytestEpisode,
     type PlaytestFinding,
     playtestFindingIdentityHashInput,
+    type PlaytestingReadWindowOutput,
     type PlaytestJsonValue,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
@@ -31,7 +32,6 @@ import { parsePlaytestingScope } from "../src/features/playtesting/playtesting-u
 import { PlaytestingSessionsWorkspace } from "../src/features/playtesting/PlaytestingSessionsWorkspace.ts";
 import { PlaytestingSessionView } from "../src/features/playtesting/PlaytestingSessionView.ts";
 import { PlaytestingView } from "../src/features/playtesting/PlaytestingView.ts";
-import type { PlaytestingReadWindowOutput } from "../src/lib/server/control-api.ts";
 
 const WORKSPACE = "owner/game";
 const BUILD_SHA = "a".repeat(40);
@@ -147,27 +147,32 @@ function scope(input: Record<string, string | readonly string[] | undefined> = {
 }
 
 /**
+The recorded trace lines a window reads when a test names none.
+*/
+const DEFAULT_TRACE_ENTRIES: readonly PlaytestJsonValue[] = [
+    {
+        type: "event",
+        event: {
+            step: 1,
+            eventId: "event-1",
+            type: "choice-applied",
+            tick: 7,
+            severity: "info"
+        },
+        action: { actionId: "advance" },
+        phase: { phaseId: "tutorial" }
+    },
+    {
+        type: "event",
+        event: { step: 2, eventId: "event-2", type: "legal-action-rejected" }
+    }
+];
+
+/**
 Builds a canonical operation response from recorded trace lines.
 */
 function traceWindow(
-    entries: readonly PlaytestJsonValue[] = [
-        {
-            type: "event",
-            event: {
-                step: 1,
-                eventId: "event-1",
-                type: "choice-applied",
-                tick: 7,
-                severity: "info"
-            },
-            action: { actionId: "advance" },
-            phase: { phaseId: "tutorial" }
-        },
-        {
-            type: "event",
-            event: { step: 2, eventId: "event-2", type: "legal-action-rejected" }
-        }
-    ],
+    entries: readonly PlaytestJsonValue[],
     options: {
         readonly artifactId?: string;
         readonly fromStep?: number;
@@ -752,7 +757,7 @@ test("inspector renders each recorded step as a summary of the fields that line 
         React.createElement(PlaytestingSessionView, {
             detail: detail(),
             scope: scope({ view: "sessions", step: "1" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     assert.match(html, /Event choice-applied · event event-1 · Selected action advance · Phase tutorial · Tick 7 · Severity info/u);
@@ -784,7 +789,7 @@ test("a loop-guard stop explains the repeated decision and opens its stop step b
         React.createElement(PlaytestingSessionView, {
             detail: detail(partialEpisode),
             scope: scope({ view: "sessions" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     const explanation = /data-testid="playtesting-truncation-explanation"[^>]*>([^<]*)/u.exec(html)?.[1] ?? "";
@@ -815,7 +820,7 @@ test("a no-progress stop says the game stopped advancing and opens its stop step
         React.createElement(PlaytestingSessionView, {
             detail: detail(partialEpisode),
             scope: scope({ view: "sessions" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     const explanation = /data-testid="playtesting-truncation-explanation"[^>]*>([^<]*)/u.exec(html)?.[1] ?? "";
@@ -842,7 +847,7 @@ test("a step-limit stop says how many decisions ran without inventing a game out
         React.createElement(PlaytestingSessionView, {
             detail: detail(partialEpisode),
             scope: scope({ view: "sessions" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     assert.match(html, /Runtime reached the episode step limit after 1200 executed decisions/u);
@@ -863,7 +868,7 @@ test("a usage-budget stop says the approved budget ran out, not that the step ca
         React.createElement(PlaytestingSessionView, {
             detail: detail(partialEpisode),
             scope: scope({ view: "sessions" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     assert.match(html, /The approved per-episode usage budget ran out after 4 executed decisions, before the step cap was reached/u);
@@ -875,7 +880,7 @@ test("step details open only for the addressed step and raw trace JSON stays col
         React.createElement(PlaytestingSessionView, {
             detail: detail(),
             scope: scope({ view: "sessions", step: "1" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     const stepDetails = html.match(/<details\b[^>]*data-playtest-step-details[^>]*>/gu) ?? [];
@@ -940,7 +945,7 @@ test("step navigation moves within the fetched window and preserves list state",
         React.createElement(PlaytestingSessionView, {
             detail: detail(),
             scope: scope({ view: "sessions", cursor: "page-2", step: "1" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     // Step 1 is the first indexed step this window holds, so there is nothing
@@ -952,7 +957,7 @@ test("step navigation moves within the fetched window and preserves list state",
         React.createElement(PlaytestingSessionView, {
             detail: detail(),
             scope: scope({ view: "sessions", step: "2" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     assert.match(last, /data-playtest-step-next="disabled"/u);
@@ -967,7 +972,7 @@ test("session status strip stays scannable and keeps exact tokens in a disclosur
         React.createElement(PlaytestingSessionView, {
             detail: detail(),
             scope: scope({ view: "sessions", step: "1" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     for (const dimension of ["game-outcome", "execution-status", "replay-integrity", "evidence-completeness"]) {
@@ -1911,7 +1916,7 @@ test("the session page names the limit that cut a truncated episode short", () =
         React.createElement(PlaytestingSessionView, {
             detail: detail(truncated),
             scope: scope({ view: "sessions", step: "1" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     // The episode state cannot say which limit; the termination reason can, and
@@ -1931,7 +1936,7 @@ test("the session page says the runtime refused the action", () => {
         React.createElement(PlaytestingSessionView, {
             detail: detail(refused),
             scope: scope({ view: "sessions", step: "2" }),
-            window: traceWindow()
+            window: traceWindow(DEFAULT_TRACE_ENTRIES)
         })
     );
     // The episode state alone says "crashed", which is not what happened: the

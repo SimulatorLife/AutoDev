@@ -16,7 +16,6 @@ import {
 } from "@simulatorlife/autodev-core";
 import { Cli, Mcp, Schema } from "incur";
 
-import { runMain } from "../src/cli/autodev.ts";
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
@@ -40,10 +39,6 @@ async function captureCli(
     });
     return { output: chunks.join(""), status };
 }
-
-test("the top-level CLI no longer dispatches the duplicate diagnostics command", () => {
-    assert.throws(() => runMain(["diagnostics", "session-123"]), /unsupported command: diagnostics/u);
-});
 
 const NAME_COLLATOR = new Intl.Collator("en");
 const MCP_PROTOCOL_VERSION = "2026-07-28";

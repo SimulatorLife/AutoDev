@@ -15,8 +15,18 @@ import { Tag } from "../../components/status/Tag.ts";
 import { ENTITY_LINK_CLASS, MONO_ID_CLASS, MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../../components/ui/text-classes.ts";
 import { hookEventPath } from "../../lib/routes.ts";
 import { hookAppliedEventPanel, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
-import { hookOriginLabel } from "./declaration.ts";
 import { HookActionsView } from "./HookActionsView.ts";
+
+/**
+The origin of one event's declaration.
+
+It is the difference between an edit that reaches every target and an edit
+that reaches one, so the page says which an event is rather than leaving
+the operator to find out.
+*/
+export function hookOriginLabel(origin: HookDefinition["origin"]): string {
+    return origin === "target" ? "Declared for Codex only" : "Declared for every target";
+}
 
 export interface HooksViewProperties {
     readonly hooks: readonly HookDefinition[];

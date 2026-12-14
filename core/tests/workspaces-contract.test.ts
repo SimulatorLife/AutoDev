@@ -27,18 +27,12 @@ import {
     workspaceCatalogUpsertInputSchema,
     type workspaceConfigHealthSchema,
     workspacePlaytestApprovalApproveInputSchema,
-    workspacePlaytestApprovalApproveOutputSchema,
     workspacePlaytestApprovalGetInputSchema,
-    workspacePlaytestApprovalGetOutputSchema,
     workspacePlaytestApprovalRevokeInputSchema,
-    workspacePlaytestApprovalRevokeOutputSchema,
     type workspaceRuntimeAvailabilitySchema,
     workspaceVisualPlaytestTargetApproveInputSchema,
-    workspaceVisualPlaytestTargetApproveOutputSchema,
     workspaceVisualPlaytestTargetRevokeInputSchema,
-    workspaceVisualPlaytestTargetRevokeOutputSchema,
     workspaceVisualPlaytestTargetsListInputSchema,
-    workspaceVisualPlaytestTargetsListOutputSchema
 } from "../src/control-api/workspaces.ts";
 import { WORKSPACE_PLAYTEST_APPROVAL_SCHEMA } from "../src/workspaces/playtesting.ts";
 import type { WorkspaceCatalogStatus, WorkspaceConfigHealth, WorkspaceRuntimeAvailability } from "../src/workspaces/types.ts";
@@ -354,32 +348,32 @@ test("workspace playtesting operations define strict contracts and concrete resp
         workspaceEnabled: true,
         targets: [target]
     };
-    assert.equal(workspacePlaytestApprovalGetOutputSchema.safeParse(approvalResponse).success, true);
-    assert.equal(workspacePlaytestApprovalApproveOutputSchema.safeParse({ ...approvalResponse, extra: true }).success, false);
+    assert.equal(controlApiWorkspacePlaytestApprovalResponseSchema.safeParse(approvalResponse).success, true);
+    assert.equal(controlApiWorkspacePlaytestApprovalResponseSchema.safeParse({ ...approvalResponse, extra: true }).success, false);
     assert.equal(
-        workspacePlaytestApprovalRevokeOutputSchema.safeParse({
+        controlApiWorkspacePlaytestApprovalResponseSchema.safeParse({
             ...approvalResponse,
             approval: { ...approval, extra: true }
         }).success,
         false
     );
     assert.equal(
-        workspacePlaytestApprovalGetOutputSchema.safeParse({
+        controlApiWorkspacePlaytestApprovalResponseSchema.safeParse({
             ...approvalResponse,
             workspaceId: "other/repo"
         }).success,
         false
     );
-    assert.equal(workspaceVisualPlaytestTargetsListOutputSchema.safeParse(visualTargetsResponse).success, true);
+    assert.equal(controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse(visualTargetsResponse).success, true);
     assert.equal(
-        workspaceVisualPlaytestTargetApproveOutputSchema.safeParse({
+        controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse({
             ...visualTargetsResponse,
             targets: [{ ...target, extra: true }]
         }).success,
         false
     );
     assert.equal(
-        workspaceVisualPlaytestTargetRevokeOutputSchema.safeParse({
+        controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse({
             ...visualTargetsResponse,
             targets: [{ ...target, workspaceId: "other/repo" }]
         }).success,
@@ -394,8 +388,8 @@ test("workspace playtesting operations define strict contracts and concrete resp
         return Object.values(record).some((child) => hasJsonSchemaProperty(child, property));
     }
 
-    assert.equal(hasJsonSchemaProperty(z.toJSONSchema(workspacePlaytestApprovalGetOutputSchema), "checkoutRoot"), true);
-    assert.equal(hasJsonSchemaProperty(z.toJSONSchema(workspaceVisualPlaytestTargetsListOutputSchema), "entryUrl"), true);
+    assert.equal(hasJsonSchemaProperty(z.toJSONSchema(controlApiWorkspacePlaytestApprovalResponseSchema), "checkoutRoot"), true);
+    assert.equal(hasJsonSchemaProperty(z.toJSONSchema(controlApiWorkspaceVisualPlaytestTargetsResponseSchema), "entryUrl"), true);
 });
 
 test("workspace playtesting approval and visual target schemas allow empty/null states and enforce workspace scoping", () => {

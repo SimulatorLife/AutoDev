@@ -10,34 +10,43 @@ export interface ProviderQuotaExhaustion {
 
 export type QuotaAvailability = QuotaAxiAvailability;
 
+const AUTHORITATIVE_RUNWAY_STATUSES: ReadonlySet<string> = new Set(["exhausted_now", "through_reset", "projected_exhaustion"]);
+
 /**
 Both exhaustion and recovery require known, trusted bounding windows.
 */
 export function isAuthoritativeQuotaScope(entry: QuotaAxiProvider, availability: QuotaAvailability): boolean {
-    return Boolean(
-        availability &&
-        typeof availability.scope === "string" &&
-        availability.status === "known" &&
-        availability.boundConflict === undefined &&
-        Array.isArray(availability.boundedBy) &&
-        availability.boundedBy.length > 0 &&
-        availability.boundedBy.every(
-            (id) =>
-                typeof id === "string" &&
-                !entry.state.untrustedWindowIds?.includes(id) &&
-                entry.windows.some((window) => window?.id === id && window.shareOf === undefined)
-        ) &&
-        ["exhausted_now", "through_reset", "projected_exhaustion"].includes(availability.runway?.status ?? "") &&
-        (availability.runway?.status !== "exhausted_now" ||
-            (typeof availability.runway.limitingWindowId === "string" && availability.boundedBy.includes(availability.runway.limitingWindowId)))
+    if (!availability || typeof availability.scope !== "string" || availability.status !== "known" || availability.boundConflict !== undefined) {
+        return false;
+    }
+    const runwayStatus = availability.runway?.status;
+    if (
+        runwayStatus === undefined ||
+        !AUTHORITATIVE_RUNWAY_STATUSES.has(runwayStatus) ||
+        !Array.isArray(availability.boundedBy) ||
+        availability.boundedBy.length === 0
+    ) {
+        return false;
+    }
+    if (
+        runwayStatus === "exhausted_now" &&
+        (typeof availability.runway?.limitingWindowId !== "string" || !availability.boundedBy.includes(availability.runway.limitingWindowId))
+    ) {
+        return false;
+    }
+    return availability.boundedBy.every(
+        (id) =>
+            typeof id === "string" &&
+            !entry.state.untrustedWindowIds?.includes(id) &&
+            entry.windows.some((window) => window?.id === id && window.shareOf === undefined)
     );
 }
 
 export function authoritativeExhaustion(entry: QuotaAxiProvider, availability: QuotaAvailability): ProviderQuotaExhaustion | null {
-    if (!isAuthoritativeQuotaScope(entry, availability)) return null;
-    const limitingWindowId = availability.runway?.limitingWindowId;
-    if (typeof limitingWindowId !== "string" || availability.runway?.status !== "exhausted_now" || !availability.boundedBy.includes(limitingWindowId))
+    const limitingWindowId = availability?.runway?.limitingWindowId;
+    if (typeof limitingWindowId !== "string" || availability?.runway?.status !== "exhausted_now" || !isAuthoritativeQuotaScope(entry, availability)) {
         return null;
+    }
     return { scope: availability.scope, limitingWindowId };
 }
 
@@ -271,6 +280,12 @@ export function quotaEntryForCandidate(report: QuotaAxiReport | null, provider: 
 }
 
 const MINIMAX_MODEL_RE = /^minimax-m[0-9]/u;
+const CLAUDE_MODEL_SCOPE_MATCHERS: ReadonlyMap<string, { readonly family: string; readonly pattern: RegExp }> = new Map(
+    (["opus", "sonnet", "haiku", "fable"] as const).map((family) => [
+        `model:${family}`,
+        { family, pattern: new RegExp(`^claude-(?:[0-9]+-)?${family}(?:-|$)`, "u") }
+    ])
+);
 
 /**
 Model scope names are vendor-owned; match only established families.
@@ -281,10 +296,8 @@ function doesScopeCoverCandidate(provider: string, model: string, exhaustion: Pr
     if (isProviderWideRoutingScope(scope)) return true;
     const normalized = model.toLowerCase();
     if (provider === "claude") {
-        return ["opus", "sonnet", "haiku", "fable"].some(
-            (family) =>
-                scope === `model:${family}` && (normalized === family || new RegExp(`^claude-(?:[0-9]+-)?${family}(?:-|$)`, "u").test(normalized))
-        );
+        const matcher = CLAUDE_MODEL_SCOPE_MATCHERS.get(scope);
+        return matcher !== undefined && (normalized === matcher.family || matcher.pattern.test(normalized));
     }
     if (provider === "minimax") return scope === "model:general" && MINIMAX_MODEL_RE.test(normalized);
     return scope === `model:${normalized}`;

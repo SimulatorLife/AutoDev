@@ -3,7 +3,10 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import test from "node:test";
 
+import { CONTROL_API_CONTRACT, CONTROL_API_CONTRACT_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { getDefaultPlaytestRunControl } from "@simulatorlife/autodev-runtime/playtesting";
+
+const CONTRACT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
 
 test("control-only listener exposes only authenticated Control API routes", async () => {
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -12,7 +15,7 @@ test("control-only listener exposes only authenticated Control API routes", asyn
     process.env.AUTODEV_CONTROL_API_TOKEN = "control-listener-test-token-0123456789abcdef";
     process.env.AUTODEV_CONTROL_VIEWERS = "control-viewer";
     process.env.AUTODEV_CONTROL_OPERATORS = "";
-    const { createControlApiServer } = await import("@simulatorlife/autodev-runtime/router/server");
+    const { createControlApiServer } = await import("@simulatorlife/autodev-runtime/router/server-api");
     const server = createControlApiServer();
     try {
         server.listen(0, "127.0.0.1");
@@ -20,17 +23,22 @@ test("control-only listener exposes only authenticated Control API routes", asyn
         const address = server.address();
         assert.ok(address && typeof address === "object");
         const baseUrl = `http://127.0.0.1:${address.port}`;
-        const rejected = await fetch(`${baseUrl}/control/providers`);
+        const rejected = await fetch(`${baseUrl}${CONTRACT_OPERATION_PATH}`);
         assert.equal(rejected.status, 401);
-        const allowed = await fetch(`${baseUrl}/control/providers`, {
+        const allowed = await fetch(`${baseUrl}${CONTRACT_OPERATION_PATH}`, {
             headers: {
                 authorization: "Bearer control-listener-test-token-0123456789abcdef",
                 "x-autodev-actor": "control-viewer"
             }
         });
         assert.equal(allowed.status, 200);
-        const body = (await allowed.json()) as { schema?: string };
-        assert.equal(body.schema, "autodev-control-providers-v5");
+        const body = (await allowed.json()) as {
+            readonly ok?: boolean;
+            readonly data?: { readonly schema?: string; readonly version?: number };
+        };
+        assert.equal(body.ok, true);
+        assert.equal(body.data?.schema, CONTROL_API_CONTRACT.schema);
+        assert.equal(body.data?.version, CONTROL_API_CONTRACT.version);
         const nonControl = await fetch(`${baseUrl}/v1/responses`);
         assert.equal(nonControl.status, 404);
     } finally {
@@ -73,18 +81,24 @@ test("OpenLIT mode starts a separate listener that cannot serve model routes", a
     process.env.AUTODEV_CONTROL_OPERATORS = "";
     let server: Server | undefined;
     try {
-        const { startRouterServer } = await import("@simulatorlife/autodev-runtime/router/server");
-        server = startRouterServer(0, "127.0.0.1");
+        const { startRouterServer } = await import("@simulatorlife/autodev-runtime/router/server-api");
+        server = startRouterServer({ port: 0, host: "127.0.0.1" });
         await once(server, "listening");
 
         const baseUrl = `http://127.0.0.1:${controlPort}`;
-        const authorized = await fetch(`${baseUrl}/control/providers`, {
+        const authorized = await fetch(`${baseUrl}${CONTRACT_OPERATION_PATH}`, {
             headers: {
                 authorization: "Bearer integrated-control-listener-token-0123456789",
                 "x-autodev-actor": "control-viewer"
             }
         });
         assert.equal(authorized.status, 200);
+        const body = (await authorized.json()) as {
+            readonly ok?: boolean;
+            readonly data?: { readonly schema?: string };
+        };
+        assert.equal(body.ok, true);
+        assert.equal(body.data?.schema, CONTROL_API_CONTRACT.schema);
         const excluded = await fetch(`${baseUrl}/v1/responses`);
         assert.equal(excluded.status, 404);
     } finally {
@@ -108,7 +122,7 @@ test("OpenLIT mode starts a separate listener that cannot serve model routes", a
 });
 
 test("router listener close shuts down the shared Playtest run owner exactly once", async () => {
-    const { startRouterServer } = await import("@simulatorlife/autodev-runtime/router/server");
+    const { startRouterServer } = await import("@simulatorlife/autodev-runtime/router/server-api");
     const owner = getDefaultPlaytestRunControl();
     const originalShutdown = owner.shutdown;
     let shutdownCount = 0;
@@ -117,7 +131,7 @@ test("router listener close shuts down the shared Playtest run owner exactly onc
     };
     let server: Server | undefined;
     try {
-        server = startRouterServer(0, "127.0.0.1");
+        server = startRouterServer({ port: 0, host: "127.0.0.1" });
         await once(server, "listening");
         const closed = once(server, "close");
         server.close();
@@ -143,8 +157,8 @@ test("router server removes its process handlers with the listener", async () =>
     let server: Server | undefined;
 
     try {
-        const { startRouterServer } = await import("@simulatorlife/autodev-runtime/router/server");
-        server = startRouterServer(0, "127.0.0.1");
+        const { startRouterServer } = await import("@simulatorlife/autodev-runtime/router/server-api");
+        server = startRouterServer({ port: 0, host: "127.0.0.1" });
         await once(server, "listening");
 
         const closed = once(server, "close");

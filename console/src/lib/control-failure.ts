@@ -1,3 +1,5 @@
+import { firstQueryValue, type RawQueryValue } from "./routes.ts";
+
 /**
 One vocabulary for "this mutation did not land".
 
@@ -92,12 +94,11 @@ The refusal reason a redirect carried, or `undefined` when it carried none or
 carried something this build does not recognise. An unrecognised value is
 treated as absent rather than rendered: the generic notice is still true.
 */
-export function readControlRefusal(raw: string | readonly string[] | undefined): ControlRefusalReason | undefined {
-    const value = Array.isArray(raw) ? raw[0] : raw;
+export function readControlRefusal(raw: RawQueryValue): ControlRefusalReason | undefined {
+    const value = firstQueryValue(raw);
     return (CONTROL_REFUSAL_REASONS as readonly string[]).includes(value ?? "") ? (value as ControlRefusalReason) : undefined;
 }
 
-export function isControlFailure(raw: string | readonly string[] | undefined): boolean {
-    const value = Array.isArray(raw) ? raw[0] : raw;
-    return value === CONTROL_FAILED_VALUE;
+export function isControlFailure(raw: RawQueryValue): boolean {
+    return firstQueryValue(raw) === CONTROL_FAILED_VALUE;
 }

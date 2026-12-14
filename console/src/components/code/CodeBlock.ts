@@ -1,6 +1,6 @@
 import React from "react";
 
-import { VERBATIM_DATA_ATTRIBUTE, VERBATIM_DATA_VALUE } from "../ui/verbatim.ts";
+import { VERBATIM_DATA_ATTRIBUTE, VERBATIM_DATA_VALUE } from "../ui/text-classes.ts";
 
 /**
 The Console's code and config surfaces.

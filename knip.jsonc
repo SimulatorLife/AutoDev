@@ -26,7 +26,7 @@
             // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it
             // through runtime/package.json with createRequire.
             // semantic-release loads the npm plugin and preset by runtime string.
-            "ignoreDependencies": ["@jackwener/opencli", "@semantic-release/npm", "conventional-changelog-conventionalcommits", "prettier"],
+            "ignoreDependencies": ["@jackwener/opencli", "@semantic-release/npm", "conventional-changelog-conventionalcommits"],
             // System tools installed outside pnpm.
             "ignoreBinaries": ["actionlint", "shellcheck"]
         },

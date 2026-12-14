@@ -8,12 +8,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { didHandleControlApiRequest } from "@simulatorlife/autodev-runtime/control-api";
 import { didLoadRouterState, setDefaultPersistenceManager } from "@simulatorlife/autodev-runtime/router/persistence";
 import { ROUTING_POLICY as routing } from "@simulatorlife/autodev-runtime/router/routing-state";
+import { SHARED_XACPX_SESSION_MANAGER } from "@simulatorlife/autodev-runtime/xacpx/http";
 
 import { POST as postProviderRole } from "../../console/app/api/providers/[provider]/roles/[role]/route.ts";
 import { POST as postProviderEnabled } from "../../console/app/api/providers/[provider]/route.ts";
+import { readControlApiModelCatalog } from "../../runtime/src/control-api/model-catalog.ts";
+import { readControlApiProviderCatalogSnapshot } from "../../runtime/src/control-api/provider-catalog.ts";
+import { createProviderRoutingRpcHandler } from "../../runtime/src/control-api/provider-routing-mutations.ts";
+import { PROVIDER_ROUTING_OPERATION_NAME } from "../../runtime/src/operations/autodev.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
+import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
 
 /**
 A role change made in the Console reaches routing, is persisted, and is
@@ -98,11 +106,32 @@ async function setProviderDisabled(isDisabled: boolean): Promise<string> {
     return response.headers.get("location") ?? "";
 }
 
+async function startRoutingIpcForTest(context: test.TestContext): Promise<void> {
+    const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
+    const socketDirectory = createShortTemporaryDirectory("role-persist-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = join(socketDirectory, "xacpx.sock");
+    const orchestration = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        manager: SHARED_XACPX_SESSION_MANAGER,
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        readModelCatalog: readControlApiModelCatalog,
+        updateProviderRouting: createProviderRoutingRpcHandler((role) => SHARED_XACPX_SESSION_MANAGER.providerInventory(role))
+    });
+    process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
+    context.after(async () => {
+        if (previousSocket === undefined) delete process.env.XACPX_ORCHESTRATION_SOCKET;
+        else process.env.XACPX_ORCHESTRATION_SOCKET = previousSocket;
+        await orchestration.close();
+        rmSync(socketDirectory, { recursive: true, force: true });
+    });
+}
+
 test("a Console role change reaches routing, is persisted, and survives restarts", async (t) => {
     const saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
     const directory = mkdtempSync(join(tmpdir(), "autodev-role-persistence-"));
     const stateFile = join(directory, "codex-router-state.json");
     const prior = routing.runtimeState();
+    await startRoutingIpcForTest(t);
     const server: Server = createServer((request, response) => {
         void didHandleControlApiRequest(request, response, new URL(request.url ?? "/", "http://127.0.0.1").pathname);
     });
@@ -185,6 +214,7 @@ test("a role change that cannot be persisted is not left steering routing", asyn
         priority: 1,
         model: "claude-opus-5-5"
     });
+    await startRoutingIpcForTest(t);
     const server: Server = createServer((request, response) => {
         void didHandleControlApiRequest(request, response, new URL(request.url ?? "/", "http://127.0.0.1").pathname);
     });
@@ -197,14 +227,14 @@ test("a role change that cannot be persisted is not left steering routing", asyn
         if (saved === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = saved;
     });
-    const reply = await fetch(`http://127.0.0.1:${port}/control/providers/claude/roles/orchestrator`, {
+    const reply = await fetch(`http://127.0.0.1:${port}${CONTROL_API_OPERATIONS_PATH}/${PROVIDER_ROUTING_OPERATION_NAME}`, {
         method: "PATCH",
         headers: {
             authorization: `Bearer ${SERVICE_TOKEN}`,
             "x-autodev-actor": "autodev-local",
             "content-type": "application/json"
         },
-        body: JSON.stringify({ priority: "disabled", model: "claude-opus-5-5" })
+        body: JSON.stringify({ provider: "claude", scope: "orchestrator", priority: "disabled", model: "claude-opus-5-5" })
     });
     assert.equal(reply.status, 500);
     assert.equal(routing.assignmentFor("claude", "orchestrator")?.priority, 1);

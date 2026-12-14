@@ -589,11 +589,10 @@ function ensureGlobalGitExcludes(options: MaterializeOptions): void {
     const existing = doesFileExist(excludesFile) ? readFileSync(excludesFile, "utf8") : "";
     const existingLines = new Set(existing.split(LINE_SPLIT_PATTERN));
     const missing = UNIVERSAL_GIT_EXCLUDES.filter((p) => !existingLines.has(p));
-    if (missing.length > 0) {
-        const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
-        const header = "# AutoDev universal exclusions (CodeGraphContext, Repomix, and caches)\n";
-        atomicWriteSync(excludesFile, `${existing}${prefix}${header}${missing.join("\n")}\n`);
-    }
+    if (missing.length === 0) return;
+    const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
+    const header = "# AutoDev universal exclusions (CodeGraphContext, Repomix, and caches)\n";
+    atomicWriteSync(excludesFile, `${existing}${prefix}${header}${missing.join("\n")}\n`);
 }
 
 function ensureGlobalRepomixConfig(options: MaterializeOptions): void {
@@ -673,6 +672,19 @@ def find_global_gitignore() -> Optional[Path]:
     return None
 `;
 
+function replaceExactBlock(content: string, search: string, replacement: string): string {
+    const index = content.indexOf(search);
+    if (index === -1) return content;
+    return `${content.slice(0, index)}${replacement}${content.slice(index + search.length)}`;
+}
+
+function updateTextFile(filePath: string, transform: (content: string) => string): void {
+    if (!doesFileExist(filePath)) return;
+    const original = readFileSync(filePath, "utf8");
+    const updated = transform(original);
+    if (updated !== original) atomicWriteSync(filePath, updated);
+}
+
 function insertAfterDefaultIgnorePatterns(content: string, addition: string): string {
     const index = content.indexOf("DEFAULT_IGNORE_PATTERNS = [");
     if (index === -1) return content;
@@ -681,127 +693,126 @@ function insertAfterDefaultIgnorePatterns(content: string, addition: string): st
 }
 
 function patchCodeGraphContextConstants(codeGraphContextDirectory: string): void {
-    const constantsFile = path.join(codeGraphContextDirectory, "tools", "indexing", "constants.py");
-    if (!doesFileExist(constantsFile)) return;
-    const original = readFileSync(constantsFile, "utf8");
-    let content = original;
-    if (!content.includes("repomix-output.*")) {
-        content = insertAfterDefaultIgnorePatterns(
-            content,
-            '\n    # Repomix outputs\n    "repomix-output.*",\n    ".repomix-output.*",\n    "repomix-output-*/",\n    ".repomix/",\n'
-        );
-    }
-    if (!content.includes("CGC_REPORT.md")) {
-        content = insertAfterDefaultIgnorePatterns(
-            content,
-            '\n    # CGC Report artifacts\n    "CGC_REPORT.md",\n    "CGC_REPORT*.md",\n    "cgc_report.md",\n    "cgc_report*.md",\n'
-        );
-    }
-    if (content !== original) atomicWriteSync(constantsFile, content);
+    updateTextFile(path.join(codeGraphContextDirectory, "tools", "indexing", "constants.py"), (original) => {
+        let content = original;
+        if (!content.includes("repomix-output.*")) {
+            content = insertAfterDefaultIgnorePatterns(
+                content,
+                '\n    # Repomix outputs\n    "repomix-output.*",\n    ".repomix-output.*",\n    "repomix-output-*/",\n    ".repomix/",\n'
+            );
+        }
+        if (!content.includes("CGC_REPORT.md")) {
+            content = insertAfterDefaultIgnorePatterns(
+                content,
+                '\n    # CGC Report artifacts\n    "CGC_REPORT.md",\n    "CGC_REPORT*.md",\n    "cgc_report.md",\n    "cgc_report*.md",\n'
+            );
+        }
+        return content;
+    });
 }
 
 function patchCodeGraphContextIgnore(codeGraphContextDirectory: string): void {
-    const cgcignoreFile = path.join(codeGraphContextDirectory, "core", "cgcignore.py");
-    if (!doesFileExist(cgcignoreFile)) return;
-    const cgcCode = readFileSync(cgcignoreFile, "utf8");
-    if (cgcCode.includes("find_global_cgcignore")) return;
-    const buildPos = cgcCode.indexOf("def build_ignore_spec(");
-    if (buildPos === -1) return;
-    atomicWriteSync(cgcignoreFile, `${cgcCode.slice(0, buildPos)}${CGC_GLOBAL_HELPERS_PATCH}\n${cgcCode.slice(buildPos)}`);
+    updateTextFile(path.join(codeGraphContextDirectory, "core", "cgcignore.py"), (cgcCode) => {
+        if (cgcCode.includes("find_global_cgcignore")) return cgcCode;
+        const buildPos = cgcCode.indexOf("def build_ignore_spec(");
+        if (buildPos === -1) return cgcCode;
+        return `${cgcCode.slice(0, buildPos)}${CGC_GLOBAL_HELPERS_PATCH}\n${cgcCode.slice(buildPos)}`;
+    });
+}
+
+const FALKOR_WORKER_UPSTREAM_TARGET =
+    '        except Exception as e:\n            logger.error(\n                f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "';
+
+const FALKOR_WORKER_PRIOR_PATCH = [
+    "        except Exception as e:",
+    "            try:",
+    "                from redis import Redis",
+    '                Redis(host="127.0.0.1", port=port, password=os.getenv("FALKORDB_PASSWORD") or None).shutdown(save=True)',
+    "                time.sleep(0.3)",
+    "            except Exception:",
+    "                pass",
+    '            if is_port_in_use("127.0.0.1", port):',
+    "                logger.error(",
+    '                    f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "'
+].join("\n");
+
+const FALKOR_WORKER_PATCH = [
+    "        except Exception as e:",
+    "            from redis import Redis",
+    '            for pw in dict.fromkeys((os.getenv("FALKORDB_PASSWORD") or None, None)):',
+    "                try:",
+    '                    Redis(host="127.0.0.1", port=port, password=pw).shutdown(save=True)',
+    "                    time.sleep(0.3)",
+    "                    break",
+    "                except Exception:",
+    "                    pass",
+    '            if is_port_in_use("127.0.0.1", port):',
+    "                logger.error(",
+    '                    f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "'
+].join("\n");
+
+const FALKOR_WORKER_TRAILING_UPSTREAM = '                f"Underlying error: {e}"\n            )\n            sys.exit(1)';
+const FALKOR_WORKER_TRAILING_INDENTED = '                    f"Underlying error: {e}"\n                )\n                sys.exit(1)';
+
+// FalkorDB Lite's range index loses lookups for integer 0 after an RDB
+// save/reload. Indexing `occurrence_index` (0 for every non-colliding
+// symbol) therefore breaks subsequent `MATCH (n:<Label> {...,
+// occurrence_index: row.occurrence_index})` linking passes, leaving files
+// with zero `(File)-[:CONTAINS]->(Function|Class|...)` and zero
+// `Parameter` edges. Keep `(name, path, line_number)` indexed and drop any
+// persisted `occurrence_index` range index on FalkorDB.
+const FALKOR_SCHEMA_UPSTREAM_TARGET = [
+    "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
+    "                    ddl.run(",
+    '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
+    '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number, {_var}.occurrence_index)"',
+    "                    )"
+].join("\n");
+
+const FALKOR_SCHEMA_PATCH = [
+    "                try:",
+    "                    _falkor_indexed = {",
+    '                        row.get("label"): set(row.get("properties") or [])',
+    '                        for row in session.run("CALL db.indexes()").data()',
+    "                    }",
+    "                except Exception:",
+    "                    _falkor_indexed = {}",
+    "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
+    '                    if "occurrence_index" in _falkor_indexed.get(_label, ()):',
+    "                        ddl.run(",
+    '                            f"DROP INDEX FOR ({_var}:{_label}) "',
+    '                            f"ON ({_var}.occurrence_index)"',
+    "                        )",
+    "                    ddl.run(",
+    '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
+    '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number)"',
+    "                    )"
+].join("\n");
+
+function patchFalkorWorkerSource(original: string): string {
+    if (original.includes(FALKOR_WORKER_PRIOR_PATCH)) {
+        return replaceExactBlock(original, FALKOR_WORKER_PRIOR_PATCH, FALKOR_WORKER_PATCH);
+    }
+    if (!original.includes(FALKOR_WORKER_UPSTREAM_TARGET) || original.includes("for pw in dict.fromkeys(")) {
+        return original;
+    }
+    const patched = replaceExactBlock(original, FALKOR_WORKER_UPSTREAM_TARGET, FALKOR_WORKER_PATCH);
+    return replaceExactBlock(patched, FALKOR_WORKER_TRAILING_UPSTREAM, FALKOR_WORKER_TRAILING_INDENTED);
+}
+
+function patchFalkorSchemaSource(original: string): string {
+    if (!original.includes(FALKOR_SCHEMA_UPSTREAM_TARGET) || original.includes("DROP INDEX FOR ({_var}:{_label})")) {
+        return original;
+    }
+    return replaceExactBlock(original, FALKOR_SCHEMA_UPSTREAM_TARGET, FALKOR_SCHEMA_PATCH);
 }
 
 export function patchCodeGraphContextFalkorDatabase(codeGraphContextDirectory: string): void {
-    const databaseFalkorFile = path.join(codeGraphContextDirectory, "core", "database_falkordb.py");
-    if (doesFileExist(databaseFalkorFile)) {
-        const original = readFileSync(databaseFalkorFile, "utf8");
-        const updated = original.replace("atexit.register(self.shutdown)", "atexit.register(self.close_driver)");
-        if (updated !== original) atomicWriteSync(databaseFalkorFile, updated);
-    }
-    const workerFile = path.join(codeGraphContextDirectory, "core", "falkor_worker.py");
-    if (doesFileExist(workerFile)) {
-        const original = readFileSync(workerFile, "utf8");
-        const upstreamTarget =
-            '        except Exception as e:\n            logger.error(\n                f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "';
-        const previousPatch = [
-            "        except Exception as e:",
-            "            try:",
-            "                from redis import Redis",
-            '                Redis(host="127.0.0.1", port=port, password=os.getenv("FALKORDB_PASSWORD") or None).shutdown(save=True)',
-            "                time.sleep(0.3)",
-            "            except Exception:",
-            "                pass",
-            '            if is_port_in_use("127.0.0.1", port):',
-            "                logger.error(",
-            '                    f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "'
-        ].join("\n");
-        const replacement = [
-            "        except Exception as e:",
-            "            from redis import Redis",
-            '            for pw in dict.fromkeys((os.getenv("FALKORDB_PASSWORD") or None, None)):',
-            "                try:",
-            '                    Redis(host="127.0.0.1", port=port, password=pw).shutdown(save=True)',
-            "                    time.sleep(0.3)",
-            "                    break",
-            "                except Exception:",
-            "                    pass",
-            '            if is_port_in_use("127.0.0.1", port):',
-            "                logger.error(",
-            '                    f"Port {port} is already occupied by another service and cannot be reused by FalkorDB. "'
-        ].join("\n");
-        if (original.includes(previousPatch)) {
-            const updated = original.replace(previousPatch, replacement);
-            if (updated !== original) atomicWriteSync(workerFile, updated);
-        } else if (original.includes(upstreamTarget) && !original.includes("for pw in dict.fromkeys(")) {
-            const updated = original
-                .replace(upstreamTarget, replacement)
-                .replace(
-                    '                f"Underlying error: {e}"\n            )\n            sys.exit(1)',
-                    '                    f"Underlying error: {e}"\n                )\n                sys.exit(1)'
-                );
-            if (updated !== original) atomicWriteSync(workerFile, updated);
-        }
-    }
-    // FalkorDB Lite's range index loses lookups for integer 0 after an RDB
-    // save/reload. Indexing `occurrence_index` (0 for every non-colliding
-    // symbol) therefore breaks subsequent `MATCH (n:<Label> {...,
-    // occurrence_index: row.occurrence_index})` linking passes, leaving files
-    // with zero `(File)-[:CONTAINS]->(Function|Class|...)` and zero
-    // `Parameter` edges. Keep `(name, path, line_number)` indexed and drop any
-    // persisted `occurrence_index` range index on FalkorDB.
-    const schemaFile = path.join(codeGraphContextDirectory, "tools", "indexing", "schema.py");
-    if (doesFileExist(schemaFile)) {
-        const original = readFileSync(schemaFile, "utf8");
-        const upstreamSchemaTarget = [
-            "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
-            "                    ddl.run(",
-            '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
-            '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number, {_var}.occurrence_index)"',
-            "                    )"
-        ].join("\n");
-        const schemaReplacement = [
-            "                try:",
-            "                    _falkor_indexed = {",
-            '                        row.get("label"): set(row.get("properties") or [])',
-            '                        for row in session.run("CALL db.indexes()").data()',
-            "                    }",
-            "                except Exception:",
-            "                    _falkor_indexed = {}",
-            "                for _label, _var in POSITIONAL_IDENTITY_LABELS.items():",
-            '                    if "occurrence_index" in _falkor_indexed.get(_label, ()):',
-            "                        ddl.run(",
-            '                            f"DROP INDEX FOR ({_var}:{_label}) "',
-            '                            f"ON ({_var}.occurrence_index)"',
-            "                        )",
-            "                    ddl.run(",
-            '                        f"CREATE INDEX IF NOT EXISTS FOR ({_var}:{_label}) "',
-            '                        f"ON ({_var}.name, {_var}.path, {_var}.line_number)"',
-            "                    )"
-        ].join("\n");
-        if (original.includes(upstreamSchemaTarget) && !original.includes("DROP INDEX FOR ({_var}:{_label})")) {
-            const updated = original.replace(upstreamSchemaTarget, schemaReplacement);
-            if (updated !== original) atomicWriteSync(schemaFile, updated);
-        }
-    }
+    updateTextFile(path.join(codeGraphContextDirectory, "core", "database_falkordb.py"), (original) =>
+        replaceExactBlock(original, "atexit.register(self.shutdown)", "atexit.register(self.close_driver)")
+    );
+    updateTextFile(path.join(codeGraphContextDirectory, "core", "falkor_worker.py"), patchFalkorWorkerSource);
+    updateTextFile(path.join(codeGraphContextDirectory, "tools", "indexing", "schema.py"), patchFalkorSchemaSource);
 }
 
 function ensureCodeGraphContextPackagePatches(home: string): void {
@@ -1474,7 +1485,7 @@ export function materializeCommands(options: Pick<MaterializeOptions, "repositor
             if ((error as NodeJS.ErrnoException).code === "ENOENT" && codexCommands.length === 0) {
                 projectedFiles = [];
             } else if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-                throw new Error(`rulesync did not generate $CODEX_HOME/prompts under $HOME=${projectedHome}`);
+                throw new Error(`rulesync did not generate $CODEX_HOME/prompts under $HOME=${projectedHome}`, { cause: error });
             } else {
                 throw error;
             }
@@ -2256,7 +2267,10 @@ function isSymlink(filePath: string): boolean {
     }
 }
 
-if (isEntryPoint(import.meta.url)) {
+/**
+The installer's entrypoint: the environment names the installation to make.
+*/
+function materializeFromEnvironment(): void {
     try {
         const environment = process.env;
         const repositoryRoot = environment.AUTODEV_REPO_ROOT ?? path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
@@ -2275,4 +2289,8 @@ if (isEntryPoint(import.meta.url)) {
         writeErrorLine(`install-materializer: ${errorMessage(error)}`);
         process.exitCode = 1;
     }
+}
+
+if (isEntryPoint(import.meta.url)) {
+    materializeFromEnvironment();
 }

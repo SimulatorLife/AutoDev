@@ -33,8 +33,10 @@ import { EvaluationSourceUnavailableError } from "@simulatorlife/autodev-data";
 import { Cli, Openapi, z } from "incur";
 
 import { agentEnablementView } from "../src/control-api/agents-catalog.ts";
+import { readControlApiModelCatalog } from "../src/control-api/model-catalog.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { type AutoDevelopmentOperationAudit, didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
+import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import {
@@ -1547,7 +1549,9 @@ test("provider catalogs use authenticated Incur operations", async () => {
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
         discoveryOnly: true,
-        manager: createScriptedAcpManager(async () => "unused")
+        manager: createScriptedAcpManager(async () => "unused"),
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        readModelCatalog: readControlApiModelCatalog
     });
     process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
 

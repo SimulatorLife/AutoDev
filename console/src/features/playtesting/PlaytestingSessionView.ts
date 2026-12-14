@@ -2,6 +2,7 @@ import type {
     ControlApiPlaytestingEpisodeDetailResponse,
     PlaytestDiscoverySessionReview,
     PlaytestEpisode,
+    PlaytestingReadWindowOutput,
     PlaytestJsonValue,
     PlaytestPlayerEvidenceReference,
     PlaytestReviewClaim,
@@ -27,10 +28,10 @@ import {
     MONO_VALUE_CLASS,
     MUTED_BODY_CLASS,
     MUTED_META_CLASS,
-    SECTION_LABEL_CLASS
+    SECTION_LABEL_CLASS,
+    VERBATIM_DATA_ATTRIBUTE,
+    VERBATIM_DATA_VALUE
 } from "../../components/ui/text-classes.ts";
-import { VERBATIM_DATA_ATTRIBUTE, VERBATIM_DATA_VALUE } from "../../components/ui/verbatim.ts";
-import type { PlaytestingReadWindowOutput } from "../../lib/server/control-api.ts";
 import {
     defaultEpisodeInspectionStep,
     durationLabel,

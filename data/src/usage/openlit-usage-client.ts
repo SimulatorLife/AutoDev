@@ -288,6 +288,14 @@ export class OpenLITUsageClient {
         return this.timeoutMs;
     }
 
+    private jsonRequestHeaders(hasJsonBody = false): Record<string, string> {
+        return {
+            Authorization: `Bearer ${this.serviceToken}`,
+            Accept: "application/json",
+            ...(hasJsonBody && { "Content-Type": "application/json" })
+        };
+    }
+
     private async fetchWithTimeout(url: string, init: Omit<RequestInit, "signal">, options?: OpenLITUsageRequestOptions): Promise<Response> {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), this.resolveTimeoutMs(options));
@@ -301,6 +309,48 @@ export class OpenLITUsageClient {
         }
     }
 
+    private async postScopedUsage<T>(
+        apiPath: string,
+        payload: Record<string, unknown>,
+        parse: (body: unknown) => { readonly status: "unavailable" } | { readonly status: "observed"; readonly data: T } | null,
+        options?: OpenLITUsageRequestOptions
+    ): Promise<
+        | { readonly kind: "ok"; readonly data: T }
+        | { readonly kind: typeof OPENLIT_INVALID_RESPONSE_KIND }
+        | { readonly kind: "unavailable" }
+        | { readonly kind: "unauthorized"; readonly status: number }
+        | { readonly kind: typeof OPENLIT_HTTP_ERROR_KIND; readonly status: number }
+    > {
+        try {
+            const response = await this.fetchWithTimeout(
+                `${this.baseUrl}${apiPath}`,
+                {
+                    method: "POST",
+                    headers: this.jsonRequestHeaders(true),
+                    body: JSON.stringify(payload),
+                    cache: "no-store"
+                },
+                options
+            );
+            if (response.status === 401 || response.status === 403) {
+                return { kind: "unauthorized", status: response.status };
+            }
+            let body: unknown;
+            try {
+                body = await response.json();
+            } catch {
+                return response.ok ? { kind: OPENLIT_INVALID_RESPONSE_KIND } : { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
+            }
+            const parsed = parse(body);
+            if (parsed?.status === "unavailable") return { kind: "unavailable" };
+            if (!response.ok) return { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
+            if (!parsed) return { kind: OPENLIT_INVALID_RESPONSE_KIND };
+            return { kind: "ok", data: parsed.data };
+        } catch {
+            return { kind: "unavailable" };
+        }
+    }
+
     async queryTrace(spanId: string, options?: OpenLITUsageRequestOptions): Promise<OpenLITTraceResult> {
         if (!isOpenTelemetrySpanId(spanId)) return { kind: "invalid-span-id" };
 
@@ -309,10 +359,7 @@ export class OpenLITUsageClient {
                 `${this.baseUrl}${TRACE_DETAIL_API_PATH}/${encodeURIComponent(spanId)}`,
                 {
                     method: "GET",
-                    headers: {
-                        Authorization: `Bearer ${this.serviceToken}`,
-                        Accept: "application/json"
-                    }
+                    headers: this.jsonRequestHeaders()
                 },
                 options
             );
@@ -347,108 +394,56 @@ export class OpenLITUsageClient {
   carries the exact `total`, the `hasMore` flag, and the session's whole
   cost estimate rather than this page's.
   */
-    async querySession(
+    querySession(
         sessionId: unknown,
         selection: UsageSessionQuerySelection,
         pagination?: UsageSessionSpanPagination,
         options?: OpenLITUsageRequestOptions
     ): Promise<OpenLITSessionResult> {
         const validatedSessionId = safeAutoDevelopmentSessionId(sessionId);
-        if (!validatedSessionId) return { kind: "invalid-session-id" };
+        if (!validatedSessionId) return Promise.resolve({ kind: "invalid-session-id" });
         const page = normalizeSessionSpanPagination(pagination);
 
-        try {
-            const response = await this.fetchWithTimeout(
-                `${this.baseUrl}${SESSION_USAGE_API_PATH}`,
-                {
-                    method: "POST",
-                    headers: {
-                        Authorization: `Bearer ${this.serviceToken}`,
-                        Accept: "application/json",
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        sessionId: validatedSessionId,
-                        range: selection.range,
-                        ...(selection.range === "CUSTOM" && {
-                            customRange: selection.customRange
-                        }),
-                        limit: page.limit,
-                        offset: page.offset,
-                        sortDirection: page.sortDirection
-                    }),
-                    cache: "no-store"
-                },
-                options
-            );
-            if (response.status === 401 || response.status === 403) {
-                return { kind: "unauthorized", status: response.status };
-            }
-            let body: unknown;
-            try {
-                body = await response.json();
-            } catch {
-                return response.ok ? { kind: OPENLIT_INVALID_RESPONSE_KIND } : { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
-            }
-            const parsed = parseOpenLITSessionUsage(body, page);
-            if (parsed?.status === "unavailable") return { kind: "unavailable" };
-            if (!response.ok) return { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
-            if (!parsed) return { kind: OPENLIT_INVALID_RESPONSE_KIND };
-            return { kind: "ok", data: parsed.data };
-        } catch {
-            return { kind: "unavailable" };
-        }
+        return this.postScopedUsage(
+            SESSION_USAGE_API_PATH,
+            {
+                sessionId: validatedSessionId,
+                range: selection.range,
+                ...(selection.range === "CUSTOM" && {
+                    customRange: selection.customRange
+                }),
+                limit: page.limit,
+                offset: page.offset,
+                sortDirection: page.sortDirection
+            },
+            (body) => parseOpenLITSessionUsage(body, page),
+            options
+        );
     }
 
-    async queryGoal(
+    queryGoal(
         query: { readonly goalId: unknown; readonly sessionId?: unknown },
         selection: UsageSessionQuerySelection,
         options?: OpenLITUsageRequestOptions
     ): Promise<OpenLITGoalUsageResult> {
         const { goalId } = query;
-        if (typeof goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(goalId)) return { kind: "invalid-goal-id" };
+        if (typeof goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(goalId)) return Promise.resolve({ kind: "invalid-goal-id" });
         const sessionId = query.sessionId === undefined ? undefined : safeAutoDevelopmentSessionId(query.sessionId);
-        if (sessionId === null && query.sessionId !== undefined) return { kind: "invalid-session-id" };
+        if (sessionId === null && query.sessionId !== undefined) return Promise.resolve({ kind: "invalid-session-id" });
 
-        try {
-            const response = await this.fetchWithTimeout(
-                `${this.baseUrl}${GOAL_USAGE_API_PATH}`,
-                {
-                    method: "POST",
-                    headers: {
-                        Authorization: `Bearer ${this.serviceToken}`,
-                        Accept: "application/json",
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        goalId,
-                        ...(sessionId !== undefined && { sessionId }),
-                        range: selection.range,
-                        ...(selection.range === "CUSTOM" && {
-                            customRange: selection.customRange
-                        })
-                    }),
-                    cache: "no-store"
-                },
-                options
-            );
-            if (response.status === 401 || response.status === 403) {
-                return { kind: "unauthorized", status: response.status };
-            }
-            let body: unknown;
-            try {
-                body = await response.json();
-            } catch {
-                return response.ok ? { kind: OPENLIT_INVALID_RESPONSE_KIND } : { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
-            }
-            const parsed = parseOpenLITGoalUsage(body);
-            if (parsed?.status === "unavailable") return { kind: "unavailable" };
-            if (!response.ok) return { kind: OPENLIT_HTTP_ERROR_KIND, status: response.status };
-            if (!parsed) return { kind: OPENLIT_INVALID_RESPONSE_KIND };
-            return { kind: "ok", data: parsed.data };
-        } catch {
-            return { kind: "unavailable" };
-        }
+        return this.postScopedUsage(
+            GOAL_USAGE_API_PATH,
+            {
+                goalId,
+                ...(sessionId !== undefined && { sessionId }),
+                range: selection.range,
+                ...(selection.range === "CUSTOM" && {
+                    customRange: selection.customRange
+                })
+            },
+            parseOpenLITGoalUsage,
+            options
+        );
     }
 
     async query(selection: UsageFilterSelection, options?: OpenLITUsageRequestOptions): Promise<OpenLITUsageResult> {
@@ -457,11 +452,7 @@ export class OpenLITUsageClient {
                 `${this.baseUrl}${USAGE_API_PATH}`,
                 {
                     method: "POST",
-                    headers: {
-                        Authorization: `Bearer ${this.serviceToken}`,
-                        Accept: "application/json",
-                        "Content-Type": "application/json"
-                    },
+                    headers: this.jsonRequestHeaders(true),
                     body: JSON.stringify({ selection })
                 },
                 options

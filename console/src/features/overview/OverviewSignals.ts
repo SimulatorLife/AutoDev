@@ -9,7 +9,7 @@ import React from "react";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../../components/layout/PageBody.ts";
 import { DETAIL_PANEL_CLASS, NESTED_PANEL_CLASS } from "../../components/layout/Panel.ts";
-import { SessionIdentityLink } from "../../components/navigation/SessionIdentityLink.ts";
+import { SessionIdentityLink } from "../../components/navigation/EntityLink.ts";
 import { NOT_OBSERVED_LABEL, presentValue } from "../../components/status/StatusBadge.ts";
 import { DataTable } from "../../components/tables/DataTable.ts";
 import { liveSessionColumns, redactedSessionLabel, type UsageActiveSessionIdentity } from "../../components/tables/live-session-columns.ts";

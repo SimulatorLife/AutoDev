@@ -149,18 +149,14 @@ import {
     workspaceCatalogUpsertInputSchema,
     type WorkspacePlaytestApproval,
     workspacePlaytestApprovalApproveInputSchema,
-    workspacePlaytestApprovalApproveOutputSchema,
     workspacePlaytestApprovalGetInputSchema,
-    workspacePlaytestApprovalGetOutputSchema,
     workspacePlaytestApprovalRevokeInputSchema,
-    workspacePlaytestApprovalRevokeOutputSchema,
+    controlApiWorkspacePlaytestApprovalResponseSchema,
     type WorkspaceVisualPlaytestTargetApproval,
     workspaceVisualPlaytestTargetApproveInputSchema,
-    workspaceVisualPlaytestTargetApproveOutputSchema,
     workspaceVisualPlaytestTargetRevokeInputSchema,
-    workspaceVisualPlaytestTargetRevokeOutputSchema,
     workspaceVisualPlaytestTargetsListInputSchema,
-    workspaceVisualPlaytestTargetsListOutputSchema
+    controlApiWorkspaceVisualPlaytestTargetsResponseSchema
 } from "@simulatorlife/autodev-core";
 import {
     EvaluationRepository,
@@ -1008,7 +1004,7 @@ function workspaceVisualPlaytestTargetAuditResource(workspaceId: string, targetI
 }
 
 function workspacePlaytestApprovalResponse(workspaceId: string, workspaceEnabled: boolean, approval: WorkspacePlaytestApproval | null) {
-    return workspacePlaytestApprovalGetOutputSchema.parse({
+    return controlApiWorkspacePlaytestApprovalResponseSchema.parse({
         schema: CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
         workspaceId,
         workspaceEnabled,
@@ -1022,7 +1018,7 @@ function workspaceVisualPlaytestTargetsResponse(
     targets: readonly WorkspaceVisualPlaytestTargetApproval[]
 ) {
     const sortedTargets = [...targets].sort((left, right) => left.targetId.localeCompare(right.targetId));
-    return workspaceVisualPlaytestTargetsListOutputSchema.parse({
+    return controlApiWorkspaceVisualPlaytestTargetsResponseSchema.parse({
         schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
         workspaceId,
         workspaceEnabled,
@@ -2133,8 +2129,8 @@ export function createAutoDevelopmentCli({
                 requiredRole: "operator",
                 audit: {
                     action: (input) => {
-                        if (operationInputString(input, "scope") !== undefined) return PROVIDER_CONTROL_AUDIT_ACTIONS.role;
                         if (operationInputString(input, "agentRole") !== undefined) return PROVIDER_CONTROL_AUDIT_ACTIONS.agentModel;
+                        if (operationInputString(input, "scope") !== undefined) return PROVIDER_CONTROL_AUDIT_ACTIONS.role;
                         if (typeof input === "object" && input !== null && !Array.isArray(input) && "enabled" in input) {
                             return PROVIDER_CONTROL_AUDIT_ACTIONS.enabled;
                         }
@@ -2609,7 +2605,7 @@ export function createAutoDevelopmentCli({
                 readOnly: true,
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
-            output: workspacePlaytestApprovalGetOutputSchema,
+            output: controlApiWorkspacePlaytestApprovalResponseSchema,
             mcp: {
                 title: "Get workspace playtesting approval",
                 annotations: READ_ONLY_MCP_ANNOTATIONS
@@ -2651,7 +2647,7 @@ export function createAutoDevelopmentCli({
                 },
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
-            output: workspacePlaytestApprovalApproveOutputSchema,
+            output: controlApiWorkspacePlaytestApprovalResponseSchema,
             mcp: operatorActor
                 ? {
                       title: "Approve workspace Playtesting",
@@ -2711,7 +2707,7 @@ export function createAutoDevelopmentCli({
                             adapterImageDigest: approved.adapterImageDigest
                         }
                     });
-                    return workspacePlaytestApprovalApproveOutputSchema.parse(
+                    return controlApiWorkspacePlaytestApprovalResponseSchema.parse(
                         workspacePlaytestApprovalResponse(options.workspaceId, workspace.enabled, approved)
                     );
                 })
@@ -2735,7 +2731,7 @@ export function createAutoDevelopmentCli({
                 },
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
-            output: workspacePlaytestApprovalRevokeOutputSchema,
+            output: controlApiWorkspacePlaytestApprovalResponseSchema,
             mcp: operatorActor
                 ? {
                       title: "Revoke workspace Playtesting",
@@ -2774,7 +2770,7 @@ export function createAutoDevelopmentCli({
                             reason: options.reason.trim()
                         }
                     });
-                    return workspacePlaytestApprovalRevokeOutputSchema.parse(
+                    return controlApiWorkspacePlaytestApprovalResponseSchema.parse(
                         workspacePlaytestApprovalResponse(options.workspaceId, workspace.enabled, revoked)
                     );
                 })
@@ -2785,7 +2781,7 @@ export function createAutoDevelopmentCli({
                 readOnly: true,
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
-            output: workspaceVisualPlaytestTargetsListOutputSchema,
+            output: controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
             mcp: {
                 title: "List workspace visual Playtesting targets",
                 annotations: READ_ONLY_MCP_ANNOTATIONS
@@ -2830,7 +2826,7 @@ export function createAutoDevelopmentCli({
                 },
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
-            output: workspaceVisualPlaytestTargetApproveOutputSchema,
+            output: controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
             mcp: operatorActor
                 ? {
                       title: "Approve workspace visual Playtesting target",
@@ -2901,7 +2897,7 @@ export function createAutoDevelopmentCli({
                             revision: saved.revision
                         }
                     });
-                    return workspaceVisualPlaytestTargetApproveOutputSchema.parse(
+                    return controlApiWorkspaceVisualPlaytestTargetsResponseSchema.parse(
                         workspaceVisualPlaytestTargetsResponse(options.workspaceId, workspace.enabled, [
                             ...previousTargets.filter((target) => target.targetId !== saved.targetId),
                             saved
@@ -2931,7 +2927,7 @@ export function createAutoDevelopmentCli({
                 },
                 httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
             }),
-            output: workspaceVisualPlaytestTargetRevokeOutputSchema,
+            output: controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
             mcp: operatorActor
                 ? {
                       title: "Revoke workspace visual Playtesting target",
@@ -2972,7 +2968,7 @@ export function createAutoDevelopmentCli({
                             revision: revoked.revision
                         }
                     });
-                    return workspaceVisualPlaytestTargetRevokeOutputSchema.parse(
+                    return controlApiWorkspaceVisualPlaytestTargetsResponseSchema.parse(
                         workspaceVisualPlaytestTargetsResponse(
                             options.workspaceId,
                             workspace.enabled,

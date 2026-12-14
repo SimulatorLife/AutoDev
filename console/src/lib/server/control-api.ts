@@ -168,6 +168,7 @@ import {
     isSessionHookDenialsResponse,
     LOCAL_CONTROL_API_ACTOR,
     PLAYTEST_WORKSPACE_ID_PATTERN,
+    type PlaytestingReadWindowOutput,
     type RecoveryDiagnosticsReportContract,
     recoveryDiagnosticsReportSchema,
     type SessionChangeAttributionReport,
@@ -737,7 +738,6 @@ type PlaytestingReadWindowOperation = AutoDevelopmentOperations["getPlaytestingR
 export type PlaytestingReadWindowQuery = NonNullable<PlaytestingReadWindowOperation["parameters"]["query"]> & {
     readonly workspaceId: string;
 };
-export type PlaytestingReadWindowOutput = PlaytestingReadWindowOperation["responses"][200]["content"]["application/json"]["data"];
 type PlaytestingRunOperation = AutoDevelopmentOperations["postPlaytestingRun"];
 type PlaytestingLookupRequestOperation = AutoDevelopmentOperations["postPlaytestingLookupRequest"];
 type PlaytestingWaitOperation = AutoDevelopmentOperations["postPlaytestingWait"];
@@ -1906,6 +1906,31 @@ type UpdateWorkspaceCatalogEntryOperation = AutoDevelopmentOperations["patchUpda
 export type UpdateWorkspaceCatalogEntryInput = UpdateWorkspaceCatalogEntryOperation["requestBody"]["content"]["application/json"];
 export type UpdateWorkspaceCatalogEntryResponse = UpdateWorkspaceCatalogEntryOperation["responses"][200]["content"]["application/json"]["data"];
 
+function expectedProviderRoutingContract(request: ProviderRoutingUpdateInput) {
+    if (request.agentRole !== undefined) {
+        return {
+            schema: controlApiProviderAgentModelPatchResponseSchema,
+            what: "provider agent-model mutation",
+            contract: "autodev-control-provider-agent-model-v1",
+            code: "autodev_control_api_invalid_provider_agent_model_response"
+        };
+    }
+    if (request.scope !== undefined) {
+        return {
+            schema: controlApiProviderRolePatchResponseSchema,
+            what: "provider role mutation",
+            contract: "autodev-control-provider-role-v3",
+            code: "autodev_control_api_invalid_provider_role_response"
+        };
+    }
+    return {
+        schema: controlApiProviderEnabledPatchResponseSchema,
+        what: "provider enablement mutation",
+        contract: "autodev-control-provider-enabled-v1",
+        code: "autodev_control_api_invalid_provider_enabled_response"
+    };
+}
+
 /**
 Update provider routing through the canonical Incur operation.
 */
@@ -1920,33 +1945,10 @@ export async function updateProviderRouting(
         { ...options, maxRetries: 0 }
     );
     if (result.kind !== "ok") return result;
-    const expectedSchema =
-        request.scope === undefined
-            ? request.agentRole === undefined
-                ? controlApiProviderEnabledPatchResponseSchema
-                : controlApiProviderAgentModelPatchResponseSchema
-            : controlApiProviderRolePatchResponseSchema;
-    const parsed = expectedSchema.safeParse(result.data);
+    const expected = expectedProviderRoutingContract(request);
+    const parsed = expected.schema.safeParse(result.data);
     if (parsed.success) return { kind: "ok", data: parsed.data };
-    const invalid =
-        request.scope === undefined
-            ? request.agentRole === undefined
-                ? {
-                      what: "provider enablement mutation",
-                      contract: "autodev-control-provider-enabled-v1",
-                      code: "autodev_control_api_invalid_provider_enabled_response"
-                  }
-                : {
-                      what: "provider agent-model mutation",
-                      contract: "autodev-control-provider-agent-model-v1",
-                      code: "autodev_control_api_invalid_provider_agent_model_response"
-                  }
-            : {
-                  what: "provider role mutation",
-                  contract: "autodev-control-provider-role-v3",
-                  code: "autodev_control_api_invalid_provider_role_response"
-              };
-    return invalidResponse(invalid.what, invalid.contract, invalid.code);
+    return invalidResponse(expected.what, expected.contract, expected.code);
 }
 
 /**

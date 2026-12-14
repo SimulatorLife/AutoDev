@@ -94,7 +94,9 @@ async function allocateLoopbackPort(): Promise<number> {
         throw new Error("Failed to allocate loopback probe port");
     }
     const { port } = address;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+    });
     return port;
 }
 

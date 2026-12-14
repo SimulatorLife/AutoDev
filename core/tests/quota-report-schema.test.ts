@@ -314,6 +314,36 @@ test("Copilot without a premium-request reading has no routing scope", () => {
     assert.equal(exhaustedQuotaByProvider(report([entry])).size, 0);
 });
 
+test("Claude model-family exhaustion excludes only matching model families", () => {
+    const now = Date.now();
+    const resetsAt = new Date(now + 60_000).toISOString();
+    const entry = {
+        provider: "claude",
+        accountKeys: ["default"],
+        state: { status: "fresh", stale: false, refreshedAt: new Date(now - 1000).toISOString() },
+        windows: [
+            { id: "five_hour", label: "5-hour", kind: "session", resetsAt },
+            { id: "seven_day", label: "7-day", kind: "weekly", resetsAt }
+        ],
+        quotaSemantics: {
+            status: "known",
+            effectiveAvailability: [
+                {
+                    scope: "model:opus",
+                    status: "known",
+                    boundedBy: ["five_hour"],
+                    runway: { status: "exhausted_now", limitingWindowId: "five_hour" }
+                },
+                { scope: "model:sonnet", status: "known", boundedBy: ["seven_day"], runway: { status: "through_reset" } }
+            ]
+        }
+    } as QuotaAxiProvider;
+
+    assert.equal(candidateQuotaExclusion(entry, { provider: "claude", model: "claude-opus-4-6" }, now - 1000, now, 600_000)?.scope, "model:opus");
+    assert.equal(candidateQuotaExclusion(entry, { provider: "claude", model: "opus" }, now - 1000, now, 600_000)?.scope, "model:opus");
+    assert.equal(candidateQuotaExclusion(entry, { provider: "claude", model: "claude-sonnet-4-6" }, now - 1000, now, 600_000), null);
+});
+
 test("the credential lane a candidate reads is the one report names", () => {
     const published = report([agyProvider({ accountKey: "default", accountKeys: ["default"] })]);
     assert.equal(quotaEntryForCandidate(published, "antigravity-gemini")?.provider, "agy");

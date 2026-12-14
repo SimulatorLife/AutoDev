@@ -59,7 +59,13 @@ import { SUBMIT_ON_CHANGE_SCRIPT } from "../src/components/forms/submit-on-chang
 import { ICON_PATHS, NAV_ICONS, navIcon } from "../src/components/icons/Icon.ts";
 import { AppShell } from "../src/components/layout/AppShell.ts";
 import { PAGE_SECTION_STACK_CLASS } from "../src/components/layout/PageBody.ts";
-import { expandedOnlyClass, shouldCloseSidebarOnEscape, shouldCloseSidebarOnNavigation } from "../src/components/navigation/AppNav.ts";
+import {
+    expandedOnlyClass,
+    releaseUrl,
+    releaseVersion,
+    shouldCloseSidebarOnEscape,
+    shouldCloseSidebarOnNavigation
+} from "../src/components/navigation/AppNav.ts";
 import {
     type FormElementLike,
     type FormLike,
@@ -90,7 +96,6 @@ import {
     parseEvaluationsFilters,
     resolveEvaluationsPage,
     resolveEvaluationsTab,
-    singleValue,
     unreadWindow
 } from "../src/features/evaluations/evaluations-url.ts";
 import { ChatgptTunnelPanel } from "../src/features/mcps/ChatgptTunnelPanel.ts";
@@ -171,8 +176,7 @@ import {
 import { CONSOLE_BUILD_DIST_DIR, CONSOLE_DEV_DIST_DIR, consoleDistributionDirectory } from "../src/lib/build-output.ts";
 import { CONTROL_REFUSAL_REASONS, readControlRefusal } from "../src/lib/control-failure.ts";
 import { CANONICAL_NAV_GROUPS, CANONICAL_NAVIGATION, type CanonicalNavSection } from "../src/lib/navigation.ts";
-import { releaseUrl, releaseVersion } from "../src/lib/release.ts";
-import { canonicalNavPath, canonicalSectionFromPath } from "../src/lib/routes.ts";
+import { canonicalNavPath, canonicalSectionFromPath, singleQueryValue } from "../src/lib/routes.ts";
 import {
     CONTROL_API_PATHS,
     fetchAgentDetail,
@@ -8394,8 +8398,8 @@ test("every link whose destination is the history table names an element that is
         const [path, query] = withoutFragment.split("?", 2);
         assert.equal(path, "/evaluations", `the link ${href} leaves this resource`);
         const parameters: Record<string, string> = Object.fromEntries(new URLSearchParams(query ?? ""));
-        const selection = singleValue(parameters[EVALUATION_RESULT_PARAM]);
-        const requestedSpan = singleValue(parameters[EVALUATION_SPAN_PARAM]);
+        const selection = singleQueryValue(parameters[EVALUATION_RESULT_PARAM]);
+        const requestedSpan = singleQueryValue(parameters[EVALUATION_SPAN_PARAM]);
         const shape = {
             evaluations: rows,
             filters: parseEvaluationsFilters(parameters),

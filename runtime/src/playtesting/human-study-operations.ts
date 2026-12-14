@@ -614,6 +614,151 @@ async function safelyHumanStudy<T>(errorHandler: OperationError, operation: () =
     }
 }
 
+async function authorizeOperatorHumanStudy(
+    request: Request | undefined,
+    requestedWorkspaceId: string,
+    options: PlaytestingHumanStudyOperationOptions,
+    requiresApproval: boolean
+): Promise<{ readonly session: PlaytestMcpSession; readonly workspaceId: string }> {
+    const session = await options.sessionProvider.current(request, requestedWorkspaceId);
+    assertOperator(session);
+    const workspaceId = authorizeHumanWorkspace(requestedWorkspaceId, session, options, requiresApproval);
+    if (requiresApproval) assertHumanStudyApproval(workspaceId, options);
+    return { session, workspaceId };
+}
+
+async function openRegisteredStudy(
+    request: Request | undefined,
+    input: { readonly workspaceId: string; readonly studyId: string },
+    options: PlaytestingHumanStudyOperationOptions,
+    requiresApproval: boolean
+): Promise<{
+    readonly workspaceId: string;
+    readonly study: HumanPlaytestStudy;
+    readonly responseStore: RestrictedHumanResponseRepository;
+}> {
+    const { workspaceId } = await authorizeOperatorHumanStudy(request, input.workspaceId, options, requiresApproval);
+    const study = await studyFor(workspaceId, input.studyId, options);
+    const responseStore = responsesFor(options);
+    responseStore.registerStudy(study);
+    return { workspaceId, study, responseStore };
+}
+
+function humanImportOperationOptions<Schema extends z.ZodType>(schema: Schema, auditAction: string): Schema {
+    return registerAutoDevelopmentOperationPolicy(schema, {
+        requiredRole: "operator",
+        maxRequestBodyBytes: MAX_HUMAN_IMPORT_BODY_BYTES,
+        httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES,
+        audit: humanStudyAuditPolicy(auditAction, (input, output) =>
+            input && output
+                ? {
+                      studyId: input.studyId ?? null,
+                      acceptedCount: output.acceptedCount ?? null,
+                      unchangedCount: output.unchangedCount ?? null,
+                      rejectedCount: output.rejectedCount ?? null,
+                      quarantinedCount: output.quarantinedCount ?? null
+                  }
+                : null
+        )
+    });
+}
+
+function buildHumanImportResponse(
+    workspaceId: string,
+    studyId: string,
+    report: {
+        readonly revision: number;
+        readonly acceptedCount: number;
+        readonly unchangedCount: number;
+        readonly rejected: ReadonlyArray<{ readonly reason: string }>;
+        readonly quarantined: readonly unknown[];
+        readonly retainedParticipants: number | null;
+    }
+): ControlApiPlaytestingHumanImportResponse {
+    const rejectedByReason: Record<string, number> = {};
+    for (const rejection of report.rejected) {
+        rejectedByReason[rejection.reason] = (rejectedByReason[rejection.reason] ?? 0) + 1;
+    }
+    return controlApiPlaytestingHumanImportResponseSchema.parse({
+        schema: "autodev-control-playtesting-human-import-v1",
+        workspaceId,
+        studyId,
+        revision: report.revision,
+        acceptedCount: report.acceptedCount,
+        unchangedCount: report.unchangedCount,
+        rejectedCount: report.rejected.length,
+        rejectedByReason,
+        quarantinedCount: report.quarantined.length,
+        retainedParticipants: report.retainedParticipants
+    });
+}
+
+function registerHumanQuarantineListCommand(
+    cli: ReturnType<typeof Cli.create>,
+    options: PlaytestingHumanStudyOperationOptions,
+    config: {
+        readonly command: string;
+        readonly mcpName: string;
+        readonly description: string;
+        readonly buildBody: (
+            workspaceId: string,
+            studyId: string,
+            responseStore: RestrictedHumanResponseRepository
+        ) => ControlApiPlaytestingHumanQuarantinesResponse;
+    }
+): void {
+    cli.command(config.command, {
+        description: config.description,
+        options: registerAutoDevelopmentOperationPolicy(z.strictObject({ ...workspaceStudySchema.shape }), {
+            requiredRole: "operator",
+            readOnly: true,
+            httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES
+        }),
+        mcp: { name: config.mcpName, annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
+        output: controlApiPlaytestingHumanQuarantinesResponseSchema,
+        run: ({ options: input, error, request }) =>
+            safelyHumanStudy(error, async () => {
+                const { workspaceId, responseStore } = await openRegisteredStudy(request, input, options, false);
+                return controlApiPlaytestingHumanQuarantinesResponseSchema.parse(config.buildBody(workspaceId, input.studyId, responseStore));
+            })
+    });
+}
+
+function registerHumanQuarantineResolutionCommand(
+    cli: ReturnType<typeof Cli.create>,
+    options: PlaytestingHumanStudyOperationOptions,
+    config: {
+        readonly command: string;
+        readonly mcpName: string;
+        readonly description: string;
+        readonly auditAction: string;
+        readonly resolve: (responseStore: RestrictedHumanResponseRepository, studyId: string, responseIdToKeep: string) => void;
+    }
+): void {
+    cli.command(config.command, {
+        description: config.description,
+        options: registerAutoDevelopmentOperationPolicy(z.strictObject({ ...quarantineResolutionInputSchema.shape }), {
+            requiredRole: "operator",
+            maxRequestBodyBytes: 65_536,
+            httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES,
+            audit: humanStudyAuditPolicy(config.auditAction, (input) => (input ? { studyId: input.studyId ?? null } : null))
+        }),
+        mcp: { name: config.mcpName, annotations: PLAYTEST_MUTATION_ANNOTATIONS },
+        output: quarantineResolutionOutputSchema,
+        run: ({ options: input, error, request }) =>
+            safelyHumanStudy(error, async () => {
+                const { workspaceId, responseStore } = await openRegisteredStudy(request, input, options, false);
+                config.resolve(responseStore, input.studyId, input.responseIdToKeep);
+                return quarantineResolutionOutputSchema.parse({
+                    schema: "autodev-control-playtesting-human-quarantine-resolution-v1",
+                    workspaceId,
+                    studyId: input.studyId,
+                    resolved: true
+                });
+            })
+    });
+}
+
 export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof Cli.create>, options: PlaytestingHumanStudyOperationOptions): void {
     cli.command("registerHumanStudy", {
         description: "Register an immutable human-study manifest for a workspace with active human-study approval.",
@@ -636,10 +781,7 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
         output: controlApiPlaytestingHumanStudyRegistrationResponseSchema,
         run: ({ options: { study: input }, error, request }) =>
             safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, true);
-                assertHumanStudyApproval(workspaceId, options);
+                const { session, workspaceId } = await authorizeOperatorHumanStudy(request, input.workspaceId, options, true);
                 const repository = repositoryFor(options);
                 const benchmark = await repository.getLatestBenchmark(workspaceId, input.benchmarkId);
                 if (!benchmark) {
@@ -719,13 +861,7 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
         output: controlApiPlaytestingHumanConsentResponseSchema,
         run: ({ options: input, error, request }) =>
             safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, true);
-                assertHumanStudyApproval(workspaceId, options);
-                const study = await studyFor(workspaceId, input.studyId, options);
-                const responseStore = responsesFor(options);
-                responseStore.registerStudy(study);
+                const { workspaceId, responseStore } = await openRegisteredStudy(request, input, options, true);
                 responseStore.recordConsent(input.studyId, input.participantId, input.consentVersion, input.consentScope);
                 const body: ControlApiPlaytestingHumanConsentResponse = {
                     schema: "autodev-control-playtesting-human-consent-v1",
@@ -739,39 +875,18 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
 
     cli.command("importHumanResponses", {
         description: "Validate and import a consented human-study export into restricted response storage.",
-        options: registerAutoDevelopmentOperationPolicy(
+        options: humanImportOperationOptions(
             z.strictObject({
                 ...workspaceStudySchema.shape,
                 ...importBodySchema.shape
             }),
-            {
-                requiredRole: "operator",
-                maxRequestBodyBytes: MAX_HUMAN_IMPORT_BODY_BYTES,
-                httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES,
-                audit: humanStudyAuditPolicy(WRITE_ACTIONS.import, (input, output) =>
-                    input && output
-                        ? {
-                              studyId: input.studyId ?? null,
-                              acceptedCount: output.acceptedCount ?? null,
-                              unchangedCount: output.unchangedCount ?? null,
-                              rejectedCount: output.rejectedCount ?? null,
-                              quarantinedCount: output.quarantinedCount ?? null
-                          }
-                        : null
-                )
-            }
+            WRITE_ACTIONS.import
         ),
         mcp: { name: "playtest.importHumanResponses", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
         output: controlApiPlaytestingHumanImportResponseSchema,
         run: ({ options: input, error, request }) =>
             safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, true);
-                assertHumanStudyApproval(workspaceId, options);
-                const study = await studyFor(workspaceId, input.studyId, options);
-                const responseStore = responsesFor(options);
-                responseStore.registerStudy(study);
+                const { workspaceId, study, responseStore } = await openRegisteredStudy(request, input, options, true);
                 const rows = parseHumanStudyExportRows(input.exportText, input.format);
                 const episodeIds = [...new Set(rows.map((row) => row[input.manifest.episodeIdColumn] ?? "").filter((id) => id.length > 0))];
                 const episodes = await episodesByIds(repositoryFor(options), workspaceId, episodeIds);
@@ -781,64 +896,27 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
                     input.manifest as HumanStudyExportManifest,
                     validatorsForImport(study, options, episodes)
                 );
-                const rejectedByReason: Record<string, number> = {};
-                for (const rejection of report.rejected) {
-                    rejectedByReason[rejection.reason] = (rejectedByReason[rejection.reason] ?? 0) + 1;
-                }
-                const body: ControlApiPlaytestingHumanImportResponse = {
-                    schema: "autodev-control-playtesting-human-import-v1",
-                    workspaceId,
-                    studyId: input.studyId,
-                    revision: report.revision,
-                    acceptedCount: report.acceptedCount,
-                    unchangedCount: report.unchangedCount,
-                    rejectedCount: report.rejected.length,
-                    rejectedByReason,
-                    quarantinedCount: report.quarantined.length,
-                    retainedParticipants: report.retainedParticipants
-                };
-                return controlApiPlaytestingHumanImportResponseSchema.parse(body);
+                return buildHumanImportResponse(workspaceId, input.studyId, report);
             })
     });
 
     cli.command("importHumanPreferenceResponses", {
         description: "Validate and import a paired-preference export for a study with a frozen preference plan.",
-        options: registerAutoDevelopmentOperationPolicy(
+        options: humanImportOperationOptions(
             z.strictObject({
                 ...workspaceStudySchema.shape,
                 ...preferenceImportBodySchema.shape
             }),
-            {
-                requiredRole: "operator",
-                maxRequestBodyBytes: MAX_HUMAN_IMPORT_BODY_BYTES,
-                httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES,
-                audit: humanStudyAuditPolicy(WRITE_ACTIONS.preferenceImport, (input, output) =>
-                    input && output
-                        ? {
-                              studyId: input.studyId ?? null,
-                              acceptedCount: output.acceptedCount ?? null,
-                              unchangedCount: output.unchangedCount ?? null,
-                              rejectedCount: output.rejectedCount ?? null,
-                              quarantinedCount: output.quarantinedCount ?? null
-                          }
-                        : null
-                )
-            }
+            WRITE_ACTIONS.preferenceImport
         ),
         mcp: { name: "playtest.importHumanPreferenceResponses", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
         output: controlApiPlaytestingHumanImportResponseSchema,
         run: ({ options: input, error, request }) =>
             safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, true);
-                assertHumanStudyApproval(workspaceId, options);
-                const study = await studyFor(workspaceId, input.studyId, options);
+                const { workspaceId, study, responseStore } = await openRegisteredStudy(request, input, options, true);
                 if (!study.preferencePlan) {
                     fail(409, "autodev_control_playtesting_preference_plan_missing", "This approved study has no frozen paired-preference plan.");
                 }
-                const responseStore = responsesFor(options);
-                responseStore.registerStudy(study);
                 const rows = parseHumanStudyExportRows(input.exportText, input.format);
                 const manifest = input.manifest as HumanStudyPreferenceExportManifest;
                 const episodeIds = [
@@ -853,23 +931,7 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
                     manifest,
                     validatorsForPreferenceImport(study, options, episodes)
                 );
-                const rejectedByReason: Record<string, number> = {};
-                for (const rejection of report.rejected) {
-                    rejectedByReason[rejection.reason] = (rejectedByReason[rejection.reason] ?? 0) + 1;
-                }
-                const body: ControlApiPlaytestingHumanImportResponse = {
-                    schema: "autodev-control-playtesting-human-import-v1",
-                    workspaceId,
-                    studyId: input.studyId,
-                    revision: report.revision,
-                    acceptedCount: report.acceptedCount,
-                    unchangedCount: report.unchangedCount,
-                    rejectedCount: report.rejected.length,
-                    rejectedByReason,
-                    quarantinedCount: report.quarantined.length,
-                    retainedParticipants: report.retainedParticipants
-                };
-                return controlApiPlaytestingHumanImportResponseSchema.parse(body);
+                return buildHumanImportResponse(workspaceId, input.studyId, report);
             })
     });
 
@@ -887,12 +949,7 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
         output: controlApiPlaytestingHumanWithdrawalResponseSchema,
         run: ({ options: input, error, request }) =>
             safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, false);
-                const study = await studyFor(workspaceId, input.studyId, options);
-                const responseStore = responsesFor(options);
-                responseStore.registerStudy(study);
+                const { workspaceId, responseStore } = await openRegisteredStudy(request, input, options, false);
                 const report = responseStore.withdrawParticipant(input.studyId, input.participantId);
                 const body: ControlApiPlaytestingHumanWithdrawalResponse = {
                     schema: "autodev-control-playtesting-human-withdrawal-v1",
@@ -961,124 +1018,58 @@ export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof C
             })
     });
 
-    cli.command("listHumanQuarantines", {
+    registerHumanQuarantineListCommand(cli, options, {
+        command: "listHumanQuarantines",
+        mcpName: "playtest.listHumanQuarantines",
         description: "List unresolved instrument-response quarantine groups for an approved study.",
-        options: registerAutoDevelopmentOperationPolicy(workspaceStudySchema, {
-            requiredRole: "operator",
-            readOnly: true,
-            httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES
-        }),
-        mcp: { name: "playtest.listHumanQuarantines", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: controlApiPlaytestingHumanQuarantinesResponseSchema,
-        run: ({ options: input, error, request }) =>
-            safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, false);
-                const study = await studyFor(workspaceId, input.studyId, options);
-                const responseStore = responsesFor(options);
-                responseStore.registerStudy(study);
-                const body: ControlApiPlaytestingHumanQuarantinesResponse = {
-                    schema: "autodev-control-playtesting-human-quarantines-v1",
-                    workspaceId,
-                    studyId: input.studyId,
-                    quarantines: responseStore.listQuarantine(input.studyId).map((entry) => ({
-                        responseIds: entry.responseIds,
-                        instrument: entry.instrument,
-                        reason: entry.reason
-                    })),
-                    preferenceQuarantines: []
-                };
-                return controlApiPlaytestingHumanQuarantinesResponseSchema.parse(body);
-            })
+        buildBody: (workspaceId, studyId, responseStore) => ({
+            schema: "autodev-control-playtesting-human-quarantines-v1",
+            workspaceId,
+            studyId,
+            quarantines: responseStore.listQuarantine(studyId).map((entry) => ({
+                responseIds: entry.responseIds,
+                instrument: entry.instrument,
+                reason: entry.reason
+            })),
+            preferenceQuarantines: []
+        })
     });
 
-    cli.command("listHumanPreferenceQuarantines", {
+    registerHumanQuarantineListCommand(cli, options, {
+        command: "listHumanPreferenceQuarantines",
+        mcpName: "playtest.listHumanPreferenceQuarantines",
         description: "List unresolved paired-preference quarantine groups for an approved study.",
-        options: registerAutoDevelopmentOperationPolicy(workspaceStudySchema, {
-            requiredRole: "operator",
-            readOnly: true,
-            httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES
-        }),
-        mcp: { name: "playtest.listHumanPreferenceQuarantines", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: controlApiPlaytestingHumanQuarantinesResponseSchema,
-        run: ({ options: input, error, request }) =>
-            safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, false);
-                const study = await studyFor(workspaceId, input.studyId, options);
-                const responseStore = responsesFor(options);
-                responseStore.registerStudy(study);
-                const body: ControlApiPlaytestingHumanQuarantinesResponse = {
-                    schema: "autodev-control-playtesting-human-quarantines-v1",
-                    workspaceId,
-                    studyId: input.studyId,
-                    quarantines: [],
-                    preferenceQuarantines: responseStore.listPreferenceQuarantines(input.studyId).map((entry) => ({
-                        responseIds: entry.responseIds,
-                        buildAId: entry.buildAId,
-                        buildBId: entry.buildBId,
-                        reason: entry.reason
-                    }))
-                };
-                return controlApiPlaytestingHumanQuarantinesResponseSchema.parse(body);
-            })
+        buildBody: (workspaceId, studyId, responseStore) => ({
+            schema: "autodev-control-playtesting-human-quarantines-v1",
+            workspaceId,
+            studyId,
+            quarantines: [],
+            preferenceQuarantines: responseStore.listPreferenceQuarantines(studyId).map((entry) => ({
+                responseIds: entry.responseIds,
+                buildAId: entry.buildAId,
+                buildBId: entry.buildBId,
+                reason: entry.reason
+            }))
+        })
     });
 
-    cli.command("resolveHumanQuarantine", {
+    registerHumanQuarantineResolutionCommand(cli, options, {
+        command: "resolveHumanQuarantine",
+        mcpName: "playtest.resolveHumanQuarantine",
         description: "Resolve one duplicate instrument-response quarantine group.",
-        options: registerAutoDevelopmentOperationPolicy(quarantineResolutionInputSchema, {
-            requiredRole: "operator",
-            maxRequestBodyBytes: 65_536,
-            httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES,
-            audit: humanStudyAuditPolicy(WRITE_ACTIONS.quarantine, (input) => (input ? { studyId: input.studyId ?? null } : null))
-        }),
-        mcp: { name: "playtest.resolveHumanQuarantine", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: quarantineResolutionOutputSchema,
-        run: ({ options: input, error, request }) =>
-            safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, false);
-                const study = await studyFor(workspaceId, input.studyId, options);
-                const responseStore = responsesFor(options);
-                responseStore.registerStudy(study);
-                responseStore.resolveQuarantine(input.studyId, input.responseIdToKeep);
-                return quarantineResolutionOutputSchema.parse({
-                    schema: "autodev-control-playtesting-human-quarantine-resolution-v1",
-                    workspaceId,
-                    studyId: input.studyId,
-                    resolved: true
-                });
-            })
+        auditAction: WRITE_ACTIONS.quarantine,
+        resolve: (responseStore, studyId, responseIdToKeep) => {
+            responseStore.resolveQuarantine(studyId, responseIdToKeep);
+        }
     });
 
-    cli.command("resolveHumanPreferenceQuarantine", {
+    registerHumanQuarantineResolutionCommand(cli, options, {
+        command: "resolveHumanPreferenceQuarantine",
+        mcpName: "playtest.resolveHumanPreferenceQuarantine",
         description: "Resolve one duplicate paired-preference quarantine group.",
-        options: registerAutoDevelopmentOperationPolicy(quarantineResolutionInputSchema, {
-            requiredRole: "operator",
-            maxRequestBodyBytes: 65_536,
-            httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES,
-            audit: humanStudyAuditPolicy(WRITE_ACTIONS.preferenceQuarantine, (input) => (input ? { studyId: input.studyId ?? null } : null))
-        }),
-        mcp: { name: "playtest.resolveHumanPreferenceQuarantine", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
-        output: quarantineResolutionOutputSchema,
-        run: ({ options: input, error, request }) =>
-            safelyHumanStudy(error, async () => {
-                const session = await options.sessionProvider.current(request, input.workspaceId);
-                assertOperator(session);
-                const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, false);
-                const study = await studyFor(workspaceId, input.studyId, options);
-                const responseStore = responsesFor(options);
-                responseStore.registerStudy(study);
-                responseStore.resolvePreferenceQuarantine(input.studyId, input.responseIdToKeep);
-                return quarantineResolutionOutputSchema.parse({
-                    schema: "autodev-control-playtesting-human-quarantine-resolution-v1",
-                    workspaceId,
-                    studyId: input.studyId,
-                    resolved: true
-                });
-            })
+        auditAction: WRITE_ACTIONS.preferenceQuarantine,
+        resolve: (responseStore, studyId, responseIdToKeep) => {
+            responseStore.resolvePreferenceQuarantine(studyId, responseIdToKeep);
+        }
     });
 }

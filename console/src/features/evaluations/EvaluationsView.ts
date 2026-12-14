@@ -24,12 +24,12 @@ import {
     NOT_OBSERVED_STATUS,
     NOT_OBSERVED_VALUE,
     StatusBadge,
-    type StatusBadgeVariant
+    type StatusBadgeVariant,
+    TraceStatus
 } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { DataTable, type DataTableFeatures, type DataTableProperties } from "../../components/tables/DataTable.ts";
 import { TabNav } from "../../components/tabs/Tabs.ts";
-import { TraceStatus } from "../../components/traces/TraceStatus.ts";
 import { namedAfterVisible } from "../../components/ui/accessible-name.ts";
 import { formatSpanDuration } from "../../components/ui/duration.ts";
 import { FIELD_GROUP_CLASS, TEXT_CONTROL_CLASS } from "../../components/ui/field-classes.ts";

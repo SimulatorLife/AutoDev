@@ -354,12 +354,7 @@ test("workspace Playtesting approval mutations return the same result through CL
         { surface: "mcp" as const, workspaceId: "fixture/mcp" },
         { surface: "http" as const, workspaceId: "fixture/http" }
     ];
-    const execute = async (
-        surface: (typeof executionCases)[number]["surface"],
-        name: string,
-        route: string,
-        input: Record<string, unknown>
-    ) => {
+    const execute = async (surface: (typeof executionCases)[number]["surface"], name: string, route: string, input: Record<string, unknown>) => {
         if (surface === "cli") return runCliOperationWithConfig(cli, name, input);
         if (surface === "mcp") return callMcpOperation(cli, name, input);
         const response = await call(root, repository, "POST", route, "workspace-operator", input);

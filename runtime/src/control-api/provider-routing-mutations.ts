@@ -39,7 +39,9 @@ import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
 import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
 import { hasRoleContract } from "../shared/execution-contract.ts";
 import {
+    classifyProviderRoutingUpdate,
     ProviderRoutingMutationError,
+    type ProviderRoutingMutationKind,
     type ProviderRoutingUpdateRequest,
     providerRoutingUpdateSchema,
     type ProviderRoutingUpdateSettings
@@ -119,33 +121,8 @@ function isProviderModelChoice(provider: string, model: string, current: string 
     );
 }
 
-function updateKind(update: ProviderRoutingRequest, hasOperator: boolean): "provider-role" | "provider-agent-model" | "provider-enabled" | null {
-    if (!hasOperator) return null;
-    const { enabled, scope, agentRole, priority, model, reasoningEffort } = update;
-    if (
-        enabled !== undefined &&
-        scope === undefined &&
-        agentRole === undefined &&
-        priority === undefined &&
-        model === undefined &&
-        reasoningEffort === undefined
-    ) {
-        return "provider-enabled";
-    }
-    if (scope !== undefined && agentRole === undefined && enabled === undefined && priority !== undefined) {
-        return "provider-role";
-    }
-    if (
-        agentRole !== undefined &&
-        enabled === undefined &&
-        scope === undefined &&
-        priority === undefined &&
-        model !== undefined &&
-        reasoningEffort === undefined
-    ) {
-        return "provider-agent-model";
-    }
-    return null;
+function updateKind(update: ProviderRoutingRequest, hasOperator: boolean): ProviderRoutingMutationKind | null {
+    return hasOperator ? classifyProviderRoutingUpdate(update) : null;
 }
 
 function providerResource(provider: string, ...segments: readonly string[]): string {

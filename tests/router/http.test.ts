@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import path from "node:path";
+import { Writable } from "node:stream";
 import test from "node:test";
 
-import type { ControlApiProvidersResponse } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, CONTROL_API_PROVIDERS_OPERATION_NAME, type ControlApiProvidersResponse } from "@simulatorlife/autodev-core";
 import { ensureLocalAdmission } from "@simulatorlife/autodev-runtime/mcp/gateway-admission";
 import { COOLDOWNS } from "@simulatorlife/autodev-runtime/router/cooldown";
 import { getRouterStatus, handleRequest, requestSession, workspaceContextFromRequest } from "@simulatorlife/autodev-runtime/router/http";
 import { RoutingPolicy } from "@simulatorlife/autodev-runtime/router/routing";
 import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
-import { didHandleAcpRoute } from "@simulatorlife/autodev-runtime/xacpx/http";
+import { didHandleAcpRoute, SHARED_XACPX_SESSION_MANAGER } from "@simulatorlife/autodev-runtime/xacpx/http";
 import { XacpxSessionManager } from "@simulatorlife/autodev-runtime/xacpx/manager";
+
+import { readControlApiModelCatalog } from "../../runtime/src/control-api/model-catalog.ts";
+import { readControlApiProviderCatalogSnapshot } from "../../runtime/src/control-api/provider-catalog.ts";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
+import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
 
 // ACP launches sign their sessions' gateway grants: give the test process's
 // isolated CODEX_HOME the gateway's admission files.
@@ -45,41 +53,36 @@ class FakeRequest extends EventTarget {
     }
 }
 
-function responseRecorder(): any {
-    const chunks: Buffer[] = [];
-    const response = {
-        statusCode: 0,
-        headers: {} as Record<string, string>,
-        body: "",
-        headersSent: false,
-        writableEnded: false,
-        destroyed: false,
-        closed: false,
-        writeHead(status: number, headers: Record<string, string>) {
-            response.statusCode = status;
-            response.headers = headers;
-            response.headersSent = true;
-        },
-        write(chunk: string | Buffer) {
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            return true;
-        },
-        end(chunk?: string | Buffer) {
-            if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-            response.body = Buffer.concat(chunks).toString("utf8");
-            response.writableEnded = true;
-        },
-        on() {
-            return response;
-        },
-        once() {
-            return response;
-        },
-        removeListener() {
-            return response;
+class RecordedHttpResponse extends Writable {
+    private readonly chunks: Buffer[] = [];
+    statusCode = 0;
+    headers: Record<string, string> = {};
+    body = "";
+    headersSent = false;
+
+    setHeader(name: string, value: string): this {
+        this.headers[name.toLowerCase()] = value;
+        return this;
+    }
+
+    writeHead(status: number, headers: Record<string, string> = {}): this {
+        this.statusCode = status;
+        for (const [key, value] of Object.entries(headers)) {
+            this.headers[key.toLowerCase()] = value;
         }
-    };
-    return response;
+        this.headersSent = true;
+        return this;
+    }
+
+    override _write(chunk: Buffer | string, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
+        this.chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        this.body = Buffer.concat(this.chunks).toString("utf8");
+        callback();
+    }
+}
+
+function responseRecorder(): any {
+    return new RecordedHttpResponse();
 }
 
 test("workspace and session resolution prefer explicit continuity metadata", () => {
@@ -129,6 +132,17 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
     const previousControlToken = process.env.AUTODEV_CONTROL_API_TOKEN;
     const previousControlViewers = process.env.AUTODEV_CONTROL_VIEWERS;
     const previousControlOperators = process.env.AUTODEV_CONTROL_OPERATORS;
+    const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
+    const socketDirectory = createShortTemporaryDirectory("http-ctrl-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = path.join(socketDirectory, "xacpx.sock");
+    const orchestration = await startXacpxOrchestrationIpcServer({
+        socketPath,
+        discoveryOnly: true,
+        manager: SHARED_XACPX_SESSION_MANAGER,
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        readModelCatalog: readControlApiModelCatalog
+    });
+    process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
     process.env.AUTODEV_CONTROL_API_TOKEN = "http-control-test-token-0123456789abcdef";
     process.env.AUTODEV_CONTROL_VIEWERS = "http-viewer";
     process.env.AUTODEV_CONTROL_OPERATORS = "http-operator";
@@ -147,13 +161,15 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
         const statusBody = JSON.parse(statusResponse.body) as ReturnType<typeof getRouterStatus>;
         assert.equal(statusBody.schema, "autodev-router-status-v2");
 
-        const providerRequest = new FakeRequest("GET", "/control/providers");
+        const providerRequest = new FakeRequest("GET", `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`);
         providerRequest.headers.authorization = "Bearer http-control-test-token-0123456789abcdef";
         providerRequest.headers["x-autodev-actor"] = "http-viewer";
         const providerResponse = responseRecorder();
         await handleRequest(providerRequest as any, providerResponse);
         assert.equal(providerResponse.statusCode, 200);
-        const providerBody = JSON.parse(providerResponse.body) as ControlApiProvidersResponse;
+        const providerEnvelope = JSON.parse(providerResponse.body) as { readonly ok?: boolean; readonly data?: ControlApiProvidersResponse };
+        assert.equal(providerEnvelope.ok, true);
+        const providerBody = providerEnvelope.data!;
         assert.equal(providerBody.schema, "autodev-control-providers-v5");
         // The router registers its live provider evidence with the Control API.
         for (const provider of providerBody.providers) {
@@ -177,6 +193,10 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
         assert.equal(acpResponse.statusCode, 400);
         assert.match(JSON.parse(acpResponse.body).error, /Fields `role`, `cwd`, and `promptOrTask` are required/);
     } finally {
+        if (previousSocket === undefined) delete process.env.XACPX_ORCHESTRATION_SOCKET;
+        else process.env.XACPX_ORCHESTRATION_SOCKET = previousSocket;
+        await orchestration.close();
+        rmSync(socketDirectory, { recursive: true, force: true });
         if (previousControlToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousControlToken;
         if (previousControlViewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;

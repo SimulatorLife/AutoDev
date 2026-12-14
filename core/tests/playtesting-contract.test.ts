@@ -44,7 +44,9 @@ import {
     controlApiPlaytestingRunCancellationResponseSchema,
     controlApiPlaytestingRunRequestLookupResponseSchema,
     controlApiPlaytestingRunStartedResponseSchema,
-    controlApiPlaytestingRunStatusResponseSchema
+    controlApiPlaytestingRunStatusResponseSchema,
+    controlApiPlaytestingWindowReadOutputSchema,
+    type PlaytestingReadWindowOutput
 } from "../src/control-api/playtesting.ts";
 import { playtestEpisodeSchema } from "../src/playtesting/episode-schema.ts";
 import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrief.ts";
@@ -581,6 +583,37 @@ const HUMAN_VALIDATION_PARITY: AreMutuallyAssignable<
     z.infer<typeof controlApiPlaytestingHumanValidationResponseSchema>
 > = true;
 
-test("ControlApiPlaytestingHumanValidationResponse matches its canonical schema", () => {
+const WINDOW_READ_PARITY: AreMutuallyAssignable<PlaytestingReadWindowOutput, z.infer<typeof controlApiPlaytestingWindowReadOutputSchema>> = true;
+
+test("ControlApiPlaytestingHumanValidationResponse and PlaytestingReadWindowOutput match their canonical schemas", () => {
     assert.equal(HUMAN_VALIDATION_PARITY, true);
+    assert.equal(WINDOW_READ_PARITY, true);
+
+    const sha = "a".repeat(64);
+    assert.equal(
+        controlApiPlaytestingWindowReadOutputSchema.safeParse({
+            artifactId: "trace-1",
+            sourceSha256: sha,
+            contentSha256: sha,
+            bytes: 3,
+            fromStep: 0,
+            toStep: 1,
+            lineCount: 1,
+            bytesBase64: "e30K"
+        }).success,
+        true
+    );
+    assert.equal(
+        controlApiPlaytestingWindowReadOutputSchema.safeParse({
+            artifactId: "trace-1",
+            sourceSha256: sha,
+            contentSha256: sha,
+            bytes: 2,
+            fromStep: 0,
+            toStep: 1,
+            lineCount: 1,
+            bytesBase64: "AB=="
+        }).success,
+        false
+    );
 });

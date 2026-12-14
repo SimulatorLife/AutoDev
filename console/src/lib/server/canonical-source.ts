@@ -1,5 +1,7 @@
 import { CONTROL_API_REVISION_PATTERN } from "@simulatorlife/autodev-core";
 
+import { firstQueryValue, type RawQueryValue } from "../routes.ts";
+
 /**
 The revision a canonical source editor's content is based on.
 
@@ -34,7 +36,7 @@ The revision a page was redirected with, when it names one.
 A query value that is not a revision is not a revision: it is ignored, and
 the page falls back to the revision the source is at.
 */
-export function editorBaseRevisionFromQuery(value: string | readonly string[] | undefined): string | undefined {
-    const revision = typeof value === "string" ? value : value?.[0];
+export function editorBaseRevisionFromQuery(value: RawQueryValue): string | undefined {
+    const revision = firstQueryValue(value);
     return revision !== undefined && CONTROL_API_REVISION_PATTERN.test(revision) ? revision : undefined;
 }

@@ -369,12 +369,7 @@ test("visual target approvals and revocations return the same results through CL
         { surface: "mcp" as const, workspaceId: "fixture/mcp" },
         { surface: "http" as const, workspaceId: "fixture/http" }
     ];
-    const execute = async (
-        surface: (typeof executionCases)[number]["surface"],
-        name: string,
-        route: string,
-        input: Record<string, unknown>
-    ) => {
+    const execute = async (surface: (typeof executionCases)[number]["surface"], name: string, route: string, input: Record<string, unknown>) => {
         if (surface === "cli") return runCliOperationWithConfig(cli, name, input);
         if (surface === "mcp") return callMcpOperation(cli, name, input);
         const response = await call(root, repository, "POST", route, "workspace-operator", input);
@@ -406,12 +401,10 @@ test("visual target approvals and revocations return the same results through CL
     try {
         const approvedResults: Record<string, unknown>[] = [];
         for (const { surface, workspaceId } of executionCases) {
-            const approved = await execute(
-                surface,
-                CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
-                APPROVE_TARGET_PATH,
-                { workspaceId, ...approvalBody(null) }
-            );
+            const approved = await execute(surface, CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME, APPROVE_TARGET_PATH, {
+                workspaceId,
+                ...approvalBody(null)
+            });
             const saved = repository.list(workspaceId)[0];
             assert.ok(saved);
             assert.equal(saved.revision, 1);

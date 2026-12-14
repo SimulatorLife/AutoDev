@@ -40,8 +40,13 @@ import {
 } from "@simulatorlife/autodev-core";
 import { Cli, Mcp, Schema, z } from "incur";
 
-import { getControlApiProviderModelDiscoverySnapshot, setControlApiProviderModelDiscoverySource } from "../src/control-api/model-catalog.ts";
+import {
+    getControlApiProviderModelDiscoverySnapshot,
+    readControlApiModelCatalog,
+    setControlApiProviderModelDiscoverySource
+} from "../src/control-api/model-catalog.ts";
 import { resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
@@ -1219,6 +1224,8 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
         manager,
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        readModelCatalog: readControlApiModelCatalog,
         updateProviderRouting: createProviderRoutingRpcHandler((role) => manager.providerInventory(role))
     });
     const previousProviderDiscovery = getControlApiProviderModelDiscoverySnapshot();
@@ -1378,7 +1385,9 @@ test("canonical read operations have CLI, MCP, and HTTP execution and validation
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
         discoveryOnly: true,
-        manager: createScriptedAcpManager(async () => "unused")
+        manager: createScriptedAcpManager(async () => "unused"),
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        readModelCatalog: readControlApiModelCatalog
     });
     t.after(async () => {
         await orchestration.close();
@@ -1822,7 +1831,9 @@ test("defaultable read-only handlers execute with parity through CLI, MCP, and t
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
         discoveryOnly: true,
-        manager: createScriptedAcpManager(async () => "unused")
+        manager: createScriptedAcpManager(async () => "unused"),
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        readModelCatalog: readControlApiModelCatalog
     });
     const routerStatusServer = createServer((_request, response) => {
         response.writeHead(200, { "content-type": "application/json" });
@@ -3297,7 +3308,7 @@ test("all canonical operation schemas and safe validation failures match across 
     let invalidCases = 0;
     let strictNonEmptyObjectContracts = 0;
 
-    for (const mapping of mappings) {
+    const assertOperationSchemaParity = (mapping: (typeof mappings)[number]) => {
         const cliPathKey = mapping.cliPath.join(".");
         const mcpMapping = mcpMappingsByCliPath.get(cliPathKey);
         const operationName = mcpMapping?.mcpName ?? cliPathKey;
@@ -3371,8 +3382,12 @@ test("all canonical operation schemas and safe validation failures match across 
             comparableJsonSchema(canonicalOutput, canonicalOutput),
             operationName + " OpenAPI response data matches its CLI Zod definition"
         );
-
         const invalidInput = invalidInputCandidate(inputSchemas);
+        return { operationName, method, mcpMapping, mcpTool, invalidInput };
+    };
+
+    for (const mapping of mappings) {
+        const { operationName, method, mcpMapping, mcpTool, invalidInput } = assertOperationSchemaParity(mapping);
         if (!invalidInput) {
             skippedValidation.push(operationName);
             continue;

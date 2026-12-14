@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-import openapiTS, { astToString, type SchemaObject } from "openapi-typescript";
+import openapiTS, { astToString, type OpenAPI3, type SchemaObject } from "openapi-typescript";
 import { format, resolveConfig } from "prettier";
 import ts from "typescript";
 
@@ -14,7 +14,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isRecursiveJsonValueSchema(schema: SchemaObject, path: string | undefined): boolean {
     const componentName = path?.split("/").at(-1);
-    const variants = (schema as SchemaObject & { anyOf?: unknown[] }).anyOf;
+    const variants = (schema as { readonly anyOf?: readonly unknown[] }).anyOf;
     if (!componentName || !Array.isArray(variants)) return false;
 
     const selfReference = `#/components/schemas/${componentName}`;
@@ -40,9 +40,11 @@ if (!response.ok) {
     throw new Error(`Incur OpenAPI generation failed with HTTP ${response.status}.`);
 }
 
-const jsonValueType = 'import type { PlaytestJsonValue } from "@simulatorlife/autodev-core";\n\nexport type JsonValue = PlaytestJsonValue;';
+const jsonValueImport = 'import type { PlaytestJsonValue } from "@simulatorlife/autodev-core";';
+const jsonValueAlias = "export type JsonValue = PlaytestJsonValue;";
+const jsonValueType = `${jsonValueImport}\n\n${jsonValueAlias}`;
 const outputPath = fileURLToPath(new URL("../console/src/lib/server/operations-openapi.ts", import.meta.url));
-const specification = (await response.json()) as Parameters<typeof openapiTS>[0];
+const specification = (await response.json()) as OpenAPI3;
 const generatedTypes = await openapiTS(specification, {
     ...(Object.entries(specification.components?.schemas ?? {}).some(([name, schema]) =>
         isRecursiveJsonValueSchema(schema as SchemaObject, `#/components/schemas/${name}`)
@@ -51,7 +53,12 @@ const generatedTypes = await openapiTS(specification, {
         return isRecursiveJsonValueSchema(schema, path) ? ts.factory.createTypeReferenceNode("JsonValue") : undefined;
     }
 });
-const generatedComments = toMultilineBlockComments(astToString(generatedTypes));
+// The AST printer drops the blank line the injected block asked for, so the
+// generated file would carry its import straight into the alias it declares.
+const generatedComments = toMultilineBlockComments(astToString(generatedTypes)).replace(
+    `${jsonValueImport}\n${jsonValueAlias}`,
+    () => jsonValueType
+);
 const formattingConfig = (await resolveConfig(outputPath)) ?? {};
 const generated = await format(`// Generated from Incur's OpenAPI document. Do not edit directly.\n\n${generatedComments}`, {
     ...formattingConfig,

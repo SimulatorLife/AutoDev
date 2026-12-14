@@ -1,6 +1,7 @@
 import React from "react";
 
 import { CALLOUT_ERROR_CLASS, CALLOUT_WARNING_CLASS } from "../../components/layout/Callout.ts";
+import { firstQueryValue, type RawQueryValue } from "../../lib/routes.ts";
 
 /**
 The vocabulary the workspace configuration's two surfaces share.
@@ -33,9 +34,9 @@ The outcome a query value names, when it names one.
 A query value that is not an outcome is not an outcome: it is ignored, and
 the page reports no write at all rather than a write it did not measure.
 */
-export function workspaceSaveOutcomeFromQuery(value: string | readonly string[] | undefined): WorkspaceConfigSaveOutcome | undefined {
-    const outcome = typeof value === "string" ? value : value?.[0];
-    return typeof outcome === "string" && isWorkspaceConfigSaveOutcome(outcome) ? outcome : undefined;
+export function workspaceSaveOutcomeFromQuery(value: RawQueryValue): WorkspaceConfigSaveOutcome | undefined {
+    const outcome = firstQueryValue(value);
+    return outcome !== undefined && isWorkspaceConfigSaveOutcome(outcome) ? outcome : undefined;
 }
 
 /**

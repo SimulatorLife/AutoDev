@@ -34,6 +34,7 @@ import {
     type ControlApiPlaytestingResource,
     controlApiPlaytestingReviewsResponseSchema,
     controlApiPlaytestingSessionReferenceSchema,
+    controlApiPlaytestingWindowReadOutputSchema,
     hasControlCharacters,
     isPlaytestFindingId,
     PLAYTEST_SHA_PATTERN,
@@ -122,8 +123,7 @@ import {
     playtestRunRequestLookupOutputSchema,
     playtestRunStartedOutputSchema,
     playtestRunStatusOutputSchema,
-    playtestSessionReviewOutputSchema,
-    playtestWindowReadOutputSchema
+    playtestSessionReviewOutputSchema
 } from "./operation-output-schemas.ts";
 import { derivePlaytestPolicyValidity } from "./policy-validity-run.ts";
 import {
@@ -1907,7 +1907,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             workspaceId: z.string().min(1).max(256).optional()
         }),
         mcp: { name: "playtest.readWindow", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
-        output: playtestWindowReadOutputSchema,
+        output: controlApiPlaytestingWindowReadOutputSchema,
         run: ({ options: { episodeId, artifactId, fromStep, toStep, maxBytes, workspaceId }, error, request }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);

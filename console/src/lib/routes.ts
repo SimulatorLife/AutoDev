@@ -2,6 +2,29 @@ import type { UsageCustomRange } from "@simulatorlife/autodev-core";
 
 import { CANONICAL_NAVIGATION, type CanonicalNavSection } from "./navigation.ts";
 
+export type RawQueryValue = string | readonly string[] | undefined;
+
+/**
+Read the first value carried by a URL query parameter, or `undefined` when absent.
+
+Browser form submissions produce the first entry when a key appears more than
+once, so list filters and simple scalar parameters read `value[0]`.
+*/
+export function firstQueryValue(value: RawQueryValue): string | undefined {
+    return typeof value === "string" ? value : value?.[0];
+}
+
+/**
+Read a URL query parameter only when it appears at most once.
+
+A repeated key resolves to `undefined` rather than picking an arbitrary entry
+when an address ambiguity should stay unset.
+*/
+export function singleQueryValue(value: RawQueryValue): string | undefined {
+    if (typeof value === "string" || value === undefined) return value;
+    return value.length === 1 ? value[0] : undefined;
+}
+
 const LEADING_SLASHES = /^\/+/u;
 const MCP_LIST_OFFSET_PATTERN = /^\d+$/u;
 const SECTION_BY_SLUG: ReadonlyMap<string, CanonicalNavSection> = new Map(CANONICAL_NAVIGATION.map((section) => [section.toLowerCase(), section]));

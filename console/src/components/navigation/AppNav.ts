@@ -2,8 +2,8 @@
 
 import React from "react";
 
+import rootPackage from "../../../../package.json" with { type: "json" };
 import { CANONICAL_NAV_GROUPS, type CanonicalNavGroup, type CanonicalNavGroupId, type CanonicalNavSection } from "../../lib/navigation.ts";
-import { releaseUrl, releaseVersion } from "../../lib/release.ts";
 import { canonicalNavPath } from "../../lib/routes.ts";
 import { Button } from "../forms/Button.ts";
 import { Icon, navIcon } from "../icons/Icon.ts";
@@ -13,6 +13,11 @@ import { NavigationLink } from "./NavigationLink.ts";
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "autodev.console.sidebar.collapsed";
 const SIDEBAR_COMPACT_QUERY = "(max-width: 1279px)";
+
+const repositoryUrl = rootPackage.repository.url.replace(/\.git$/u, "");
+
+export const releaseVersion = rootPackage.version;
+export const releaseUrl = `${repositoryUrl}/releases/tag/v${releaseVersion}`;
 
 export interface AppNavProperties {
     /**

@@ -11,11 +11,11 @@ import {
     startDefaultPlaytestingRepositoryWarmup
 } from "../src/control-api/playtesting.ts";
 import { warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
-import { startRouterServer } from "../src/router/server.ts";
+import { startRouterServer } from "../src/router/server-api.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
 
 test("GET-only Playtesting routes drain rejected request bodies", async () => {
-    for (const pathname of ["/control/playtesting/batches"]) {
+    for (const pathname of ["/control/playtesting/episodes/episode-1/media/frame-1"]) {
         const url = `${pathname}?workspaceId=fixture%2Fgame`;
         const incoming = makeRequest("POST", url, { ignored: "body" });
         const drained = once(incoming, "end");
@@ -89,7 +89,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
     };
 
     try {
-        router = startRouterServer(0, "127.0.0.1");
+        router = startRouterServer({ port: 0, host: "127.0.0.1" });
         await once(router, "listening");
         await new Promise<void>((resolve) => setImmediate(resolve));
         assert.equal(clickhouseQueries.length, 0, "a Runtime without its Control API must not initialize Playtesting Data");
@@ -102,7 +102,7 @@ test("router startup warms the shared Playtesting schema without blocking other 
         process.env.AUTODEV_CONTROL_API_TOKEN = "playtesting-warmup-control-token-0123456789";
         process.env.AUTODEV_CONTROL_VIEWERS = "warmup-viewer";
         process.env.AUTODEV_CONTROL_OPERATORS = "warmup-operator";
-        router = startRouterServer(0, "127.0.0.1");
+        router = startRouterServer({ port: 0, host: "127.0.0.1" });
         await once(router, "listening");
         await firstQueryStarted;
 
@@ -154,9 +154,9 @@ test("router startup warms the shared Playtesting schema without blocking other 
 
         const pendingReadResponse = responseRecorder();
         await didHandlePlaytestingControlApiRequest(
-            makeRequest("GET", "/control/playtesting/batches?workspaceId=fixture/game"),
+            makeRequest("GET", "/control/playtesting/episodes/episode-1/media/frame-1?workspaceId=fixture%2Fgame"),
             pendingReadResponse,
-            "/control/playtesting/batches",
+            "/control/playtesting/episodes/episode-1/media/frame-1",
             { actor: "warmup-viewer", role: "viewer" },
             readOptions
         );
@@ -185,14 +185,14 @@ test("router startup warms the shared Playtesting schema without blocking other 
         assert.equal(defaultPlaytestingRepositoryReadiness(), "ready");
         const retryReadResponse = responseRecorder();
         await didHandlePlaytestingControlApiRequest(
-            makeRequest("GET", "/control/playtesting/batches?workspaceId=fixture/game"),
+            makeRequest("GET", "/control/playtesting/episodes/episode-1/media/frame-1?workspaceId=fixture%2Fgame"),
             retryReadResponse,
-            "/control/playtesting/batches",
+            "/control/playtesting/episodes/episode-1/media/frame-1",
             { actor: "warmup-viewer", role: "viewer" },
             readOptions
         );
-        assert.equal(retryReadResponse.statusCode, 200);
-        assert.equal((responseBody(retryReadResponse)?.page as { total: number }).total, 0);
+        assert.equal(retryReadResponse.statusCode, 404);
+        assert.equal((responseBody(retryReadResponse)?.error as { code: string }).code, "autodev_control_playtesting_frame_not_found");
 
         const providersAfterFailure = await nativeFetch(providersOperationUrl, {
             headers: {

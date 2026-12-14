@@ -146,3 +146,36 @@ test("provider and workspace mutations reject responses outside their operation 
         ["/control/operations/approve-workspace-playtest", "/control/operations/revoke-workspace-playtest"].sort(compareRequestPaths)
     );
 });
+
+test("provider routing validates named agent-model mutations even when subagent scope is included", async () => {
+    const api = stubFetch({
+        schema: "autodev-control-provider-agent-model-v1",
+        provider: "codex",
+        role: "worker",
+        model: "gpt-5.3-codex",
+        previous: null,
+        actor: "autodev-local",
+        reconciliation: {
+            status: {
+                convergence: "converged",
+                desiredGeneration: "worker=gpt-5.3-codex",
+                observedGeneration: "worker=gpt-5.3-codex",
+                lastApplyAt: "2026-10-16T12:00:00.000Z",
+                lastObservationAt: "2026-10-16T12:00:00.000Z",
+                lastError: null,
+                explanation: "Converged."
+            },
+            history: []
+        }
+    });
+
+    const result = await updateProviderRouting({ provider: "codex", scope: "subagent", agentRole: "worker", model: "gpt-5.3-codex" }, CONFIG, {
+        fetchImpl: api.fetchImpl
+    });
+
+    assert.equal(result.kind, "ok");
+    if (result.kind === "ok") {
+        assert.equal(result.data.schema, "autodev-control-provider-agent-model-v1");
+    }
+    assert.equal(api.requests.length, 1);
+});

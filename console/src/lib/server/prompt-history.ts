@@ -1,5 +1,6 @@
 import type { ControlApiPromptVersionResponse } from "@simulatorlife/autodev-core";
 
+import { firstQueryValue, type RawQueryValue } from "../routes.ts";
 import type { ControlApiResult } from "./control-api.ts";
 
 /**
@@ -31,8 +32,8 @@ const WHOLE_OFFSET_PATTERN = /^\d+$/u;
 /**
 The page of the committed history a URL names.
 */
-export function historyOffsetFromQuery(value: string | readonly string[] | undefined): number {
-    const offset = typeof value === "string" ? value : value?.[0];
+export function historyOffsetFromQuery(value: RawQueryValue): number {
+    const offset = firstQueryValue(value);
     // A query value that is not a whole offset of zero or more is not an
     // offset. The URL is the operator's to edit, and a page it cannot answer is
     // not an error in the prompt.

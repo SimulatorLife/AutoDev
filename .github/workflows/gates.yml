@@ -339,6 +339,7 @@ jobs:
                   --import ./tests/support/isolate-autodev-state.ts
                   --test
                   tests/playtesting-mcp.test.ts
+                  tests/playtesting-schema-warmup.test.ts
 
             - name: Test external-workspace operation parity on latest Node 26
               working-directory: runtime

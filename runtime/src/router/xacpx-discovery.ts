@@ -1,3 +1,5 @@
+import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
+import { readControlApiProviderCatalogSnapshot } from "../control-api/provider-catalog.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
 import { startXacpxDiscoveryProbe } from "../xacpx/discovery-probe.ts";
 
@@ -11,7 +13,10 @@ registered during discovery belongs to the probe rather than to the running
 service.
 */
 export const withXacpxDiscoveryProbe: XacpxDiscoveryProbe = async (workspace, repositoryRoot, environment, run) => {
-    const probe = await startXacpxDiscoveryProbe(workspace, repositoryRoot);
+    const probe = await startXacpxDiscoveryProbe(workspace, repositoryRoot, {
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+        readModelCatalog: readControlApiModelCatalog
+    });
     try {
         return await run({
             ...environment,

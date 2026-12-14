@@ -1,3 +1,5 @@
+import { firstQueryValue, type RawQueryValue } from "../../lib/routes.ts";
+
 /**
 What the catalogue's address asks for.
 
@@ -7,18 +9,6 @@ address: the list page asks it what the operator asked for, and the detail
 page asks it what narrowing the operator carried with them, so both pages
 read the same address the same way.
 */
-
-/**
-The value of a query parameter.
-
-A repeated parameter takes its first value, which is what the browser's own
-form submission produces and what the other list surfaces read.
-*/
-function firstValue(value: string | readonly string[] | undefined): string {
-    if (typeof value === "string") return value;
-    if (value === undefined) return "";
-    return value[0] ?? "";
-}
 
 /**
 Everything the catalogue's address can carry.
@@ -43,10 +33,10 @@ page cannot honour is the page's fact to report, not this module's to
 quietly answer with "all". The view resolves it and names the one the
 address asked for and the catalogue does not have.
 */
-export function readToolsFilters(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): ToolsListFilters {
+export function readToolsFilters(parameters: Readonly<Record<string, RawQueryValue>>): ToolsListFilters {
     return {
-        source: firstValue(parameters.source),
-        role: firstValue(parameters.role),
-        query: firstValue(parameters.q)
+        source: firstQueryValue(parameters.source) ?? "",
+        role: firstQueryValue(parameters.role) ?? "",
+        query: firstQueryValue(parameters.q) ?? ""
     };
 }

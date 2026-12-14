@@ -434,6 +434,15 @@ test("patchCodeGraphContextFalkorDatabase updates upstream and prior patches so 
     const upgraded = readFileSync(workerPath, "utf8");
     assert.match(upgraded, /for pw in dict\.fromkeys\(\(os\.getenv\("FALKORDB_PASSWORD"\) or None, None\)\):/u);
     assert.doesNotMatch(upgraded, /Redis\(host="127\.0\.0\.1", port=port, password=os\.getenv/u);
+
+    // Re-applying after upgrade and patching database_falkordb.py stay idempotent.
+    patchCodeGraphContextFalkorDatabase(base);
+    assert.equal(readFileSync(workerPath, "utf8"), upgraded);
+
+    const databasePath = join(coreDirectory, "database_falkordb.py");
+    writeFileSync(databasePath, "atexit.register(self.shutdown)\n", "utf8");
+    patchCodeGraphContextFalkorDatabase(base);
+    assert.equal(readFileSync(databasePath, "utf8"), "atexit.register(self.close_driver)\n");
 });
 
 test("zero linked symbols on indexed code files fails readiness and forces refresh", (t) => {

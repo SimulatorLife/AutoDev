@@ -352,13 +352,15 @@ export {
     controlApiPlaytestingVisualAssignmentSchema,
     type ControlApiPlaytestingVisualTargetReadiness,
     controlApiPlaytestingVisualTargetReadinessSchema,
+    controlApiPlaytestingWindowReadOutputSchema,
     isControlApiPlaytestingRunState,
     PLAYTEST_CAPABILITY_REVISION_PATTERN,
     PLAYTEST_ENTITY_ID_PATTERN,
     PLAYTEST_REQUEST_ID_PATTERN,
     PLAYTEST_RUN_ID_PATTERN,
     PLAYTEST_SHA_PATTERN,
-    PLAYTEST_WORKSPACE_ID_PATTERN
+    PLAYTEST_WORKSPACE_ID_PATTERN,
+    type PlaytestingReadWindowOutput
 } from "./playtesting.ts";
 export {
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
@@ -614,23 +616,17 @@ export {
     workspaceConfigHealthSchema,
     type WorkspacePlaytestApprovalApproveInput,
     workspacePlaytestApprovalApproveInputSchema,
-    workspacePlaytestApprovalApproveOutputSchema,
     type WorkspacePlaytestApprovalGetInput,
     workspacePlaytestApprovalGetInputSchema,
-    workspacePlaytestApprovalGetOutputSchema,
     type WorkspacePlaytestApprovalRevokeInput,
     workspacePlaytestApprovalRevokeInputSchema,
-    workspacePlaytestApprovalRevokeOutputSchema,
     workspaceRuntimeAvailabilitySchema,
     type WorkspaceVisualPlaytestTargetApproveInput,
     workspaceVisualPlaytestTargetApproveInputSchema,
-    workspaceVisualPlaytestTargetApproveOutputSchema,
     type WorkspaceVisualPlaytestTargetRevokeInput,
     workspaceVisualPlaytestTargetRevokeInputSchema,
-    workspaceVisualPlaytestTargetRevokeOutputSchema,
     type WorkspaceVisualPlaytestTargetsListInput,
-    workspaceVisualPlaytestTargetsListInputSchema,
-    workspaceVisualPlaytestTargetsListOutputSchema
+    workspaceVisualPlaytestTargetsListInputSchema
 } from "./workspaces.ts";
 
 /**

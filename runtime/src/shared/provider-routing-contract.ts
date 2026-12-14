@@ -78,6 +78,43 @@ export interface ProviderRoutingUpdateRequest {
     readonly operatorActor: string | null;
 }
 
+export type ProviderRoutingMutationKind = "provider-role" | "provider-agent-model" | "provider-enabled";
+
+/**
+Classify a validated provider routing update into its concrete mutation kind.
+
+Named agent-model updates remain valid when the caller explicitly passes
+`scope: "subagent"`, so `agentRole` must be checked with `scope` restricted to
+`undefined` or `"subagent"`.
+*/
+export function classifyProviderRoutingUpdate(update: ProviderRoutingUpdateSettings): ProviderRoutingMutationKind | null {
+    const { enabled, scope, agentRole, priority, model, reasoningEffort } = update;
+    if (
+        enabled !== undefined &&
+        scope === undefined &&
+        agentRole === undefined &&
+        priority === undefined &&
+        model === undefined &&
+        reasoningEffort === undefined
+    ) {
+        return "provider-enabled";
+    }
+    if (
+        agentRole !== undefined &&
+        enabled === undefined &&
+        priority === undefined &&
+        model !== undefined &&
+        reasoningEffort === undefined &&
+        (scope === undefined || scope === "subagent")
+    ) {
+        return "provider-agent-model";
+    }
+    if (scope !== undefined && agentRole === undefined && enabled === undefined && priority !== undefined) {
+        return "provider-role";
+    }
+    return null;
+}
+
 export interface ProviderRoutingUpdateSettings {
     readonly enabled?: boolean;
     readonly scope?: "orchestrator" | "subagent";

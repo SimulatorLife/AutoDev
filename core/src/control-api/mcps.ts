@@ -441,7 +441,6 @@ const controlApiMcpServerNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._
 export const controlApiMcpServerPatchRequestSchema = z.object(controlApiMcpServerPatchFields).strict().readonly();
 
 const controlApiMcpServerPatchOperationLaunchSchema = z.union([
-    controlApiMcpServerPatchLaunchSchema,
     z.string().transform((value, context) => {
         try {
             return controlApiMcpServerPatchLaunchSchema.parse(JSON.parse(value));
@@ -449,7 +448,8 @@ const controlApiMcpServerPatchOperationLaunchSchema = z.union([
             context.addIssue({ code: "custom", message: "launch must be a valid JSON-encoded MCP launch configuration." });
             return z.NEVER;
         }
-    })
+    }),
+    controlApiMcpServerPatchLaunchSchema
 ]);
 
 export const controlApiMcpServerPatchOperationOptionsSchema = z

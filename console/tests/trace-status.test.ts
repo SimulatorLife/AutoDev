@@ -4,7 +4,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { TraceStatus } from "../src/components/traces/TraceStatus.ts";
+import { TraceStatus } from "../src/components/status/StatusBadge.ts";
 
 test("TraceStatus gives Usage and Evaluations one observed, semantic status label", () => {
     const expected = [

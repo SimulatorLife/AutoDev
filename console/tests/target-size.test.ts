@@ -5,7 +5,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { SessionIdentityLink } from "../src/components/navigation/SessionIdentityLink.ts";
+import { SessionIdentityLink } from "../src/components/navigation/EntityLink.ts";
 import { Chip } from "../src/components/tables/Chips.ts";
 import { STATE_PILL_BUTTON_CLASS } from "../src/components/ui/state-pill.ts";
 import { MONO_ID_CLASS, MONO_ID_LINK_CLASS } from "../src/components/ui/text-classes.ts";

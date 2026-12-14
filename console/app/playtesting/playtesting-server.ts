@@ -21,6 +21,7 @@ import {
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
     type PlaytestFinding,
+    type PlaytestingReadWindowOutput,
     PLAYTESTS_EPISODE_STATES,
     PLAYTESTS_GAME_OUTCOMES
 } from "@simulatorlife/autodev-core";
@@ -54,7 +55,6 @@ import {
     type PlaytestingExperimentsQuery,
     type PlaytestingFindingsQuery,
     type PlaytestingHumanStudiesQuery,
-    type PlaytestingReadWindowOutput,
     type PlaytestingReadWindowQuery,
     type PlaytestingReviewsQuery
 } from "../../src/lib/server/control-api.ts";
@@ -259,6 +259,14 @@ export async function fetchPlaytestingPage<R extends PlaytestingPageResource>(
             >;
         }
     }
+    // Every playtesting page resource is a case above, so a resource the
+    // type does not allow has no page to read.
+    return {
+        kind: "http-error",
+        status: 400,
+        code: "autodev_control_api_validation_error",
+        message: `The playtesting page resource ${String(resource)} is not supported.`
+    };
 }
 
 function episodeFilterValue<const Values extends readonly string[]>(values: Values, value: string): Values[number] | undefined {
@@ -384,14 +392,14 @@ The workspace's persisted analyst reviews.
 The reviews are the analyst's durable record: they are stored, so they
 outlive the Runtime process that produced them.
 */
-export async function fetchPlaytestingReviews(
+export function fetchPlaytestingReviews(
     workspaceId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {},
     limit?: number
 ): Promise<ControlApiResult<ControlApiPlaytestingReviewsResponse>> {
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        return invalidResponse("Playtesting reviews", CANONICAL_WORKSPACE_REQUIREMENT);
+        return Promise.resolve(invalidResponse("Playtesting reviews", CANONICAL_WORKSPACE_REQUIREMENT));
     }
     const query: PlaytestingReviewsQuery = {
         workspaceId,

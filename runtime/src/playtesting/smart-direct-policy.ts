@@ -24,12 +24,12 @@ import {
     type PlaytestVisualPolicy,
     type WorkspaceVisualPlaytestTargetApproval
 } from "@simulatorlife/autodev-core";
+import { type Candidate, type ManagedTurnLease, NO_EXCLUDED_CANDIDATES, type RoutingPolicy } from "@simulatorlife/autodev-runtime/router/routing";
+import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-state";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-import { type Candidate, type ManagedTurnLease, NO_EXCLUDED_CANDIDATES, type RoutingPolicy } from "../router/routing.ts";
-import { ROUTING_POLICY } from "../router/routing-state.ts";
 import {
     CodexDecisionError,
     type CodexDecisionRequest,

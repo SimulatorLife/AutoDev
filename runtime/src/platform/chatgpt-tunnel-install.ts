@@ -11,9 +11,11 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import satisfies from "semver/functions/satisfies.js";
+import { isMap, parseDocument, Scalar } from "yaml";
 import { z } from "zod";
 
 import { parseCliVersion } from "../shared/cli-version.ts";
@@ -61,14 +63,37 @@ const CHATGPT_TUNNEL_API_KEY_REF = `env:${CHATGPT_TUNNEL_API_KEY_ENV}`;
 
 /**
 The shapes the tunnel install inspects: a runtime key's characters, the HTTP
-status a failed tunnel call reports, an indented profile line, a file-backed
-API key reference and a remote tunnel ID.
+status a failed tunnel call reports and a remote tunnel ID.
 */
 const RUNTIME_KEY_CONTROL_CHARACTER_PATTERN = /[\p{Cc}\s]/u;
 const TUNNEL_ERROR_STATUS_PATTERN = /(?:HTTP|status(?: code)?)[\s:=]{0,4}(401|403|404|429|5\d\d)\b/iu;
-const INDENTED_LINE_PATTERN = /^\s/u;
-const FILE_API_KEY_PATTERN = /api_key:\s*["']?file:/u;
 const TUNNEL_ID_PATTERN = /^tunnel_[a-zA-Z0-9_-]+$/u;
+
+const tunnelServerUrlEntrySchema = z
+    .object({
+        channel: z.string(),
+        url: z.string()
+    })
+    .loose();
+
+const tunnelControlPlaneSchema = z
+    .object({
+        api_key: z.string()
+    })
+    .loose();
+
+const tunnelMcpSchema = z
+    .object({
+        server_urls: z.array(tunnelServerUrlEntrySchema)
+    })
+    .loose();
+
+const tunnelProfileSchema = z
+    .object({
+        control_plane: tunnelControlPlaneSchema,
+        mcp: tunnelMcpSchema
+    })
+    .loose();
 
 export type ChatgptTunnelMode = "reconcile" | "enable" | "disable";
 
@@ -268,31 +293,57 @@ one ChatGPT surface there.
 */
 export const CHATGPT_TUNNEL_MAIN_CHANNEL = "main";
 
-/*
-The profile lines that route each channel to its surface.
+function quotedYamlString(value: string): Scalar<string> {
+    const scalar = new Scalar(value);
+    scalar.type = Scalar.QUOTE_DOUBLE;
+    return scalar;
+}
+
+function hasFileApiKey(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(hasFileApiKey);
+    if (typeof value !== "object" || value === null) return false;
+    return Object.entries(value).some(([key, entry]) =>
+        key === "api_key" && typeof entry === "string" ? entry.trimStart().startsWith("file:") : hasFileApiKey(entry)
+    );
+}
+
+/**
+Verify the generated tunnel profile YAML structurally against the expected
+control-plane credential reference and gateway channels.
 */
-export function renderTunnelProfileChannels(channels: ReadonlyArray<{ readonly channel: string; readonly url: string }>): string[] {
-    return ["mcp:", "  server_urls:", ...channels.flatMap((entry) => [`    - channel: ${entry.channel}`, `      url: "${entry.url}"`])];
+export function isTunnelProfileCurrent(profileText: string, channels: ReadonlyArray<{ readonly channel: string; readonly url: string }>): boolean {
+    const document = parseDocument(profileText);
+    if (document.errors.length > 0 || !isMap(document.contents) || document.has("commands")) return false;
+    const raw: unknown = document.toJS();
+    if (hasFileApiKey(raw)) return false;
+    const parsed = tunnelProfileSchema.safeParse(raw);
+    if (!parsed.success || parsed.data.control_plane.api_key !== CHATGPT_TUNNEL_API_KEY_REF) return false;
+    return isDeepStrictEqual(
+        parsed.data.mcp.server_urls.map(({ channel, url }) => ({ channel, url })),
+        channels
+    );
 }
 
 /**
 Rewrite the generated tunnel profile's routing table to the gateway's channels.
 
-The profile is the tunnel's own routing table; writing it from the same plan
-`doctor` validates keeps the two from disagreeing about what a channel reaches.
+The profile is the tunnel's own routing table; updating `mcp.server_urls` via
+the YAML AST preserves unrelated settings and comments while matching what
+`doctor` and readiness checks validate.
 */
 export function withTunnelProfileChannels(profileText: string, channels: ReadonlyArray<{ readonly channel: string; readonly url: string }>): string {
-    const lines = profileText.split("\n");
-    const start = lines.indexOf("mcp:");
-    if (start === -1) throw new Error("Tunnel profile has no mcp section");
-    let end = start + 1;
-    while (end < lines.length) {
-        const line = lines[end]!;
-        if (line.trim() === "" || !INDENTED_LINE_PATTERN.test(line)) break;
-        end += 1;
+    const document = parseDocument(profileText);
+    if (document.errors.length > 0 || !isMap(document.contents)) {
+        throw new Error("Tunnel profile is not a valid YAML mapping");
     }
-    const block = renderTunnelProfileChannels(channels);
-    return [...lines.slice(0, start), ...block, ...lines.slice(end)].join("\n");
+    if (!document.has("mcp")) throw new Error("Tunnel profile has no mcp section");
+    const serverUrls = channels.map((entry) => ({
+        channel: entry.channel,
+        url: quotedYamlString(entry.url)
+    }));
+    if (isMap(document.get("mcp"))) document.setIn(["mcp", "server_urls"], serverUrls);
+    else document.set("mcp", { server_urls: serverUrls });
+    return document.toString();
 }
 
 /*
@@ -388,13 +439,9 @@ export async function isChatgptTunnelHealthy(
         const key = process.env[CHATGPT_TUNNEL_API_KEY_ENV]?.trim() || dependencies.readKey(process.env);
         // The profile is the tunnel's routing table: a surface published under the
         // wrong channel is a surface no connector can reach.
-        const expectedRouting = renderTunnelProfileChannels(gatewayChannels(gateway)).join("\n");
         return Boolean(
             key &&
-            profileText.includes(CHATGPT_TUNNEL_API_KEY_REF) &&
-            profileText.includes(expectedRouting) &&
-            !profileText.includes("commands:") &&
-            !FILE_API_KEY_PATTERN.test(profileText) &&
+            isTunnelProfileCurrent(profileText, gatewayChannels(gateway)) &&
             doesLaunchAgentMatch(serviceTemplatePath(paths, label), plist, tunnelLaunchValues(paths, state, launchValues)) &&
             (await dependencies.ready(launchd, label, state.port))
         );

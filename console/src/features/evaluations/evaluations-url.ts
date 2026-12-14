@@ -14,6 +14,8 @@ them.
 
 import type { EvaluationResult } from "@simulatorlife/autodev-core";
 
+import { type RawQueryValue, singleQueryValue } from "../../lib/routes.ts";
+
 const EVALUATIONS_ROUTE = "/evaluations";
 
 /**
@@ -101,7 +103,7 @@ parameter is a bound only when it is a real UTC day that survives being
 parsed back into the same text.
 */
 function resolveUtcDayBound(value: RawQueryValue): number | undefined {
-    const raw = singleValue(value);
+    const raw = singleQueryValue(value);
     const text = raw === undefined ? "" : raw.trim();
     const parsed = UTC_DATE.test(text) ? Date.parse(`${text}T00:00:00Z`) : NaN;
     return Number.isNaN(parsed) || new Date(parsed).toISOString().slice(0, 10) !== text ? undefined : parsed;
@@ -127,8 +129,6 @@ Query keys that carry a selection rather than a filter.
 export const EVALUATION_RESULT_PARAM = "result";
 export const EVALUATION_SPAN_PARAM = "spanId";
 export const EVALUATIONS_PAGE_PARAM = "page";
-
-type RawQueryValue = string | readonly string[] | undefined;
 
 /**
 The two sections of the resource.
@@ -160,25 +160,8 @@ rest of the module exists to leave implicit.
 export const DEFAULT_EVALUATIONS_TAB: EvaluationsTabId = "results";
 
 export function resolveEvaluationsTab(value: RawQueryValue): EvaluationsTabId {
-    const raw = singleValue(value);
+    const raw = singleQueryValue(value);
     return EVALUATIONS_TABS.some((tab) => tab.id === raw) ? (raw as EvaluationsTabId) : DEFAULT_EVALUATIONS_TAB;
-}
-
-/**
-Read one parameter, ignoring a repeated one.
-
-A value that quietly takes the first of two reports one answer while the URL
-says another, so a duplicated key resolves to "not set" and the page shows the
-unfiltered list instead of an arbitrary narrowing.
-
-Exported because the rule is not a filter's property, it is this resource's:
-a repeated `spanId` cannot be which span to open, and a repeated `result`
-cannot be which run to open, and the page used to resolve one of them by
-taking the first anyway.
-*/
-export function singleValue(value: RawQueryValue): string | undefined {
-    if (typeof value === "string") return value;
-    return value?.length === 1 ? value[0] : undefined;
 }
 
 function bounded(value: string | undefined): string {
@@ -186,7 +169,7 @@ function bounded(value: string | undefined): string {
 }
 
 function resolveOutcomeFilter(value: RawQueryValue): EvaluationOutcomeFilter {
-    const raw = singleValue(value);
+    const raw = singleQueryValue(value);
     return EVALUATION_OUTCOME_FILTERS.find((option) => option === raw) ?? "all";
 }
 
@@ -200,9 +183,9 @@ report an empty history where the store has results.
 export function parseEvaluationsFilters(parameters: Readonly<Record<string, RawQueryValue>>): EvaluationsFilters {
     return {
         outcome: resolveOutcomeFilter(parameters.outcome),
-        role: bounded(singleValue(parameters.role)),
-        model: bounded(singleValue(parameters.model)),
-        prompt: bounded(singleValue(parameters.prompt)),
+        role: bounded(singleQueryValue(parameters.role)),
+        model: bounded(singleQueryValue(parameters.model)),
+        prompt: bounded(singleQueryValue(parameters.prompt)),
         from: utcDayText(parameters.from),
         until: utcDayText(parameters.until)
     };
@@ -297,7 +280,7 @@ A page number, as a shape rather than a range check.
 
 A page is an address, and this rejects everything that is not one: an empty
 value, a sign, a decimal, or anything that is not a run of digits. A repeated
-key is already resolved to "not set" by `singleValue` before this sees it.
+key is already resolved to "not set" by `singleQueryValue` before this sees it.
 
 Magnitude is deliberately not part of the shape. This used to cap the run at
 five digits, which split one rule in two: `?page=99` was a page the read could
@@ -322,7 +305,7 @@ that a narrower filter has since emptied lands on the last page that exists
 rather than on an empty table.
 */
 export function resolveEvaluationsPage(value: RawQueryValue): number {
-    const raw = singleValue(value);
+    const raw = singleQueryValue(value);
     if (raw === undefined || !PAGE_NUMBER.test(raw)) {
         return FIRST_EVALUATIONS_PAGE;
     }

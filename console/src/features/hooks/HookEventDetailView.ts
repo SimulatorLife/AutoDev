@@ -11,8 +11,8 @@ import { NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { Tag } from "../../components/status/Tag.ts";
 import { MONO_META_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { hookAppliedEventPanel, hookAppliedSummaryText, hookAppliedUnavailableNotice, type HooksAppliedUnavailable } from "./applied.ts";
-import { hookOriginLabel } from "./declaration.ts";
 import { HookActionsView } from "./HookActionsView.ts";
+import { hookOriginLabel } from "./HooksView.ts";
 
 export interface HookEventDetailViewProperties {
     /**

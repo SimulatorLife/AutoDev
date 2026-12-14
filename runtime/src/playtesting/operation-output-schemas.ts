@@ -1,5 +1,3 @@
-import { Buffer } from "node:buffer";
-
 import {
     assertPlaytestComparisonOwnerDecision,
     assertPlaytestCrossSessionSynthesis,
@@ -696,8 +694,6 @@ function hasValidCorePageRows(resource: "episodes" | "findings", page: { readonl
     }).success;
 }
 
-
-
 export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> = controlApiPlaytestingRunStartedResponseSchema
     .unwrap()
     .omit({ schema: true, workspaceId: true })
@@ -719,21 +715,6 @@ export const playtestRunCancellationOutputSchema: z.ZodType<PlaytestRunCancellat
     .loose();
 
 export const playtestEpisodePageOutputSchema = controlApiPlaytestingPageResponseSchema("episodes");
-
-function isCanonicalBase64(value: string): boolean {
-    return Buffer.from(value, "base64").toString("base64") === value;
-}
-
-export const playtestWindowReadOutputSchema = z.object({
-    artifactId: nonEmptyStringSchema,
-    sourceSha256: z.string().regex(/^[a-f\d]{64}$/iu),
-    contentSha256: z.string().regex(/^[a-f\d]{64}$/iu),
-    bytes: nonNegativeIntegerSchema,
-    fromStep: nonNegativeIntegerSchema,
-    toStep: nonNegativeIntegerSchema,
-    lineCount: nonNegativeIntegerSchema,
-    bytesBase64: z.string().refine(isCanonicalBase64)
-});
 
 const playtestPerEpisodeMetricRowOutputSchema = z.object({
     episodeId: nonEmptyStringSchema,
@@ -1188,4 +1169,7 @@ export const playtestCohortMixShiftOutputSchema = z.object({
     nextCursor: readonlyArray(z.string().nullable())
 });
 
-export { controlApiPlaytestingCapabilitiesOperationOutputSchema as playtestCapabilitiesOutputSchema,controlApiPlaytestingEpisodeDetailResponseSchema as playtestEpisodeReadOutputSchema } from "@simulatorlife/autodev-core";
+export {
+    controlApiPlaytestingCapabilitiesOperationOutputSchema as playtestCapabilitiesOutputSchema,
+    controlApiPlaytestingEpisodeDetailResponseSchema as playtestEpisodeReadOutputSchema
+} from "@simulatorlife/autodev-core";

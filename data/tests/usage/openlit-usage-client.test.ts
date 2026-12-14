@@ -1973,4 +1973,34 @@ test("OpenLIT goal usage rejects malformed identities and inconsistent fixed sum
     assert.deepEqual(await client.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" }, { range: "24H" }), { kind: "invalid-response" });
     responseBody = { schema: "autodev-openlit-goal-usage-v1", status: "unavailable" };
     assert.deepEqual(await client.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" }, { range: "24H" }), { kind: "unavailable" });
+
+    let customResponse = Response.json({ schema: "autodev-openlit-goal-usage-v1", status: "unavailable" }, { status: 503 });
+    const statusClient = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "goal-usage-secret",
+        fetchImpl: async () => customResponse
+    });
+    assert.deepEqual(await statusClient.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" }, { range: "24H" }), {
+        kind: "unavailable"
+    });
+    customResponse = new Response("not-json", { status: 500 });
+    assert.deepEqual(await statusClient.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" }, { range: "24H" }), {
+        kind: "http-error",
+        status: 500
+    });
+    customResponse = new Response("{}", { status: 403 });
+    assert.deepEqual(await statusClient.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" }, { range: "24H" }), {
+        kind: "unauthorized",
+        status: 403
+    });
+    const rejectingClient = new OpenLITUsageClient({
+        baseUrl: "http://openlit.local",
+        serviceToken: "goal-usage-secret",
+        fetchImpl: async () => {
+            throw new Error("network down");
+        }
+    });
+    assert.deepEqual(await rejectingClient.queryGoal({ goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" }, { range: "24H" }), {
+        kind: "unavailable"
+    });
 });

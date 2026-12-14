@@ -1,5 +1,7 @@
 import type { SkillDefinition } from "@simulatorlife/autodev-core";
 
+import { firstQueryValue, type RawQueryValue } from "../../lib/routes.ts";
+
 /**
 The one owner of the skill catalogue's address.
 
@@ -48,22 +50,13 @@ export interface SkillsListFilters {
 }
 
 /**
-The value of a query parameter.
-
-A repeated parameter takes its first value, which is what the browser's own
-form submission produces and what the other list surfaces read.
-*/
-function firstValue(value: string | readonly string[] | undefined): string {
-    if (typeof value === "string") return value;
-    if (value === undefined) return "";
-    return value[0] ?? "";
-}
-
-/**
 The filters an address asks for.
+
+A repeated role parameter takes its first value, which is what the browser's own
+form submission produces.
 */
-export function readSkillsFilters(parameters: Readonly<Record<string, string | readonly string[] | undefined>>): SkillsListFilters {
-    return { role: firstValue(parameters.role).trim() };
+export function readSkillsFilters(parameters: Readonly<Record<string, RawQueryValue>>): SkillsListFilters {
+    return { role: (firstQueryValue(parameters.role) ?? "").trim() };
 }
 
 /**

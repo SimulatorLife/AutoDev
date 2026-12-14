@@ -31,7 +31,7 @@ The remaining local CLI covers local administration and environment-owned work a
 
 ## Migration waves
 
-- [x] **Initial operations and diagnostics retirement:** define the first 12 operations once in Incur/Zod; remove the diagnostics route handlers and standalone diagnostics parser/dispatcher; move Console reads onto the generated operation paths.
+- [x] **Initial diagnostics operations:** define the first 12 report operations once in Incur/Zod and route Console reads through the generated operation paths.
 - [x] **Authenticated HTTP adapter:** derive allowed methods from Incur's OpenAPI and viewer/operator mutation policy from canonical MCP annotations; reject unsupported verbs; preserve gateway authentication, audit, status bodies, streaming and forward `Request.signal` for cooperative operation cancellation.
 - [x] **Generated Console input contract:** generate `operations-openapi.ts` from Incur's OpenAPI and use its method, path and input types in the Console client.
 - [x] **Initial parity coverage:** check CLI/MCP/HTTP inventory equality and focused operation execution/invalid-input parity, including the migrated diagnostics and external workspace admission operations.

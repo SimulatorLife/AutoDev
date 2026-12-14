@@ -512,13 +512,6 @@ export const controlApiWorkspaceVisualPlaytestTargetsResponseSchema = z
     .readonly()
     .refine((value) => value.targets.every((target) => target.workspaceId === value.workspaceId));
 
-export const workspacePlaytestApprovalGetOutputSchema = controlApiWorkspacePlaytestApprovalResponseSchema;
-export const workspacePlaytestApprovalApproveOutputSchema = controlApiWorkspacePlaytestApprovalResponseSchema;
-export const workspacePlaytestApprovalRevokeOutputSchema = controlApiWorkspacePlaytestApprovalResponseSchema;
-export const workspaceVisualPlaytestTargetsListOutputSchema = controlApiWorkspaceVisualPlaytestTargetsResponseSchema;
-export const workspaceVisualPlaytestTargetApproveOutputSchema = controlApiWorkspaceVisualPlaytestTargetsResponseSchema;
-export const workspaceVisualPlaytestTargetRevokeOutputSchema = controlApiWorkspaceVisualPlaytestTargetsResponseSchema;
-
 export type WorkspacePlaytestApprovalGetInput = z.input<typeof workspacePlaytestApprovalGetInputSchema>;
 export type WorkspacePlaytestApprovalApproveInput = z.input<typeof workspacePlaytestApprovalApproveInputSchema>;
 export type WorkspacePlaytestApprovalRevokeInput = z.input<typeof workspacePlaytestApprovalRevokeInputSchema>;
