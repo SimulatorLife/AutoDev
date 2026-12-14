@@ -64,6 +64,10 @@ export async function reportSkillRead(
     await postRuntimeObservation(SKILL_READ_EVENTS_PATH, observation.data, environment);
 }
 
+function setExitCode(exitCode: number): void {
+    process.exitCode = exitCode;
+}
+
 async function runEntryPoint(): Promise<void> {
     try {
         const chunks: Buffer[] = await Array.fromAsync(process.stdin);
@@ -71,7 +75,7 @@ async function runEntryPoint(): Promise<void> {
     } catch {
         // Observability must not prevent the host from executing a turn.
     } finally {
-        process.exitCode = 0;
+        setExitCode(0);
     }
 }
 

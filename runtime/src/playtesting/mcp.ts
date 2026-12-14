@@ -18,29 +18,26 @@ import {
     buildPlaytestFindingIdentity,
     buildPlaytestIssueDrafts,
     canonicalPlaytestJson,
-    CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
-    controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingAnalysesResponseSchema,
     controlApiPlaytestingAnalysisDispatchResponseSchema,
-    controlApiPlaytestingReadinessResponseSchema,
-    controlApiPlaytestingReviewsResponseSchema,
-    controlApiPlaytestingSessionReferenceSchema,
-    PLAYTEST_SHA_PATTERN,
-    PLAYTEST_WORKSPACE_ID_PATTERN,
-    hasControlCharacters,
-    isPlaytestFindingId,
-    PLAYTESTS_BATCH_STATES,
-    PLAYTESTS_DECISION_STATUSES,
-    PLAYTESTS_EXPERIMENT_STATES,
     type ControlApiPlaytestingEntityMap,
     type ControlApiPlaytestingPage,
     type ControlApiPlaytestingPageResponse,
+    controlApiPlaytestingPageResponseSchema,
+    controlApiPlaytestingReadinessResponseSchema,
     type ControlApiPlaytestingResource,
+    controlApiPlaytestingReviewsResponseSchema,
+    controlApiPlaytestingSessionReferenceSchema,
+    hasControlCharacters,
+    isPlaytestFindingId,
+    PLAYTEST_SHA_PATTERN,
+    PLAYTEST_WORKSPACE_ID_PATTERN,
     type PlaytestAdapterBatch,
     type PlaytestBenchmark,
     type PlaytestCrossSessionClaim,
@@ -61,9 +58,12 @@ import {
     type PlaytestKnownEvidenceIndex,
     type PlaytestReviewCompleteness,
     type PlaytestReviewReceipt,
+    PLAYTESTS_BATCH_STATES,
     PLAYTESTS_CROSS_SESSION_SYNTHESIS_SCHEMA,
+    PLAYTESTS_DECISION_STATUSES,
     PLAYTESTS_DISCOVERY_SESSION_REVIEW_SCHEMA,
     PLAYTESTS_EPISODE_STATES,
+    PLAYTESTS_EXPERIMENT_STATES,
     PLAYTESTS_FINDING_STATUSES,
     PLAYTESTS_GAME_OUTCOMES,
     PLAYTESTS_HUMAN_INSTRUMENTS,
@@ -78,18 +78,13 @@ import {
     SHA256_PATTERN,
     triagePlaytestFindings
 } from "@simulatorlife/autodev-core";
-import { Cli, z } from "incur";
 import {
     PlaytestInvalidCursorError,
     type PlaytestRepository,
     PlaytestSourceUnavailableError
 } from "@simulatorlife/autodev-data/playtesting";
+import { Cli, z } from "incur";
 
-import {
-    projectPlaytestingCapabilities,
-    type PlaytestingCapabilitiesActor,
-    type PlaytestingCapabilitiesOptions
-} from "./capabilities.ts";
 import {
     defaultPlaytestingRepositoryReadiness,
     doesWorkspaceExist,
@@ -101,11 +96,20 @@ import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
+import {
+    type PlaytestingCapabilitiesActor,
+    type PlaytestingCapabilitiesOptions,
+    projectPlaytestingCapabilities} from "./capabilities.ts";
 import { standardizePlaytestCohorts } from "./cohort-standardization-run.ts";
 import { preparePlaytestSandbox } from "./docker-sandbox.ts";
 import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
+import {
+    type PlaytestingHumanStudyOperationOptions,
+    type PlaytestingHumanStudyRepository,
+    registerPlaytestingHumanStudyOperations} from "./human-study-operations.ts";
 import { playtestBranchLaunchRequestSchema, playtestLaunchRequestSchema } from "./launch-request-schema.ts";
 import {
+    PLAYTEST_EVIDENCE_STATUSES,
     playtestActiveRunsOutputSchema,
     playtestCapabilitiesOutputSchema,
     playtestCohortMixShiftOutputSchema,
@@ -116,7 +120,6 @@ import {
     playtestEpisodePageOutputSchema,
     playtestEpisodeReadOutputSchema,
     playtestEvidencePacketPreparationOutputSchema,
-    PLAYTEST_EVIDENCE_STATUSES,
     playtestFindingTriageOutputSchema,
     playtestIssueDraftsOutputSchema,
     playtestMetricOutputSchema,
@@ -128,11 +131,6 @@ import {
     playtestSessionReviewOutputSchema,
     playtestWindowReadOutputSchema
 } from "./operation-output-schemas.ts";
-import {
-    registerPlaytestingHumanStudyOperations,
-    type PlaytestingHumanStudyOperationOptions,
-    type PlaytestingHumanStudyRepository
-} from "./human-study-operations.ts";
 import { derivePlaytestPolicyValidity } from "./policy-validity-run.ts";
 import {
     ANALYSIS_READER_ROLES,
@@ -143,6 +141,9 @@ import {
     OWNER_DECISION_ROLES,
     PLAYTEST_ADAPTER_MODE,
     PLAYTEST_REPLAY_SEGMENT_KIND,
+    type PlaytestAnalystPacketReference,
+    type PlaytestAnalystReviewDispatch,
+    type PlaytestAnalystReviewDispatchPacket,
     type PlaytestingRepositoryOps,
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
@@ -152,9 +153,6 @@ import {
     PlaytestMcpValidationError,
     PlaytestReviewGroundingValidationError,
     PlaytestReviewNarrativeValidationError,
-    type PlaytestAnalystPacketReference,
-    type PlaytestAnalystReviewDispatch,
-    type PlaytestAnalystReviewDispatchPacket,
     type PlaytestRunControl,
     type PlaytestRunControlOptions,
     PlaytestSessionContextError,

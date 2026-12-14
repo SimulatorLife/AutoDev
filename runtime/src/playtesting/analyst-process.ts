@@ -273,17 +273,24 @@ export function launchPlaytestAnalystProcess(
             diagnostic: analystDiagnostic()
         });
     };
-    const childOutput: string[] = [];
+    let childOutput: string[] = [];
+    let childOutputHead = 0;
+    let childOutputChars = 0;
     const recordOutput = (chunk: Buffer | string): void => {
         const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
         if (text.trim().length === 0) return;
         childOutput.push(text);
-        while (childOutput.length > 1 && childOutput.join("").length > ANALYST_DIAGNOSTIC_MAX_CHARS) {
-            childOutput.shift();
+        childOutputChars += text.length;
+        while (childOutput.length - childOutputHead > 1 && childOutputChars > ANALYST_DIAGNOSTIC_MAX_CHARS) {
+            childOutputChars -= childOutput[childOutputHead]!.length;
+            childOutputHead += 1;
         }
+        if (childOutputHead < 64 || childOutputHead * 2 < childOutput.length) return;
+        childOutput = childOutput.slice(childOutputHead);
+        childOutputHead = 0;
     };
     const analystDiagnostic = (): string | null => {
-        const text = childOutput.join("").trim();
+        const text = (childOutputHead === 0 ? childOutput : childOutput.slice(childOutputHead)).join("").trim();
         if (text.length === 0) return null;
         return text.length > ANALYST_DIAGNOSTIC_MAX_CHARS ? text.slice(text.length - ANALYST_DIAGNOSTIC_MAX_CHARS) : text;
     };

@@ -464,13 +464,13 @@ test("Control API requires a service credential and rejects missing or untrusted
     const saved = saveEnvironment();
     try {
         for (const key of ENV_KEYS) delete process.env[key];
-        const disabled = await call("GET", CONTROL_API_PATHS.providers, {
+        const disabled = await call("GET", PROVIDERS_OPERATION_PATH, {
             actor: "viewer-a"
         });
         assert.equal(disabled.response.statusCode, 503);
 
         configure();
-        const noToken = await call("GET", CONTROL_API_PATHS.providers, {
+        const noToken = await call("GET", PROVIDERS_OPERATION_PATH, {
             actor: "viewer-a",
             token: ""
         });

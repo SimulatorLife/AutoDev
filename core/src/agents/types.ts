@@ -1,7 +1,11 @@
+import type { z } from "zod";
+
+import type { agentEnablementStateSchema, agentKindSchema } from "../control-api/agents.ts";
+
 export type AgentRole =
     "orchestrator" | "worker" | "explorer" | "validator" | "smart" | "docs-researcher" | "browser-tester" | "default" | (string & {});
 
-export type AgentKind = "orchestrator" | "leaf";
+export type AgentKind = z.infer<typeof agentKindSchema>;
 
 /**
 The state the Runtime reports for an agent.
@@ -29,19 +33,7 @@ export type AgentConvergence = "converged" | "pending" | "error" | "not-observed
 /**
 Runtime-owned enablement for one named AutoDev routing alias.
 */
-export type AgentEnablementState =
-    | {
-          readonly kind: "observed";
-          readonly enabled: boolean;
-          readonly mutable: true;
-          readonly revision: string;
-      }
-    | {
-          readonly kind: "unavailable";
-          readonly enabled: null;
-          readonly mutable: false;
-          readonly reason: string;
-      };
+export type AgentEnablementState = z.infer<typeof agentEnablementStateSchema>;
 
 export interface AgentToolEntry {
     readonly name: string;

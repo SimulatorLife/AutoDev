@@ -30,6 +30,7 @@ import { randomBytes } from "node:crypto";
 
 import { parseChatgptConversationReference } from "@simulatorlife/autodev-core";
 
+import { createSerialQueue } from "../shared/serial-queue.ts";
 import {
     type BrowserContinuationDecision,
     browserEnrollmentProofDigest,
@@ -161,7 +162,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
     const recoveryWindowMs = dependencies.recoveryWindowMs ?? BROWSER_RECOVERY_WINDOW_MS;
     const overdueContinuationMs = dependencies.overdueContinuationMs ?? BROWSER_OVERDUE_CONTINUATION_MS;
     let timer: NodeJS.Timeout | null = null;
-    let running: Promise<void> = Promise.resolve();
+    const runTick = createSerialQueue();
     let isWakeQueued = false;
 
     const note = (
@@ -1275,12 +1276,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
   Serialize ticks: `tick` never rejects, so the chain never breaks.
   */
     function enqueue(): Promise<void> {
-        const previous = running;
-        running = (async () => {
-            await previous;
-            await tick();
-        })();
-        return running;
+        return runTick(() => tick());
     }
 
     function wake(): void {
@@ -1310,7 +1306,7 @@ export function createBrowserContinuationCoordinator(dependencies: BrowserContin
         async stop() {
             if (timer) clearTimeout(timer);
             timer = null;
-            await running;
+            await runTick.onIdle();
         }
     };
 }

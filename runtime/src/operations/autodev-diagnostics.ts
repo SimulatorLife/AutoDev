@@ -61,8 +61,8 @@ export function lookupAutoDevelopmentTaskEvidence(taskId: string, codexHomeDirec
     }
 }
 
-function taskReportScope(taskScope: string | undefined, sessionId: string, root: string): TaskReportScope | undefined {
-    if (taskScope === undefined) return undefined;
+function taskReportScope(taskScope: string | undefined, sessionId: string, root: string): TaskReportScope | null {
+    if (taskScope === undefined) return null;
     const taskId = exactTaskId(taskScope);
     if (taskId === null) throw new AutoDevelopmentDiagnosticsError("autodev_control_api_invalid_task_id", "Invalid delegated task ID.");
 
@@ -85,17 +85,32 @@ function taskReportScope(taskScope: string | undefined, sessionId: string, root:
 }
 
 /**
-Read diagnostics directly from the Runtime's data engine. The gateway
-authenticates the caller before Incur invokes this function, and the Control
-API router status source remains in-process when Runtime hosts the API.
+The canonical thread identity of a diagnostics query, or null when the query
+names no thread.
 */
-export async function readAutoDevelopmentDiagnostics(
-    query: AutoDevelopmentDiagnosticsQuery,
-    { environment = process.env }: AutoDevelopmentDiagnosticsOptions = {}
-): Promise<unknown> {
-    const root = resolveAutoDevelopmentCodexHome(environment);
-    const routerLog = diagnosticsRouterLog(root);
+function diagnosticsThreadId(threadId: string | undefined): string | null {
+    if (threadId === undefined) return null;
+    const safeThreadId = safeAutoDevelopmentSessionId(threadId);
+    if (!safeThreadId)
+        throw new AutoDevelopmentDiagnosticsError(
+            "autodev_control_api_invalid_thread_id",
+            "The thread id is not a valid AutoDev session identity."
+        );
+    return safeThreadId;
+}
 
+/**
+The diagnostics report for one query kind. The report is produced by the
+Runtime's data engine; the gateway authenticates the caller before Incur
+invokes this function, and the Control API router status source remains
+in-process when Runtime hosts the API.
+*/
+function diagnosticsReport(
+    query: AutoDevelopmentDiagnosticsQuery,
+    root: string,
+    routerLog: string,
+    environment: NodeJS.ProcessEnv
+): Promise<unknown> {
     switch (query.kind) {
         case "session": {
             const sessionId = safeAutoDevelopmentSessionId(query.sessionId);
@@ -104,45 +119,52 @@ export async function readAutoDevelopmentDiagnostics(
                     "autodev_control_api_invalid_session_id",
                     "The session id is not a valid AutoDev session identity."
                 );
-            const threadId = query.threadId === undefined ? undefined : safeAutoDevelopmentSessionId(query.threadId);
-            if (query.threadId !== undefined && !threadId)
-                throw new AutoDevelopmentDiagnosticsError(
-                    "autodev_control_api_invalid_thread_id",
-                    "The thread id is not a valid AutoDev session identity."
-                );
+            const threadId = diagnosticsThreadId(query.threadId);
             const taskScope = taskReportScope(query.taskScope, sessionId, root);
             const routerStatus = autoDevelopmentDiagnosticsRouterStatusSource();
-            return buildSessionDiagnosticsReport({
-                id: sessionId,
-                codexHome: root,
-                routerLog,
-                offline: query.offline,
-                includeEfficiency: query.includeEfficiency,
-                includeEvents: query.includeEvents,
-                eventsLimit: query.eventsLimit,
-                eventsOffset: query.eventsOffset,
-                includeItems: query.includeItems,
-                itemsLimit: query.itemsLimit,
-                itemsOffset: query.itemsOffset,
-                changesLimit: query.changesLimit,
-                changesOffset: query.changesOffset,
-                ...(typeof threadId === "string" && { threadId }),
-                ...(environment.AUTODEV_INTERNAL_REPO_ROOT?.trim() && { repoRoot: environment.AUTODEV_INTERNAL_REPO_ROOT.trim() }),
-                ...(taskScope !== undefined && { taskScope }),
-                ...(routerStatus !== null && { routerStatus })
-            });
+            return Promise.resolve(
+                buildSessionDiagnosticsReport({
+                    id: sessionId,
+                    codexHome: root,
+                    routerLog,
+                    offline: query.offline,
+                    includeEfficiency: query.includeEfficiency,
+                    includeEvents: query.includeEvents,
+                    eventsLimit: query.eventsLimit,
+                    eventsOffset: query.eventsOffset,
+                    includeItems: query.includeItems,
+                    itemsLimit: query.itemsLimit,
+                    itemsOffset: query.itemsOffset,
+                    changesLimit: query.changesLimit,
+                    changesOffset: query.changesOffset,
+                    ...(threadId !== null && { threadId }),
+                    ...(environment.AUTODEV_INTERNAL_REPO_ROOT?.trim() && { repoRoot: environment.AUTODEV_INTERNAL_REPO_ROOT.trim() }),
+                    ...(taskScope !== null && { taskScope }),
+                    ...(routerStatus !== null && { routerStatus })
+                })
+            );
         }
         case "recent": {
-            return listRecentSessionsResponse(rolloutRoots(root), query.limit, routerLog, root);
+            return Promise.resolve(listRecentSessionsResponse(rolloutRoots(root), query.limit, routerLog, root));
         }
         case "scan": {
-            return scanRecentSessions({ codexHome: root, routerLog, limit: query.limit });
+            return Promise.resolve(scanRecentSessions({ codexHome: root, routerLog, limit: query.limit }));
         }
         case "hooks": {
-            return hookDenialsResponse(root, query.sinceDays);
+            return Promise.resolve(hookDenialsResponse(root, query.sinceDays));
         }
         default: {
-            throw new Error("Unsupported AutoDev diagnostics query.");
+            return Promise.reject(new Error("Unsupported AutoDev diagnostics query."));
         }
     }
+}
+
+export async function readAutoDevelopmentDiagnostics(
+    query: AutoDevelopmentDiagnosticsQuery,
+    { environment = process.env }: AutoDevelopmentDiagnosticsOptions = {}
+): Promise<unknown> {
+    const root = resolveAutoDevelopmentCodexHome(environment);
+    const routerLog = diagnosticsRouterLog(root);
+    const report = await diagnosticsReport(query, root, routerLog, environment);
+    return report;
 }

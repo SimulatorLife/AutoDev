@@ -26,6 +26,7 @@ import { compareStrings, isRecord } from "@simulatorlife/autodev-core";
 
 import {
     CHATGPT_SURFACE_NAME,
+    chatgptPoolServerKey,
     chatgptSupergatewayEnvironment,
     DEFAULT_CHATGPT_SESSION_TIMEOUT_MS,
     renderChatgptBackendPoolConfig,
@@ -48,6 +49,7 @@ import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
+import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/operations/workspace-goals.ts";
 import {
     assertTunnelScope,
     type ChatgptTunnelDependencies,
@@ -133,7 +135,10 @@ async function stopProcess(proc: ChildProcess | undefined): Promise<void> {
     await gatewayPoolCleanup.get(proc);
 }
 
-const workspaceToolNames = WORKSPACE_CONTROL_TOOLS.map((name) => "workspace__" + name).sort(compareStrings);
+const workspaceToolNames = [
+    ...WORKSPACE_CONTROL_TOOLS.map((name) => "workspace__" + name),
+    ...WORKSPACE_GOAL_TOOL_NAMES.map((name) => "workspace_goals__" + name)
+].sort(compareStrings);
 
 function fixtureToolNamesForServer(server: string, role: string): string[] {
     switch (server) {
@@ -542,7 +547,7 @@ test(
             assert.ok(client.getServerCapabilities()?.resources);
             const goalProbe = tools.tools.find((tool) => tool.name === "workspace__" + GOAL_UI_TOOL);
             assert.deepEqual(goalProbe?._meta?.ui, { resourceUri: GOAL_UI_URI });
-            const goalStart = tools.tools.find((tool) => tool.name === "workspace__set_goal");
+            const goalStart = tools.tools.find((tool) => tool.name === "workspace_goals__set_goal");
             assert.deepEqual(goalStart?._meta?.ui, { resourceUri: GOAL_UI_URI });
             const resources = await client.listResources();
             assert.deepEqual(
@@ -616,7 +621,7 @@ test(
                 ),
                 /unbound/u
             );
-            const unboundGoal = await standaloneCall({ name: "workspace__get_goal", arguments: {} });
+            const unboundGoal = await standaloneCall({ name: "workspace_goals__get_goal", arguments: {} });
             assert.notEqual(unboundGoal.isError, true);
             assert.ok(Array.isArray(unboundGoal.content));
             const goalText = unboundGoal.content[0];
@@ -630,7 +635,7 @@ test(
             assert.deepEqual(unboundGoal.structuredContent, status);
             assert.deepEqual(JSON.parse(goalText.text), status);
             const staleContinuation = await standaloneCall({
-                name: "workspace__get_goal",
+                name: "workspace_goals__get_goal",
                 arguments: { dispatchId: "00000000-0000-4000-8000-000000000001" }
             });
             assert.equal(staleContinuation.isError, true);
@@ -1131,6 +1136,10 @@ test(
                 stable: ["read", "slow", "image", "changed"],
                 conditional: ["read"]
             };
+            const surfaceServers: Record<string, { orchestrator: string }> = {};
+            for (const server of Object.keys(grants)) {
+                surfaceServers[server] = { orchestrator: chatgptPoolServerKey("orchestrator", server) };
+            }
             const catalogue = {
                 stable: {
                     command: process.execPath,
@@ -1146,6 +1155,10 @@ test(
                 JSON.stringify(
                     {
                         version: 1,
+                        surface: {
+                            primaryRole: "orchestrator",
+                            servers: surfaceServers
+                        },
                         servers: {
                             "orchestrator.stable": {
                                 kind: "stdio",
@@ -1781,7 +1794,10 @@ test("the MCP gateway service reviews role surfaces, reconciles idempotently, an
             discovered.push(server);
             return server === "github" ? ["get_me", "search_repositories"] : gatewayDependencies.discoverTools!(server, ...rest);
         };
-        const withoutToken = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, { ...gatewayDependencies, discoverTools: recordingDiscovery });
+        const withoutToken = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
+            ...gatewayDependencies,
+            discoverTools: recordingDiscovery
+        });
         assert.ok(!discovered.includes("github"), discovered.join(", "));
         const withToken = await ensureMcpGateway(paths, { HOME: paths.home }, undefined, {
             ...gatewayDependencies,
@@ -4671,7 +4687,7 @@ test(
             const current = evidence.passed.find((reference) => reference.scope === "paths=tests/current.test.ts");
             assert.ok(current, JSON.stringify(evidence));
             const completion = await callPrimary({
-                name: "workspace__update_goal",
+                name: "workspace_goals__update_goal",
                 arguments: {
                     expectedRevision: 1,
                     idempotencyKey: "hosted-runs-complete",

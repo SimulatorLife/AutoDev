@@ -18,6 +18,7 @@ import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { unsupportedChoice } from "./command-choice.ts";
+import { createOperationsCliContext } from "./operation-context.ts";
 import { CONFIG_SUBCOMMANDS, dispatchConfigCommand } from "./config.ts";
 import {
     dispatchGatewayCommand,
@@ -232,24 +233,9 @@ function dispatchFamilyCommand(
 }
 
 async function dispatchOperationsCommand(subcommand: string | undefined, rest: readonly string[]): Promise<number> {
-    const hasGatewayScope = [
-        process.env.AUTODEV_AGENT_ROLE,
-        process.env.AUTODEV_MCP_WORKSPACE,
-        process.env.AUTODEV_INTERNAL_REPO_ROOT,
-        process.env.AUTODEV_XACPX_COORDINATOR_SESSION
-    ].some((value) => value !== undefined);
-    const operationsRoot = process.env.AUTODEV_INTERNAL_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
-    const environment: NodeJS.ProcessEnv = hasGatewayScope
-        ? process.env
-        : {
-              ...process.env,
-              AUTODEV_AGENT_ROLE: "orchestrator",
-              AUTODEV_MCP_WORKSPACE: process.cwd(),
-              AUTODEV_INTERNAL_REPO_ROOT: operationsRoot,
-              AUTODEV_XACPX_COORDINATOR_SESSION: `autodev-cli-${process.pid}`
-          };
+    const context = createOperationsCliContext();
     const operationArguments = [subcommand, ...rest].filter((value): value is string => value !== undefined);
-    await createAutoDevelopmentCli({ environment, operatorActor: hasGatewayScope ? null : "cli" }).serve(operationArguments);
+    await createAutoDevelopmentCli(context).serve(operationArguments);
     return Number(process.exitCode ?? 0);
 }
 

@@ -145,7 +145,7 @@ export function emptyCooldownSyncSnapshot(): CooldownSyncSnapshot {
     };
 }
 
-function syncMapValueEqual<T>(left: T, right: T): boolean {
+function isSyncMapValueEqual<T>(left: T, right: T): boolean {
     if (Object.is(left, right)) return true;
     if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
     const leftRecord = left as Record<string, unknown>;
@@ -161,7 +161,7 @@ function syncMapDelta<T>(previous: Record<string, T>, next: Record<string, T>): 
         if (!Object.hasOwn(next, key)) remove.push(key);
     }
     for (const [key, value] of Object.entries(next)) {
-        if (!Object.hasOwn(previous, key) || !syncMapValueEqual(previous[key], value)) upsert[key] = value;
+        if (!Object.hasOwn(previous, key) || !isSyncMapValueEqual(previous[key], value)) upsert[key] = value;
     }
     return { upsert, remove };
 }

@@ -491,6 +491,17 @@ export interface PlaytestVersionedReference {
 }
 
 /**
+Compare immutable game-build references across JSON/string boundaries.
+*/
+export function isSamePlaytestBuild(
+    left: PlaytestVersionedReference | null | undefined,
+    right: PlaytestVersionedReference | null | undefined
+): boolean {
+    if (!left || !right) return false;
+    return left.id === right.id && String(left.version) === String(right.version) && (left.contentHash ?? null) === (right.contentHash ?? null);
+}
+
+/**
 A bounded provenance reference; carries enough to replay or audit.
 */
 export interface PlaytestProvenance {

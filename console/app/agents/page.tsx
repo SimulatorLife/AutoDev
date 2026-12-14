@@ -23,11 +23,10 @@ export default async function AgentsPage({
     if (!config) {
         return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("agent configuration"));
     }
-    // Runtime state is read from `/control/runtime`, which publishes the same
-    // concurrency projection as `/control/routing` alongside lifecycle and drain
-    // state. Routing is not fetched here any more: the page composes runtime
-    // evidence, so reading a second copy of the same counters would only add a
-    // way for the two to disagree.
+    // The generated Runtime status operation returns the concurrency projection
+    // alongside lifecycle and drain state. The page composes Runtime evidence
+    // from that validated response instead of making a second read for the same
+    // counters.
     const [agentsResult, providersResult, runtimeResult, queryRaw] = await Promise.all([
         fetchAgents(config),
         fetchProviders(config),

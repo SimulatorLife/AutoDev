@@ -44,6 +44,7 @@ import { findAgyBinary, findCopilotBinary, resolveCommandOnPath } from "@simulat
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { isRecord } from "../shared/core-contract.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import type { RuntimeSourceTree } from "../shared/runtime-source-release.ts";
 import { compareStrings } from "../shared/sorting.ts";
@@ -1859,10 +1860,6 @@ export type ClaudeDesktopMcpServers = Readonly<Record<string, ClaudeDesktopMcpSe
 
 type JsonObject = Record<string, unknown>;
 
-function isJsonObject(value: unknown): value is JsonObject {
-    return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 /**
 The desktop app's configuration file inside the given home directory.
 */
@@ -1880,11 +1877,11 @@ export function isClaudeDesktopInstalled(home: string, appRoots: readonly string
 }
 
 function serverEntry(value: unknown): ClaudeDesktopMcpServer | null {
-    if (!isJsonObject(value)) return null;
+    if (!isRecord(value)) return null;
     const command = value.command;
     if (typeof command !== "string" || command.length === 0) return null;
     const arguments_ = Array.isArray(value.args) ? value.args.filter((entry): entry is string => typeof entry === "string") : [];
-    const environment = isJsonObject(value.env)
+    const environment = isRecord(value.env)
         ? (Object.fromEntries(Object.entries(value.env).filter(([, entry]) => typeof entry === "string")) as Record<string, string>)
         : undefined;
     return environment === undefined ? { command, args: arguments_ } : { command, args: arguments_, env: environment };
@@ -1901,9 +1898,9 @@ export function renderClaudeDesktopMcpServers(repositoryRoot: string): ClaudeDes
     const sourcePath = path.join(repositoryRoot, MCP_SOURCE_RELATIVE);
     if (!existsSync(sourcePath)) throw new Error(`Missing canonical MCP declaration: ${sourcePath}`);
     const parsed = parseJsoncObject(readFileSync(sourcePath, "utf8"), sourcePath);
-    const shared = isJsonObject(parsed.mcpServers) ? parsed.mcpServers : {};
-    const target = isJsonObject(parsed[CLAUDE_DESKTOP_MCP_TARGET]) ? parsed[CLAUDE_DESKTOP_MCP_TARGET] : undefined;
-    const overrides = target && isJsonObject(target.mcpServers) ? target.mcpServers : {};
+    const shared = isRecord(parsed.mcpServers) ? parsed.mcpServers : {};
+    const target = isRecord(parsed[CLAUDE_DESKTOP_MCP_TARGET]) ? parsed[CLAUDE_DESKTOP_MCP_TARGET] : undefined;
+    const overrides = target && isRecord(target.mcpServers) ? target.mcpServers : {};
     const merged: Record<string, unknown> = { ...shared };
     for (const [name, override] of Object.entries(overrides)) {
         if (override === null) delete merged[name];
@@ -1925,7 +1922,7 @@ function readConfigObject(configPath: string): JsonObject {
     } catch {
         throw new Error(`Claude desktop configuration is not readable JSON: ${configPath}`);
     }
-    if (!isJsonObject(parsed)) throw new Error(`Claude desktop configuration is not a JSON object: ${configPath}`);
+    if (!isRecord(parsed)) throw new Error(`Claude desktop configuration is not a JSON object: ${configPath}`);
     return parsed;
 }
 
@@ -1984,7 +1981,7 @@ The drift between the desktop app's configuration file and the projection.
 */
 export function claudeDesktopMcpDrift(configPath: string, expected: ClaudeDesktopMcpServers): ClaudeDesktopMcpDrift {
     const config = readConfigObject(configPath);
-    const servers = isJsonObject(config.mcpServers) ? config.mcpServers : {};
+    const servers = isRecord(config.mcpServers) ? config.mcpServers : {};
     const missing = Object.keys(expected)
         .sort(compareStrings)
         .filter((name) => {
@@ -2024,7 +2021,7 @@ configured themselves; stale AutoDev-managed gateway entries are removed.
 */
 export function writeClaudeDesktopMcpServers(configPath: string, servers: ClaudeDesktopMcpServers): ClaudeDesktopMcpWriteResult {
     const config = readConfigObject(configPath);
-    const existing = isJsonObject(config.mcpServers) ? config.mcpServers : {};
+    const existing = isRecord(config.mcpServers) ? config.mcpServers : {};
     const projected: JsonObject = {};
     const preserved: string[] = [];
     const removed: string[] = [];

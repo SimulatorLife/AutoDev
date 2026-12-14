@@ -18,7 +18,7 @@ AutoDev is an autonomous development and AI agent orchestration platform for arb
 
 ## Prerequisites & Supported Platforms
 
-- **OS**: macOS (full local installation including LaunchAgents, Keychain secret lookup, and Seatbelt command confinement) or Linux (CLI, local Router/Console development, and GitHub Actions automation).
+- **OS**: macOS (full local installation including LaunchAgents, Keychain secret lookup, and Seatbelt command confinement) or Linux (CLI, local Router/Console development, and GitHub Actions automation). Windows is not a supported AutoDev host; its CI job qualifies the Incur operation surfaces only, not production gateway ingress or named-pipe ACL behavior.
 - **Tooling**:
     - `git`
     - Node.js version pinned in [`.node-version`](.node-version)

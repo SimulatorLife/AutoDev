@@ -14,6 +14,7 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src/mcp/chatgpt-goal-operator.ts";
@@ -241,6 +242,351 @@ test("Incur goal operations enforce authentication, revision fencing, operator a
         const unavailable = await fetch(statusEndpoint, { headers });
         assert.equal(unavailable.status, 503, "unreadable goal state keeps its established unavailable status");
     });
+});
+
+test("global ChatGPT goal operations execute the same fixture-backed CLI, MCP, and authenticated HTTP contract", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-global-goal-parity-"));
+
+    const seedFixture = (codexHome: string) => {
+        const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
+        const addGoal = (title: string, conversationDigit: string, session: string) => {
+            const scope = {
+                conversationKey: conversationDigit.repeat(24),
+                role: "orchestrator",
+                workspace: process.cwd(),
+                session
+            };
+            const initial = store.set(
+                scope,
+                chatgptGoalSetInputSchema.parse({
+                    expectedRevision: 0,
+                    idempotencyKey: `global-goal-parity-${session}`,
+                    title,
+                    rawCommand: `/goal ${title}`,
+                    acceptanceCriteria: ["The operator transition is recorded"],
+                    remainingWork: ["Verify the transition"]
+                })
+            );
+            const record = store.listOperatorGoals().find((candidate) => candidate.goal.title === title);
+            assert.ok(record, `the fixture stores ${title}`);
+            assert.equal(initial.revision, 1);
+            return { scope, recordKey: record.recordKey, revision: initial.revision };
+        };
+
+        const archive = addGoal("Archive parity goal", "1", "session-parity-archive");
+        const cancel = addGoal("Cancel parity goal", "2", "session-parity-cancel");
+        const reconciliation = addGoal("Reconcile parity goal", "3", "session-parity-reconcile");
+        const attempt = store.beginContinuationDispatch(reconciliation.scope, {
+            expectedRevision: reconciliation.revision,
+            mode: "user_confirmed",
+            transportState: "user_confirmed_only"
+        });
+        assert.ok(attempt.dispatched, "the fixture creates a continuation dispatch");
+        const claim = store.settleContinuationDispatch(reconciliation.scope, {
+            dispatchId: attempt.dispatchId,
+            outcome: "claimed"
+        });
+        assert.ok(claim.settlementToken, "the fixture claims the continuation dispatch");
+        const ambiguous = store.settleContinuationDispatch(reconciliation.scope, {
+            dispatchId: attempt.dispatchId,
+            outcome: "ambiguous",
+            settlementToken: claim.settlementToken
+        });
+        assert.equal(ambiguous.settled, true);
+        assert.equal(store.get(reconciliation.scope).goal?.inFlightDispatch?.status, "ambiguous");
+
+        return {
+            codexHome,
+            store,
+            archive,
+            cancel,
+            reconciliation: {
+                ...reconciliation,
+                dispatchId: attempt.dispatchId,
+                expectedRevision: store.get(reconciliation.scope).revision
+            }
+        };
+    };
+
+    const cliFixture = seedFixture(path.join(root.path, "cli", ".codex"));
+    const mcpFixture = seedFixture(path.join(root.path, "mcp", ".codex"));
+    const httpFixture = seedFixture(path.join(root.path, "http", ".codex"));
+    const environmentFor = (codexHome: string): NodeJS.ProcessEnv => ({
+        ...process.env,
+        HOME: root.path,
+        CODEX_HOME: codexHome,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: process.cwd(),
+        AUTODEV_INTERNAL_REPO_ROOT: process.cwd()
+    });
+    const cli = createAutoDevelopmentCli({
+        environment: environmentFor(cliFixture.codexHome),
+        operatorActor: LOCAL_CONTROL_API_ACTOR
+    });
+    const mcpCli = createAutoDevelopmentCli({
+        environment: environmentFor(mcpFixture.codexHome),
+        operatorActor: LOCAL_CONTROL_API_ACTOR
+    });
+
+    type SurfaceResult = {
+        readonly ok: boolean;
+        readonly data?: unknown;
+        readonly text: string;
+        readonly httpStatus?: number;
+        readonly cliExitCode?: number | null;
+        readonly mcpIsError?: boolean;
+    };
+    type Invoke = (name: string, input: Record<string, string | number>) => Promise<SurfaceResult>;
+
+    const unwrap = (value: unknown): unknown => {
+        if (value !== null && typeof value === "object" && "ok" in value && "data" in value && value.ok === true) {
+            return value.data;
+        }
+        return value;
+    };
+
+    const invokeCli: Invoke = async (name, input) => {
+        const argv = [
+            name,
+            ...Object.entries(input).flatMap(([key, value]) => [
+                `--${key.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`,
+                String(value)
+            ]),
+            "--json"
+        ];
+        const chunks: string[] = [];
+        let exitCode: number | null = null;
+        await cli.serve(argv, {
+            exit: (code) => {
+                exitCode = code;
+            },
+            stdout: (chunk) => {
+                chunks.push(chunk);
+            }
+        });
+        const text = chunks.join("");
+        const parsed = text.length ? (JSON.parse(text) as unknown) : undefined;
+        const data = unwrap(parsed);
+        return {
+            ok: exitCode === null ? !(parsed !== null && typeof parsed === "object" && "ok" in parsed && parsed.ok === false) : exitCode === 0,
+            ...(data !== undefined && { data }),
+            text,
+            cliExitCode: exitCode
+        };
+    };
+
+    const invokeMcp =
+        (targetCli: ReturnType<typeof createAutoDevelopmentCli>): Invoke =>
+        async (name, input) => {
+            const response = await targetCli.fetch(
+                new Request("http://autodev.test/mcp", {
+                    method: "POST",
+                    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+                    body: JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 1,
+                        method: "tools/call",
+                        params: { name, arguments: input }
+                    })
+                })
+            );
+            const text = await response.text();
+            const envelope = text
+                ? (JSON.parse(text) as {
+                      readonly result?: {
+                          readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+                          readonly structuredContent?: unknown;
+                          readonly isError?: boolean;
+                      };
+                  })
+                : {};
+            const result = envelope.result;
+            const content = result?.content?.find((item) => item.type === "text")?.text;
+            let data = result?.structuredContent;
+            if (data === undefined && content !== undefined) {
+                try {
+                    data = JSON.parse(content) as unknown;
+                } catch {
+                    data = undefined;
+                }
+            }
+            data = unwrap(data);
+            const isError = !response.ok || result === undefined || result.isError === true;
+            return {
+                ok: !isError,
+                ...(data !== undefined && { data }),
+                text: content ?? text,
+                mcpIsError: isError
+            };
+        };
+
+    const invokeHttp =
+        (baseUrl: string, token: string): Invoke =>
+        async (name, input) => {
+            const endpoint = `${baseUrl}${CONTROL_API_OPERATIONS_PATH}/${name}`;
+            const headers = {
+                authorization: `Bearer ${token}`,
+                "x-autodev-actor": LOCAL_CONTROL_API_ACTOR,
+                "content-type": "application/json"
+            };
+            const request =
+                name === "get-chatgpt-goal-receipt"
+                    ? new Request(`${endpoint}?recordKey=${encodeURIComponent(input.recordKey!)}`, { headers })
+                    : new Request(endpoint, { method: "POST", headers, body: JSON.stringify(input) });
+            const response = await fetch(request);
+            const text = await response.text();
+            const parsed = text ? (JSON.parse(text) as unknown) : undefined;
+            return {
+                ok: response.ok && parsed !== null && typeof parsed === "object" && "ok" in parsed && parsed.ok === true,
+                ...(parsed !== undefined && { data: unwrap(parsed) }),
+                text,
+                httpStatus: response.status
+            };
+        };
+
+    const runScenario = async (fixture: ReturnType<typeof seedFixture>, invoke: Invoke) => {
+        const outcomes: unknown[] = [];
+        const expectFailure = async (name: string, input: Record<string, string | number>, kind: string, httpStatus: number, message?: RegExp) => {
+            const result = await invoke(name, input);
+            assert.equal(result.ok, false, `${name} should fail: ${result.text}`);
+            if (result.httpStatus !== undefined) assert.equal(result.httpStatus, httpStatus);
+            if (result.cliExitCode !== undefined) assert.notEqual(result.cliExitCode, 0);
+            if (result.mcpIsError !== undefined) assert.equal(result.mcpIsError, true);
+            if (message) assert.match(result.text, message);
+            outcomes.push({ operation: name, failure: kind });
+        };
+        const expectStatus = async (name: string, input: Record<string, string | number>) => {
+            const result = await invoke(name, input);
+            assert.equal(result.ok, true, `${name} should succeed: ${result.text}`);
+            assert.ok(result.data && typeof result.data === "object");
+            const status = result.data as {
+                readonly goals?: readonly { readonly title: string; readonly status: string; readonly revision: number }[];
+            };
+            assert.ok(Array.isArray(status.goals), `${name} returns canonical goal status`);
+            const projection = status.goals
+                .map(({ title, status: goalStatus, revision }) => ({ title, status: goalStatus, revision }))
+                .sort((left, right) => left.title.localeCompare(right.title));
+            outcomes.push({ operation: name, result: projection });
+            return projection;
+        };
+
+        await expectFailure(
+            "pause-chatgpt-goal",
+            { recordKey: fixture.archive.recordKey, expectedRevision: 0, reason: "Operator check" },
+            "revision-conflict",
+            409,
+            /revision changed/iu
+        );
+        const paused = await expectStatus("pause-chatgpt-goal", {
+            recordKey: fixture.archive.recordKey,
+            expectedRevision: fixture.archive.revision,
+            reason: "Operator check"
+        });
+        assert.ok(paused.some((goal) => goal.title === "Archive parity goal" && goal.status === "paused" && goal.revision === 2));
+
+        await expectFailure(
+            "resume-chatgpt-goal",
+            { recordKey: fixture.archive.recordKey, expectedRevision: fixture.archive.revision },
+            "revision-conflict",
+            409,
+            /revision changed/iu
+        );
+        await expectFailure(
+            "resume-chatgpt-goal",
+            { recordKey: fixture.archive.recordKey, expectedRevision: 2 },
+            "workspace-binding-required",
+            409,
+            /requires the goal's current workspace binding/iu
+        );
+        await expectFailure(
+            "archive-chatgpt-goal",
+            { recordKey: fixture.archive.recordKey, expectedRevision: 2 },
+            "settlement-note-required",
+            400,
+            /settlement note/iu
+        );
+        assert.equal(fixture.store.get(fixture.archive.scope).goal?.status, "paused");
+
+        await expectStatus("archive-chatgpt-goal", {
+            recordKey: fixture.archive.recordKey,
+            expectedRevision: 2,
+            reason: "Inspected and confirmed the goal is settled."
+        });
+        assert.equal(fixture.store.get(fixture.archive.scope).revision, 3);
+        assert.equal(fixture.store.get(fixture.archive.scope).goal, null);
+
+        const receiptResult = await invoke("get-chatgpt-goal-receipt", { recordKey: fixture.archive.recordKey });
+        assert.equal(receiptResult.ok, true, `get-chatgpt-goal-receipt should succeed: ${receiptResult.text}`);
+        assert.ok(receiptResult.data && typeof receiptResult.data === "object");
+        const receipt = (
+            receiptResult.data as {
+                readonly receipt?: {
+                    readonly source: string;
+                    readonly revision: number;
+                    readonly reason: string;
+                    readonly goal: { readonly title: string; readonly status: string };
+                } | null;
+            }
+        ).receipt;
+        assert.ok(receipt);
+        outcomes.push({
+            operation: "get-chatgpt-goal-receipt",
+            result: {
+                source: receipt.source,
+                revision: receipt.revision,
+                reason: receipt.reason,
+                goal: { title: receipt.goal.title, status: receipt.goal.status }
+            }
+        });
+
+        await expectStatus("cancel-chatgpt-goal", {
+            recordKey: fixture.cancel.recordKey,
+            expectedRevision: fixture.cancel.revision,
+            reason: "Operator cancelled the goal."
+        });
+        assert.equal(fixture.store.get(fixture.cancel.scope).goal?.status, "cancelled");
+        assert.equal(fixture.store.get(fixture.cancel.scope).revision, 2);
+
+        await expectStatus("reconcile-chatgpt-goal", {
+            recordKey: fixture.reconciliation.recordKey,
+            expectedRevision: fixture.reconciliation.expectedRevision,
+            dispatchId: fixture.reconciliation.dispatchId,
+            outcome: "acknowledged",
+            reason: "Operator verified delivery."
+        });
+        const reconciled = fixture.store.get(fixture.reconciliation.scope);
+        assert.equal(reconciled.revision, fixture.reconciliation.expectedRevision + 1);
+        assert.equal(reconciled.goal?.inFlightDispatch, null);
+        assert.equal(reconciled.goal?.recentDispatches.at(-1)?.status, "acknowledged");
+        return outcomes;
+    };
+
+    const unprivilegedMcpCli = createAutoDevelopmentCli({ environment: environmentFor(mcpFixture.codexHome) });
+    const deniedMcpMutation = await invokeMcp(unprivilegedMcpCli)("pause-chatgpt-goal", {
+        recordKey: mcpFixture.archive.recordKey,
+        expectedRevision: mcpFixture.archive.revision,
+        reason: "Operator check"
+    });
+    assert.equal(deniedMcpMutation.ok, false, "MCP does not expose global goal mutations without operator authority");
+    assert.equal(mcpFixture.store.get(mcpFixture.archive.scope).revision, 1);
+
+    const cliOutcomes = await runScenario(cliFixture, invokeCli);
+    const mcpOutcomes = await runScenario(mcpFixture, invokeMcp(mcpCli));
+    assert.deepEqual(mcpOutcomes, cliOutcomes, "MCP execution uses the CLI's canonical operation contract");
+
+    const token = "test-control-api-token-global-goal-parity";
+    const auditedBefore = getOperationHistory("/control/mcp-gateway/goals").filter(
+        (record) => record.actor === LOCAL_CONTROL_API_ACTOR && record.action === "update_chatgpt_goals" && record.outcome === "ok"
+    ).length;
+    let httpOutcomes: unknown[] = [];
+    await withControlServer(httpFixture.codexHome, token, async (baseUrl) => {
+        httpOutcomes = await runScenario(httpFixture, invokeHttp(baseUrl, token));
+    });
+    assert.deepEqual(httpOutcomes, cliOutcomes, "authenticated HTTP executes the same fixture-backed operations");
+    const auditedAfter = getOperationHistory("/control/mcp-gateway/goals").filter(
+        (record) => record.actor === LOCAL_CONTROL_API_ACTOR && record.action === "update_chatgpt_goals" && record.outcome === "ok"
+    ).length;
+    assert.ok(auditedAfter >= auditedBefore + 4, "authenticated global goal mutations retain their audit identity");
 });
 
 test("the canonical goal status and probe operations expose redacted receipts and tolerate unreadable probe history", async () => {

@@ -1,7 +1,16 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { workspaceCatalogUpsertInputSchema } from "@simulatorlife/autodev-core";
+import {
+    CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
+    CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    CONTROL_API_WORKSPACES_OPERATION_NAME,
+    controlApiWorkspaceCatalogRemoveResponseSchema,
+    controlApiWorkspaceCatalogUpsertResponseSchema,
+    controlApiWorkspacesResponseSchema,
+    workspaceCatalogRemoveInputSchema,
+    workspaceCatalogUpsertInputSchema
+} from "@simulatorlife/autodev-core";
 import {
     ConfigRepository,
     type ConsumerConfigPatch,
@@ -10,7 +19,6 @@ import {
     loadEffectiveConsumerConfig,
     readConsumerConfig,
     updateConsumerConfig,
-    WORKSPACE_CATALOG_SCHEMA,
     writableSchedulerPolicyFilePath,
     writableValidationProfilesFilePath,
     writableWorkspaceCatalogFilePath
@@ -21,10 +29,12 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
+import { z } from "zod";
 
 import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
-import { applyWorkspaceCatalogUpsert } from "../operations/workspace-catalog.ts";
+import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { unsupportedChoice } from "./command-choice.ts";
+import { createOperationsCliContext } from "./operation-context.ts";
 
 export const CONFIG_SUBCOMMANDS = ["show", "init", "set", "validate", "import"] as const;
 
@@ -304,7 +314,85 @@ interface ConsumerBundleDocument {
     readonly validationProfiles?: Record<string, unknown>;
 }
 
-function importConfig(arguments_: readonly string[]): number {
+async function callCanonicalOperation<T>(
+    operations: ReturnType<typeof createAutoDevelopmentCli>,
+    operationName: string,
+    method: "DELETE" | "GET" | "POST",
+    input: unknown,
+    outputSchema: z.ZodType<T>
+): Promise<T> {
+    const url = new URL(`http://autodev.local/${operationName}`);
+    if ((method === "GET" || method === "DELETE") && typeof input === "object" && input !== null) {
+        for (const [key, value] of Object.entries(input)) {
+            url.searchParams.set(key, String(value));
+        }
+    }
+    const response = await operations.fetch(
+        new Request(url, {
+            method,
+            ...(method === "POST" && input !== undefined && {
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(input)
+            })
+        })
+    );
+    const payload: unknown = await response.json().catch(() => undefined);
+    const envelope = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? (payload as Record<string, unknown>) : undefined;
+    if (!response.ok) {
+        const operationError = envelope?.error;
+        const message =
+            typeof operationError === "object" && operationError !== null && "message" in operationError && typeof operationError.message === "string"
+                ? operationError.message
+                : `Canonical operation ${operationName} failed with HTTP ${response.status}.`;
+        throw new ConfigError(message);
+    }
+    if (!envelope || !Object.hasOwn(envelope, "data")) {
+        throw new ConfigError(`Canonical operation ${operationName} returned an invalid response.`);
+    }
+    return outputSchema.parse(envelope.data);
+}
+
+async function importWorkspaceCatalog(entries: readonly unknown[]): Promise<void> {
+    const operations = createAutoDevelopmentCli(createOperationsCliContext(process.env, repositoryRoot));
+    const catalog = await callCanonicalOperation(
+        operations,
+        CONTROL_API_WORKSPACES_OPERATION_NAME,
+        "GET",
+        undefined,
+        controlApiWorkspacesResponseSchema
+    );
+    if (catalog.catalogStatus !== "valid") {
+        throw new ConfigError(`Cannot import workspaces while the current catalog is ${catalog.catalogStatus}.`);
+    }
+
+    const parsedEntries = entries.map((entry) => workspaceCatalogUpsertInputSchema.parse({ expectedRevision: null, entry }).entry);
+    let expectedRevision = catalog.revision;
+    for (const workspace of catalog.workspaces) {
+        if (expectedRevision === null) throw new ConfigError("The workspace catalog revision is unavailable.");
+        const input = workspaceCatalogRemoveInputSchema.parse({ workspaceId: workspace.id, expectedRevision });
+        const removed = await callCanonicalOperation(
+            operations,
+            CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
+            "DELETE",
+            input,
+            controlApiWorkspaceCatalogRemoveResponseSchema
+        );
+        expectedRevision = removed.revision;
+    }
+    for (const entry of parsedEntries) {
+        const input = workspaceCatalogUpsertInputSchema.parse({ expectedRevision, entry });
+        const upserted = await callCanonicalOperation(
+            operations,
+            CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+            "POST",
+            input,
+            controlApiWorkspaceCatalogUpsertResponseSchema
+        );
+        expectedRevision = upserted.revision;
+    }
+}
+
+async function importConfig(arguments_: readonly string[]): Promise<number> {
     let filePath: string | undefined;
     for (let index = 0; index < arguments_.length; index += 1) {
         if (arguments_[index] === "--file") {
@@ -324,14 +412,7 @@ function importConfig(arguments_: readonly string[]): number {
         ensureConsumerConfigFile();
     }
     if (bundle.workspaces) {
-        const target = writableWorkspaceCatalogFilePath();
-        mkdirSync(path.dirname(target), { recursive: true });
-        atomicWriteSync(target, `${JSON.stringify({ schema: WORKSPACE_CATALOG_SCHEMA, workspaces: [] }, null, 2)}\n`, { mode: 0o644 });
-        let expectedRevision = ensureWorkspaceCatalogFile(target).revision;
-        for (const entry of bundle.workspaces) {
-            const input = workspaceCatalogUpsertInputSchema.parse({ expectedRevision, entry });
-            expectedRevision = applyWorkspaceCatalogUpsert(repositoryRoot, input).revision;
-        }
+        await importWorkspaceCatalog(bundle.workspaces);
     }
     if (bundle.weights) {
         const target = writableSchedulerPolicyFilePath();
@@ -347,7 +428,7 @@ function importConfig(arguments_: readonly string[]): number {
     return 0;
 }
 
-export function dispatchConfigCommand(subcommand: string, arguments_: readonly string[] = []): number {
+export function dispatchConfigCommand(subcommand: string, arguments_: readonly string[] = []): number | Promise<number> {
     switch (subcommand) {
         case "show": {
             return showConfig(arguments_);
@@ -371,13 +452,16 @@ export function dispatchConfigCommand(subcommand: string, arguments_: readonly s
 }
 
 function runCli(): void {
-    try {
-        const [subcommand = "", ...rest] = process.argv.slice(2);
-        process.exitCode = dispatchConfigCommand(subcommand, rest);
-    } catch (error) {
-        writeErrorLine(`autodev config: ${errorMessage(error)}`);
-        process.exitCode = 2;
-    }
+    const [subcommand = "", ...rest] = process.argv.slice(2);
+    void Promise.resolve()
+        .then(() => dispatchConfigCommand(subcommand, rest))
+        .then((exitCode) => {
+            process.exitCode = exitCode;
+        })
+        .catch((error: unknown) => {
+            writeErrorLine(`autodev config: ${errorMessage(error)}`);
+            process.exitCode = 2;
+        });
 }
 
 if (isEntryPoint(import.meta.url)) {

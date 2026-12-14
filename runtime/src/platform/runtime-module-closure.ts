@@ -43,10 +43,12 @@ static imports and re-exports that survive type erasure, and dynamic
 `import()` calls with a literal specifier. The `TypeKeyword` import phase marks
 type-only declarations. Deferred imports still require their target modules.
 */
+const RUNTIME_EXTERNAL_IMPORT_ANNOTATION = /(?:^|[^A-Za-z0-9_-])@runtime-external-import(?:$|[^A-Za-z0-9_-])/u;
+
 function hasRuntimeExternalImportAnnotation(file: ts.SourceFile, expression: ts.Expression): boolean {
     const leadingTrivia = file.text.slice(expression.getFullStart(), expression.getStart(file));
     const comments = leadingTrivia.match(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu) ?? [];
-    return comments.some((comment) => /(?:^|[^A-Za-z0-9_-])@runtime-external-import(?:$|[^A-Za-z0-9_-])/u.test(comment));
+    return comments.some((comment) => RUNTIME_EXTERNAL_IMPORT_ANNOTATION.test(comment));
 }
 
 function runtimeImportSpecifiers(modulePath: string, source: string): { specifiers: string[]; hasComputedImport: boolean } {

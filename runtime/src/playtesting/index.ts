@@ -51,7 +51,6 @@ export {
 export * from "./run-control-service.ts";
 export * from "./smart-direct-policy.ts";
 export * from "./statistics/index.ts";
-export * from "./stdio.ts";
 export * from "./visible-observation.ts";
 export * from "./visual-browser-driver.ts";
 export * from "./visual-candidates.ts";

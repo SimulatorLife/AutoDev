@@ -16,9 +16,9 @@ and docs/playtesting-target-state.md Human-calibrated quality scoring.
 
 import { compareStrings } from "../shared/sorting.ts";
 import { type HumanExperienceResponse, type HumanPlaytestStudy, PLAYTESTS_HUMAN_INSTRUMENTS } from "./artifacts.ts";
-import { isSamePlaytestBuild } from "./build-identity.ts";
 import { assertHumanStudyPreferencePlan } from "./human-preference.ts";
 import {
+    isSamePlaytestBuild,
     type PlaytestMiniPxiItem,
     type PlaytestMissingReason,
     PLAYTESTS_HUMAN_STUDY_SCHEMA,

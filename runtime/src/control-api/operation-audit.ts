@@ -47,11 +47,26 @@ function recordMutationTelemetry(record: ControlApiMutationRecord): void {
 }
 
 const OPERATION_HISTORY_BUFFER = 32;
-const auditHistory: Record<string, unknown>[] = [];
+const auditRing: {
+    entries: Array<Record<string, unknown> | undefined>;
+    head: number;
+    count: number;
+} = {
+    entries: [],
+    head: 0,
+    count: 0
+};
 
 function recordAuditEnvelope(event: Record<string, unknown>): void {
-    auditHistory.unshift(event);
-    if (auditHistory.length > OPERATION_HISTORY_BUFFER) auditHistory.length = OPERATION_HISTORY_BUFFER;
+    if (auditRing.count < OPERATION_HISTORY_BUFFER) {
+        let slot = auditRing.head + auditRing.count;
+        if (slot >= OPERATION_HISTORY_BUFFER) slot -= OPERATION_HISTORY_BUFFER;
+        auditRing.entries[slot] = event;
+        auditRing.count += 1;
+    } else {
+        auditRing.entries[auditRing.head] = event;
+        auditRing.head = auditRing.head + 1 < OPERATION_HISTORY_BUFFER ? auditRing.head + 1 : 0;
+    }
 }
 
 export function auditMutation(record: ControlApiMutationRecord): void {
@@ -80,14 +95,30 @@ export function auditMutation(record: ControlApiMutationRecord): void {
 Returns the bounded, newest-first audit history filtered by a resource prefix.
 */
 export function getOperationHistory(resourceFilter?: string | null): readonly Record<string, unknown>[] {
-    if (!resourceFilter) return [...auditHistory];
-    const filter = resourceFilter.trim();
-    if (!filter) return [...auditHistory];
-    return auditHistory.filter((entry) => typeof entry.resource === "string" && entry.resource.startsWith(filter));
+    if (auditRing.count === 0) return [];
+    const trimmedFilter = resourceFilter?.trim() ?? "";
+    const result: Record<string, unknown>[] = [];
+    const firstCount = Math.min(auditRing.count, OPERATION_HISTORY_BUFFER - auditRing.head);
+    const secondCount = auditRing.count - firstCount;
+    for (let index = secondCount - 1; index >= 0; index -= 1) {
+        const entry = auditRing.entries[index]!;
+        if (!trimmedFilter || (typeof entry.resource === "string" && entry.resource.startsWith(trimmedFilter))) {
+            result.push(entry);
+        }
+    }
+    for (let index = auditRing.head + firstCount - 1; index >= auditRing.head; index -= 1) {
+        const entry = auditRing.entries[index]!;
+        if (!trimmedFilter || (typeof entry.resource === "string" && entry.resource.startsWith(trimmedFilter))) {
+            result.push(entry);
+        }
+    }
+    return result;
 }
 
 export function resetOperationHistoryForTests(): void {
-    auditHistory.length = 0;
+    auditRing.entries.length = 0;
+    auditRing.head = 0;
+    auditRing.count = 0;
 }
 
 export function latestAuditEvidence(envelopes: readonly Record<string, unknown>[]): {

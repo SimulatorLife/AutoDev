@@ -1,6 +1,5 @@
 import type {
     ControlApiPlaytestingEpisodeDetailResponse,
-    ControlApiPlaytestingWindowResponse,
     PlaytestDiscoverySessionReview,
     PlaytestEpisode,
     PlaytestJsonValue,
@@ -11,6 +10,8 @@ import type {
 } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
+
+import type { PlaytestingReadWindowOutput } from "../../lib/server/control-api.ts";
 
 import { Icon } from "../../components/icons/Icon.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
@@ -115,7 +116,7 @@ type TraceRecord = Readonly<Record<string, unknown>>;
 export interface PlaytestingSessionViewProperties {
     readonly detail: ControlApiPlaytestingEpisodeDetailResponse;
     readonly scope: PlaytestingScope;
-    readonly window: ControlApiPlaytestingWindowResponse | null;
+    readonly window: PlaytestingReadWindowOutput | null;
     readonly windowUnavailable?: string | undefined;
 }
 
@@ -361,11 +362,22 @@ function metricTable(episode: ControlApiPlaytestingEpisodeDetailResponse["record
 }
 
 /**
+Decode the bounded NDJSON returned by the canonical read operation for display.
+*/
+function windowEntries(window: PlaytestingReadWindowOutput): readonly PlaytestJsonValue[] {
+    return Buffer.from(window.bytesBase64, "base64")
+        .toString("utf8")
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => JSON.parse(line) as PlaytestJsonValue);
+}
+
+/**
 The distinct step indexes the fetched window actually indexes.
 */
-function windowStepList(window: ControlApiPlaytestingWindowResponse): readonly number[] {
+function windowStepList(window: PlaytestingReadWindowOutput): readonly number[] {
     const steps = new Set<number>();
-    for (const entry of window.entries) {
+    for (const entry of windowEntries(window)) {
         const step = stepFor(entry);
         if (step !== null) steps.add(step);
     }
@@ -380,7 +392,7 @@ a shared URL still reproduces the step an analyst was reading. Navigation
 never leaves the fetched window: a step outside it is not a step this page
 has evidence for.
 */
-function stepNavigation(scope: PlaytestingScope, episodeId: string, window: ControlApiPlaytestingWindowResponse): React.JSX.Element {
+function stepNavigation(scope: PlaytestingScope, episodeId: string, window: PlaytestingReadWindowOutput): React.JSX.Element {
     const steps = windowStepList(window);
     const current = scope.step;
     const previous = current === null ? null : (steps.findLast((step) => step < current) ?? null);
@@ -417,7 +429,7 @@ function stepNavigation(scope: PlaytestingScope, episodeId: string, window: Cont
         React.createElement(
             "p",
             { className: MUTED_META_CLASS },
-            `${current === null ? "No step selected" : `Step ${current}`} · this window covers recorded steps ${window.startStep}–${window.endStep} · ${steps.length} indexed step${steps.length === 1 ? "" : "s"}`
+            `${current === null ? "No step selected" : `Step ${current}`} · this window covers recorded steps ${window.fromStep}–${window.toStep} · ${steps.length} indexed step${steps.length === 1 ? "" : "s"}`
         ),
         control("next", next, "Next step →")
     );
@@ -564,7 +576,7 @@ function episodeStepRow(entry: PlaytestJsonValue, index: number, episodeId: stri
 function episodeSteps(
     detail: ControlApiPlaytestingEpisodeDetailResponse,
     scope: PlaytestingScope,
-    window: ControlApiPlaytestingWindowResponse | null,
+    window: PlaytestingReadWindowOutput | null,
     unavailable: string | undefined
 ): React.JSX.Element {
     const episode = detail.record;
@@ -583,19 +595,20 @@ function episodeSteps(
             message: "The selected trace window has not been loaded. No event or frame content is inferred."
         });
     }
-    if (window.entries.length === 0) {
+    const entries = windowEntries(window);
+    if (entries.length === 0) {
         return React.createElement(EmptyState, {
-            message: `No indexed trace entries were recorded for steps ${window.startStep}–${window.endStep}. ${window.omittedLineCount} stored lines were outside the selected range or had no step index.`
+            message: `No trace entries were returned for steps ${window.fromStep}–${window.toStep}.`
         });
     }
 
-    const rows = window.entries.map((entry, index) => episodeStepRow(entry, index, episode.episodeId, scope));
+    const rows = entries.map((entry, index) => episodeStepRow(entry, index, episode.episodeId, scope));
     const navigation = stepNavigation(scope, episode.episodeId, window);
     const stepList = React.createElement(
         "ol",
         {
             className: "flex flex-col gap-3",
-            "aria-label": `Episode steps ${window.startStep} through ${window.endStep}`
+            "aria-label": `Episode steps ${window.fromStep} through ${window.toStep}`
         },
         ...rows
     );
@@ -941,13 +954,18 @@ than guessing at a cause.
 function runtimeFailureExplanation(
     episode: ControlApiPlaytestingEpisodeDetailResponse["record"],
     scope: PlaytestingScope,
-    window: ControlApiPlaytestingWindowResponse | null
+    window: PlaytestingReadWindowOutput | null
 ): React.ReactNode {
     if (episode.termination.reason !== RUNTIME_FAILURE_TERMINATION_REASON) {
         return null;
     }
-    const recorded = window?.entries.map((entry) => traceStepFacts(entry)).filter((facts) => facts.runtimeFailureCode !== null);
-    const failure = recorded?.[0] ?? null;
+    const recorded =
+        window === null
+            ? []
+            : windowEntries(window)
+                  .map((entry) => traceStepFacts(entry))
+                  .filter((facts) => facts.runtimeFailureCode !== null);
+    const failure = recorded[0] ?? null;
     const explanation = failure === null ? null : runtimeFailureSentence(failure.runtimeFailureCode);
     const step = failure?.step ?? episode.termination.step;
     const body =
@@ -1102,7 +1120,7 @@ The steps the spectator can move between.
 A recorded window names its own steps; an episode with no window yet has
 only the steps it has run.
 */
-function spectatorAvailableSteps(window: ControlApiPlaytestingWindowResponse | null, totalSteps: number): readonly number[] {
+function spectatorAvailableSteps(window: PlaytestingReadWindowOutput | null, totalSteps: number): readonly number[] {
     const windowSteps = window ? windowStepList(window) : [];
     if (windowSteps.length > 0) return windowSteps;
     return Array.from({ length: Math.max(totalSteps, 1) }, (_, index) => index);
@@ -1610,7 +1628,7 @@ function spectatorIntentionCallout(
 function visualGameSpectatorStage(
     episode: PlaytestEpisode,
     traceScope: PlaytestingScope,
-    window: ControlApiPlaytestingWindowResponse | null,
+    window: PlaytestingReadWindowOutput | null,
     workspaceId?: string | null
 ): React.JSX.Element {
     const isNonTerminal = episode.status === "assigned" || episode.status === "started";
@@ -1619,10 +1637,13 @@ function visualGameSpectatorStage(
     const latestStep = spectatorLatestStep(totalSteps, lastFrame);
     const isFollowingLive = traceScope.step === null || traceScope.step === latestStep;
     const currentStep = traceScope.step ?? latestStep;
-    const currentEntry = window?.entries.find((entry) => {
-        const facts = traceStepFacts(entry);
-        return facts.step === currentStep;
-    });
+    const currentEntry =
+        window === null
+            ? undefined
+            : windowEntries(window).find((entry) => {
+                  const facts = traceStepFacts(entry);
+                  return facts.step === currentStep;
+              });
     const currentFacts = currentEntry ? traceStepFacts(currentEntry) : null;
     const executedAction = currentFacts?.actionId ?? null;
     const phaseText = currentFacts?.visiblePhase ?? currentFacts?.phase ?? null;
@@ -2101,11 +2122,7 @@ function playtestingSessionNavigation(episode: PlaytestEpisode, scope: Playtesti
     return React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-3" }, backLink, analyzeLink);
 }
 
-function playtestingSessionHeader(
-    episode: PlaytestEpisode,
-    scope: PlaytestingScope,
-    window: ControlApiPlaytestingWindowResponse | null
-): React.JSX.Element {
+function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingScope, window: PlaytestingReadWindowOutput | null): React.JSX.Element {
     const title = React.createElement("h2", { className: `${MONO_ID_CLASS} break-all`, "data-episode-title": episode.episodeId }, episode.episodeId);
     const executionSummary =
         `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode.executionProvenance)}` +
@@ -2186,21 +2203,24 @@ function episodeMetricsPanel(episode: PlaytestEpisode): React.JSX.Element {
 function recordedTraceWindowPanel(
     detail: ControlApiPlaytestingEpisodeDetailResponse,
     scope: PlaytestingScope,
-    window: ControlApiPlaytestingWindowResponse | null,
+    window: PlaytestingReadWindowOutput | null,
     windowUnavailable?: string | undefined
 ): React.JSX.Element {
     const title = heading("episode-trace-heading", "Recorded trace window");
     const artifact = detail.record.trace
         ? React.createElement("p", { className: MUTED_META_CLASS }, `Artifact ${detail.record.trace.id} · requested step ${scope.step ?? 0}`)
         : null;
-    const digest = window ? React.createElement("span", { className: "break-all" }, window.sha256) : null;
+    const sourceDigest = window ? React.createElement("span", { className: "break-all" }, window.sourceSha256) : null;
+    const contentDigest = window ? React.createElement("span", { className: "break-all" }, window.contentSha256) : null;
     const integrity = window
         ? React.createElement(
               "p",
               { className: MUTED_META_CLASS },
-              "Integrity verified · SHA-256 ",
-              digest,
-              ` · ${window.sourceLineCount} source lines · ${window.omittedLineCount} not in this window`
+              "Integrity verified · Source SHA-256 ",
+              sourceDigest,
+              " · Selected content SHA-256 ",
+              contentDigest,
+              ` · ${window.lineCount} lines · ${window.bytes} bytes`
           )
         : null;
     const steps = episodeSteps(detail, scope, window, windowUnavailable);

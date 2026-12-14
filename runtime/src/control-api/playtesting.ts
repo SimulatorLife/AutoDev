@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { type ControlApiPlaytestingWindowResponse, hasControlCharacters, type PlaytestJsonValue } from "@simulatorlife/autodev-core";
+import { hasControlCharacters } from "@simulatorlife/autodev-core";
 import { ConfigRepository } from "@simulatorlife/autodev-data";
 import { PlaytestRepository, PlaytestSourceUnavailableError as DataUnavailableError } from "@simulatorlife/autodev-data/playtesting";
 
@@ -12,9 +12,7 @@ import {
     PlaytestArtifactMissingError,
     PlaytestArtifactNotAuthorizedError,
     PlaytestArtifactOversizedError,
-    PlaytestArtifactStore,
-    type PlaytestArtifactWindowReadResult,
-    PLAYTESTS_ARTIFACT_MAX_WINDOW_BYTES
+    PlaytestArtifactStore
 } from "../playtesting/artifact-store.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 
@@ -22,7 +20,6 @@ const CONTROL_PATH = "/control/playtesting/";
 const WORKSPACE_ID_PATTERN = /^[^/\s]+\/[^/\s]+$/u;
 const ENTITY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const QUERY_VALUE_MAX_CHARS = 256;
-const STEP_PATTERN = /^(0|[1-9]\d{0,5})$/u;
 const WORKSPACE_ID_REQUIRED = "A valid workspaceId query parameter is required.";
 
 /**
@@ -92,14 +89,7 @@ The repository reads shared by Runtime-owned Playtesting operations.
 */
 export type PlaytestingReadRepository = Pick<
     PlaytestRepository,
-    | "listBatches"
-    | "listFindings"
-    | "listComparisons"
-    | "listBenchmarks"
-    | "listExperiments"
-    | "listHumanStudies"
-    | "getEpisode"
-    | "getBatch"
+    "listBatches" | "listFindings" | "listComparisons" | "listBenchmarks" | "listExperiments" | "listHumanStudies" | "getEpisode" | "getBatch"
 >;
 
 /**
@@ -121,14 +111,7 @@ export interface PlaytestingControlActor {
 
 interface ParsedRoute {
     readonly id: string;
-    readonly windowId: string | null;
-    readonly mediaId: string | null;
-}
-
-interface WindowRequest {
-    readonly workspaceId: string;
-    readonly startStep: number;
-    readonly endStep: number;
+    readonly mediaId: string;
 }
 
 function sendPlaytestingError(response: ServerResponse, status: number, code: string, message: string): void {
@@ -148,13 +131,11 @@ function decodeEntityId(value: string): string | null {
 function routeFor(pathname: string): ParsedRoute | null {
     if (!pathname.startsWith(CONTROL_PATH)) return null;
     const parts = pathname.slice(CONTROL_PATH.length).split("/");
-    if (parts.length === 4 && parts[0] === "episodes" && parts[1] && (parts[2] === "windows" || parts[2] === "media") && parts[3]) {
+    if (parts.length === 4 && parts[0] === "episodes" && parts[1] && parts[2] === "media" && parts[3]) {
         const id = decodeEntityId(parts[1]);
-        const assetId = decodeEntityId(parts[3]);
-        if (id === null || assetId === null) return null;
-        return parts[2] === "windows"
-            ? { id, windowId: assetId, mediaId: null }
-            : { id, windowId: null, mediaId: assetId };
+        const mediaId = decodeEntityId(parts[3]);
+        if (id === null || mediaId === null) return null;
+        return { id, mediaId };
     }
     return null;
 }
@@ -189,29 +170,6 @@ export function doesWorkspaceExist(workspaceId: string, catalog: ReturnType<Conf
     return catalog.status === "valid" && catalog.workspaces.some((workspace) => workspace.id === workspaceId);
 }
 
-function windowRequest(parameters: URLSearchParams): WindowRequest {
-    for (const key of parameters.keys()) {
-        if (!["workspaceId", "startStep", "endStep"].includes(key)) {
-            throw new TypeError(`Unknown '${key}' query parameter.`);
-        }
-    }
-    const workspaceId = oneValue(parameters, "workspaceId");
-    if (!workspaceId || !WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        throw new TypeError(WORKSPACE_ID_REQUIRED);
-    }
-    const startText = oneValue(parameters, "startStep");
-    const endText = oneValue(parameters, "endStep");
-    if (startText === undefined || endText === undefined || !STEP_PATTERN.test(startText) || !STEP_PATTERN.test(endText)) {
-        throw new TypeError("A bounded startStep/endStep range is required.");
-    }
-    const startStep = Number(startText);
-    const endStep = Number(endText);
-    if (!Number.isSafeInteger(startStep) || !Number.isSafeInteger(endStep) || endStep < startStep || endStep - startStep > 4095) {
-        throw new TypeError("Step range must be ordered and no wider than 4096 steps.");
-    }
-    return { workspaceId, startStep, endStep };
-}
-
 function didRespondQueryFailure(response: ServerResponse, error: unknown): true {
     sendPlaytestingError(
         response,
@@ -220,93 +178,6 @@ function didRespondQueryFailure(response: ServerResponse, error: unknown): true 
         error instanceof Error ? error.message : "Playtesting query is invalid."
     );
     return true;
-}
-
-function entryStep(value: unknown): number | null {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-    const record = value as Record<string, unknown>;
-    if (Number.isSafeInteger(record.step) && (record.step as number) >= 0) {
-        return record.step as number;
-    }
-    const event = record.event;
-    if (
-        typeof event === "object" &&
-        event !== null &&
-        !Array.isArray(event) &&
-        Number.isSafeInteger((event as Record<string, unknown>).step) &&
-        ((event as Record<string, unknown>).step as number) >= 0
-    ) {
-        return (event as Record<string, unknown>).step as number;
-    }
-    return null;
-}
-
-function parseWindowEntries(
-    result: PlaytestArtifactWindowReadResult,
-    startStep: number,
-    endStep: number
-): {
-    readonly entries: readonly PlaytestJsonValue[];
-    readonly omitted: number;
-} {
-    let text: string;
-    try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(result.bytes);
-    } catch {
-        throw new PlaytestArtifactFormatError("Stored evidence is not valid UTF-8.");
-    }
-    const lines = text.split("\n").filter((line) => line.length > 0);
-    const entries: PlaytestJsonValue[] = [];
-    for (const line of lines) {
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(line);
-        } catch {
-            throw new PlaytestArtifactFormatError("Stored evidence contains an invalid JSON line.");
-        }
-        const step = entryStep(parsed);
-        if (step !== null && step >= startStep && step <= endStep) {
-            entries.push(parsed as PlaytestJsonValue);
-        }
-    }
-    return { entries, omitted: lines.length - entries.length };
-}
-
-async function readEpisodeWindow(
-    repository: PlaytestingControlRepository,
-    route: ParsedRoute,
-    query: WindowRequest,
-    artifactStoreForWorkspace: (workspaceId: string) => PlaytestArtifactStore
-): Promise<ControlApiPlaytestingWindowResponse | null> {
-    const episodeId = route.id;
-    const artifactId = route.windowId;
-    if (artifactId === null) return null;
-    const episode = await repository.getEpisode(query.workspaceId, episodeId);
-    if (episode === null || episode.trace?.id !== artifactId) return null;
-    const store = artifactStoreForWorkspace(query.workspaceId);
-    if (store.boundWorkspaceId() !== query.workspaceId) return null;
-    const reference = store.referenceForId(artifactId);
-    if (reference === null) return null;
-    const window = store.readWindow(reference);
-    const parsed = parseWindowEntries(window, query.startStep, query.endStep);
-    const response: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: query.workspaceId,
-        episodeId,
-        artifactId,
-        sha256: window.reference.sha256,
-        mediaType: window.reference.mediaType,
-        startStep: query.startStep,
-        endStep: query.endStep,
-        sourceLineCount: window.lineCount,
-        omittedLineCount: parsed.omitted,
-        entries: parsed.entries
-    };
-    const responseBytes = Buffer.byteLength(JSON.stringify(response), "utf8");
-    if (responseBytes > PLAYTESTS_ARTIFACT_MAX_WINDOW_BYTES) {
-        throw new PlaytestArtifactOversizedError("window", responseBytes);
-    }
-    return response;
 }
 
 const FRAME_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
@@ -339,7 +210,6 @@ async function readEpisodeFrame(
 ): Promise<{ readonly mediaType: string; readonly bytes: Uint8Array } | null> {
     const episodeId = route.id;
     const mediaId = route.mediaId;
-    if (mediaId === null) return null;
     const episode = await repository.getEpisode(workspaceId, episodeId);
     const isEpisodeMedia =
         episode !== null &&
@@ -375,18 +245,6 @@ function sendFrame(response: ServerResponse, frame: { readonly mediaType: string
     response.end(Buffer.from(frame.bytes));
 }
 
-function readDataResponse(
-    repository: PlaytestingControlRepository,
-    route: ParsedRoute,
-    query: WindowRequest | { readonly workspaceId: string },
-    artifactStoreForWorkspace: (workspaceId: string) => PlaytestArtifactStore
-): Promise<ControlApiPlaytestingWindowResponse | null> {
-    if (route.windowId !== null && "startStep" in query) {
-        return readEpisodeWindow(repository, route, query, artifactStoreForWorkspace);
-    }
-    return Promise.resolve(null);
-}
-
 function isDataUnavailable(error: unknown): error is Error {
     return error instanceof DataUnavailableError;
 }
@@ -397,11 +255,11 @@ function didRespondDataFailure(response: ServerResponse, error: unknown): boolea
         return true;
     }
     if (error instanceof PlaytestArtifactExpiredError) {
-        sendPlaytestingError(response, 410, "autodev_control_playtesting_artifact_expired", "The selected evidence window has expired.");
+        sendPlaytestingError(response, 410, "autodev_control_playtesting_artifact_expired", "The selected Playtesting media has expired.");
         return true;
     }
     if (error instanceof PlaytestArtifactMissingError || error instanceof PlaytestArtifactNotAuthorizedError) {
-        sendPlaytestingError(response, 404, "autodev_control_playtesting_artifact_not_found", "The selected evidence window is unavailable.");
+        sendPlaytestingError(response, 404, "autodev_control_playtesting_artifact_not_found", "The selected Playtesting media is unavailable.");
         return true;
     }
     if (
@@ -413,34 +271,23 @@ function didRespondDataFailure(response: ServerResponse, error: unknown): boolea
             response,
             503,
             "autodev_control_playtesting_artifact_corrupted",
-            "The selected evidence window failed integrity or format verification."
+            "The selected Playtesting media failed integrity or format verification."
         );
         return true;
     }
     if (error instanceof PlaytestArtifactOversizedError) {
-        sendPlaytestingError(response, 413, "autodev_control_playtesting_window_too_large", "Request a narrower episode window.");
+        sendPlaytestingError(response, 413, "autodev_control_playtesting_media_too_large", "The selected Playtesting media exceeds the size limit.");
         return true;
     }
     return false;
 }
 
-type EpisodeRequest = WindowRequest | { readonly workspaceId: string };
+type EpisodeRequest = { readonly workspaceId: string };
 
-function playtestingReadQuery(
-    response: ServerResponse,
-    route: ParsedRoute,
-    parameters: URLSearchParams,
-    options: PlaytestingControlApiOptions
-): EpisodeRequest | null {
+function playtestingReadQuery(response: ServerResponse, parameters: URLSearchParams, options: PlaytestingControlApiOptions): EpisodeRequest | null {
     let query: EpisodeRequest;
     try {
-        if (route.windowId !== null) {
-            query = windowRequest(parameters);
-        } else if (route.mediaId !== null) {
-            query = { workspaceId: episodeDetailWorkspace(parameters) };
-        } else {
-            return null;
-        }
+        query = { workspaceId: episodeDetailWorkspace(parameters) };
     } catch (error) {
         didRespondQueryFailure(response, error);
         return null;
@@ -506,7 +353,7 @@ async function didServePlaytestingResourceRead(
         return true;
     }
     const parsed = requestParameters(request, pathname);
-    const query = playtestingReadQuery(response, route, parsed.params, options);
+    const query = playtestingReadQuery(response, parsed.params, options);
     if (query === null || !isDefaultRepositoryReadyForRead(response, options)) {
         return true;
     }
@@ -514,26 +361,12 @@ async function didServePlaytestingResourceRead(
     const artifactStoreForWorkspace = options.artifactStoreForWorkspace ?? ((workspaceId: string) => new PlaytestArtifactStore({ workspaceId }));
     try {
         const repository = options.repository ?? (await getDefaultPlaytestingRepository());
-        if (route.mediaId !== null) {
-            const frame = await readEpisodeFrame(repository, route, query.workspaceId, artifactStoreForWorkspace);
-            if (frame === null) {
-                sendPlaytestingError(
-                    response,
-                    404,
-                    "autodev_control_playtesting_frame_not_found",
-                    "The selected frame is not linked to this episode."
-                );
-                return true;
-            }
-            sendFrame(response, frame);
+        const frame = await readEpisodeFrame(repository, route, query.workspaceId, artifactStoreForWorkspace);
+        if (frame === null) {
+            sendPlaytestingError(response, 404, "autodev_control_playtesting_frame_not_found", "The selected frame is not linked to this episode.");
             return true;
         }
-        const body = await readDataResponse(repository, route, query, artifactStoreForWorkspace);
-        if (body === null) {
-            sendPlaytestingError(response, 404, "autodev_control_playtesting_episode_not_found", "The requested episode was not found.");
-            return true;
-        }
-        sendJson(response, 200, body, { "cache-control": "no-store" });
+        sendFrame(response, frame);
         return true;
     } catch (error) {
         if (didRespondDataFailure(response, error)) return true;

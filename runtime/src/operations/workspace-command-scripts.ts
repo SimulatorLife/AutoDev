@@ -13,7 +13,8 @@ import {
     type WorkspaceCommandScriptsApproval,
     type WorkspaceCommandsSection,
     type WorkspaceScriptStatus,
-    workspaceScriptStatuses} from "@simulatorlife/autodev-core";
+    workspaceScriptStatuses
+} from "@simulatorlife/autodev-core";
 import { ConfigRepository, readRepositoryWorkspaceId, readWorkspaceConfig } from "@simulatorlife/autodev-data";
 import { defaultWorkspaceCommandScriptsApprovalRoot, WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 import { z } from "incur";
@@ -28,13 +29,15 @@ export const workspaceCommandScriptsInputSchema = z
     })
     .strict();
 
+const approvedWorkspaceCommandScriptsSchema = z.array(z.string().min(1));
+
 export const workspaceCommandScriptsOutputSchema = z.discriminatedUnion("action", [
     z
         .object({
             action: z.literal("approve"),
             workspaceId: workspaceIdSchema,
             approvedAt: z.string().datetime(),
-            scripts: z.array(z.string().min(1))
+            scripts: approvedWorkspaceCommandScriptsSchema
         })
         .strict(),
     z

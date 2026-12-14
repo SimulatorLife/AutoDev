@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 
-import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
+import { CONTROL_API_OPERATIONS_PATH, isRecord } from "@simulatorlife/autodev-core";
 import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, type z as IncurZod } from "incur";
 
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, type AutoDevelopmentOperationPolicyMetadata } from "../operations/policy-metadata.ts";
@@ -234,10 +234,6 @@ function allowedHttpMethods(catalog: CanonicalOperationCatalog, routePath: strin
         .map((method) => method.toUpperCase());
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function mcpOperationPolicy(catalog: CanonicalOperationCatalog, method: string, body: Record<string, unknown> | undefined): OperationPolicy {
     if (method !== "POST") {
         return {
@@ -358,6 +354,12 @@ function isControlOperationsPath(pathname: string): boolean {
     return pathname === CONTROL_API_OPERATIONS_PATH || pathname.startsWith(CONTROL_API_OPERATIONS_PATH + "/");
 }
 
+function mcpOperationInputBytes(body: Record<string, unknown>): number {
+    const parameters = isRecord(body.params) ? body.params : undefined;
+    if (!parameters || !Object.hasOwn(parameters, "arguments") || parameters.arguments === undefined) return 0;
+    return Buffer.byteLength(JSON.stringify(parameters.arguments), "utf8");
+}
+
 async function parseMcpRequestBody(
     request: IncomingMessage,
     response: ServerResponse,
@@ -450,6 +452,22 @@ function shouldRejectViewerMutation(
     return true;
 }
 
+function rejectOperationBodyError(
+    response: ServerResponse,
+    admission: OperationAdmission,
+    actor: AutoDevelopmentOperationActor,
+    options: AutoDevelopmentOperationsRouteOptions,
+    status: number,
+    code: string,
+    message: string
+): BodyHandlingResult {
+    if (admission.policy.mutation && admission.policy.requiredRole === "operator") {
+        auditMutation(options, actor, admission.policy, "error", code);
+    }
+    sendOperationError(response, status, code, message);
+    return { kind: "handled" };
+}
+
 async function parseOperationRequestBody(
     request: IncomingMessage,
     response: ServerResponse,
@@ -458,8 +476,27 @@ async function parseOperationRequestBody(
     options: AutoDevelopmentOperationsRouteOptions
 ): Promise<BodyHandlingResult> {
     const bodyLimit = admission.policy.maxRequestBodyBytes;
+    if (admission.body !== undefined) {
+        if (bodyLimit !== undefined) {
+            if (!Number.isSafeInteger(bodyLimit) || bodyLimit < 1) {
+                throw new TypeError("Control API body bound must be a positive integer.");
+            }
+            if (mcpOperationInputBytes(admission.body) > bodyLimit) {
+                return rejectOperationBodyError(
+                    response,
+                    admission,
+                    actor,
+                    options,
+                    413,
+                    "autodev_control_api_payload_too_large",
+                    `Control API body exceeds ${bodyLimit} bytes.`
+                );
+            }
+        }
+        return { kind: "continue", body: admission.body };
+    }
+
     const shouldParseBody =
-        admission.body === undefined &&
         admission.method !== "GET" &&
         admission.method !== "HEAD" &&
         (hasRequestBody(request) || bodyLimit !== undefined) &&
@@ -468,21 +505,17 @@ async function parseOperationRequestBody(
 
     const parsed = await readControlApiJsonObject(request, bodyLimit);
     if (parsed.ok) return { kind: "continue", body: parsed.body };
-    if (admission.policy.mutation && admission.policy.requiredRole === "operator") {
-        auditMutation(options, actor, admission.policy, "error", parsed.code);
-    }
-    sendOperationError(response, parsed.status, parsed.code, parsed.message);
-    return { kind: "handled" };
+    return rejectOperationBodyError(response, admission, actor, options, parsed.status, parsed.code, parsed.message);
 }
 
 function forwardedOperationHeaders(
     request: IncomingMessage,
     body: Record<string, unknown> | undefined,
-    forwardTrustedPlaytestingSession: boolean
+    shouldForwardTrustedPlaytestingSession: boolean
 ): Headers {
     const headers = new Headers();
     const forwardedHeaders = ["accept", "mcp-protocol-version", "mcp-session-id", "last-event-id"];
-    if (forwardTrustedPlaytestingSession) forwardedHeaders.push(PLAYTEST_PROCESS_SESSION_HEADER);
+    if (shouldForwardTrustedPlaytestingSession) forwardedHeaders.push(PLAYTEST_PROCESS_SESSION_HEADER);
     for (const name of forwardedHeaders) {
         const value = request.headers[name];
         if (Array.isArray(value)) headers.set(name, value.join(", "));
@@ -498,12 +531,12 @@ function createForwardedOperationRequest(
     routePath: string,
     body: Record<string, unknown> | undefined,
     signal: AbortSignal,
-    forwardTrustedPlaytestingSession: boolean
+    shouldForwardTrustedPlaytestingSession: boolean
 ): Request {
     const requestUrl = new URL(request.url ?? routePath, "http://127.0.0.1");
     return new Request(new URL(routePath + requestUrl.search, "http://127.0.0.1"), {
         method,
-        headers: forwardedOperationHeaders(request, body, forwardTrustedPlaytestingSession),
+        headers: forwardedOperationHeaders(request, body, shouldForwardTrustedPlaytestingSession),
         signal,
         ...(body !== undefined && { body: JSON.stringify(body) })
     });
@@ -621,15 +654,7 @@ async function forwardOperationRequest(
             return;
         }
         const reason = operationAuditFailureReason(admission.policy, status, errorCode);
-        auditMutation(
-            options,
-            actor,
-            admission.policy,
-            status < 400 ? "ok" : "error",
-            reason ?? undefined,
-            body,
-            status < 400 ? output : undefined
-        );
+        auditMutation(options, actor, admission.policy, status < 400 ? "ok" : "error", reason ?? undefined, body, status < 400 ? output : undefined);
     } catch {
         auditMutation(options, actor, admission.policy, "error", operationTransportFailureReason(admission.policy) ?? undefined, body);
         sendOperationFailure(response, abortController.signal);

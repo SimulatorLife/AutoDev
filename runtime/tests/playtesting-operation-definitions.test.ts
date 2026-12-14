@@ -16,7 +16,6 @@ import {
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     type PlaytestAdapterAssignmentManifest,
     playtestAssignmentManifestHashInput,
-    playtestVisualEpisodeRecordId,
     type PlaytestBatch,
     type PlaytestBatchAssignment,
     type PlaytestComparison,
@@ -31,6 +30,7 @@ import {
     PLAYTESTS_EVIDENCE_PACKET_MEDIA_TYPE,
     PLAYTESTS_MEASUREMENT_VERSION,
     PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
+    playtestVisualEpisodeRecordId,
     type HumanPlaytestStudy,
     type WorkspacePlaytestApproval
 } from "@simulatorlife/autodev-core";
@@ -38,14 +38,14 @@ import { Cli, Mcp, Openapi } from "incur";
 import { PlaytestInvalidCursorError, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
-import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA } from "../src/operations/policy-metadata.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA } from "../src/operations/policy-metadata.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { createPlaytestingOperationsCli, type PlaytestMcpOptions } from "../src/playtesting/mcp.ts";
 import { playtestEpisodeReadOutputSchema } from "../src/playtesting/operation-output-schemas.ts";
 import {
-    type PlaytestingRepositoryOps,
     type PlaytestAnalystReviewDispatch,
+    type PlaytestingRepositoryOps,
     type PlaytestMcpSession,
     PlaytestMcpUnavailableError,
     type PlaytestRunControl
@@ -57,6 +57,8 @@ import {
     readFixturePlaytestSection,
     writeFixtureWorkspaceConfig
 } from "./support/playtest-checkout.ts";
+import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
+import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { fixturePlaytestMetricRegistry } from "./support/playtesting-metric-registry.ts";
 
@@ -65,6 +67,7 @@ const TRUSTED_ACTOR = "playtesting-parity-operator";
 const SERVICE_TOKEN = "p".repeat(64);
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const OPERATION_NAME_COLLATOR = new Intl.Collator();
+const DEFAULT_OPERATION_PAGE = { limit: 50 } as const;
 const REAL_TEMPORARY_DIRECTORY = realpathSync(tmpdir());
 
 function assertPlaytestingCapabilitiesOpenApiSchema(apiPaths: Record<string, Record<string, unknown>>): void {
@@ -93,13 +96,13 @@ function assertPlaytestingActiveRunsOpenApiSchema(
 
     const activeRunsPost = activeRunsPath.post as
         | {
-            readonly responses?: Record<
-                string,
-                {
-                    readonly content?: Record<string, { readonly schema?: unknown }>;
-                }
-            >;
-        }
+              readonly responses?: Record<
+                  string,
+                  {
+                      readonly content?: Record<string, { readonly schema?: unknown }>;
+                  }
+              >;
+          }
         | undefined;
     const responseSchema = activeRunsPost?.responses?.["200"]?.content?.["application/json"]?.schema;
     assert.ok(typeof responseSchema === "object" && responseSchema !== null);
@@ -784,8 +787,8 @@ function normalizePlaytestingParityResult(value: unknown): unknown {
             key === "createdAt" || key === "generatedAt"
                 ? "<operation timestamp>"
                 : key === "synthesisId" || key === "validityId"
-                    ? "<generated identifier>"
-                    : normalizePlaytestingParityResult(entry)
+                  ? "<generated identifier>"
+                  : normalizePlaytestingParityResult(entry)
         ])
     );
     if (record.kind === "policy-validity" && typeof record.id === "string") normalized.id = "<generated identifier>";
@@ -942,46 +945,31 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             episodeQueries.push({ filters, page });
             return { rows: [], total: 0, nextCursor: null };
         },
-        listFindings: async (
-            filters: Readonly<Record<string, unknown>>,
-            page: { readonly limit: number; readonly cursor?: string }
-        ) => {
+        listFindings: async (filters: Readonly<Record<string, unknown>>, page: { readonly limit: number; readonly cursor?: string }) => {
             operationPageQueries.push({ resource: "findings", filters, page });
             return { rows: [], total: 0, nextCursor: null };
         },
         listComparisons: async (
             filters: Readonly<Record<string, unknown>>,
-            page: { readonly limit: number; readonly cursor?: string } = { limit: 50 }
+            page: { readonly limit: number; readonly cursor?: string } = DEFAULT_OPERATION_PAGE
         ) => {
             operationPageQueries.push({ resource: "comparisons", filters, page });
             const isMatches = filters.benchmarkId === comparison.benchmarkId && filters.experimentId === comparison.experimentId;
             return { rows: isMatches ? [comparison] : [], total: isMatches ? 1 : 0, nextCursor: null };
         },
-        listBenchmarks: async (
-            filters: Readonly<Record<string, unknown>>,
-            page: { readonly limit: number; readonly cursor?: string }
-        ) => {
+        listBenchmarks: async (filters: Readonly<Record<string, unknown>>, page: { readonly limit: number; readonly cursor?: string }) => {
             operationPageQueries.push({ resource: "benchmarks", filters, page });
             return { rows: [], total: 0, nextCursor: null };
         },
-        listExperiments: async (
-            filters: Readonly<Record<string, unknown>>,
-            page: { readonly limit: number; readonly cursor?: string }
-        ) => {
+        listExperiments: async (filters: Readonly<Record<string, unknown>>, page: { readonly limit: number; readonly cursor?: string }) => {
             operationPageQueries.push({ resource: "experiments", filters, page });
             return { rows: [], total: 0, nextCursor: null };
         },
-        listHumanStudies: async (
-            filters: Readonly<Record<string, unknown>>,
-            page: { readonly limit: number; readonly cursor?: string }
-        ) => {
+        listHumanStudies: async (filters: Readonly<Record<string, unknown>>, page: { readonly limit: number; readonly cursor?: string }) => {
             operationPageQueries.push({ resource: "human-studies", filters, page });
             return { rows: [], total: 0, nextCursor: null };
         },
-        listReviews: async (
-            filters: Readonly<Record<string, unknown>>,
-            page: { readonly limit: number; readonly cursor?: string }
-        ) => {
+        listReviews: async (filters: Readonly<Record<string, unknown>>, page: { readonly limit: number; readonly cursor?: string }) => {
             operationPageQueries.push({ resource: "reviews", filters, page });
             if (reviewReadError !== undefined) throw reviewReadError;
             const rows = persistedReviewRows.filter(
@@ -1118,8 +1106,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         resolvePreferenceQuarantine: () => undefined
     } as unknown as NonNullable<PlaytestMcpOptions["restrictedHumanResponseRepository"]>;
     const humanStudyApprovalRepository = {
-        read: (workspaceId: string) =>
-            workspaceId === WORKSPACE_ID ? { ...approved, humanStudyAllowed: true, revokedAt: null } : null
+        read: (workspaceId: string) => (workspaceId === WORKSPACE_ID ? { ...approved, humanStudyAllowed: true, revokedAt: null } : null)
     } as unknown as NonNullable<PlaytestMcpOptions["humanStudyApprovalRepository"]>;
     const sessionState: { current: PlaytestMcpSession } = {
         current: {
@@ -1663,14 +1650,14 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             mcpName: "playtest.importHumanResponses",
             input: { ...humanStudyWorkspaceInput, format: "json", manifest: humanStudyImportManifest, exportText: "[]" },
             role: "operator",
-            cliConfigOptions: { manifest: humanStudyImportManifest }
+            cliConfigOptions: { format: "json", manifest: humanStudyImportManifest }
         },
         {
             command: "importHumanPreferenceResponses",
             mcpName: "playtest.importHumanPreferenceResponses",
             input: { ...humanStudyWorkspaceInput, format: "json", manifest: humanStudyPreferenceManifest, exportText: "[]" },
             role: "operator",
-            cliConfigOptions: { manifest: humanStudyPreferenceManifest }
+            cliConfigOptions: { format: "json", manifest: humanStudyPreferenceManifest }
         },
         {
             command: "withdrawHumanParticipant",
@@ -1956,8 +1943,13 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
             role: "control-viewer"
         }
     ];
-    const operationNamesInParityCases = [...new Set(requiredInputOperations.map((operation) => operation.mcpName))].sort(
-        OPERATION_NAME_COLLATOR.compare
+    const operationNamesInParityCases = [
+        ...new Set([...requiredInputOperations, ...optionalInputOperations].map((operation) => operation.mcpName))
+    ].sort(OPERATION_NAME_COLLATOR.compare);
+    assert.deepEqual(
+        operationNamesInParityCases,
+        [...EXECUTION_PARITY_FIXTURE_GROUPS["playtesting operation definition parity"]!].sort(OPERATION_NAME_COLLATOR.compare),
+        "Playtesting CLI, MCP, and HTTP parity cases match the aggregate operation inventory"
     );
     const globalInputSchema = Cli.toGlobals.get(playtestingCli)?.schema as
         { readonly safeParse?: (value: unknown) => { readonly success: boolean } } | undefined;
@@ -1970,12 +1962,14 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
                 return typeof safeParse === "function" && !safeParse.call(schema, {}).success;
             });
         })
-        .map((tool) => tool.name)
-        .sort(OPERATION_NAME_COLLATOR.compare);
+        .map((tool) => tool.name);
+    const operationNamesRequiringParityFixtures = [
+        ...new Set([...requiredMcpToolNames, ...optionalInputOperations.map((operation) => operation.mcpName)])
+    ].sort(OPERATION_NAME_COLLATOR.compare);
     assert.deepEqual(
         operationNamesInParityCases,
-        requiredMcpToolNames,
-        "every required-input Playtesting operation executes through the CLI, MCP, and authenticated HTTP"
+        operationNamesRequiringParityFixtures,
+        "every required-input and explicitly fixture-backed optional Playtesting operation executes through the CLI, MCP, and authenticated HTTP"
     );
 
     const openApi = Openapi.fromCli(rootCli);
@@ -1994,8 +1988,8 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         findings: { method: "post", fields: ["workspaceId", "limit", "cursor", "findingId", "evidenceStatus"] }
     } as const;
     for (const [command, expected] of Object.entries(generatedQueryOperations)) {
-        const path = apiPaths["/playtesting/" + command];
-        const operation = path?.[expected.method];
+        const commandPath = apiPaths["/playtesting/" + command];
+        const operation = commandPath?.[expected.method];
         assert.ok(operation, "Incur generates " + expected.method.toUpperCase() + " for playtest." + command);
         const serialized = JSON.stringify(operation);
         for (const field of expected.fields) {
@@ -2024,23 +2018,14 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
                 })
             );
         }
-        await rootCli.serve(
-            [
-                "playtesting",
-                command,
-                ...arguments_,
-                ...(configOptions === undefined ? [] : ["--config", cliConfigPath]),
-                "--json"
-            ],
-            {
-                exit: (code) => {
-                    exitCode = code;
-                },
-                stdout: (chunk) => {
-                    output.push(chunk);
-                }
+        await rootCli.serve(["playtesting", command, ...arguments_, ...(configOptions === undefined ? [] : ["--config", cliConfigPath]), "--json"], {
+            exit: (code) => {
+                exitCode = code;
+            },
+            stdout: (chunk) => {
+                output.push(chunk);
             }
-        );
+        });
         return { exitCode, output: output.join("") };
     };
     const gatewayOperationResult = async (
@@ -2119,25 +2104,28 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
                 if (operation.command === "registerHumanStudy") {
                     humanStudies.delete(humanStudyDefinition.studyId);
                 }
-                const operationMcpResult = await registeredTools[operation.mcpName]!.handler(operation.input);
+                const operationMcpResult = await callIncurMcpTool(rootCli, operation.mcpName, operation.input);
                 assert.notEqual(
                     operationMcpResult.isError,
                     true,
-                    operation.mcpName + " MCP execution succeeds: " + (operationMcpResult.content[0]?.text ?? "missing error details")
+                    operation.mcpName + " MCP execution succeeds: " + (operationMcpResult.content?.[0]?.text ?? "missing error details")
                 );
-                const mcpData = normalizePlaytestingParityResult(JSON.parse(operationMcpResult.content[0]!.text));
+                const mcpData = normalizePlaytestingParityResult(
+                    operationMcpResult.structuredContent ?? JSON.parse(operationMcpResult.content?.[0]?.text ?? "null")
+                );
                 if (operation.command === "registerHumanStudy") {
                     humanStudies.delete(humanStudyDefinition.studyId);
                 }
                 const gatewayResult = await gatewayOperationResult(operation);
                 if (operation.command === "listReviews") {
                     const reviewRows = (gatewayResult.data as { readonly rows: readonly { readonly kind: string }[] }).rows;
-                    assert.deepEqual(reviewRows.map((row) => row.kind), [operation.input.kind]);
-                }
-                if (operation.command === "importHumanResponses" || operation.command === "importHumanPreferenceResponses") {
+                    assert.deepEqual(
+                        reviewRows.map((row) => row.kind),
+                        [operation.input.kind]
+                    );
+                } else if (operation.command === "importHumanResponses" || operation.command === "importHumanPreferenceResponses") {
                     const canonicalCommand = canonicalMcpTools.find((tool) => tool.name === operation.mcpName)?.command as
-                        | Record<string, unknown>
-                        | undefined;
+                        Record<string, unknown> | undefined;
                     const policy = canonicalCommand?.options
                         ? AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(canonicalCommand.options as never)
                         : undefined;
@@ -2153,9 +2141,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
                         });
                         assert.equal(changes(undefined, undefined), null, "viewer-denial audit omits unavailable result counts");
                     }
-                }
-
-                if (operation.command === "readEpisode") {
+                } else if (operation.command === "readEpisode") {
                     const detail = controlApiPlaytestingEpisodeDetailResponseSchema.parse(gatewayResult.data);
                     assert.equal(detail.schema, CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID);
                     assert.equal(detail.workspaceId, WORKSPACE_ID);
@@ -2255,8 +2241,8 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
                 });
                 const cliResult = await cliOperationResult(invalidCase.command, cliArguments);
                 assert.notEqual(cliResult.exitCode, 0, invalidCase.mcpName + " CLI rejects invalid canonical input");
-                const mcpResult = await registeredTools[invalidCase.mcpName]!.handler(invalidCase.input);
-                assert.equal(mcpResult.isError, true, invalidCase.mcpName + " MCP rejects invalid canonical input");
+                const invalidMcpResult = await registeredTools[invalidCase.mcpName]!.handler(invalidCase.input);
+                assert.equal(invalidMcpResult.isError, true, invalidCase.mcpName + " MCP rejects invalid canonical input");
                 const gatewayResult = await gatewayOperationResult(invalidCase, 400);
                 assert.equal(gatewayResult.statusCode, 400, invalidCase.mcpName + " HTTP rejects invalid canonical input");
             } finally {
@@ -2299,13 +2285,9 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         assert.match(unavailableReviewsResult.body, /autodev_control_playtesting_source_unavailable/u);
         reviewReadError = undefined;
 
-        const confirmatoryReviewPage = operationPageQueries.find(
-            (query) => query.resource === "reviews" && query.filters.kind === "confirmatory"
-        );
+        const confirmatoryReviewPage = operationPageQueries.find((query) => query.resource === "reviews" && query.filters.kind === "confirmatory");
         assert.deepEqual(confirmatoryReviewPage?.page, { limit: 50 }, "review listing defaults to the direct route's page size");
-        const discoveryReviewPage = operationPageQueries.find(
-            (query) => query.resource === "reviews" && query.filters.kind === "discovery"
-        );
+        const discoveryReviewPage = operationPageQueries.find((query) => query.resource === "reviews" && query.filters.kind === "discovery");
         assert.deepEqual(discoveryReviewPage?.page, { limit: 17, cursor: "reviews-cursor" });
         const humanStudyPage = operationPageQueries.find((query) => query.resource === "human-studies");
         assert.deepEqual(humanStudyPage?.page, { limit: 23, cursor: "human-studies-cursor" });
@@ -2393,10 +2375,7 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
 
         sessionState.current = { ...sessionState.current, role: "playtest-analyst" };
         sessionState.current = { ...sessionState.current, workspaceId: "missing/game" };
-        const missingWorkspace = await gatewayOperationResult(
-            { ...analystListOperation, input: { workspaceId: "missing/game" } },
-            404
-        );
+        const missingWorkspace = await gatewayOperationResult({ ...analystListOperation, input: { workspaceId: "missing/game" } }, 404);
         assert.equal(missingWorkspace.statusCode, 404, "analyst status verifies workspace catalog membership");
         sessionState.current = { ...sessionState.current, workspaceId: WORKSPACE_ID };
 
@@ -2425,11 +2404,11 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         requiredInputOperations.flatMap((operation) =>
             operation.authorityCall
                 ? Array.from({ length: 3 }, () => ({
-                    operation: operation.authorityCall,
-                    workspaceId: WORKSPACE_ID,
-                    actor: TRUSTED_ACTOR,
-                    role: operation.role
-                }))
+                      operation: operation.authorityCall,
+                      workspaceId: WORKSPACE_ID,
+                      actor: TRUSTED_ACTOR,
+                      role: operation.role
+                  }))
                 : []
         ),
         "launch lookup, wait, and cancellation preserve their authorized runtime actor on every surface"
@@ -2440,11 +2419,11 @@ test("Playtesting Incur definitions mount as one CLI/API group and generate the 
         requiredInputOperations.flatMap((operation) =>
             operation.controlCall
                 ? Array.from({ length: 3 }, () => ({
-                    operation: operation.controlCall,
-                    workspaceId: WORKSPACE_ID,
-                    actor: TRUSTED_ACTOR,
-                    role: operation.role
-                }))
+                      operation: operation.controlCall,
+                      workspaceId: WORKSPACE_ID,
+                      actor: TRUSTED_ACTOR,
+                      role: operation.role
+                  }))
                 : []
         ),
         "run, branch, comparison decisions, packet preparation, analyst listing, and dispatch use the same Runtime owner on every surface"

@@ -289,7 +289,7 @@ const episode = {
         buildSha: BUILD_SHA,
         gameBuild: "fixture-build-1",
         scenarioId: "tutorial",
-        configHash: "config-hash",
+        configHash: "b".repeat(64),
         seed: "seed-17",
         rngInitialStateHash: "e".repeat(64),
         rngAlgorithm: "fixture-rng",
@@ -298,12 +298,12 @@ const episode = {
         policyVersion: "1",
         modelId: null,
         modelRevision: null,
-        observationSchemaHash: "obs-hash",
-        actionSchemaHash: "action-hash",
-        eventSchemaHash: "event-hash",
+        observationSchemaHash: "c".repeat(64),
+        actionSchemaHash: "d".repeat(64),
+        eventSchemaHash: "e".repeat(64),
         protocolVersion: 1,
         runtimeVersion: "runtime-v1",
-        environmentHash: "environment-hash"
+        environmentHash: "f".repeat(64)
     },
     scenarioFamily: "tutorial",
     policyCohort: "novice",
@@ -418,12 +418,12 @@ const visualEpisode = {
         policyVersion: "1",
         modelId: null,
         modelRevision: null,
-        observationSchemaHash: null,
-        actionSchemaHash: null,
-        eventSchemaHash: null,
+        observationSchemaHash: "c".repeat(64),
+        actionSchemaHash: "d".repeat(64),
+        eventSchemaHash: "e".repeat(64),
         protocolVersion: null,
         runtimeVersion: "runtime-fixture-v1",
-        environmentHash: null
+        environmentHash: "f".repeat(64)
     },
     scenarioFamily: null,
     policyCohort: null,
@@ -638,18 +638,18 @@ They are the persisted ones plus any review an analyst run in this fixture
 has just produced, so a reader who runs an analysis and comes back to the
 Findings view finds the analysis there.
 */
-function respondPlaytestingReviews(response: ServerResponse): void {
+function syntheticPlaytestingReviews() {
     const fromRuns = Array.from(syntheticRunReviews.values(), (review) =>
         reviewSummaryRow(review as unknown as Parameters<typeof reviewSummaryRow>[0])
     );
     const rows = [...persistedReviewRows, ...fromRuns];
-    sendJson(response, {
+    return {
         schema: "autodev-control-playtesting-reviews-v2",
         workspaceId: WORKSPACE_ID,
         total: rows.length,
         rows,
         nextCursor: null
-    });
+    };
 }
 
 function syntheticReviewForPacket(packet: { readonly episodeId: string; readonly packetId: string }, analysisId: string) {
@@ -1527,8 +1527,6 @@ async function didHandleSyntheticWorkspaceApproval(request: IncomingMessage, res
     response.writeHead(405).end();
     return true;
 }
-
-const PLAYTEST_EPISODE_WINDOW_ROUTE = /^\/control\/playtesting\/episodes\/([^/]+)\/windows\/([^/]+)$/u;
 
 function activeSyntheticRunRequest(value: Record<string, unknown> | null): {
     readonly requestId: string;
@@ -2646,51 +2644,76 @@ async function didRespondSyntheticActiveRunsOperation(request: IncomingMessage, 
 
 
 
-function didRespondSyntheticReadiness(response: ServerResponse, url: URL): boolean {
-    if (url.pathname !== "/control/playtesting/readiness") return false;
-    if (playtestingState.isSyntheticReadinessUnavailable) {
-        sendJson(
+function didRespondSyntheticReadDataReadinessOperation(response: ServerResponse, url: URL): boolean {
+    if (url.pathname !== operationPath("playtesting/readDataReadiness")) return false;
+    const workspaceId = url.searchParams.get("workspaceId");
+    if (!workspaceId) {
+        sendOperationFailure(
             response,
-            {
-                error: {
-                    code: "autodev_control_playtesting_source_unavailable",
-                    message: "Synthetic Playtesting schema initialization failed."
-                }
-            },
+            "playtest.readDataReadiness",
+            "autodev_control_invalid_operation_input",
+            "A valid workspaceId is required.",
+            400
+        );
+        return true;
+    }
+    if (workspaceId !== WORKSPACE_ID) {
+        response.writeHead(404).end();
+        return true;
+    }
+    if (playtestingState.isSyntheticReadinessUnavailable) {
+        sendOperationFailure(
+            response,
+            "playtest.readDataReadiness",
+            "autodev_control_playtesting_source_unavailable",
+            "The Playtesting Data source could not initialize its schema. An operator can retry initialization.",
             503
         );
         return true;
     }
     const poll = playtestingState.syntheticReadinessPollCount++;
     const status = poll < playtestingState.syntheticReadinessPendingPolls ? "initializing" : "ready";
-    sendJson(response, {
+    sendOperationSuccess(response, "playtest.readDataReadiness", {
         schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         status
     });
     return true;
 }
 
-function didRespondSyntheticPlaytestingDataReadiness(response: ServerResponse): boolean {
-    const code = playtestingState.isSyntheticReadinessUnavailable
-        ? "autodev_control_playtesting_source_unavailable"
-        : playtestingState.syntheticReadinessPollCount < playtestingState.syntheticReadinessPendingPolls
-          ? "autodev_control_playtesting_source_initializing"
-          : null;
-    if (code === null) return false;
-    sendJson(
-        response,
-        {
-            error: {
-                code,
-                message:
-                    code === "autodev_control_playtesting_source_unavailable"
-                        ? "Synthetic Playtesting schema initialization failed."
-                        : "Synthetic Playtesting schema is initializing."
-            }
-        },
-        503
-    );
+async function didRespondSyntheticInitializeDataOperation(
+    request: IncomingMessage,
+    response: ServerResponse,
+    url: URL
+): Promise<boolean> {
+    if (url.pathname !== operationPath("playtesting/initializeData")) return false;
+    if (request.method !== "POST") {
+        response.writeHead(405).end();
+        return true;
+    }
+    const body = await readJsonBody(request);
+    const workspaceId = body?.workspaceId;
+    if (typeof workspaceId !== "string" || workspaceId.length === 0) {
+        sendOperationFailure(
+            response,
+            "playtest.initializeData",
+            "autodev_control_invalid_operation_input",
+            "A valid workspaceId is required.",
+            400
+        );
+        return true;
+    }
+    if (workspaceId !== WORKSPACE_ID) {
+        response.writeHead(404).end();
+        return true;
+    }
+    playtestingState.isSyntheticReadinessUnavailable = false;
+    const status = playtestingState.syntheticReadinessPollCount < playtestingState.syntheticReadinessPendingPolls ? "initializing" : "ready";
+    sendOperationSuccess(response, "playtest.initializeData", {
+        schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
+        workspaceId,
+        status
+    });
     return true;
 }
 
@@ -2728,17 +2751,45 @@ function syntheticEpisodeDetail(episodeId: string) {
     });
 }
 
+async function didRespondSyntheticFindingsOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (url.pathname !== operationPath("playtesting/findings")) return false;
+    if (request.method !== "POST") {
+        sendOperationFailure(response, "playtest.findings", "autodev_control_api_method_not_allowed", "This operation accepts POST only.", 405);
+        return true;
+    }
+
+    const body = await readJsonBody(request);
+    const workspaceId = typeof body?.workspaceId === "string" ? body.workspaceId : "";
+    if (!workspaceId) {
+        sendOperationFailure(response, "playtest.findings", "autodev_control_invalid_operation_input", "A valid workspaceId is required.", 400);
+        return true;
+    }
+    if (workspaceId !== WORKSPACE_ID) {
+        response.writeHead(404).end();
+        return true;
+    }
+
+    const findingId = typeof body?.findingId === "string" ? body.findingId : null;
+    const rows = findingId === null || findingId === finding.findingId ? [finding] : [];
+    sendOperationSuccess(response, "playtest.findings", page("findings", rows, rows.length));
+    return true;
+}
+
 function didRespondSyntheticPlaytestingPageOperation(response: ServerResponse, url: URL): boolean {
     const pages = [
         { route: "playtesting/listBatches", operation: "playtest.listBatches", data: () => page("batches", [batch], 1) },
         {
-            route: "playtesting/findings",
-            operation: "playtest.findings",
+            route: "playtesting/listEpisodes",
+            operation: "playtest.listEpisodes",
             data: () => {
-                const findingId = url.searchParams.get("findingId");
-                const rows = findingId === null || findingId === finding.findingId ? [finding] : [];
-                return page("findings", rows, rows.length);
+                const episodes = [episode, ...syntheticRunEpisodes.values()];
+                return page("episodes", episodes, episodes.length);
             }
+        },
+        {
+            route: "playtesting/listReviews",
+            operation: "playtest.listReviews",
+            data: syntheticPlaytestingReviews
         },
         {
             route: "playtesting/listComparisons",
@@ -2750,6 +2801,13 @@ function didRespondSyntheticPlaytestingPageOperation(response: ServerResponse, u
     ] as const;
     const match = pages.find(({ route }) => url.pathname === operationPath(route));
     if (!match) return false;
+    if (
+        (match.route === "playtesting/listEpisodes" || match.route === "playtesting/listReviews") &&
+        url.searchParams.get("workspaceId") !== WORKSPACE_ID
+    ) {
+        response.writeHead(404).end();
+        return true;
+    }
     sendOperationSuccess(response, match.operation, match.data());
     return true;
 }
@@ -2758,6 +2816,27 @@ function didRespondSyntheticEpisodeDetailOperation(response: ServerResponse, url
     if (url.pathname !== operationPath("playtesting/readEpisode")) return false;
     const workspaceId = url.searchParams.get("workspaceId") ?? WORKSPACE_ID;
     if (workspaceId !== WORKSPACE_ID) return false;
+
+    if (playtestingState.isSyntheticReadinessUnavailable) {
+        sendOperationFailure(
+            response,
+            "playtest.readEpisode",
+            "autodev_control_playtesting_source_unavailable",
+            "The Playtesting Data source could not initialize its schema. An operator can retry initialization.",
+            503
+        );
+        return true;
+    }
+    if (playtestingState.syntheticReadinessPollCount < playtestingState.syntheticReadinessPendingPolls) {
+        sendOperationFailure(
+            response,
+            "playtest.readEpisode",
+            "autodev_control_playtesting_source_initializing",
+            "Playtesting Data is initializing. This page will load automatically when the Data schema is ready.",
+            503
+        );
+        return true;
+    }
 
     const episodeId = url.searchParams.get("episodeId");
     if (!episodeId || episodeId.length > 256) {
@@ -2779,110 +2858,163 @@ function didRespondSyntheticEpisodeDetailOperation(response: ServerResponse, url
     return true;
 }
 /**
-The fixture's answer to a request for one episode's evidence window.
+The fixture's answer to the canonical readWindow operation.
 */
-function didRespondSyntheticEpisodeWindow(response: ServerResponse, url: URL): boolean {
-    const windowMatch = url.pathname.match(PLAYTEST_EPISODE_WINDOW_ROUTE);
-    if (windowMatch) {
-        const episodeId = decodeURIComponent(windowMatch[1]!);
-        const artifactId = decodeURIComponent(windowMatch[2]!);
-        const record = syntheticEpisodeFor(episodeId);
-        const isVisualTrace = episodeId === VISUAL_EPISODE_ID && artifactId === VISUAL_TRACE_ID;
-        if (!record || (artifactId !== TRACE_ID && !isVisualTrace)) {
-            response.writeHead(404).end();
-            return true;
-        }
-        const startStep = Number(url.searchParams.get("startStep"));
-        const endStep = Number(url.searchParams.get("endStep"));
-        const entries = (
-            isVisualTrace
-                ? [
-                      {
-                          step: 0,
-                          phaseId: "setup",
-                          observationVisibility: "visual-only",
-                          visibleObservation: {
-                              capturedAt: FIXTURE_TIMESTAMP,
-                              phase: "setup",
-                              controls: [
-                                  {
-                                      controlId: "start-race",
-                                      name: "Start race",
-                                      enabled: true
-                                  },
-                                  { controlId: "select-car", name: "Select car", enabled: true }
-                              ]
-                          },
-                          selectedActionId: null,
-                          preActionPrediction: {
-                              intention: "Explore the setup menu.",
-                              predictedVisibleEffect: "The menu remains open."
-                          },
-                          authoritativeOutcome: { stopReason: "step-limit" },
-                          events: []
-                      }
-                  ]
-                : [
-                      {
-                          type: "step",
-                          step: 0,
-                          state: { room: "start" },
-                          actionId: "look"
-                      },
-                      {
-                          type: "event",
-                          event: { step: 1, eventId: "event-1", type: "warning-shown" }
-                      },
-                      {
-                          type: "event",
-                          event: {
-                              step: 2,
-                              eventId: "event-2",
-                              type: "legal-action-noop"
-                          }
-                      },
-                      {
-                          step: 3,
-                          selectedActionId: "advance-segment",
-                          observationHash: "c".repeat(16),
-                          visibleObservation: { phaseId: "race_and_energy" },
-                          executed: false,
-                          events: []
-                      }
-                  ]
-        ).filter((entry) => entry.step === undefined || (entry.step >= startStep && entry.step <= endStep));
-        sendJson(response, {
-            schema: "autodev-control-playtesting-window-v1",
-            workspaceId: WORKSPACE_ID,
-            episodeId,
-            artifactId,
-            sha256: isVisualTrace ? "d".repeat(64) : "b".repeat(64),
-            mediaType: "application/x-ndjson",
-            startStep,
-            endStep,
-            sourceLineCount: isVisualTrace ? 1 : 3,
-            omittedLineCount: 0,
-            entries
-        });
+function didRespondSyntheticReadWindowOperation(response: ServerResponse, url: URL): boolean {
+    if (url.pathname !== operationPath("playtesting/readWindow")) return false;
+    const operation = "playtest.readWindow";
+    const workspaceId = url.searchParams.get("workspaceId") ?? WORKSPACE_ID;
+    if (workspaceId !== WORKSPACE_ID) {
+        response.writeHead(404).end();
         return true;
     }
-    return false;
+
+    const episodeId = url.searchParams.get("episodeId");
+    const artifactId = url.searchParams.get("artifactId");
+    const fromStepValue = url.searchParams.get("fromStep");
+    const toStepValue = url.searchParams.get("toStep");
+    const maxBytesValue = url.searchParams.get("maxBytes");
+    const fromStep = fromStepValue === null ? Number.NaN : Number(fromStepValue);
+    const toStep = toStepValue === null ? Number.NaN : Number(toStepValue);
+    const maxBytes = maxBytesValue === null ? undefined : Number(maxBytesValue);
+    if (
+        !episodeId ||
+        episodeId.length > 256 ||
+        !artifactId ||
+        artifactId.length > 256 ||
+        !Number.isSafeInteger(fromStep) ||
+        fromStep < 0 ||
+        !Number.isSafeInteger(toStep) ||
+        toStep < fromStep ||
+        (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 10_000_000))
+    ) {
+        sendOperationFailure(
+            response,
+            operation,
+            "autodev_control_invalid_operation_input",
+            "A valid episodeId, artifactId, fromStep, and toStep are required.",
+            400
+        );
+        return true;
+    }
+
+    const record = syntheticEpisodeFor(episodeId);
+    const isVisualTrace = episodeId === VISUAL_EPISODE_ID && artifactId === VISUAL_TRACE_ID;
+    if (!record) {
+        sendOperationFailure(response, operation, "autodev_control_playtesting_episode_not_found", "The requested episode was not found.", 404);
+        return true;
+    }
+    if (artifactId !== TRACE_ID && !isVisualTrace) {
+        sendOperationFailure(
+            response,
+            operation,
+            "autodev_control_playtesting_artifact_forbidden",
+            "The requested window artifact is not linked to this episode.",
+            403
+        );
+        return true;
+    }
+
+    const entries = isVisualTrace
+        ? [
+              {
+                  step: 0,
+                  phaseId: "setup",
+                  observationVisibility: "visual-only",
+                  visibleObservation: {
+                      capturedAt: FIXTURE_TIMESTAMP,
+                      phase: "setup",
+                      controls: [
+                          {
+                              controlId: "start-race",
+                              name: "Start race",
+                              enabled: true
+                          },
+                          { controlId: "select-car", name: "Select car", enabled: true }
+                      ]
+                  },
+                  selectedActionId: null,
+                  preActionPrediction: {
+                      intention: "Explore the setup menu.",
+                      predictedVisibleEffect: "The menu remains open."
+                  },
+                  authoritativeOutcome: { stopReason: "step-limit" },
+                  events: []
+              }
+          ]
+        : [
+              {
+                  type: "step",
+                  step: 0,
+                  state: { room: "start" },
+                  actionId: "look"
+              },
+              {
+                  type: "event",
+                  step: 1,
+                  event: { step: 1, eventId: "event-1", type: "warning-shown" }
+              },
+              {
+                  type: "event",
+                  step: 2,
+                  event: {
+                      step: 2,
+                      eventId: "event-2",
+                      type: "legal-action-noop"
+                  }
+              },
+              {
+                  step: 3,
+                  selectedActionId: "advance-segment",
+                  observationHash: "c".repeat(16),
+                  visibleObservation: { phaseId: "race_and_energy" },
+                  executed: false,
+                  events: []
+              }
+          ];
+    const finalStep = entries.reduce((highestStep, entry) => Math.max(highestStep, entry.step), -1);
+    if (toStep > finalStep) {
+        sendOperationFailure(
+            response,
+            operation,
+            "autodev_control_invalid_operation_input",
+            "The requested step range extends beyond the episode.",
+            400
+        );
+        return true;
+    }
+    const selectedEntries = entries.filter((entry) => entry.step >= fromStep && entry.step <= toStep);
+    if (selectedEntries.length !== toStep - fromStep + 1) {
+        sendOperationFailure(
+            response,
+            operation,
+            "autodev_control_invalid_operation_input",
+            "The linked episode trace does not contain the exact requested step range.",
+            400
+        );
+        return true;
+    }
+
+    const sourceBytes = Buffer.from(entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n", "utf8");
+    const contentBytes = Buffer.from(selectedEntries.map((entry) => JSON.stringify(entry)).join("\n") + "\n", "utf8");
+    if (maxBytes !== undefined && contentBytes.byteLength > maxBytes) {
+        sendOperationFailure(response, operation, "autodev_control_invalid_operation_input", "The requested step range exceeds maxBytes.", 400);
+        return true;
+    }
+    sendOperationSuccess(response, operation, {
+        artifactId,
+        sourceSha256: createHash("sha256").update(sourceBytes).digest("hex"),
+        contentSha256: createHash("sha256").update(contentBytes).digest("hex"),
+        bytes: contentBytes.byteLength,
+        fromStep,
+        toStep,
+        lineCount: selectedEntries.length,
+        bytesBase64: contentBytes.toString("base64")
+    });
+    return true;
 }
 
-function didHandleSyntheticPlaytestingRead(response: ServerResponse, url: URL): boolean {
-    if (didRespondSyntheticReadiness(response, url) || didRespondSyntheticPlaytestingDataReadiness(response)) return true;
-    if (url.pathname === "/control/playtesting/episodes") {
-        const episodes = [episode, ...syntheticRunEpisodes.values()];
-        sendJson(response, page("episodes", episodes, episodes.length));
-        return true;
-    }
-    if (url.pathname === "/control/playtesting/reviews") {
-        respondPlaytestingReviews(response);
-        return true;
-    }
-    if (PLAYTEST_EPISODE_WINDOW_ROUTE.test(url.pathname)) {
-        return didRespondSyntheticEpisodeWindow(response, url);
-    }
+function didHandleSyntheticPlaytestingMediaRead(response: ServerResponse, url: URL): boolean {
     if (
         url.pathname === `/control/playtesting/episodes/${episode.episodeId}/media/${FRAME_ID}` ||
         url.pathname === `/control/playtesting/episodes/${VISUAL_EPISODE_ID}/media/${VISUAL_FRAME_ID}`
@@ -5292,13 +5424,17 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         (await didRespondSyntheticActiveRunsOperation(request, response, url))
     )
         return;
+    if (await didRespondSyntheticInitializeDataOperation(request, response, url)) return;
+    if (await didRespondSyntheticFindingsOperation(request, response, url)) return;
     if (request.method !== "GET") {
         response.writeHead(405).end();
         return;
     }
     if (
+        didRespondSyntheticReadDataReadinessOperation(response, url) ||
         didRespondSyntheticPlaytestingPageOperation(response, url) ||
         didRespondSyntheticEpisodeDetailOperation(response, url) ||
+        didRespondSyntheticReadWindowOperation(response, url) ||
         didRespondOperation(url, response) ||
         didRespondTaskLookupOperation(url, response)
     )
@@ -5580,7 +5716,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         response.writeHead(404).end();
         return;
     }
-    if (didHandleSyntheticPlaytestingRead(response, url)) return;
+    if (didHandleSyntheticPlaytestingMediaRead(response, url)) return;
     response.writeHead(404).end();
 });
 server.listen(PORT, "127.0.0.1");

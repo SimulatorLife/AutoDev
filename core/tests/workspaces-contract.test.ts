@@ -22,14 +22,17 @@ import {
     controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     workspaceCatalogEntryInputSchema,
     workspaceCatalogRemoveInputSchema,
+    type workspaceCatalogStatusSchema,
     workspaceCatalogUpdateInputSchema,
     workspaceCatalogUpsertInputSchema,
+    type workspaceConfigHealthSchema,
     workspacePlaytestApprovalApproveInputSchema,
     workspacePlaytestApprovalApproveOutputSchema,
     workspacePlaytestApprovalGetInputSchema,
     workspacePlaytestApprovalGetOutputSchema,
     workspacePlaytestApprovalRevokeInputSchema,
     workspacePlaytestApprovalRevokeOutputSchema,
+    type workspaceRuntimeAvailabilitySchema,
     workspaceVisualPlaytestTargetApproveInputSchema,
     workspaceVisualPlaytestTargetApproveOutputSchema,
     workspaceVisualPlaytestTargetRevokeInputSchema,
@@ -38,6 +41,7 @@ import {
     workspaceVisualPlaytestTargetsListOutputSchema
 } from "../src/control-api/workspaces.ts";
 import { WORKSPACE_PLAYTEST_APPROVAL_SCHEMA } from "../src/workspaces/playtesting.ts";
+import type { WorkspaceCatalogStatus, WorkspaceConfigHealth, WorkspaceRuntimeAvailability } from "../src/workspaces/types.ts";
 import { WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA } from "../src/workspaces/visual-playtesting.ts";
 
 const RECONCILIATION = {
@@ -413,4 +417,16 @@ test("workspace playtesting approval and visual target schemas allow empty/null 
         }).success,
         true
     );
+});
+
+type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+
+const WORKSPACE_TYPE_PARITY: [
+    AreMutuallyAssignable<WorkspaceCatalogStatus, z.infer<typeof workspaceCatalogStatusSchema>>,
+    AreMutuallyAssignable<WorkspaceConfigHealth, z.infer<typeof workspaceConfigHealthSchema>>,
+    AreMutuallyAssignable<WorkspaceRuntimeAvailability, z.infer<typeof workspaceRuntimeAvailabilitySchema>>
+] = [true, true, true];
+
+test("workspace domain types match their canonical Control API schemas", () => {
+    assert.deepEqual(WORKSPACE_TYPE_PARITY, [true, true, true]);
 });

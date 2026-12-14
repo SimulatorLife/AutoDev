@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { isRecord } from "../shared/core-contract.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
 /**
@@ -69,10 +70,6 @@ const SESSION_END_MAX_TIMEOUT_SEC = 3;
 The spill threshold Codex drops from the identity because it is the default.
 */
 const DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT = 2500;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
 The timeout Codex normalizes a declared timeout to.

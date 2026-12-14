@@ -5,8 +5,8 @@ finishing their lifecycle.
 */
 import PQueue from "p-queue";
 
-type SerialQueue = {
-    <T>(operation: () => Promise<T>): Promise<T>;
+export type SerialQueue = {
+    <T>(operation: () => T | PromiseLike<T>): Promise<Awaited<T>>;
     onIdle(): Promise<void>;
 };
 
@@ -17,7 +17,9 @@ result or rejection.
 */
 export function createSerialQueue(): SerialQueue {
     const queue = new PQueue({ concurrency: 1 });
-    return Object.assign(<T>(operation: () => Promise<T>): Promise<T> => queue.add(operation) as Promise<T>, { onIdle: () => queue.onIdle() });
+    return Object.assign(<T>(operation: () => T | PromiseLike<T>): Promise<Awaited<T>> => queue.add(operation) as Promise<Awaited<T>>, {
+        onIdle: () => queue.onIdle()
+    });
 }
 
 /**
@@ -28,22 +30,23 @@ a rejected operation rejects only its own caller and does not block the next
 operation for that key. An idle queue is removed so completed keys do not
 accumulate for the lifetime of the Runtime.
 */
-type KeyedSerialQueue = {
-    <T>(key: string, operation: () => Promise<T>): Promise<T>;
+export type KeyedSerialQueue = {
+    <T>(key: string, operation: () => T | PromiseLike<T>): Promise<Awaited<T>>;
 };
 
 export function createKeyedSerialQueue(): KeyedSerialQueue {
     const queues = new Map<string, PQueue>();
-    return <T>(key: string, operation: () => Promise<T>): Promise<T> => {
+    return <T>(key: string, operation: () => T | PromiseLike<T>): Promise<Awaited<T>> => {
         let queue = queues.get(key);
         if (!queue) {
             queue = new PQueue({ concurrency: 1 });
             queues.set(key, queue);
         }
 
-        const result = queue.add(operation) as Promise<T>;
+        const result = queue.add(operation) as Promise<Awaited<T>>;
         void queue.onIdle().then(() => {
             if (queue.size === 0 && queue.pending === 0 && queues.get(key) === queue) queues.delete(key);
+            return undefined;
         });
         return result;
     };

@@ -10,11 +10,16 @@ own answer, and the answers drifted until some of them accepted an array
 and some did not -- so the same payload was a record in one place and a
 list of records in another.
 
-The answer is one pair of guards: an object that is neither null nor an
-array, and a safe non-negative integer no larger than its ceiling.
+The answer is one small set of guards: a type guard for objects that are neither
+null nor arrays (`isRecord`), a nullable narrowing helper (`asRecord`), and a
+safe non-negative integer guard no larger than its ceiling (`isCount`).
 */
 export function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function asRecord(value: unknown): Record<string, unknown> | null {
+    return isRecord(value) ? value : null;
 }
 
 export function isCount(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {

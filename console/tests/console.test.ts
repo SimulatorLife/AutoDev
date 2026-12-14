@@ -10,6 +10,7 @@ import {
     type ChatgptTunnelStatus,
     compareStrings,
     CONTROL_API_AGENT_DETAIL_OPERATION_NAME,
+    CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME,
     CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
     CONTROL_API_EVALUATIONS_OPERATION_NAME,
     CONTROL_API_LIVE_SESSION_IDENTITY_LIMIT,
@@ -13058,20 +13059,15 @@ function sameOriginFormRequest(
     });
 }
 
-test("every provider mutation addresses its canonical Control API path", async () => {
-    // The limits path was built as `/control/providers/claudelimits` — the suffix
-    // carried no separator. `claudelimits` is a legal provider id, so the request
-    // matched the single-provider route instead and came back as an unknown
-    // provider: every agent-limits mutation failed while the controls rendered
-    // correctly and every test still passed, because each one stubbed the fetch
-    // and asserted the body without ever asserting the URL.
+test("every provider mutation addresses its canonical Control API operation path", async () => {
     const token = "provider-path-route-server-token";
-    const requested: string[] = [];
+    const requested: Array<{ readonly url: string; readonly method: string; readonly body: unknown }> = [];
     await withControlRouteEnvironment(
         token,
-        async (input) => {
-            requested.push(String(input));
-            return Response.json({
+        async (input, init) => {
+            const request = input instanceof Request ? input : new Request(input, init);
+            requested.push({ url: request.url, method: request.method, body: JSON.parse(await request.text()) });
+            return incurOperationResponse({
                 schema: "autodev-control-provider-limits-v1",
                 provider: "claude",
                 agentLimits: { perSession: 3, acrossSessions: null },
@@ -13111,18 +13107,9 @@ test("every provider mutation addresses its canonical Control API path", async (
         }
     );
 
-    // Compare the path, not the origin: the harness allocates a port per
-    // environment, and the port is not what this test is about.
     assert.deepEqual(
-        requested.map((url) => new URL(url).pathname),
-        ["/control/providers/claude/limits"]
-    );
-    // The same separator rule governs the single-provider mutation, which has no
-    // suffix at all and must not grow a trailing slash.
-    assert.equal(
-        requested.every((url) => !url.includes("claudelimits")),
-        true,
-        "a provider id and a path segment must never be concatenated"
+        requested.map((entry) => ({ path: new URL(entry.url).pathname, method: entry.method, body: entry.body })),
+        [{ path: "/control/operations/update-provider-limits", method: "PATCH", body: { provider: "claude", perSession: 3, acrossSessions: null } }]
     );
 });
 
@@ -13173,8 +13160,9 @@ test("provider-host Console route sends a typed PATCH, mapping default to the pr
     await withControlRouteEnvironment(
         token,
         async (input, init) => {
-            requests.push({ path: new URL(String(input)).pathname, method: init?.method, body: JSON.parse(String(init?.body)) });
-            return Response.json({
+            const request = input instanceof Request ? input : new Request(input, init);
+            requests.push({ path: new URL(request.url).pathname, method: request.method, body: JSON.parse(await request.text()) });
+            return incurOperationResponse({
                 schema: "autodev-control-provider-host-v1",
                 provider: "lattice",
                 modelApi: { api: "openai-chat", host: "mcode", chosenHost: null, hosts: [{ id: "mcode", label: "MiniMax Code", installed: true }] },
@@ -13211,8 +13199,8 @@ test("provider-host Console route sends a typed PATCH, mapping default to the pr
         }
     );
     assert.deepEqual(requests, [
-        { path: "/control/providers/lattice/host", method: "PATCH", body: { host: null } },
-        { path: "/control/providers/lattice/host", method: "PATCH", body: { host: "mcode" } }
+        { path: "/control/operations/update-provider-host", method: "PATCH", body: { provider: "lattice", host: null } },
+        { path: "/control/operations/update-provider-host", method: "PATCH", body: { provider: "lattice", host: "mcode" } }
     ]);
 });
 
@@ -13409,12 +13397,13 @@ test("Providers mutation routes export only POST", () => {
 });
 
 test("provider check Console route asks Runtime to re-check the provider and returns to Providers", async () => {
-    const requests: Array<{ url: string; method: string | undefined }> = [];
+    const requests: Array<{ url: string; method: string | undefined; body: unknown }> = [];
     await withControlRouteEnvironment(
         "provider-check-route-token",
         async (input, init) => {
-            requests.push({ url: String(input), method: init?.method });
-            return Response.json({
+            const request = input instanceof Request ? input : new Request(input, init);
+            requests.push({ url: request.url, method: request.method, body: JSON.parse(await request.text()) });
+            return incurOperationResponse({
                 schema: "autodev-control-provider-check-v1",
                 provider: "opencli-gemini",
                 check: {
@@ -13439,8 +13428,9 @@ test("provider check Console route asks Runtime to re-check the provider and ret
             assert.equal(ran.status, 303);
             assert.equal(ran.headers.get("location"), "/providers?tab=providers");
             assert.equal(requests.length, 1);
-            assert.match(requests[0]!.url, /\/control\/providers\/opencli-gemini\/check$/u);
+            assert.equal(new URL(requests[0]!.url).pathname, "/control/operations/refresh-provider");
             assert.equal(requests[0]!.method, "POST");
+            assert.deepEqual(requests[0]!.body, { provider: "opencli-gemini" });
             // A mismatched or padded form never reaches Runtime.
             const mismatched = await send(valid, "opencli-chatgpt");
             assert.equal(mismatched.headers.get("location"), "/providers?tab=providers&control=failed");
@@ -17365,9 +17355,10 @@ test("ChatgptTunnelPanel and fetchChatgptTunnel render status without leaking se
 
     await withControlRouteEnvironment(
         "chatgpt-tunnel-fetch-token",
-        async (input) => {
-            assert.match(String(input), /\/control\/chatgpt-tunnel$/u);
-            return Response.json(validStatus);
+        async (input, init) => {
+            const request = input instanceof Request ? input : new Request(input, init);
+            assert.equal(new URL(request.url).pathname, "/control/operations/" + CONTROL_API_CHATGPT_TUNNEL_STATUS_OPERATION_NAME);
+            return incurOperationResponse(validStatus);
         },
         async () => {
             const config = readControlApiConfig();
@@ -17383,7 +17374,7 @@ test("ChatgptTunnelPanel and fetchChatgptTunnel render status without leaking se
     await withControlRouteEnvironment(
         "chatgpt-tunnel-invalid-token",
         async () =>
-            Response.json({
+            incurOperationResponse({
                 schema: "autodev-chatgpt-tunnel-v2",
                 revision: "not-a-sha256"
             }),
@@ -17402,7 +17393,7 @@ test("ChatgptTunnelPanel and fetchChatgptTunnel render status without leaking se
         "chatgpt-tunnel-missing-roles",
         async () => {
             const { roles: _roles, ...withoutRoles } = validStatus;
-            return Response.json(withoutRoles);
+            return incurOperationResponse(withoutRoles);
         },
         async () => {
             const config = readControlApiConfig();
@@ -17455,12 +17446,13 @@ test("ChatGPT tunnel Console route enforces same-origin and forwards valid mutat
     await withControlRouteEnvironment(
         "chatgpt-tunnel-route-token",
         async (input, init) => {
+            const request = input instanceof Request ? input : new Request(input, init);
             requests.push({
-                url: String(input),
-                method: init?.method,
-                body: JSON.parse(String(init?.body))
+                url: request.url,
+                method: request.method,
+                body: JSON.parse(await request.text())
             });
-            return Response.json({
+            return incurOperationResponse({
                 schema: "autodev-chatgpt-tunnel-v2",
                 revision: "b".repeat(64),
                 configured: true,
@@ -17524,7 +17516,7 @@ test("ChatGPT tunnel Console route enforces same-origin and forwards valid mutat
             assert.equal(disabled.headers.get("location"), "/mcps?tunnel=ok");
             assert.equal(requests.length, 1);
             assert.equal(new URL(requests[0]!.url).pathname, "/control/operations/" + CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME);
-            assert.equal(requests[0]!.method, "POST");
+            assert.equal(requests[0]!.method, "PATCH");
             assert.deepEqual(requests[0]!.body, {
                 action: "disable",
                 expectedRevision: revision

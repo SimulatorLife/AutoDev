@@ -59,8 +59,10 @@ test("the not-observed variant is spelled once, in the module that owns it", () 
     for (const file of sourceFiles(SRC)) {
         const source = readFileSync(file, "utf8");
         const at = relative(SRC, file);
-        // The owning module is the one declaration allowed to exist.
-        if (at.endsWith("components/status/StatusBadge.ts")) continue;
+        // The owning module is the one declaration allowed to exist. The generated
+        // OpenAPI projection also contains this enum value by design; it is derived
+        // from canonical Runtime schemas rather than a Console variant declaration.
+        if (at.endsWith("components/status/StatusBadge.ts") || at.endsWith("lib/server/operations-openapi.ts")) continue;
         if (declaring.test(source) || redeclaring.test(source)) {
             offenders.push(`${at}: re-declares NOT_OBSERVED_STATUS`);
         }

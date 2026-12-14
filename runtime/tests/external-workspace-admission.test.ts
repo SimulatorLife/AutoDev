@@ -745,12 +745,21 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
     for (const directory of [codexHome, projectA, projectB]) mkdirSync(directory);
     ensureLocalAdmission(codexHome);
     const convDigest = digestFor("control-api-conv");
-    const environment: NodeJS.ProcessEnv = { ...process.env, HOME: home, CODEX_HOME: codexHome };
-    const operations = createAutoDevelopmentCli({ environment, operatorActor: OPERATOR_ACTOR });
+    const environment: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: home,
+        CODEX_HOME: codexHome
+    };
+    const operations = createAutoDevelopmentCli({
+        environment,
+        operatorActor: OPERATOR_ACTOR
+    });
 
     const directHttp = await operations.fetch(new Request("http://autodev.test/list-external-workspace-admissions"));
     assert.equal(directHttp.status, 200);
-    const directHttpEnvelope = (await directHttp.json()) as { readonly data: Record<string, unknown> };
+    const directHttpEnvelope = (await directHttp.json()) as {
+        readonly data: Record<string, unknown>;
+    };
     assert.equal(directHttpEnvelope.data.schema, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID);
     assert.deepEqual(directHttpEnvelope.data.bindings, []);
 
@@ -765,20 +774,32 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
         }
     });
     assert.equal(cliExitCode, 0);
-    const cliEnvelope = JSON.parse(cliOutput.join("")) as { readonly data?: Record<string, unknown> };
+    const cliEnvelope = JSON.parse(cliOutput.join("")) as {
+        readonly data?: Record<string, unknown>;
+    };
     assert.deepEqual(cliEnvelope.data ?? cliEnvelope, directHttpEnvelope.data);
 
     const mcpRequest = async (id: number, method: string, parameters?: Record<string, unknown>) =>
         operations.fetch(
             new Request("http://autodev.test/mcp", {
                 method: "POST",
-                headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-                body: JSON.stringify({ jsonrpc: "2.0", id, method, ...(parameters && { params: parameters }) })
+                headers: {
+                    "content-type": "application/json",
+                    accept: "application/json, text/event-stream"
+                },
+                body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id,
+                    method,
+                    ...(parameters && { params: parameters })
+                })
             })
         );
     const toolsResponse = await mcpRequest(1, "tools/list");
     const toolsEnvelope = (await toolsResponse.json()) as {
-        readonly result?: { readonly tools?: readonly { readonly name?: string }[] };
+        readonly result?: {
+            readonly tools?: readonly { readonly name?: string }[];
+        };
     };
     const toolNames = toolsEnvelope.result?.tools?.map((tool) => tool.name) ?? [];
     assert.ok(toolNames.includes("admit-external-workspace"));
@@ -789,7 +810,12 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
         arguments: {}
     });
     const mcpReadEnvelope = (await mcpReadResponse.json()) as {
-        readonly result?: { readonly content?: readonly { readonly type?: string; readonly text?: string }[] };
+        readonly result?: {
+            readonly content?: readonly {
+                readonly type?: string;
+                readonly text?: string;
+            }[];
+        };
     };
     const mcpText = mcpReadEnvelope.result?.content?.find((content) => content.type === "text")?.text;
     assert.ok(mcpText);
@@ -812,14 +838,20 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
         Object.assign(request.headers, {
             authorization: `Bearer ${SERVICE_TOKEN}`,
             "x-autodev-actor": actor,
-            ...(operation === "mcp" && { accept: "application/json, text/event-stream" })
+            ...(operation === "mcp" && {
+                accept: "application/json, text/event-stream"
+            })
         });
         const response = responseRecorder();
         await didHandleControlApiRequest(request, response, route, {
             repositoryRoot: REPOSITORY_ROOT,
             codexHome
         });
-        return { status: response.statusCode, headers: response.headers, body: responseBody(response) };
+        return {
+            status: response.statusCode,
+            headers: response.headers,
+            body: responseBody(response)
+        };
     };
 
     resetOperationHistoryForTests();
@@ -971,6 +1003,152 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
         const legacyResponse = responseRecorder();
         await didHandleControlApiRequest(legacyRequest, legacyResponse, legacyRoute, { repositoryRoot: REPOSITORY_ROOT, codexHome });
         assert.equal(legacyResponse.statusCode, 404);
+
+        const parityConversationKey = digestFor("canonical-operation-parity");
+        const readRevision = async (): Promise<string> => {
+            const response = await operations.fetch(new Request("http://autodev.test/list-external-workspace-admissions"));
+            assert.equal(response.status, 200);
+            const envelope = (await response.json()) as {
+                readonly data: { readonly revision: string };
+            };
+            return envelope.data.revision;
+        };
+        const runCliOperation = async (operation: string, input: Record<string, string | boolean>): Promise<Record<string, unknown>> => {
+            const arguments_ = [operation];
+            for (const [key, value] of Object.entries(input)) {
+                const option = key.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
+                if (typeof value === "boolean") {
+                    if (value) arguments_.push(`--${option}`);
+                } else {
+                    arguments_.push(`--${option}`, value);
+                }
+            }
+            arguments_.push("--json");
+            let exitCode = 0;
+            const output: string[] = [];
+            await operations.serve(arguments_, {
+                exit: (code) => {
+                    exitCode = code;
+                },
+                stdout: (chunk) => {
+                    output.push(chunk);
+                }
+            });
+            assert.equal(exitCode, 0, operation + " CLI execution succeeds");
+            const envelope = JSON.parse(output.join("")) as {
+                readonly data?: Record<string, unknown>;
+            };
+            return envelope.data ?? envelope;
+        };
+        const runMcpOperation = async (id: number, operation: string, input: Record<string, string | boolean>): Promise<Record<string, unknown>> => {
+            const response = await operations.fetch(
+                new Request("http://autodev.test/mcp", {
+                    method: "POST",
+                    headers: {
+                        "content-type": "application/json",
+                        accept: "application/json, text/event-stream"
+                    },
+                    body: JSON.stringify({
+                        jsonrpc: "2.0",
+                        id,
+                        method: "tools/call",
+                        params: { name: operation, arguments: input }
+                    })
+                })
+            );
+            assert.equal(response.status, 200, operation + " MCP response is successful");
+            const envelope = (await response.json()) as {
+                readonly result?: {
+                    readonly isError?: boolean;
+                    readonly structuredContent?: Record<string, unknown>;
+                    readonly content?: readonly {
+                        readonly type?: string;
+                        readonly text?: string;
+                    }[];
+                };
+            };
+            assert.ok(envelope.result);
+            assert.notEqual(envelope.result.isError, true, operation + " MCP execution succeeds");
+            if (envelope.result.structuredContent) return envelope.result.structuredContent;
+            const text = envelope.result.content?.find((content) => content.type === "text")?.text;
+            assert.ok(text, operation + " MCP execution returns structured output");
+            return JSON.parse(text) as Record<string, unknown>;
+        };
+        const canonicalAdmissions = (value: Record<string, unknown>) => {
+            const bindings = value.bindings as readonly Record<string, unknown>[];
+            assert.ok(Array.isArray(bindings));
+            return {
+                schema: value.schema,
+                bindings: bindings.map((binding) => ({
+                    conversationKey: binding.conversationKey,
+                    role: binding.role,
+                    workspace: binding.workspace,
+                    workspaceLabel: binding.workspaceLabel,
+                    admittedBy: binding.admittedBy
+                })),
+                pending: value.pending
+            };
+        };
+        const invokeAuthenticatedHttp = async (operation: string, input: Record<string, string | boolean>): Promise<Record<string, unknown>> => {
+            const response = await callApi(operation, "POST", OPERATOR_ACTOR, input);
+            assert.equal(response.status, 200, operation + " authenticated HTTP execution succeeds");
+            return response.body?.data as Record<string, unknown>;
+        };
+
+        const admissionResults: Record<string, unknown>[] = [];
+        for (const [index, surface] of [
+            (input: Record<string, string | boolean>) => runCliOperation("admit-external-workspace", input),
+            (input: Record<string, string | boolean>) => runMcpOperation(10, "admit-external-workspace", input),
+            (input: Record<string, string | boolean>) => invokeAuthenticatedHttp("admit-external-workspace", input)
+        ].entries()) {
+            const input = {
+                expectedRevision: await readRevision(),
+                conversationKey: parityConversationKey,
+                role: "orchestrator",
+                workspace: projectB,
+                ...(index > 0 && { rebind: true })
+            };
+            const result = await surface(input);
+            const bindings = result.bindings as readonly Record<string, unknown>[];
+            assert.equal(bindings.length, 1);
+            assert.equal(bindings[0]?.conversationKey, parityConversationKey);
+            assert.equal(bindings[0]?.role, "orchestrator");
+            assert.equal(bindings[0]?.workspace, projectB);
+            assert.equal(bindings[0]?.admittedBy, OPERATOR_ACTOR);
+            assert.equal("grant" in (bindings[0] ?? {}), false);
+            admissionResults.push(result);
+        }
+        assert.deepEqual(canonicalAdmissions(admissionResults[1]!), canonicalAdmissions(admissionResults[0]!));
+        assert.deepEqual(canonicalAdmissions(admissionResults[2]!), canonicalAdmissions(admissionResults[0]!));
+
+        const revocationResults: Record<string, unknown>[] = [];
+        for (const surface of [
+            (input: Record<string, string | boolean>) => runCliOperation("revoke-external-workspace", input),
+            (input: Record<string, string | boolean>) => runMcpOperation(11, "revoke-external-workspace", input),
+            (input: Record<string, string | boolean>) => invokeAuthenticatedHttp("revoke-external-workspace", input)
+        ]) {
+            admitExternalWorkspace({
+                codexHome,
+                env: environment,
+                conversationKey: parityConversationKey,
+                role: "orchestrator",
+                workspace: projectB,
+                admittedBy: OPERATOR_ACTOR,
+                rebind: true
+            });
+            const input = {
+                expectedRevision: await readRevision(),
+                conversationKey: parityConversationKey,
+                role: "orchestrator"
+            };
+            revocationResults.push(await surface(input));
+        }
+        assert.deepEqual(canonicalAdmissions(revocationResults[1]!), canonicalAdmissions(revocationResults[0]!));
+        assert.deepEqual(canonicalAdmissions(revocationResults[2]!), canonicalAdmissions(revocationResults[0]!));
+        for (const result of revocationResults) {
+            assert.deepEqual(result.bindings, []);
+            assert.equal(result.schema, EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID);
+        }
     } finally {
         for (const [key, value] of previousEnvironment) {
             if (value === undefined) delete process.env[key];

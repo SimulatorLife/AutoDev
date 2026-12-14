@@ -28,7 +28,7 @@ function answerAfter(delayMs: number): typeof globalThis.fetch {
             const signal = init?.signal;
             const timer = setTimeout(() => {
                 signal?.removeEventListener("abort", abort);
-                resolve(Response.json(APPROVAL));
+                resolve(Response.json({ ok: true, data: APPROVAL, meta: { command: "get-workspace-playtest-approval", duration: "1ms" } }));
             }, delayMs);
             const abort = () => {
                 clearTimeout(timer);

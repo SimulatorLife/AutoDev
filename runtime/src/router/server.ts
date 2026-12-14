@@ -56,7 +56,7 @@ const QUOTA_READ_SETTLE_MS = 2000;
 
 let fatalExitPromise: Promise<void> | null = null;
 
-export function handleFatalProcessError(phase: string, reason: unknown): void {
+function handleFatalProcessError(phase: string, reason: unknown): void {
     if (fatalExitPromise) return;
     const info = transportErrorInfo(reason);
     if (phase === "uncaught_exception" && isClientDisconnectError(reason)) {

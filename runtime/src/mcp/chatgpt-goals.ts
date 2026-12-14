@@ -10,7 +10,8 @@ import {
     type ChatgptGoalProbeAmbiguity,
     chatgptGoalProbeAmbiguitySchema,
     type ChatgptGoalProbeEvidence,
-    isChatgptConversationDigest
+    isChatgptConversationDigest,
+    isRecord
 } from "@simulatorlife/autodev-core";
 import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
@@ -923,10 +924,6 @@ keeps the goal blocked as an external blocker.
 */
 type JsonObject = Record<string, unknown>;
 
-function isJsonObject(value: unknown): value is JsonObject {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function requiredCheckCriteria(checks: readonly string[]): string[] {
     return checks.map((name) => `The ${name} check passes`);
 }
@@ -957,16 +954,16 @@ A migrated progress-check entry: the first 16 hex digits of its key digest.
 const CHECK_DIGEST_PATTERN = /^[0-9a-f]{16}$/u;
 
 function migrateGoalData(goal: unknown): unknown {
-    if (!isJsonObject(goal)) return goal;
+    if (!isRecord(goal)) return goal;
     const { verifiedChecks, verificationPlanChangedAt: _plan, validationProgressChecks, ...rest } = foldRequiredChecks(goal);
-    const usage = isJsonObject(rest.observedUsage) ? (({ consecutiveFailures: _failures, ...kept }) => kept)(rest.observedUsage) : rest.observedUsage;
+    const usage = isRecord(rest.observedUsage) ? (({ consecutiveFailures: _failures, ...kept }) => kept)(rest.observedUsage) : rest.observedUsage;
     const stopReason =
-        isJsonObject(rest.stopReason) && rest.stopReason.code === "repeated_failures"
+        isRecord(rest.stopReason) && rest.stopReason.code === "repeated_failures"
             ? { ...rest.stopReason, code: "external_blocker" }
             : rest.stopReason;
     const checkpoints = Array.isArray(rest.checkpoints)
         ? rest.checkpoints.map((checkpoint: unknown) => {
-              if (!isJsonObject(checkpoint)) return checkpoint;
+              if (!isRecord(checkpoint)) return checkpoint;
               const { verifiedCheckCount, ...kept } = checkpoint;
               return {
                   ...kept,
@@ -1005,7 +1002,7 @@ const REMOVED_RESPONSE_FIELDS = [
 ] as const;
 
 function migrateReceipt(receipt: unknown): unknown {
-    if (!isJsonObject(receipt) || !isJsonObject(receipt.response)) return receipt;
+    if (!isRecord(receipt) || !isRecord(receipt.response)) return receipt;
     const response: JsonObject = { ...receipt.response };
     for (const field of REMOVED_RESPONSE_FIELDS) delete response[field];
     if (response.goalStatus === "completion_requested") response.goalStatus = "open";
@@ -1013,8 +1010,8 @@ function migrateReceipt(receipt: unknown): unknown {
 }
 
 function migrateStoredGoalRecord(record: unknown): unknown {
-    if (!isJsonObject(record)) return record;
-    const clear = isJsonObject(record.lastOperatorClear)
+    if (!isRecord(record)) return record;
+    const clear = isRecord(record.lastOperatorClear)
         ? { ...record.lastOperatorClear, goal: migrateGoalData(record.lastOperatorClear.goal) }
         : record.lastOperatorClear;
     return {

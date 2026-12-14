@@ -463,13 +463,8 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                     if (!isAuthorized()) controller.abort();
                 }, REVOCATION_CHECK_MS);
                 revocationCheck.unref();
-                let resolveDirectExecution: (() => void) | undefined;
-                const directSettled = taskContext
-                    ? undefined
-                    : new Promise<void>((resolve) => {
-                          resolveDirectExecution = resolve;
-                      });
-                if (directSettled) directExecutions.set(controller, directSettled);
+                const directSettled = taskContext ? undefined : Promise.withResolvers<void>();
+                if (directSettled) directExecutions.set(controller, directSettled.promise);
                 try {
                     const inputObservation = commandInputObservation(
                         catalogueRevision,
@@ -550,7 +545,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                     callerSignal?.removeEventListener("abort", abortCaller);
                     if (directSettled) {
                         directExecutions.delete(controller);
-                        resolveDirectExecution?.();
+                        directSettled.resolve();
                     }
                 }
             }

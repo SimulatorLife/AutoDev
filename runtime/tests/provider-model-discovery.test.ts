@@ -313,11 +313,11 @@ test("each opencli provider discovers its own site's models from the shared brid
             ]
         });
     };
-    assert.deepEqual((await discoverBridgeModels(opencliModelSource("opencli-gemini", {} as NodeJS.ProcessEnv), listing)).models, [
+    assert.deepEqual((await discoverBridgeModels(opencliModelSource("opencli-gemini", {} as NodeJS.ProcessEnv), { fetchImpl: listing })).models, [
         { id: "opencli-gemini-3.1-pro", displayName: null },
         { id: "opencli-gemini-3.8-flash", displayName: null }
     ]);
-    assert.deepEqual((await discoverBridgeModels(opencliModelSource("opencli-chatgpt", {} as NodeJS.ProcessEnv), listing)).models, [
+    assert.deepEqual((await discoverBridgeModels(opencliModelSource("opencli-chatgpt", {} as NodeJS.ProcessEnv), { fetchImpl: listing })).models, [
         { id: "opencli-chatgpt-advanced", displayName: null }
     ]);
     // Each provider asks for its own list, so one slow site does not hold
@@ -327,9 +327,9 @@ test("each opencli provider discovers its own site's models from the shared brid
         "http://127.0.0.1:4004/v1/models?provider=opencli-chatgpt"
     ]);
     await assert.rejects(
-        discoverBridgeModels(opencliModelSource("opencli-gemini", {} as NodeJS.ProcessEnv), async () =>
-            Response.json({ error: "nope" }, { status: 503 })
-        ),
+        discoverBridgeModels(opencliModelSource("opencli-gemini", {} as NodeJS.ProcessEnv), {
+            fetchImpl: async () => Response.json({ error: "nope" }, { status: 503 })
+        }),
         /opencli-gemini bridge model list returned HTTP 503/u
     );
 });
@@ -952,23 +952,24 @@ test("a bridge listing refused for a signed-out account is reported as a sign-in
             "opencli-gemini": {
                 source: "opencli-gemini bridge GET /v1/models",
                 discover: () =>
-                    discoverBridgeModels(opencliModelSource("opencli-gemini", {} as NodeJS.ProcessEnv), async () =>
-                        isSignedIn
-                            ? Response.json({
-                                  object: "list",
-                                  data: [{ id: "opencli-gemini-3.1-pro", object: "model" }]
-                              })
-                            : Response.json(
-                                  {
-                                      error: {
-                                          type: "authentication_error",
-                                          code: "sign_in_required",
-                                          message: "Not logged in to gemini.google.com"
-                                      }
-                                  },
-                                  { status: 401 }
-                              )
-                    )
+                    discoverBridgeModels(opencliModelSource("opencli-gemini", {} as NodeJS.ProcessEnv), {
+                        fetchImpl: async () =>
+                            isSignedIn
+                                ? Response.json({
+                                      object: "list",
+                                      data: [{ id: "opencli-gemini-3.1-pro", object: "model" }]
+                                  })
+                                : Response.json(
+                                      {
+                                          error: {
+                                              type: "authentication_error",
+                                              code: "sign_in_required",
+                                              message: "Not logged in to gemini.google.com"
+                                          }
+                                      },
+                                      { status: 401 }
+                                  )
+                    })
             }
         },
         onSignIn: (provider, detail) => {

@@ -1,3 +1,4 @@
+import { asRecord } from "@simulatorlife/autodev-core";
 import { z } from "zod";
 
 const stringSchema = z.string();
@@ -125,10 +126,6 @@ const PROVIDER_RUNTIME_KEYS = Object.keys(routerProviderRuntimeStatusSchema.shap
 const CONCURRENCY_KEYS = Object.keys(routerConcurrencySchema.shape);
 const AGENT_RUNTIME_KEYS = Object.keys(routerAgentRuntimeSchema.shape);
 const ROUTER_STATUS_ERROR_KEYS = Object.keys(routerStatusErrorSchema.shape);
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
 
 function selectKeys(source: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
     return Object.fromEntries(keys.filter((key) => Object.hasOwn(source, key)).map((key) => [key, source[key]]));

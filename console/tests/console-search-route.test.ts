@@ -24,7 +24,7 @@ async function withSearchRoute(
     } else process.env.AUTODEV_CONTROL_API_TOKEN = token;
     process.env.AUTODEV_CONTROL_API_BASE_URL = "http://control.test";
     const fetchMock = mock.method(globalThis, "fetch", (async (input: string | URL | Request) => {
-        const url = String(input);
+        const url = input instanceof Request ? input.url : String(input);
         requests.push(url);
         return respond(url);
     }) as typeof fetch);
@@ -47,16 +47,16 @@ async function withSearchRoute(
 
 test("console search API identifies partial failures and returns the available canonical source", async () => {
     const { response, requests } = await withSearchRoute("search-test-token", (url) =>
-        Response.json(
-            ({
-                      ok: true,
-                      data: url.endsWith("/control/operations/get-model-catalog") ? {
-                          schema: "autodev-control-models-v2",
-                          source: "fixture",
-                          models: []
-                      } : { schema: "unrecognized" }
-                  })
-        )
+        Response.json({
+            ok: true,
+            data: url.endsWith("/control/operations/get-model-catalog")
+                ? {
+                      schema: "autodev-control-models-v2",
+                      source: "fixture",
+                      models: []
+                  }
+                : { schema: "unrecognized" }
+        })
     );
     assert.equal(response.status, 200);
     const body = await response.json();
@@ -71,7 +71,7 @@ test("console search API identifies partial failures and returns the available c
 });
 
 test("console search API reports total source and configuration failure", async () => {
-    const failedReads = await withSearchRoute("search-test-token", () => Response.json({ schema: "unrecognized" }));
+    const failedReads = await withSearchRoute("search-test-token", () => Response.json({ ok: true, data: { schema: "unrecognized" } }));
     assert.equal(failedReads.response.status, 503);
     assert.deepEqual((await failedReads.response.json()).unavailableSources, ["providers", "models", "agentRoles", "workspaces"]);
 

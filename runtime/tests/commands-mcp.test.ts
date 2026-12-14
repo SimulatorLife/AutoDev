@@ -604,7 +604,8 @@ test(
             assert.equal(cancelledResponse.status, 200);
             const cancelledEnvelope = (await cancelledResponse.json()) as { data: CommandResult };
             assert.equal(cancelledEnvelope.data.status, "cancelled");
-            for (let attempt = 0; attempt < 200 && heldLeases > 0; attempt += 1) {
+            for (let attempt = 0; attempt < 200; attempt += 1) {
+                if (heldLeases === 0) break;
                 await delay(25);
             }
             assert.equal(heldLeases, 0);

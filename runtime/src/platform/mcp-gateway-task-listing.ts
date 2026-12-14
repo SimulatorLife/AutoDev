@@ -21,7 +21,7 @@ import { writeLine } from "../shared/output.ts";
 import { privateRead } from "../shared/private-service-files.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { MCP_SERVER_COMMANDS, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
-import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
+import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 import { probeEmptyXacpxPeerList } from "../shared/xacpx-peer-listing.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
@@ -327,7 +327,7 @@ export async function checkGatewayXacpx(codexHome: string, home: string): Promis
         // only to distinguish a missing Router endpoint from a scoped-call
         // failure. A successful connection alone cannot prove MCP readiness.
         const socket = resolveXacpxOrchestrationSocketPath(codexHome, {});
-        const listening = await isUnixSocketListening(socket, 1000);
+        const listening = await isIpcEndpointListening(socket, 1000);
         return [
             {
                 role,

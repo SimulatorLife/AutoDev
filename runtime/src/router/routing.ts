@@ -57,7 +57,7 @@ function isProviderRolePriority(value: unknown): value is ProviderRoleAssignment
     return PROVIDER_ROLE_PRIORITIES.has(value);
 }
 
-export const DEFAULT_ORCHESTRATOR_ALIAS = "autodev/orchestrator";
+const DEFAULT_ORCHESTRATOR_ALIAS = "autodev/orchestrator";
 
 export type ProviderDiscoveryStatus = "observed" | "declared" | "stale" | "unavailable";
 

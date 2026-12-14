@@ -108,12 +108,12 @@ test("external workspace admissions panel reports unavailable state honestly", (
 test("fetchExternalWorkspaceAdmissions validates schema and fails closed on invalid payloads", async () => {
     const config = { baseUrl: "http://127.0.0.1:4101", serviceToken: "t" };
     const ok = await fetchExternalWorkspaceAdmissions(config, {
-        fetchImpl: async () => Response.json(STATUS)
+        fetchImpl: async () => Response.json({ ok: true, data: STATUS })
     });
     assert.equal(ok.kind, "ok");
 
     const bad = await fetchExternalWorkspaceAdmissions(config, {
-        fetchImpl: async () => Response.json({ ...STATUS, schema: "wrong-schema" })
+        fetchImpl: async () => Response.json({ ok: true, data: { ...STATUS, schema: "wrong-schema" } })
     });
     assert.equal(bad.kind, "invalid-response");
 });

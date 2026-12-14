@@ -39,7 +39,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     let episodeIds: readonly string[];
     try {
         const parsed: unknown = JSON.parse(selections[0]!);
-        if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
+        if (!Array.isArray(parsed) || parsed.some((id) => typeof id !== "string")) {
             return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The session selection is malformed.");
         }
         episodeIds = parsed;
@@ -48,7 +48,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     const rawRequireFindings = findingsFlags[0];
-    if (rawRequireFindings !== undefined && rawRequireFindings !== "true" && rawRequireFindings !== "false") {
+    if (rawRequireFindings !== undefined && !["true", "false"].includes(rawRequireFindings)) {
         return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "The findings request flag is malformed.");
     }
     const operationInput: PlaytestingAnalysisDispatchInput = {

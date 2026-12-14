@@ -19,6 +19,8 @@ import { request as httpsRequest } from "node:https";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
+import { asRecord } from "@simulatorlife/autodev-core";
+
 /**
 The npm path shapes the proxy admits.
 */
@@ -55,13 +57,6 @@ The failure a caller sees when the registry's response is larger than the
 kind's byte limit allows.
 */
 const RESPONSE_EXCEEDS_LIMIT = "registry response exceeds limit";
-
-/**
-The JSON object an unknown value holds, or null when it holds something else.
-*/
-function asRecord(value: unknown): Record<string, unknown> | null {
-    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
 
 export interface RegistryProxyOptions {
     /**

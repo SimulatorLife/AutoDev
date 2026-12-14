@@ -23,10 +23,6 @@ export const GOAL_ENROLLMENT_PROOF_TOOL = "get_goal_enrollment_proof";
 
 const qualifyWorkspaceTool = (toolName: string): string => `workspace__${toolName}`;
 
-export function goalUiToolMetadata(tool: string): { _meta?: { ui: { resourceUri: string } } } {
-    return tool === GOAL_UI_TOOL ? { _meta: { ui: { resourceUri: GOAL_UI_URI } } } : {};
-}
-
 export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
     return tools.has(GOAL_UI_TOOL);
 }
@@ -34,7 +30,7 @@ export function hasGoalUiResource(tools: ReadonlySet<string>): boolean {
 export function hasGoalContinuationWidget(tools: ReadonlySet<string>): boolean {
     return tools.has(GOAL_CONTINUE_BRIDGE_TOOL);
 }
-const GOAL_UI_VERSION = "4.5.2";
+const GOAL_UI_VERSION = "4.5.3";
 export const GOAL_UI_URI = `ui://autodev/goal-probe-v${GOAL_UI_VERSION.replaceAll(".", "-")}.html`;
 export const GOAL_UI_MIME = "text/html;profile=mcp-app";
 export const GOAL_UI_NAME = "AutoDev goal transport probe";
@@ -494,10 +490,10 @@ export const GOAL_UI_HTML = `<!doctype html>
       status.textContent = "Browser identity bridge unavailable.";
     }
   };
-  const publishEnrollmentProof = (result, metadata) => {
+  const publishEnrollmentProof = (result) => {
     if (closed || interrupted || (result?.status !== "enrollment_pending" && result?.status !== "set")) return false;
     const enrollment = result.enrollment;
-    const proof = metadata?.autodevEnrollmentProof;
+    const proof = result.autodevEnrollmentProof;
     if (
       enrollment?.state !== "awaiting_identity" ||
       proof?.enrollmentId !== enrollment.enrollmentId ||
@@ -520,11 +516,11 @@ export const GOAL_UI_HTML = `<!doctype html>
     }
     return true;
   };
-  // Both host delivery surfaces must recover a pending enrollment even when
-  // the initial tool result arrives without its private proof metadata.
-  const observePendingEnrollment = (result, ...metadata) => {
+  // Both host delivery surfaces recover pending enrollments through the
+  // authenticated app-only proof operation.
+  const observePendingEnrollment = (result) => {
     if (closed || interrupted || (result?.status !== "enrollment_pending" && result?.status !== "set")) return false;
-    if (metadata.some((meta) => publishEnrollmentProof(result, meta))) return true;
+    if (publishEnrollmentProof(result)) return true;
     const enrollment = result.enrollment;
     if (enrollmentProof && enrollmentProof.enrollmentId === enrollment?.enrollmentId &&
         enrollmentProof.expiresAt === enrollment?.expiresAt) return true;
@@ -536,11 +532,7 @@ export const GOAL_UI_HTML = `<!doctype html>
     scheduleProofRefresh(enrollment);
     return true;
   };
-  const hostEnrollmentMetadata = () => {
-    const envelope = window.openai?.toolResponseMetadata;
-    return envelope?.mcp_tool_result?._meta ?? envelope?.call_tool_result?._meta ?? envelope?._meta ?? envelope;
-  };
-  const readHostEnrollmentResult = () => observePendingEnrollment(window.openai?.toolOutput, hostEnrollmentMetadata());
+  const readHostEnrollmentResult = () => observePendingEnrollment(window.openai?.toolOutput);
   window.addEventListener("openai:set_globals", readHostEnrollmentResult);
   window.addEventListener("pagehide", clearEnrollmentProof);
   window.addEventListener("message", (event) => {
@@ -568,7 +560,11 @@ export const GOAL_UI_HTML = `<!doctype html>
       data.method === undefined && data.id === proofRefreshId) {
       const result = data.result?.structuredContent;
       if (result?.proofReady === true) {
-        publishEnrollmentProof({ status: "enrollment_pending", enrollment: pendingEnrollment }, data.result?._meta);
+        publishEnrollmentProof({
+          status: "enrollment_pending",
+          enrollment: pendingEnrollment,
+          autodevEnrollmentProof: result.autodevEnrollmentProof
+        });
       }
     } else if (closed) {
       return;
@@ -584,7 +580,7 @@ export const GOAL_UI_HTML = `<!doctype html>
       if (!readHostEnrollmentResult()) refresh();
     } else if (ready && data.method === "ui/notifications/tool-result") {
       const result = data.params?.structuredContent;
-      if (observePendingEnrollment(result, data.params?._meta, hostEnrollmentMetadata())) return;
+      if (observePendingEnrollment(result)) return;
       clearEnrollmentProof();
       if (result?.status === "set" || result?.status === "updated") {
         heading.textContent = "AutoDev goal";

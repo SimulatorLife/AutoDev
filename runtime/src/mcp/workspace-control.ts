@@ -5,23 +5,14 @@ eligible project.
 */
 import path from "node:path";
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { chatgptGoalProbeAmbiguitySchema, isRecord } from "@simulatorlife/autodev-core";
-import { z } from "zod";
+import { Cli, z } from "incur";
 
 import { type ChatgptConversationRoleStore, ROLE_BINDING_CHALLENGE_PATTERN } from "../shared/chatgpt-conversation-roles.ts";
-import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
 import { MCP_SERVER_CODEGRAPHCONTEXT, MCP_SERVER_FILESYSTEM, MCP_SERVER_LSP, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import { prepareEnrollmentProof } from "./chatgpt-browser-continuation.ts";
-import { type BrowserEnrollmentStore, didAcknowledgeBrowserContinuation, type HeldGoalEnrollmentResult } from "./chatgpt-browser-enrollments.ts";
-import {
-    type BrowserTurnHistoryStore,
-    type ChatgptBrowserTabDriver,
-    type ChatgptTurnState,
-    isChatgptTabGone,
-    isChatgptTabUnavailable
-} from "./chatgpt-browser-turns.ts";
+import { type BrowserEnrollmentStore, type HeldGoalEnrollmentResult } from "./chatgpt-browser-enrollments.ts";
+import type { BrowserTurnHistoryStore, ChatgptBrowserTabDriver } from "./chatgpt-browser-turns.ts";
 import type { ChatgptConversationAliasStore } from "./chatgpt-conversation-aliases.ts";
 import {
     createGoalProbePermits,
@@ -29,12 +20,10 @@ import {
     GOAL_ENROLLMENT_PROOF_TOOL,
     GOAL_UI_CLAIM_TOOL,
     GOAL_UI_HTML,
-    GOAL_UI_MIME,
     GOAL_UI_NAME,
     GOAL_UI_STATUS_TOOL,
     GOAL_UI_TOOL,
     GOAL_UI_URI,
-    goalUiToolMetadata,
     hasGoalUiResource
 } from "./chatgpt-goal-ui.ts";
 import {
@@ -42,10 +31,10 @@ import {
     type ChatgptGoalProviderBlocker,
     type ChatgptGoalScope,
     type ChatgptGoalStore,
-    goalProbeBridgeOutcomeSchema,
     GOAL_CONTINUE_TOOL,
-    requestContinuationInputSchema,
-    type GoalProbeScope
+    goalProbeBridgeOutcomeSchema,
+    type GoalProbeScope,
+    requestContinuationInputSchema
 } from "./chatgpt-goals.ts";
 
 export const WORKSPACE_CONTROL_SERVER = "workspace";
@@ -149,10 +138,11 @@ const ambiguousProbeReportSchema = probeReportSchema.extend({
 });
 const probeBridgeActionSchema = z.union([probeClaimSchema, probeReportSchema, ambiguousProbeReportSchema]);
 
-// McpServer advertises only object schemas. Include the strict action
-// alternatives in the published JSON Schema without widening the runtime parser.
+// Incur requires an object schema at the command root. Derive its shape from the
+// strict action variants, then enforce that same union during Zod parsing and
+// publish the alternatives as JSON Schema metadata.
 function bridgeInputVariant(schema: z.ZodObject) {
-    const { $schema: _dialect, ...variant } = z.toJSONSchema(schema, { target: "draft-7", io: "input" });
+    const { $schema: _dialect, ...variant } = z.toJSONSchema(schema, { target: "draft-2020-12", io: "input" });
     return variant;
 }
 
@@ -162,6 +152,9 @@ export const probeBridgeInputSchema = z
         ...probeReportSchema.partial().shape,
         outcome: goalProbeBridgeOutcomeSchema.optional(),
         ambiguity: chatgptGoalProbeAmbiguitySchema.optional()
+    })
+    .refine((input) => probeBridgeActionSchema.safeParse(input).success, {
+        message: "Input must match a probe bridge action."
     })
     .meta({ oneOf: [probeClaimSchema, probeReportSchema, ambiguousProbeReportSchema].map(bridgeInputVariant) });
 
@@ -189,7 +182,42 @@ export const goalProbeStatusOutputSchema = z.strictObject({
 });
 
 export const goalEnrollmentProofInputSchema = z.strictObject({ enrollmentId: z.string().uuid() });
-export const goalEnrollmentProofOutputSchema = z.strictObject({ proofReady: z.literal(true) });
+export const goalEnrollmentProofOutputSchema = z.strictObject({
+    proofReady: z.literal(true),
+    autodevEnrollmentProof: z
+        .strictObject({
+            enrollmentId: z.string().uuid(),
+            token: z.string().min(1),
+            extensionId: z.string().min(1),
+            expiresAt: z.iso.datetime()
+        })
+        .optional()
+});
+
+const listWorkspacesOutputSchema = z.strictObject({
+    workspaces: z.array(
+        z.strictObject({
+            id: z.string().optional(),
+            name: z.string(),
+            workspace: z.string()
+        })
+    )
+});
+
+const getWorkspaceOutputSchema = z.strictObject({
+    status: z.enum(["assigned", "unbound"]),
+    workspace: z.string().optional()
+});
+
+const assignWorkspaceOutputSchema = z.strictObject({
+    status: z.literal("assigned"),
+    workspace: z.string()
+});
+
+const bindRoleOutputSchema = z.strictObject({
+    status: z.literal("bound"),
+    role: z.string()
+});
 
 const continuationClaimSchema = z.strictObject({
     action: z.literal("claim"),
@@ -212,6 +240,9 @@ export const continuationBridgeInputSchema = z
         ...continuationSettlementSchema.partial().shape,
         action: z.enum(["claim", "settle"]),
         dispatchId: continuationClaimSchema.shape.dispatchId
+    })
+    .refine((input) => continuationBridgeActionSchema.safeParse(input).success, {
+        message: "Input must match a continuation bridge action."
     })
     .meta({ oneOf: [bridgeInputVariant(continuationClaimSchema), bridgeInputVariant(continuationSettlementSchema)] });
 
@@ -276,18 +307,37 @@ export function goalControlCorrelationId(
     }
 }
 
-function textResult(value: unknown): CallToolResult {
-    return { content: [{ type: "text", text: JSON.stringify(value) }] };
-}
+const READ_ONLY_MCP_ANNOTATIONS = {
+    readOnlyHint: true,
+    destructiveHint: false,
+    openWorldHint: false
+} as const;
 
-function structuredResult(value: Record<string, unknown>): CallToolResult {
-    return { ...textResult(value), structuredContent: value };
-}
+const WRITE_MCP_ANNOTATIONS = {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: false
+} as const;
 
-const withEnrollmentProof = (result: CallToolResult, held: HeldGoalEnrollmentResult): CallToolResult => {
+const IDEMPOTENT_WRITE_MCP_ANNOTATIONS = {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+} as const;
+
+const NON_IDEMPOTENT_WRITE_MCP_ANNOTATIONS = {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false
+} as const;
+
+function enrollmentProofOutput(held: HeldGoalEnrollmentResult): z.output<typeof goalEnrollmentProofOutputSchema> {
     const activation = held.enrollment.activation;
     if (held.proofToken && held.proofTarget && activation?.state === "awaiting_identity") {
-        result._meta = {
+        return {
+            proofReady: true,
             autodevEnrollmentProof: {
                 enrollmentId: held.enrollment.id,
                 token: held.proofToken,
@@ -296,10 +346,10 @@ const withEnrollmentProof = (result: CallToolResult, held: HeldGoalEnrollmentRes
             }
         };
     }
-    return result;
-};
+    return { proofReady: true };
+}
 
-export function createWorkspaceControlServer(options: {
+export interface WorkspaceControlOperationsOptions {
     readonly role: string;
     readonly control: WorkspaceControl;
     readonly tools: readonly string[];
@@ -312,69 +362,81 @@ export function createWorkspaceControlServer(options: {
     readonly isWorkspaceChanging?: (key: string, role: string) => boolean;
     readonly inspectScopeActivity?: InspectWorkspaceScopeActivity;
     readonly changeWorkspace: (key: string, role: string, nomination: string, metadata: unknown) => Promise<{ workspace: string; session: string }>;
-}): McpServer {
-    const server = new McpServer(
-        {
-            name: WORKSPACE_CONTROL_SERVER,
-            version: "1.0.0"
-        },
-        { instructions: WORKSPACE_CONTROL_INSTRUCTIONS }
-    );
+}
+
+/**
+Build the canonical Incur operations for the gateway-owned `workspace` MCP
+server. Conversation-scoped workspace selection, role binding, and app-only UI
+bridge commands are served directly through `cli.fetch()` by the authenticated
+workspace MCP pool and are never mounted on generic CLI/HTTP/OpenAPI surfaces.
+*/
+export function createWorkspaceControlOperations(options: WorkspaceControlOperationsOptions): Cli.Cli {
     const allowed = new Set(options.tools);
+    let cli: Cli.Cli = Cli.create(WORKSPACE_CONTROL_SERVER, {
+        version: "1.0.0",
+        description: "Gateway-owned workspace selection, role binding, and goal UI bridge operations.",
+        mcp: {
+            instructions: WORKSPACE_CONTROL_INSTRUCTIONS,
+            tools: { discovery: "direct" }
+        }
+    });
+
+    if (hasGoalUiResource(allowed)) {
+        cli = cli.app(GOAL_UI_NAME, {
+            uri: GOAL_UI_URI,
+            html: GOAL_UI_HTML,
+            csp: { connectDomains: [], resourceDomains: [] }
+        });
+    }
+
     const execute = async <T>(
-        meta: unknown,
-        operation: (key: string) => T | Promise<T>,
-        render: (value: T) => CallToolResult = textResult
-    ): Promise<CallToolResult> => {
+        error: (details: { code: string; message: string }) => never,
+        mcp: { readonly _meta?: unknown; readonly signal?: AbortSignal } | undefined,
+        operation: (key: string, meta: unknown) => T | Promise<T>
+    ): Promise<T> => {
         try {
+            const meta = mcp?._meta;
             const key = options.conversationKey(meta);
             if (!key) throw new Error("A platform conversation identity is required.");
-            return render(await operation(key));
-        } catch (error) {
-            return {
-                isError: true,
-                content: [
-                    {
-                        type: "text",
-                        text: error instanceof Error ? error.message : "Workspace selection failed."
-                    }
-                ]
-            };
+            return await operation(key, meta);
+        } catch (error_: unknown) {
+            if (mcp?.signal?.aborted) throw error_;
+            return error({
+                code: "autodev_workspace_control_failed",
+                message: error_ instanceof Error ? error_.message : "Workspace selection failed."
+            });
         }
     };
-    if (allowed.has("list_workspaces"))
-        server.registerTool(
-            "list_workspaces",
-            {
-                description:
-                    "Discover eligible project names and paths under the standing external workspace policy. Use set_workspace to select one.",
-                inputSchema: z.object({}).strict(),
-                annotations: {
-                    readOnlyHint: true,
-                    destructiveHint: false,
-                    openWorldHint: false
-                }
+
+    if (allowed.has("list_workspaces")) {
+        cli = cli.command("list-workspaces", {
+            description: "Discover eligible project names and paths under the standing external workspace policy. Use set_workspace to select one.",
+            options: z.strictObject({}),
+            output: listWorkspacesOutputSchema,
+            mcp: {
+                name: "list_workspaces",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
             },
-            (_arguments, extra) => execute(extra._meta, () => ({ workspaces: options.control.list() }))
-        );
-    if (allowed.has("get_workspace"))
-        server.registerTool(
-            "get_workspace",
-            {
-                description: "Return this conversation's assigned workspace or unbound status.",
-                inputSchema: z.object({}).strict(),
-                annotations: {
-                    readOnlyHint: true,
-                    destructiveHint: false,
-                    openWorldHint: false
-                }
+            run: ({ error, mcp }) => execute(error, mcp, () => ({ workspaces: [...options.control.list()] }))
+        });
+    }
+
+    if (allowed.has("get_workspace")) {
+        cli = cli.command("get-workspace", {
+            description: "Return this conversation's assigned workspace or unbound status.",
+            options: z.strictObject({}),
+            output: getWorkspaceOutputSchema,
+            mcp: {
+                name: "get_workspace",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
             },
-            (_arguments, extra) =>
-                execute(extra._meta, (key) => {
+            run: ({ error, mcp }) =>
+                execute(error, mcp, (key) => {
                     const binding = options.control.get(key, options.role);
-                    return binding ? { status: "assigned", workspace: binding.workspace } : { status: "unbound" };
+                    return binding ? { status: "assigned" as const, workspace: binding.workspace } : { status: "unbound" as const };
                 })
-        );
+        });
+    }
 
     const assertWorkspaceStable = (key: string) => {
         if (options.isWorkspaceChanging?.(key, options.role)) {
@@ -383,20 +445,16 @@ export function createWorkspaceControlServer(options: {
     };
 
     const executeForAssignedWorkspace = <T>(
-        meta: unknown,
-        operation: (scope: ChatgptGoalScope) => T | Promise<T>,
-        render: (value: T) => CallToolResult = textResult
-    ) =>
-        execute(
-            meta,
-            (key) => {
-                assertWorkspaceStable(key);
-                const binding = options.control.get(key, options.role);
-                if (!binding) throw new Error("Select a workspace before using goal continuation.");
-                return operation({ conversationKey: key, role: options.role, ...binding });
-            },
-            render
-        );
+        error: (details: { code: string; message: string }) => never,
+        mcp: { readonly _meta?: unknown; readonly signal?: AbortSignal } | undefined,
+        operation: (scope: ChatgptGoalScope, meta: unknown) => T | Promise<T>
+    ): Promise<T> =>
+        execute(error, mcp, (key, meta) => {
+            assertWorkspaceStable(key);
+            const binding = options.control.get(key, options.role);
+            if (!binding) throw new Error("Select a workspace before using goal continuation.");
+            return operation({ conversationKey: key, role: options.role, ...binding }, meta);
+        });
 
     const inspectCurrentScopeActivity = async (scope: ChatgptGoalScope, meta: unknown, inspection?: { readonly readOnly: true }) => {
         const activity = await options.inspectScopeActivity?.(scope, meta, inspection);
@@ -414,291 +472,242 @@ export function createWorkspaceControlServer(options: {
     // The fixed-message diagnostic cannot execute development work. Require
     // authenticated conversation identity, not a workspace grant. If a binding
     // exists, fence against changes and an active goal exactly as before.
-    const executeProbe = <T extends Record<string, unknown>>(meta: unknown, operation: (scope: GoalProbeScope, revision: number | null) => T) =>
-        execute(
-            meta,
-            (key) => {
-                assertWorkspaceStable(key);
-                const binding = options.control.get(key, options.role);
-                if (!binding) {
-                    return operation(
-                        {
-                            conversationKey: key,
-                            role: options.role,
-                            workspace: null,
-                            session: null
-                        },
-                        null
-                    );
-                }
-                const scope: ChatgptGoalScope = {
-                    conversationKey: key,
-                    role: options.role,
-                    workspace: binding.workspace,
-                    session: binding.session
-                };
-                const current = options.control.goals.get(scope);
-                if (current.goal) throw new Error("Clear the current goal before running an isolated transport probe.");
-                return operation(scope, current.revision);
-            },
-            structuredResult
-        );
+    const executeProbe = <T extends Record<string, unknown>>(
+        error: (details: { code: string; message: string }) => never,
+        mcp: { readonly _meta?: unknown; readonly signal?: AbortSignal } | undefined,
+        operation: (scope: GoalProbeScope, revision: number | null) => T
+    ): Promise<T> =>
+        execute(error, mcp, (key) => {
+            assertWorkspaceStable(key);
+            const binding = options.control.get(key, options.role);
+            if (!binding) {
+                return operation(
+                    {
+                        conversationKey: key,
+                        role: options.role,
+                        workspace: null,
+                        session: null
+                    },
+                    null
+                );
+            }
+            const scope: ChatgptGoalScope = {
+                conversationKey: key,
+                role: options.role,
+                workspace: binding.workspace,
+                session: binding.session
+            };
+            const current = options.control.goals.get(scope);
+            if (current.goal) throw new Error("Clear the current goal before running an isolated transport probe.");
+            return operation(scope, current.revision);
+        });
 
-    if (hasGoalUiResource(allowed)) {
-        server.registerResource(GOAL_UI_NAME, GOAL_UI_URI, { mimeType: GOAL_UI_MIME }, () => ({
-            contents: [
-                {
-                    uri: GOAL_UI_URI,
-                    mimeType: GOAL_UI_MIME,
-                    text: GOAL_UI_HTML,
-                    _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } }
-                }
-            ]
-        }));
+    if (allowed.has(GOAL_UI_TOOL)) {
+        cli = cli.command(GOAL_UI_TOOL.replaceAll("_", "-"), {
+            description:
+                "Render a harmless MCP Apps follow-up transport diagnostic. No workspace selection is required; do not select or change a workspace for this test. Default manual mode requires a widget click. Use automatic mode only on an explicit user request to test one no-click follow-up, never for a real goal or repeated turns. The host may deny or require consent.",
+            options: renderGoalProbeInputSchema,
+            output: renderGoalProbeOutputSchema,
+            mcp: {
+                name: GOAL_UI_TOOL,
+                annotations: WRITE_MCP_ANNOTATIONS,
+                app: GOAL_UI_NAME
+            },
+            run: ({ options: input, error, mcp }) =>
+                executeProbe(error, mcp, (scope, revision) => {
+                    if (input.mode === "manual") return { probeReady: true as const };
+                    if (!allowed.has(GOAL_UI_CLAIM_TOOL)) throw new Error("No-click probe authorization is not exposed on this surface.");
+                    return {
+                        probeReady: true as const,
+                        probeMode: "automatic" as const,
+                        probePermit: probePermits.issue(scope, revision)
+                    };
+                })
+        });
     }
 
-    const registerProbeTools = () => {
-        if (allowed.has(GOAL_UI_TOOL)) {
-            server.registerTool(
-                GOAL_UI_TOOL,
-                {
-                    description:
-                        "Render a harmless MCP Apps follow-up transport diagnostic. No workspace selection is required; do not select or change a workspace for this test. Default manual mode requires a widget click. Use automatic mode only on an explicit user request to test one no-click follow-up, never for a real goal or repeated turns. The host may deny or require consent.",
-                    inputSchema: renderGoalProbeInputSchema,
-                    outputSchema: renderGoalProbeOutputSchema,
-                    annotations: {
-                        readOnlyHint: false,
-                        destructiveHint: false,
-                        openWorldHint: false
-                    },
-                    ...goalUiToolMetadata(GOAL_UI_TOOL)
-                },
-                ({ mode }, extra) =>
-                    executeProbe(extra._meta, (scope, revision) => {
-                        if (mode === "manual") return { probeReady: true };
-                        if (!allowed.has(GOAL_UI_CLAIM_TOOL)) throw new Error("No-click probe authorization is not exposed on this surface.");
-                        return {
-                            probeReady: true,
-                            probeMode: "automatic",
-                            probePermit: probePermits.issue(scope, revision)
-                        };
-                    })
-            );
-        }
-
-        if (allowed.has(GOAL_UI_CLAIM_TOOL)) {
-            server.registerTool(
-                GOAL_UI_CLAIM_TOOL,
-                {
-                    description:
-                        "Authorize one no-click probe submission or record the probe component's bounded bridge outcome. Only the probe component should call this tool. The report records what the widget observed, and carries no delivery or assistant-turn attestation.",
-                    inputSchema: probeBridgeInputSchema,
-                    outputSchema: probeBridgeOutputSchema,
-                    annotations: {
-                        readOnlyHint: false,
-                        destructiveHint: false,
-                        openWorldHint: false
-                    },
-                    _meta: { ui: { visibility: ["app"] } }
-                },
-                (arguments_, extra) =>
-                    executeProbe(extra._meta, (scope, revision) => {
-                        const input = probeBridgeActionSchema.parse(arguments_);
-                        if ("settlementToken" in input) {
-                            const ambiguity = input.outcome === "ambiguous" ? input.ambiguity : undefined;
-                            if (!probePermits.report(scope, input.settlementToken, revision, input.outcome, ambiguity)) {
-                                throw new Error("The probe report token is unavailable, expired, or already consumed.");
-                            }
-                            return { probeOutcomeRecorded: true };
+    if (allowed.has(GOAL_UI_CLAIM_TOOL)) {
+        cli = cli.command(GOAL_UI_CLAIM_TOOL.replaceAll("_", "-"), {
+            description:
+                "Authorize one no-click probe submission or record the probe component's bounded bridge outcome. Only the probe component should call this tool. The report records what the widget observed, and carries no delivery or assistant-turn attestation.",
+            options: probeBridgeInputSchema,
+            output: probeBridgeOutputSchema,
+            mcp: {
+                name: GOAL_UI_CLAIM_TOOL,
+                annotations: WRITE_MCP_ANNOTATIONS,
+                visibility: ["app"]
+            },
+            run: ({ options: rawInput, error, mcp }) =>
+                executeProbe(error, mcp, (scope, revision) => {
+                    const input = rawInput as z.output<typeof probeBridgeActionSchema>;
+                    if ("settlementToken" in input) {
+                        const ambiguity = input.outcome === "ambiguous" ? input.ambiguity : undefined;
+                        if (!probePermits.report(scope, input.settlementToken, revision, input.outcome, ambiguity)) {
+                            throw new Error("The probe report token is unavailable, expired, or already consumed.");
                         }
-                        const claim = probePermits.claim(scope, input.permit, revision);
-                        if (!claim) {
-                            throw new Error("Diagnostic permit is unavailable, expired, or already consumed.");
-                        }
-                        return { probeAuthorized: true, ...claim };
-                    })
-            );
-        }
+                        return { probeOutcomeRecorded: true as const };
+                    }
+                    const claim = probePermits.claim(scope, input.permit, revision);
+                    if (!claim) {
+                        throw new Error("Diagnostic permit is unavailable, expired, or already consumed.");
+                    }
+                    return { probeAuthorized: true as const, ...claim };
+                })
+        });
+    }
 
-        if (allowed.has(GOAL_UI_STATUS_TOOL))
-            server.registerTool(
-                GOAL_UI_STATUS_TOOL,
-                {
-                    description:
-                        "Report the latest server-observed diagnostic permit state for this authenticated conversation and role. Read-only; no workspace required. Does not claim a permit, send a message, or establish native host delivery.",
-                    inputSchema: goalProbeStatusInputSchema,
-                    outputSchema: goalProbeStatusOutputSchema,
-                    annotations: {
-                        readOnlyHint: true,
-                        destructiveHint: false,
-                        openWorldHint: false
-                    },
-                    _meta: { ui: { visibility: ["model"] } }
-                },
-                (_arguments, extra) => execute(extra._meta, (key) => probePermits.status(key, options.role), structuredResult)
-            );
-    };
-    registerProbeTools();
+    if (allowed.has(GOAL_UI_STATUS_TOOL)) {
+        cli = cli.command(GOAL_UI_STATUS_TOOL.replaceAll("_", "-"), {
+            description:
+                "Report the latest server-observed diagnostic permit state for this authenticated conversation and role. Read-only; no workspace required. Does not claim a permit, send a message, or establish native host delivery.",
+            options: goalProbeStatusInputSchema,
+            output: goalProbeStatusOutputSchema,
+            mcp: {
+                name: GOAL_UI_STATUS_TOOL,
+                annotations: READ_ONLY_MCP_ANNOTATIONS,
+                visibility: ["model"]
+            },
+            run: ({ error, mcp }) => execute(error, mcp, (key) => probePermits.status(key, options.role))
+        });
+    }
 
     if (allowed.has(GOAL_CONTINUE_BRIDGE_TOOL)) {
-        server.registerTool(
-            GOAL_CONTINUE_BRIDGE_TOOL,
-            {
-                description:
-                    "App-only bridge for claiming a single-use goal continuation permit and settling its host ui/message outcome. Only the goal continuation UI may call this tool.",
-                inputSchema: continuationBridgeInputSchema,
-                outputSchema: continuationBridgeOutputSchema,
-                annotations: {
-                    readOnlyHint: false,
-                    destructiveHint: false,
-                    openWorldHint: false
-                },
-                _meta: { ui: { visibility: ["app"] } }
+        cli = cli.command(GOAL_CONTINUE_BRIDGE_TOOL.replaceAll("_", "-"), {
+            description:
+                "App-only bridge for claiming a single-use goal continuation permit and settling its host ui/message outcome. Only the goal continuation UI may call this tool.",
+            options: continuationBridgeInputSchema,
+            output: continuationBridgeOutputSchema,
+            mcp: {
+                name: GOAL_CONTINUE_BRIDGE_TOOL,
+                annotations: WRITE_MCP_ANNOTATIONS,
+                visibility: ["app"]
             },
-            (arguments_, extra) =>
-                executeForAssignedWorkspace(
-                    extra._meta,
-                    async (scope) => {
-                        const input = continuationBridgeActionSchema.parse(arguments_);
-                        if (input.action === "claim") {
-                            const activity = await inspectCurrentScopeActivity(scope, extra._meta);
-                            const current = options.control.goals.get(scope);
-                            if (!current.goal || current.goal.status !== "open" || current.revision !== input.expectedRevision) {
-                                throw new Error("Continuation permit is no longer valid for the active goal revision.");
-                            }
-                            const claimed = options.control.goals.continuationPermits.claim(
-                                scope,
-                                input.dispatchId,
-                                input.permit,
-                                input.expectedRevision
-                            );
-                            if (!claimed) {
-                                throw new Error("Continuation permit is unavailable, expired, or already consumed.");
-                            }
-                            const blocker = continuationActivityBlocker(activity);
-                            const settled = options.control.goals.settleContinuationDispatch(scope, {
-                                dispatchId: input.dispatchId,
-                                ...(blocker ? ({ outcome: "cancelled", reason: blocker } as const) : ({ outcome: "claimed" } as const)),
-                                ...(activity?.providerBlocker && { observedProviderBlocker: activity.providerBlocker })
-                            });
-                            if (blocker) {
-                                options.control.goals.continuationPermits.invalidate(scope, { dispatchId: input.dispatchId });
-                                throw new Error(blocker);
-                            }
-                            if (!settled.settlementToken) {
-                                const stopReason = options.control.goals.get(scope).goal?.stopReason;
-                                throw new Error(stopReason?.message ?? "Continuation dispatch is no longer pending claim.");
-                            }
-                            return {
-                                continuationAuthorized: true,
-                                prompt: claimed.prompt,
-                                settlementToken: settled.settlementToken
-                            };
+            run: ({ options: rawInput, error, mcp }) =>
+                executeForAssignedWorkspace<z.output<typeof continuationBridgeOutputSchema>>(error, mcp, async (scope, meta) => {
+                    const input = rawInput as z.output<typeof continuationBridgeActionSchema>;
+                    if (input.action === "claim") {
+                        const activity = await inspectCurrentScopeActivity(scope, meta);
+                        const current = options.control.goals.get(scope);
+                        if (!current.goal || current.goal.status !== "open" || current.revision !== input.expectedRevision) {
+                            throw new Error("Continuation permit is no longer valid for the active goal revision.");
                         }
+                        const claimed = options.control.goals.continuationPermits.claim(
+                            scope,
+                            input.dispatchId,
+                            input.permit,
+                            input.expectedRevision
+                        );
+                        if (!claimed) {
+                            throw new Error("Continuation permit is unavailable, expired, or already consumed.");
+                        }
+                        const blocker = continuationActivityBlocker(activity);
                         const settled = options.control.goals.settleContinuationDispatch(scope, {
                             dispatchId: input.dispatchId,
-                            outcome: input.outcome,
-                            settlementToken: input.settlementToken,
-                            ...(input.reason && { reason: input.reason })
+                            ...(blocker ? ({ outcome: "cancelled", reason: blocker } as const) : ({ outcome: "claimed" } as const)),
+                            ...(activity?.providerBlocker && { observedProviderBlocker: activity.providerBlocker })
                         });
-                        if (!settled.settled) {
-                            throw new Error("Continuation settlement does not match an active claim.");
+                        if (blocker) {
+                            options.control.goals.continuationPermits.invalidate(scope, { dispatchId: input.dispatchId });
+                            throw new Error(blocker);
+                        }
+                        if (!settled.settlementToken) {
+                            const stopReason = options.control.goals.get(scope).goal?.stopReason;
+                            throw new Error(stopReason?.message ?? "Continuation dispatch is no longer pending claim.");
                         }
                         return {
-                            settled: settled.settled,
-                            outcome: settled.status
+                            continuationAuthorized: true,
+                            prompt: claimed.prompt,
+                            settlementToken: settled.settlementToken
                         };
-                    },
-                    structuredResult
-                )
-        );
+                    }
+                    const settled = options.control.goals.settleContinuationDispatch(scope, {
+                        dispatchId: input.dispatchId,
+                        outcome: input.outcome,
+                        settlementToken: input.settlementToken,
+                        ...(input.reason && { reason: input.reason })
+                    });
+                    if (!settled.settled || settled.status === "pending" || settled.status === "expired") {
+                        throw new Error("Continuation settlement does not match an active claim.");
+                    }
+                    return {
+                        settled: settled.settled,
+                        outcome: settled.status
+                    };
+                })
+        });
     }
 
     if (allowed.has(GOAL_ENROLLMENT_PROOF_TOOL)) {
-        server.registerTool(
-            GOAL_ENROLLMENT_PROOF_TOOL,
-            {
-                description: "App-only browser enrollment proof retrieval. It returns no goal state and cannot request a continuation.",
-                inputSchema: goalEnrollmentProofInputSchema,
-                outputSchema: goalEnrollmentProofOutputSchema,
-                annotations: {
-                    readOnlyHint: false,
-                    destructiveHint: false,
-                    openWorldHint: false
-                },
-                _meta: { ui: { visibility: ["app"] } }
+        cli = cli.command(GOAL_ENROLLMENT_PROOF_TOOL.replaceAll("_", "-"), {
+            description: "App-only browser enrollment proof retrieval. It returns no goal state and cannot request a continuation.",
+            options: goalEnrollmentProofInputSchema,
+            output: goalEnrollmentProofOutputSchema,
+            mcp: {
+                name: GOAL_ENROLLMENT_PROOF_TOOL,
+                annotations: WRITE_MCP_ANNOTATIONS,
+                visibility: ["app"]
             },
-            ({ enrollmentId }, extra) =>
-                execute(
-                    extra._meta,
-                    async (conversationKey) => {
-                        const enrollments = options.control.browserTabs;
-                        const identity = options.conversationIdentity?.(extra._meta);
-                        if (!enrollments || !identity) throw new Error("The exact pending enrollment is not available.");
-                        const read = () => {
-                            const held = enrollments.readPendingProof(conversationKey, options.role, identity, enrollmentId);
-                            if (!held) throw new Error("The exact pending enrollment is not available.");
-                            return held;
-                        };
-                        await prepareEnrollmentProof({ enrollments, ...(options.browserDriver && { driver: options.browserDriver }) }, read());
-                        return read();
-                    },
-                    (held) => withEnrollmentProof(structuredResult({ proofReady: true }), held)
-                )
-        );
+            run: ({ options: { enrollmentId }, error, mcp }) =>
+                execute(error, mcp, async (conversationKey, meta) => {
+                    const enrollments = options.control.browserTabs;
+                    const identity = options.conversationIdentity?.(meta);
+                    if (!enrollments || !identity) throw new Error("The exact pending enrollment is not available.");
+                    const read = () => {
+                        const held = enrollments.readPendingProof(conversationKey, options.role, identity, enrollmentId);
+                        if (!held) throw new Error("The exact pending enrollment is not available.");
+                        return held;
+                    };
+                    await prepareEnrollmentProof({ enrollments, ...(options.browserDriver && { driver: options.browserDriver }) }, read());
+                    return enrollmentProofOutput(read());
+                })
+        });
     }
 
-    if (allowed.has("bind_role"))
-        server.registerTool(
-            "bind_role",
-            {
-                description:
-                    "Bind this conversation to the AutoDev role named by an `[AutoDev role binding]` message's challenge. Call it only for such a message, and do no other work in that turn.",
-                inputSchema: z.object({ challenge: z.string().regex(ROLE_BINDING_CHALLENGE_PATTERN) }).strict(),
-                annotations: {
-                    readOnlyHint: false,
-                    destructiveHint: false,
-                    idempotentHint: false,
-                    openWorldHint: false
-                }
+    if (allowed.has("bind_role")) {
+        cli = cli.command("bind-role", {
+            description:
+                "Bind this conversation to the AutoDev role named by an `[AutoDev role binding]` message's challenge. Call it only for such a message, and do no other work in that turn.",
+            options: z.strictObject({ challenge: z.string().regex(ROLE_BINDING_CHALLENGE_PATTERN) }),
+            output: bindRoleOutputSchema,
+            mcp: {
+                name: "bind_role",
+                annotations: NON_IDEMPOTENT_WRITE_MCP_ANNOTATIONS
             },
-            ({ challenge }, extra) =>
-                execute(extra._meta, (key) => {
+            run: ({ options: { challenge }, error, mcp }) =>
+                execute(error, mcp, (key) => {
                     const binding = options.control.conversationRoles?.confirm(challenge, key);
                     if (!binding) throw new Error("The role binding challenge is unknown, expired, or already used.");
-                    return { status: "bound", role: binding.role };
+                    return { status: "bound" as const, role: binding.role };
                 })
-        );
+        });
+    }
 
     for (const [name, change] of [
         ["set_workspace", false],
         ["change_workspace", true]
     ] as const) {
         if (!allowed.has(name)) continue;
-        server.registerTool(
-            name,
-            {
-                description: change
-                    ? "Explicitly switch this conversation to another eligible project after clearing its goal and settling its work. Old task ownership never moves."
-                    : "Select an eligible project by exact name or absolute directory. Idempotent for the same workspace; never implicitly switches projects.",
-                inputSchema: z.object({ workspace: z.string().min(1).max(4096) }).strict(),
-                annotations: {
-                    readOnlyHint: false,
-                    destructiveHint: false,
-                    idempotentHint: true,
-                    openWorldHint: false
-                }
+        cli = cli.command(name.replaceAll("_", "-"), {
+            description: change
+                ? "Explicitly switch this conversation to another eligible project after clearing its goal and settling its work. Old task ownership never moves."
+                : "Select an eligible project by exact name or absolute directory. Idempotent for the same workspace; never implicitly switches projects.",
+            options: z.strictObject({ workspace: z.string().min(1).max(4096) }),
+            output: assignWorkspaceOutputSchema,
+            mcp: {
+                name,
+                annotations: IDEMPOTENT_WRITE_MCP_ANNOTATIONS
             },
-            ({ workspace }, extra) =>
-                execute(extra._meta, async (key) => {
+            run: ({ options: { workspace }, error, mcp }) =>
+                execute(error, mcp, async (key, meta) => {
                     const binding = change
-                        ? await options.changeWorkspace(key, options.role, workspace, extra._meta)
+                        ? await options.changeWorkspace(key, options.role, workspace, meta)
                         : options.control.select(key, options.role, workspace, false);
-                    return { status: "assigned", workspace: binding.workspace };
+                    return { status: "assigned" as const, workspace: binding.workspace };
                 })
-        );
+        });
     }
-    return server;
+
+    return cli;
 }
 
 /** Only declared workspace-bearing inputs may nominate a first scope.

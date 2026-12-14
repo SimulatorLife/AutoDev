@@ -48,11 +48,12 @@ import path from "node:path";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
     isRuntimeSourceGenerationName,
+    isRuntimeSourceGenerationNameMatchingTree,
     RUNTIME_SOURCE_GENERATION_PREFIX,
     runtimeSourceGenerationName,
-    isRuntimeSourceGenerationNameMatchingTree,
     type RuntimeSourceTree
 } from "../shared/runtime-source-release.ts";
+import { compareStrings } from "../shared/sorting.ts";
 import { ingressGenerationsStateFile } from "./install-state.ts";
 
 /**
@@ -114,7 +115,7 @@ export function materializeRuntimeSourceGeneration(
     const generation = generationForTree(codexHome, contentName, tree, protectedGenerations);
     const previous = currentRuntimeSourceGeneration(codexHome);
     let isSwapped = false;
-    if (!prepareExistingGeneration(codexHome, generation, tree, protectedGenerations)) {
+    if (!didPrepareExistingGeneration(codexHome, generation, tree, protectedGenerations)) {
         publishGeneration(codexHome, generation, tree);
     }
     if (previous !== generation) {
@@ -174,15 +175,15 @@ generation directory only ever exists complete.
 */
 function generationForTree(codexHome: string, contentName: string, tree: RuntimeSourceTree, protectedGenerations: ReadonlySet<string>): string {
     const target = path.join(codexHome, contentName);
-    if (runtimeGenerationMatchesTree(target, tree)) return contentName;
+    if (isRuntimeGenerationMatchingTree(target, tree)) return contentName;
 
     const current = currentRuntimeSourceGeneration(codexHome);
-    if (current !== null && current !== contentName && isRuntimeSourceGenerationNameMatchingTree(current, tree) && runtimeGenerationMatchesTree(path.join(codexHome, current), tree)) return current;
+    if (current !== null && current !== contentName && isRuntimeSourceGenerationNameMatchingTree(current, tree) && isRuntimeGenerationMatchingTree(path.join(codexHome, current), tree)) return current;
     const incarnations = readdirSync(codexHome)
         .filter((name) => name !== current && name !== contentName && isRuntimeSourceGenerationNameMatchingTree(name, tree))
-        .sort();
+        .sort(compareStrings);
     for (const incarnation of incarnations) {
-        if (runtimeGenerationMatchesTree(path.join(codexHome, incarnation), tree)) return incarnation;
+        if (isRuntimeGenerationMatchingTree(path.join(codexHome, incarnation), tree)) return incarnation;
     }
     if (!doesFileExist(target) || !isProtectedGeneration(codexHome, contentName, protectedGenerations)) return contentName;
 
@@ -193,7 +194,7 @@ function generationForTree(codexHome: string, contentName: string, tree: Runtime
     throw new Error("Could not allocate a protected Runtime source generation incarnation for " + contentName);
 }
 
-function prepareExistingGeneration(
+function didPrepareExistingGeneration(
     codexHome: string,
     generation: string,
     tree: RuntimeSourceTree,
@@ -201,7 +202,7 @@ function prepareExistingGeneration(
 ): boolean {
     const target = path.join(codexHome, generation);
     if (!doesFileExist(target)) return false;
-    if (runtimeGenerationMatchesTree(target, tree)) {
+    if (isRuntimeGenerationMatchingTree(target, tree)) {
         protectRuntimeGeneration(target);
         return true;
     }
@@ -219,7 +220,7 @@ function prepareExistingGeneration(
         throw new Error("Runtime source generation is in use and cannot be repaired: " + generation);
     }
     try {
-        if (runtimeGenerationMatchesTree(target, tree)) {
+        if (isRuntimeGenerationMatchingTree(target, tree)) {
             protectRuntimeGeneration(target);
             return true;
         }
@@ -242,7 +243,8 @@ function isProtectedGeneration(codexHome: string, generation: string, protectedG
 }
 
 function protectRuntimeGeneration(directory: string): void {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         const entryPath = path.join(directory, entry.name);
         if (entry.isDirectory()) protectRuntimeGeneration(entryPath);
         else if (entry.isFile()) chmodSync(entryPath, 0o444);
@@ -254,7 +256,8 @@ function protectRuntimeGeneration(directory: string): void {
 function makeRuntimeGenerationWritable(directory: string): void {
     const info = lstatSync(directory, { throwIfNoEntry: false });
     if (!info?.isDirectory() || info.isSymbolicLink()) return;
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         if (entry.isDirectory()) makeRuntimeGenerationWritable(path.join(directory, entry.name));
     }
     chmodSync(directory, 0o755);
@@ -265,7 +268,7 @@ function removeRuntimeGeneration(directory: string): void {
     rmSync(directory, { recursive: true, force: true });
 }
 
-function runtimeGenerationMatchesTree(directory: string, tree: RuntimeSourceTree): boolean {
+function isRuntimeGenerationMatchingTree(directory: string, tree: RuntimeSourceTree): boolean {
     try {
         const directoryStat = lstatSync(directory);
         if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) return false;
@@ -274,7 +277,7 @@ function runtimeGenerationMatchesTree(directory: string, tree: RuntimeSourceTree
         if (!nodeModulesStat.isSymbolicLink() || readlinkSync(nodeModulesPath) !== tree.nodeModules) return false;
 
         const actualFiles = new Map<string, Buffer>();
-        if (!readGenerationFiles(directory, "", actualFiles) || actualFiles.size !== tree.files.size) return false;
+        if (!didReadGenerationFiles(directory, "", actualFiles) || actualFiles.size !== tree.files.size) return false;
         for (const [relativePath, expectedContent] of tree.files) {
             const actualContent = actualFiles.get(relativePath);
             if (!actualContent || !actualContent.equals(Buffer.from(expectedContent))) return false;
@@ -285,7 +288,7 @@ function runtimeGenerationMatchesTree(directory: string, tree: RuntimeSourceTree
     }
 }
 
-function readGenerationFiles(directory: string, relative: string, files: Map<string, Buffer>): boolean {
+function didReadGenerationFiles(directory: string, relative: string, files: Map<string, Buffer>): boolean {
     try {
         const entries = readdirSync(path.join(directory, relative), { withFileTypes: true });
         for (const entry of entries) {
@@ -294,7 +297,7 @@ function readGenerationFiles(directory: string, relative: string, files: Map<str
             const childPath = path.join(directory, child);
             if (entry.isDirectory()) {
                 const info = lstatSync(childPath, { throwIfNoEntry: false });
-                if (!info?.isDirectory() || info.isSymbolicLink() || !readGenerationFiles(directory, child, files)) return false;
+                if (!info?.isDirectory() || info.isSymbolicLink() || !didReadGenerationFiles(directory, child, files)) return false;
             } else if (entry.isFile()) {
                 const content = readGenerationFile(childPath);
                 if (content === null) return false;
@@ -326,7 +329,7 @@ function readGenerationFile(filePath: string): Buffer | null {
 function publishGeneration(codexHome: string, generation: string, tree: RuntimeSourceTree): void {
     const target = path.join(codexHome, generation);
     if (doesFileExist(target)) {
-        if (runtimeGenerationMatchesTree(target, tree)) {
+        if (isRuntimeGenerationMatchingTree(target, tree)) {
             protectRuntimeGeneration(target);
             return;
         }
@@ -349,7 +352,7 @@ function publishGeneration(codexHome: string, generation: string, tree: RuntimeS
         if (code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
         removeRuntimeGeneration(build);
     }
-    if (!runtimeGenerationMatchesTree(target, tree)) {
+    if (!isRuntimeGenerationMatchingTree(target, tree)) {
         throw new Error("Published Runtime source generation did not match its content address: " + generation);
     }
 }

@@ -950,8 +950,8 @@ test("playtester provider run enables only the exact read-only runner Playtestin
             ["--role", "playtester", "--cwd", join(f.root, "workspace"), "--prompt", "Run only the approved session."],
             environment,
             {
-                runCodex: (_binary, arguments_, environment) => {
-                    calls.push({ args: arguments_, environment });
+                runCodex: (_binary, arguments_, processEnvironment) => {
+                    calls.push({ args: arguments_, environment: processEnvironment });
                     return 0;
                 }
             }
@@ -1127,7 +1127,7 @@ test("[host] provider-agent retains ownership through repeated termination signa
         "const keepAlive = setInterval(() => {}, 1000);",
         "process.once('SIGTERM', () => {",
         "    process.kill(Number(process.argv[1]), 'SIGTERM');",
-        "    setTimeout(() => { clearInterval(keepAlive); process.stdout.write('child settled\\n'); }, 150);",
+        String.raw`    setTimeout(() => { clearInterval(keepAlive); process.stdout.write('child settled\n'); }, 150);`,
         "});",
         "process.kill(Number(process.argv[1]), 'SIGTERM');"
     ].join("\n");

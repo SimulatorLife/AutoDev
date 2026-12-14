@@ -356,7 +356,7 @@ A detached supervisor can finish after the broker has given up waiting for
 its reply. Its independently verified evidence remains valid even when the
 broker already recorded uncertainty.
 */
-function applySupervisedLeaseLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
+function didApplySupervisedLeaseLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
     if (value !== "1" || facts.holder === null || facts.isSupervisedSettled || facts.isSupervisedNotStarted) return false;
     if (key === SUPERVISED_SETTLED_KEY && facts.command === null) return false;
     if (key === SUPERVISED_NOT_STARTED_KEY && !facts.isPrepared) return false;
@@ -368,7 +368,7 @@ function applySupervisedLeaseLine(facts: LeaseRecordFacts, key: string, value: s
 /**
 Apply the marker the gated supervisor protocol writes before a launch.
 */
-function applyPreparedLeaseLine(facts: LeaseRecordFacts, value: string): boolean {
+function didApplyPreparedLeaseLine(facts: LeaseRecordFacts, value: string): boolean {
     if (value !== "1" || facts.holder === null || facts.isPrepared || facts.command !== null || facts.isSupervisedSettled) return false;
     facts.isPrepared = true;
     return true;
@@ -377,7 +377,7 @@ function applyPreparedLeaseLine(facts: LeaseRecordFacts, value: string): boolean
 /**
 Apply the broker's own settlement or uncertainty marker.
 */
-function applySettledLeaseLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
+function didApplySettledLeaseLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
     if (value !== "1" || facts.holder === null) return false;
     facts.isSettled = key === LEASE_SETTLED_KEY;
     facts.isCleanupUncertain = key === LEASE_UNCERTAIN_KEY;
@@ -387,7 +387,7 @@ function applySettledLeaseLine(facts: LeaseRecordFacts, key: string, value: stri
 /**
 Apply the start marker of the holder or of the command it launched.
 */
-function applyLeaseStartLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
+function didApplyLeaseStartLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
     if (!LEASE_START_VALUE.test(value)) return false;
     if (key === LEASE_HOLDER_START_KEY) {
         if (facts.holder === null || facts.holderStart !== null) return false;
@@ -402,7 +402,7 @@ function applyLeaseStartLine(facts: LeaseRecordFacts, key: string, value: string
 /**
 Apply the PID of the holder or of the command it launched.
 */
-function applyLeaseProcessLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
+function didApplyLeaseProcessLine(facts: LeaseRecordFacts, key: string, value: string): boolean {
     if (facts.isSupervisedSettled || !LEASE_PROCESS_ID.test(value)) return false;
     const pid = Number(value);
     if (!Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -411,8 +411,7 @@ function applyLeaseProcessLine(facts: LeaseRecordFacts, key: string, value: stri
         facts.holder = pid;
         return true;
     }
-    if (key !== LEASE_COMMAND_KEY) return false;
-    if (facts.holder === null || facts.command !== null) return false;
+    if (key !== LEASE_COMMAND_KEY || facts.holder === null || facts.command !== null) return false;
     facts.command = pid;
     return true;
 }
@@ -420,17 +419,17 @@ function applyLeaseProcessLine(facts: LeaseRecordFacts, key: string, value: stri
 /**
 Apply one lease record line, or reject the whole record.
 */
-function applyLeaseRecordLine(facts: LeaseRecordFacts, line: string): boolean {
+function didApplyLeaseRecordLine(facts: LeaseRecordFacts, line: string): boolean {
     const separator = line.indexOf("=");
     if (separator <= 0) return false;
     const key = line.slice(0, separator);
     const value = line.slice(separator + 1);
-    if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) return applySupervisedLeaseLine(facts, key, value);
+    if (key === SUPERVISED_SETTLED_KEY || key === SUPERVISED_NOT_STARTED_KEY) return didApplySupervisedLeaseLine(facts, key, value);
     if (facts.isSettled || facts.isCleanupUncertain) return false;
-    if (key === LEASE_PREPARED_KEY) return applyPreparedLeaseLine(facts, value);
-    if (key === LEASE_SETTLED_KEY || key === LEASE_UNCERTAIN_KEY) return applySettledLeaseLine(facts, key, value);
-    if (key === LEASE_HOLDER_START_KEY || key === LEASE_COMMAND_START_KEY) return applyLeaseStartLine(facts, key, value);
-    return applyLeaseProcessLine(facts, key, value);
+    if (key === LEASE_PREPARED_KEY) return didApplyPreparedLeaseLine(facts, value);
+    if (key === LEASE_SETTLED_KEY || key === LEASE_UNCERTAIN_KEY) return didApplySettledLeaseLine(facts, key, value);
+    if (key === LEASE_HOLDER_START_KEY || key === LEASE_COMMAND_START_KEY) return didApplyLeaseStartLine(facts, key, value);
+    return didApplyLeaseProcessLine(facts, key, value);
 }
 
 function readLeaseRecord(content: string): CommandLeaseRecord | null {
@@ -439,7 +438,7 @@ function readLeaseRecord(content: string): CommandLeaseRecord | null {
     const facts = emptyLeaseRecordFacts();
     for (const line of content.split("\n")) {
         if (line.length === 0) continue;
-        if (!applyLeaseRecordLine(facts, line)) return null;
+        if (!didApplyLeaseRecordLine(facts, line)) return null;
     }
     if (facts.holder === null) return null;
     return {
@@ -1184,7 +1183,7 @@ function commandsArgumentValue(arguments_: readonly string[] | undefined, name: 
 /**
 The AutoDev repository itself, recognized by its own shape.
 */
-function isAutoDevWorkspace(workspace: string, available: Set<string>): boolean {
+function isAutoDevelopmentWorkspace(workspace: string, available: Set<string>): boolean {
     return (
         available.has("autodev") &&
         existsSync(path.join(workspace, "scripts", "run-scoped-check.ts")) &&
@@ -1196,7 +1195,7 @@ function isAutoDevWorkspace(workspace: string, available: Set<string>): boolean 
 /**
 A workspace that declares the pnpm workspace it belongs to.
 */
-function declaresPnpmWorkspace(workspace: string): boolean {
+function isPnpmWorkspaceDeclared(workspace: string): boolean {
     return existsSync(path.join(workspace, "pnpm-workspace.yaml")) || existsSync(path.join(workspace, "pnpm-lock.yaml"));
 }
 
@@ -1220,8 +1219,8 @@ function declaredNodeProfile(packageJsonPath: string, available: Set<string>): s
 export function detectWorkspaceCommandProfile(workspace: string, catalogue: CommandCatalogue): string | null {
     const available = new Set(Object.keys(catalogue.profiles ?? {}));
     if (available.size === 0) return null;
-    if (isAutoDevWorkspace(workspace, available)) return "autodev";
-    if (declaresPnpmWorkspace(workspace) && available.has("pnpm-node")) return "pnpm-node";
+    if (isAutoDevelopmentWorkspace(workspace, available)) return "autodev";
+    if (isPnpmWorkspaceDeclared(workspace) && available.has("pnpm-node")) return "pnpm-node";
     const packageJsonPath = path.join(workspace, "package.json");
     if (existsSync(packageJsonPath)) {
         const declared = declaredNodeProfile(packageJsonPath, available);

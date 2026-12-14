@@ -341,19 +341,18 @@ test("dev Control API probe rejects an incomplete Providers v5 response", async 
     let requestCount = 0;
     const fetchImpl: typeof fetch = async () => {
         requestCount += 1;
-        return Response.json(
-            requestCount === 1
-                ? { ok: true, data: CONTROL_API_CONTRACT }
-                : {
-                      ok: true,
-                      data: {
-                          // A provider row without the fields the v5 contract requires.
-                          schema: "autodev-control-providers-v5",
-                          quotaAxi: null,
-                          providers: [{ id: "codex" }]
-                      }
-                  }
-        );
+        if (requestCount === 1) {
+            return Response.json({ ok: true, data: CONTROL_API_CONTRACT });
+        }
+        return Response.json({
+            ok: true,
+            data: {
+                // A provider row without the fields the v5 contract requires.
+                schema: "autodev-control-providers-v5",
+                quotaAxi: null,
+                providers: [{ id: "codex" }]
+            }
+        });
     };
 
     await assert.rejects(
@@ -886,16 +885,19 @@ test("didEnsureModelRouter restarts router when forceRestart is true even if por
 
 test("ensureConsolePortAvailable does nothing when port is free", async () => {
     const commands: RecordedCommand[] = [];
-    await ensureConsolePortAvailable(3300, {
-        isPortListening: async () => false,
-        runCommand: (command, arguments_, options) => {
-            commands.push({ command, args: arguments_, options });
-            return { status: 0 };
-        },
-        sleep: async () => {},
-        writeLine: () => {},
-        platform: "darwin",
-        repoRoot: "/mock/repo"
+    await ensureConsolePortAvailable({
+        port: 3300,
+        overrides: {
+            isPortListening: async () => false,
+            runCommand: (command, arguments_, options) => {
+                commands.push({ command, args: arguments_, options });
+                return { status: 0 };
+            },
+            sleep: async () => {},
+            writeLine: () => {},
+            platform: "darwin",
+            repoRoot: "/mock/repo"
+        }
     });
 
     assert.equal(commands.length, 0);
@@ -906,25 +908,28 @@ test("ensureConsolePortAvailable stops conflicting launchd console service when 
     const loggedMessages: string[] = [];
     let isListening = true;
 
-    await ensureConsolePortAvailable(3300, {
-        isPortListening: async () => isListening,
-        runCommand: (command, arguments_, options) => {
-            commands.push({ command, args: arguments_, options });
-            if (command === "launchctl" && arguments_[0] === "print") {
+    await ensureConsolePortAvailable({
+        port: 3300,
+        overrides: {
+            isPortListening: async () => isListening,
+            runCommand: (command, arguments_, options) => {
+                commands.push({ command, args: arguments_, options });
+                if (command === "launchctl" && arguments_[0] === "print") {
+                    return { status: 0 };
+                }
+                if (command === "launchctl" && arguments_[0] === "bootout") {
+                    isListening = false;
+                    return { status: 0 };
+                }
                 return { status: 0 };
-            }
-            if (command === "launchctl" && arguments_[0] === "bootout") {
-                isListening = false;
-                return { status: 0 };
-            }
-            return { status: 0 };
-        },
-        sleep: async () => {},
-        writeLine: (message) => {
-            loggedMessages.push(message);
-        },
-        platform: "darwin",
-        repoRoot: "/mock/repo"
+            },
+            sleep: async () => {},
+            writeLine: (message) => {
+                loggedMessages.push(message);
+            },
+            platform: "darwin",
+            repoRoot: "/mock/repo"
+        }
     });
 
     assert.equal(commands.length, 2);

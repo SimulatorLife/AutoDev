@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-import { hasControlCharacters } from "../shared/control-characters.ts";
-import { isBoundedText } from "../shared/text-guards.ts";
+import { hasControlCharacters, isBoundedText } from "../shared/text-guards.ts";
 import {
     assertWorkspacePlaytestApproval,
     isWorkspacePlaytestImageDigest,
@@ -21,6 +20,7 @@ import {
 import { controlApiRevisionSchema, reconciliationDiffSchema, reconciliationViewSchema } from "./shared.ts";
 
 export const CONTROL_API_WORKSPACES_SCHEMA_ID = "autodev-control-workspaces-v3" as const;
+export const CONTROL_API_WORKSPACES_OPERATION_NAME = "list-workspace-catalog" as const;
 export const CONTROL_API_WORKSPACE_PATCH_SCHEMA_ID = "autodev-control-workspace-patch-v2" as const;
 export const CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID = "autodev-control-workspace-playtest-approval-v1" as const;
 export const CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID = "autodev-control-workspace-visual-playtest-targets-v1" as const;

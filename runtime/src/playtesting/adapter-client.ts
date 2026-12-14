@@ -361,7 +361,8 @@ export class PlaytestAdapterClient {
   Progress counts are monotonic and retain a stable total per request.
   */
     private readonly progressByRequest = new Map<string, { readonly completed: number; readonly total: number }>();
-    private readonly stderrTail: string[] = [];
+    private stderrTail: string[] = [];
+    private stderrTailHead = 0;
     private stderrBytes = 0;
     private droppedDiagnosticCount = 0;
     private readonly diagnostics: PlaytestAdapterDiagnostic[] = [];
@@ -453,15 +454,18 @@ export class PlaytestAdapterClient {
         for (const line of text.split(STDERR_LINE_SPLIT_PATTERN)) {
             if (line.length === 0) continue;
             this.stderrTail.push(line.slice(0, MAX_STDERR_LINE_CHARS));
-            if (this.stderrTail.length > this.stderrTailLines) {
-                this.stderrTail.splice(0, this.stderrTail.length - this.stderrTailLines);
-            }
             this.recordDiagnostic({
                 kind: "stderr",
                 message: line,
                 at: this.now()
             });
         }
+        const excess = this.stderrTail.length - this.stderrTailHead - this.stderrTailLines;
+        if (excess <= 0) return;
+        this.stderrTailHead += excess;
+        if (this.stderrTailHead < this.stderrTailLines) return;
+        this.stderrTail = this.stderrTail.slice(this.stderrTailHead);
+        this.stderrTailHead = 0;
     }
 
     private onStdoutChunk(chunk: Buffer): void {
@@ -832,7 +836,7 @@ export class PlaytestAdapterClient {
         if (this.exitFired) return;
         this.exitFired = true;
         this.exitCause = cause;
-        const stderrCopy = [...this.stderrTail];
+        const stderrCopy = this.stderrTail.slice(this.stderrTailHead);
         for (const line of cause.stderrTail) {
             stderrCopy.push(line);
         }
@@ -856,7 +860,7 @@ export class PlaytestAdapterClient {
         if (preservedStderr) {
             const stderrTailLines = preservedStderr.slice(-this.stderrTailLines);
             for (const line of stderrTailLines) {
-                if (this.stderrTail.at(-1) !== line) {
+                if (this.stderrTailHead >= this.stderrTail.length || this.stderrTail.at(-1) !== line) {
                     this.stderrTail.push(line.slice(0, MAX_STDERR_LINE_CHARS));
                 }
             }
@@ -1105,7 +1109,7 @@ export class PlaytestAdapterClient {
   Stderr lines preserved (most recent at the end).
   */
     getStderrTail(): readonly string[] {
-        return this.stderrTail;
+        return this.stderrTailHead === 0 ? this.stderrTail : this.stderrTail.slice(this.stderrTailHead);
     }
 
     /**

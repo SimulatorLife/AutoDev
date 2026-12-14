@@ -34,7 +34,11 @@ import { createSourceSlot } from "../shared/source-slot.ts";
 import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
 import { findLatestAuditFor, getOperationHistory, historyForResource, latestAuditEvidence } from "./operation-audit.ts";
 import { controlApiProviderHealth } from "./provider-health.ts";
-import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
+
+/**
+Shared identity of the provider resource in the Runtime Control API.
+*/
+export const CONTROL_API_PROVIDERS_PATH = "/control/providers";
 
 const providerQuotaAxiSource = createSourceSlot<() => QuotaAxiReport | null>();
 const providerCliVersionSource = createSourceSlot<() => ControlApiProviderVersionsResponse>();

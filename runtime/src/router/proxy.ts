@@ -31,7 +31,7 @@ import { ROUTING_POLICY } from "./routing-state.ts";
 
 export const ROUTER_INSTANCE_ID = randomUUID();
 
-export const CLIENT_DISCONNECT_CODES = Object.freeze(new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_DESTROYED", "ERR_STREAM_WRITE_AFTER_END"]));
+const CLIENT_DISCONNECT_CODES = Object.freeze(new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_DESTROYED", "ERR_STREAM_WRITE_AFTER_END"]));
 
 const FALLBACKABLE_BODY_REGEX =
     /quota|rate.?limit|weekly.?limit|usage.?limit|usage exhausted|session|high.?demand|credit|timeout|timed.?out|overloaded|temporarily unavailable|unavailable/i;
@@ -60,7 +60,7 @@ export function positiveDuration(value: string | undefined, fallback: number): n
     return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-export function nonNegativeDuration(value: string | undefined, fallback: number): number {
+function nonNegativeDuration(value: string | undefined, fallback: number): number {
     const parsed = durationValue(value);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
@@ -76,7 +76,7 @@ export const UPSTREAM_RETRY_BASE_MS = positiveDuration(process.env.CODEX_ROUTER_
 export const UPSTREAM_RETRY_MAX_MS = Math.max(UPSTREAM_RETRY_BASE_MS, positiveDuration(process.env.CODEX_ROUTER_UPSTREAM_RETRY_MAX_MS, 2000));
 export const CONCRETE_STATUS_MAX_ATTEMPTS = 2;
 export const UPSTREAM_TRANSPORT_MAX_ATTEMPTS = positiveDuration(process.env.CODEX_ROUTER_UPSTREAM_TRANSPORT_RETRY_LIMIT, 3);
-export const PROBE_RETRY_TIMEOUT_MS = Math.max(1500, PROBE_TIMEOUT_MS * 2);
+const PROBE_RETRY_TIMEOUT_MS = Math.max(1500, PROBE_TIMEOUT_MS * 2);
 
 export const activeProviderRequests = new Map<string, number>();
 const externalProviderRequests = new Map<string, number>();

@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
+import { z } from "incur";
 
 import { localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
@@ -51,7 +51,6 @@ import {
     GOAL_UI_STATUS_TOOL,
     GOAL_UI_TOOL,
     GOAL_UI_URI,
-    goalUiToolMetadata,
     hasGoalContinuationWidget,
     hasGoalUiResource
 } from "./chatgpt-goal-ui.ts";
@@ -220,10 +219,10 @@ class ApprovedMcpInventoryError extends Error {
 }
 
 /**
-Validate the actual negotiated surface, not just its tool names. The sole
-reviewed non-tool capability is the static goal UI on an external
-workspace-control route. Local and all other surfaces remain tools-only
-(with native Tasks where applicable).
+Validate the actual negotiated surface, not just its tool names. The reviewed
+non-tool capability is the static goal UI on an authenticated workspace
+surface. Local and all other surfaces remain tools-only (with native Tasks
+where applicable).
 */
 export async function verifyApprovedMcpInventory(
     client: InventoryClient,
@@ -250,31 +249,45 @@ The surface name and path shapes the probe reports labels for.
 const SURFACE_NAME_PATTERN = /^[a-z0-9-]+$/u;
 const LOCAL_SURFACE_PATH_PATTERN = /^\/local\/[a-z0-9-]+\/[a-zA-Z0-9_.-]+$/u;
 
-const goalSchemas = {
-    get_goal: [chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
-    set_goal: [chatgptGoalStartToolInputSchema, chatgptGoalStartOutputSchema],
-    update_goal: [chatgptGoalUpdateToolInputSchema, chatgptGoalMutationOutputSchema],
-    clear_goal: [chatgptGoalClearToolInputSchema, chatgptGoalMutationOutputSchema],
+const goalUiSchemas = {
     [GOAL_UI_TOOL]: [renderGoalProbeInputSchema, renderGoalProbeOutputSchema],
     [GOAL_UI_STATUS_TOOL]: [goalProbeStatusInputSchema, goalProbeStatusOutputSchema],
     [GOAL_UI_CLAIM_TOOL]: [probeBridgeInputSchema, probeBridgeOutputSchema],
     [GOAL_ENROLLMENT_PROOF_TOOL]: [goalEnrollmentProofInputSchema, goalEnrollmentProofOutputSchema],
-    [GOAL_CONTINUE_TOOL]: [requestContinuationInputSchema, requestContinuationOutputSchema],
     [GOAL_CONTINUE_BRIDGE_TOOL]: [continuationBridgeInputSchema, continuationBridgeOutputSchema]
 } satisfies Record<string, readonly [z.ZodObject, z.ZodObject]>;
 
-const goalToolSchemas = new Map(
-    Object.entries(goalSchemas).map(([name, [input, output]]) => [
-        name,
-        {
-            input: z.toJSONSchema(input, { target: "draft-7", io: "input" }),
-            output: z.toJSONSchema(output, { target: "draft-7", io: "output" })
-        }
-    ])
-);
+function incurToolSchemaEntries(schemas: Record<string, readonly [z.ZodObject, z.ZodObject]>) {
+    return new Map(
+        Object.entries(schemas).map(([name, [input, output]]) => {
+            const outputSchema = z.toJSONSchema(output, { target: "draft-2020-12", io: "output" });
+            delete outputSchema.$schema;
+            return [
+                name,
+                {
+                    input: z.toJSONSchema(input, { target: "draft-2020-12", io: "input" }),
+                    output: outputSchema
+                }
+            ];
+        })
+    );
+}
 
-function verifyGoalToolSchemas(tool: Tool, shortName: string): void {
-    const schemas = goalToolSchemas.get(shortName);
+const goalUiToolSchemas = incurToolSchemaEntries(goalUiSchemas);
+
+const workspaceGoalOperationSchemas = {
+    get_goal: [chatgptGoalLookupInputSchema, chatgptGoalLookupOutputSchema],
+    set_goal: [chatgptGoalStartToolInputSchema, chatgptGoalStartOutputSchema],
+    update_goal: [chatgptGoalUpdateToolInputSchema, chatgptGoalMutationOutputSchema],
+    clear_goal: [chatgptGoalClearToolInputSchema, chatgptGoalMutationOutputSchema],
+    [GOAL_CONTINUE_TOOL]: [requestContinuationInputSchema, requestContinuationOutputSchema]
+} satisfies Record<string, readonly [z.ZodObject, z.ZodObject]>;
+
+const workspaceGoalOperationsPrefix = WORKSPACE_GOAL_SERVER.replaceAll("-", "_") + "__";
+const workspaceGoalOperationToolSchemas = incurToolSchemaEntries(workspaceGoalOperationSchemas);
+
+function verifyGoalToolSchemas(tool: Tool, shortName: string, prefix: string): void {
+    const schemas = prefix === workspaceGoalOperationsPrefix ? workspaceGoalOperationToolSchemas.get(shortName) : goalUiToolSchemas.get(shortName);
     if (!schemas) return;
     if (!isDeepStrictEqual(tool.inputSchema, schemas.input)) {
         throw new ApprovedMcpInventoryError("goal_input_schema_mismatch", `Approved goal input schema is missing or invalid for ${tool.name}`);
@@ -288,9 +301,9 @@ function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidge
     if (!tool.name.startsWith(prefix)) return;
     const shortName = tool.name.slice(prefix.length);
     const expectedUi =
-        shortName === "set_goal" || (shortName === GOAL_CONTINUE_TOOL && hasContinuationWidget)
+        shortName === "set_goal" || shortName === GOAL_UI_TOOL || (shortName === GOAL_CONTINUE_TOOL && hasContinuationWidget)
             ? { resourceUri: GOAL_UI_URI }
-            : goalUiToolMetadata(shortName)._meta?.ui;
+            : undefined;
     if ((expectedUi || shortName === GOAL_CONTINUE_TOOL) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
         throw new ApprovedMcpInventoryError("goal_ui_tool_metadata_mismatch", "Approved goal UI tool metadata is missing or invalid");
     }
@@ -306,7 +319,7 @@ function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidge
     ) {
         throw new ApprovedMcpInventoryError("goal_probe_status_contract_mismatch", "Approved goal probe status contract is missing or invalid");
     }
-    verifyGoalToolSchemas(tool, shortName);
+    verifyGoalToolSchemas(tool, shortName, prefix);
 }
 
 async function verifyListedMcpInventory(
@@ -317,11 +330,10 @@ async function verifyListedMcpInventory(
     reportPhase?: (phase: string) => void
 ): Promise<void> {
     reportPhase?.("capability metadata and inventory validation");
-    const goalOperationsPrefix = WORKSPACE_GOAL_SERVER.replaceAll("-", "_") + "__";
     const goalOperationNames = new Set<string>(WORKSPACE_GOAL_TOOL_NAMES);
     const workspaceGoalTools = expectedTools
-        .filter((name) => name.startsWith(goalOperationsPrefix) && goalOperationNames.has(name.slice(goalOperationsPrefix.length)))
-        .map((name) => name.slice(goalOperationsPrefix.length));
+        .filter((name) => name.startsWith(workspaceGoalOperationsPrefix) && goalOperationNames.has(name.slice(workspaceGoalOperationsPrefix.length)))
+        .map((name) => name.slice(workspaceGoalOperationsPrefix.length));
     const isApprovedWorkspace = approvedWorkspacePrefix !== undefined || workspaceGoalTools.length > 0;
     const controlTools = new Set(
         approvedWorkspacePrefix === undefined
@@ -332,7 +344,7 @@ async function verifyListedMcpInventory(
     const continuationWidget = hasGoalContinuationWidget(controlTools);
     const approvedPrefixes = [
         ...(approvedWorkspacePrefix === undefined ? [] : [approvedWorkspacePrefix]),
-        ...(workspaceGoalTools.length > 0 ? [goalOperationsPrefix] : [])
+        ...(workspaceGoalTools.length > 0 ? [workspaceGoalOperationsPrefix] : [])
     ];
     const capabilities = client.getServerCapabilities();
     if (capabilities?.prompts || capabilities?.logging || capabilities?.completions) {
@@ -342,8 +354,11 @@ async function verifyListedMcpInventory(
     if (!approvedResource) {
         if (resources !== undefined)
             throw new ApprovedMcpInventoryError("unreviewed_resource_capability", "Unreviewed MCP resource capability is exposed");
-    } else if (!isDeepStrictEqual(resources, {})) {
-        throw new ApprovedMcpInventoryError("resource_capability_shape_mismatch", "Expected only the approved static MCP resource capability");
+    } else {
+        const expectedResourceCapabilities = workspaceGoalTools.length > 0 ? [{}, { listChanged: true }] : [{}];
+        if (!expectedResourceCapabilities.some((expected) => isDeepStrictEqual(resources, expected))) {
+            throw new ApprovedMcpInventoryError("resource_capability_shape_mismatch", "Approved goal resource capability is missing or invalid");
+        }
     }
 
     if (isApprovedWorkspace) {

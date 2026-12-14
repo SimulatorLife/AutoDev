@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { z } from "zod";
+
+import type { AgentEnablementState, AgentKind } from "../src/agents/types.ts";
 import {
+    type agentEnablementStateSchema,
+    type agentKindSchema,
     CONTROL_API_AGENT_DETAIL_SCHEMA_ID,
     CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
     CONTROL_API_AGENTS_SCHEMA_ID,
@@ -116,4 +121,15 @@ test("agent enablement patch contract rejects empty actors and malformed revisio
         }).success,
         false
     );
+});
+
+type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+
+const AGENT_TYPE_PARITY: [
+    AreMutuallyAssignable<AgentKind, z.infer<typeof agentKindSchema>>,
+    AreMutuallyAssignable<AgentEnablementState, z.infer<typeof agentEnablementStateSchema>>
+] = [true, true];
+
+test("agent domain types match their canonical Control API schemas", () => {
+    assert.deepEqual(AGENT_TYPE_PARITY, [true, true]);
 });

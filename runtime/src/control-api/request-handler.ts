@@ -20,13 +20,9 @@ import { auditMutation, type ControlApiRole } from "./operation-audit.ts";
 import { didHandleAutoDevelopmentOperationsRequest } from "./operations.ts";
 import { didHandlePlaytestingControlApiRequest, doesWorkspaceExist, type PlaytestingControlRepository } from "./playtesting.ts";
 import { PLAYTEST_PROCESS_SESSION_HEADER, resolvePlaytestingSessionContext } from "./playtesting-session-context.ts";
-import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
 
-export const CONTROL_API_BASE = "/control";
+const CONTROL_API_BASE = "/control";
 export const CONTROL_API_PATHS = {
-    providers: CONTROL_API_PROVIDERS_PATH,
-    mcps: "/control/mcps",
-    workspaces: "/control/workspaces",
     playtesting: "/control/playtesting",
     operations: CONTROL_API_OPERATIONS_PATH
 } as const;
@@ -133,7 +129,7 @@ function isSecretMatches(actual: string, expected: string): boolean {
     return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function authorizeControlApiRequest(
+function authorizeControlApiRequest(
     request: IncomingMessage,
     availability: ControlApiAvailability = getControlApiAvailability()
 ): ControlApiAuthorization {

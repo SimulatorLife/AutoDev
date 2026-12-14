@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { z } from "zod";
+
 import {
     CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,
     CONTROL_API_HOOKS_SCHEMA_ID,
     controlApiHooksAppliedResponseSchema,
-    controlApiHooksResponseSchema
+    controlApiHooksResponseSchema,
+    type hookActionSchema,
+    type hookDeclarationOriginSchema
 } from "../src/control-api/hooks.ts";
+import type { HookAction, HookDeclarationOrigin } from "../src/hooks/types.ts";
 
 const VALID_DECLARED_EVENT = {
     event: "preToolUse",
@@ -74,4 +79,15 @@ test("hooks-applied contract separates applied events from origin-bearing declar
         }).success,
         false
     );
+});
+
+type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+
+const HOOK_TYPE_PARITY: [
+    AreMutuallyAssignable<HookAction, z.infer<typeof hookActionSchema>>,
+    AreMutuallyAssignable<HookDeclarationOrigin, z.infer<typeof hookDeclarationOriginSchema>>
+] = [true, true];
+
+test("hook domain types match their canonical Control API schemas", () => {
+    assert.deepEqual(HOOK_TYPE_PARITY, [true, true]);
 });

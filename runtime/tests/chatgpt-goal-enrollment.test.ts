@@ -5,7 +5,6 @@ import path from "node:path";
 import test from "node:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { isRecord } from "@simulatorlife/autodev-core";
 
@@ -31,7 +30,7 @@ import {
 import { GOAL_ENROLLMENT_PROOF_TOOL, GOAL_UI_URI } from "../src/mcp/chatgpt-goal-ui.ts";
 import { chatgptGoalSetInputSchema, CONTINUATION_PROMPT_PREFIX } from "../src/mcp/chatgpt-goals.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { createWorkspaceControlServer, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
+import { createWorkspaceControlOperations, type WorkspaceControl } from "../src/mcp/workspace-control.ts";
 import { createWorkspaceGoalOperations, settleEnrolledGoalRegistration } from "../src/operations/workspace-goals.ts";
 
 const A = "1234567890abcdef12345678";
@@ -508,7 +507,7 @@ async function gatewayHarness(
     control: WorkspaceControl & { browserTabs: BrowserEnrollmentStore },
     driver: ReturnType<typeof fakeBrowser>["driver"],
     shouldAutoProof = true,
-    inspectScopeActivity?: Parameters<typeof createWorkspaceControlServer>[0]["inspectScopeActivity"]
+    inspectScopeActivity?: Parameters<typeof createWorkspaceControlOperations>[0]["inspectScopeActivity"]
 ) {
     // The store's own confirmations use the wall clock.
     const clock = { now: Date.now() };
@@ -524,11 +523,11 @@ async function gatewayHarness(
         requestGoalEnrollment: (request) => requestGoalTabEnrollment({ enrollments: control.browserTabs, driver }, request)
     });
     const cliTransport = new StreamableHTTPClientTransport(new URL("http://autodev-goal-enrollment.local/mcp"), {
-        fetch: (input, init) => cli.fetch(input instanceof Request && init === undefined ? input : new Request(input, init))
+        fetch: (input, init) => cli.fetch(init === undefined && input instanceof Request ? input : new Request(input, init))
     });
     const client = new Client({ name: "goal-enrollment-test", version: "1" });
     await client.connect(cliTransport);
-    const proofServer = createWorkspaceControlServer({
+    const proofCli = createWorkspaceControlOperations({
         role: ROLE,
         control,
         tools: [GOAL_ENROLLMENT_PROOF_TOOL],
@@ -537,10 +536,11 @@ async function gatewayHarness(
         browserDriver: driver,
         changeWorkspace: async () => assert.fail("unexpected switch")
     });
-    const [proofClientTransport, proofServerTransport] = InMemoryTransport.createLinkedPair();
+    const proofTransport = new StreamableHTTPClientTransport(new URL("http://autodev-goal-enrollment-proof.local/mcp"), {
+        fetch: (input, init) => proofCli.fetch(init === undefined && input instanceof Request ? input : new Request(input, init))
+    });
     const proofClient = new Client({ name: "goal-enrollment-proof-test", version: "1" });
-    await proofServer.connect(proofServerTransport);
-    await proofClient.connect(proofClientTransport);
+    await proofClient.connect(proofTransport);
     const decisions: string[] = [];
     const coordinator = () =>
         createBrowserContinuationCoordinator({
@@ -573,7 +573,7 @@ async function gatewayHarness(
                     name: GOAL_ENROLLMENT_PROOF_TOOL,
                     arguments: { enrollmentId: enrollment.enrollmentId }
                 });
-                const proof = proofResult._meta?.autodevEnrollmentProof;
+                const proof = isRecord(proofResult.structuredContent) ? proofResult.structuredContent.autodevEnrollmentProof : undefined;
                 const id = as === A ? BROWSER_A : as === B ? BROWSER_B : null;
                 if (id && isRecord(proof) && typeof proof.token === "string") driver.receiveProof(proof.token, id);
             }
@@ -596,8 +596,8 @@ async function gatewayHarness(
             return result.structuredContent;
         },
         close: async () => {
-            const results = await Promise.allSettled([client.close(), proofClient.close(), proofServer.close()]);
-            await cliTransport.close();
+            const results = await Promise.allSettled([client.close(), proofClient.close()]);
+            await Promise.allSettled([cliTransport.close(), proofTransport.close()]);
             return results;
         }
     };
@@ -643,12 +643,12 @@ test("authenticated proof refresh recovers a bridge outage without re-registerin
         assert.equal(foreign.isError, true);
         assert.equal(foreign._meta?.autodevEnrollmentProof, undefined);
         const restored = await h.proof(A, enrollmentId);
-        assert.ok(!restored.isError && isRecord(restored._meta?.autodevEnrollmentProof));
-        assert.deepEqual(restored.structuredContent, { proofReady: true });
-        const proof = restored._meta.autodevEnrollmentProof;
+        assert.ok(!restored.isError && isRecord(restored.structuredContent) && restored.structuredContent.proofReady === true);
+        assert.ok(isRecord(restored.structuredContent.autodevEnrollmentProof));
+        const proof = restored.structuredContent.autodevEnrollmentProof;
         assert.equal(proof.enrollmentId, enrollmentId);
         assert.equal(proof.expiresAt, enrollment.expiresAt);
-        assert.equal(JSON.stringify(restored.structuredContent).includes(String(proof.token)), false);
+        assert.equal(JSON.stringify(first.structuredContent).includes(String(proof.token)), false);
         assert.equal(control.browserTabs.listPendingIdentity().length, 1);
         const scope = { conversationKey: A, role: ROLE, ...control.get(A, ROLE)! };
         const before = control.goals.get(scope);
@@ -758,8 +758,12 @@ test("production coordinator holds a request until its private receipt resolves 
     try {
         const result = await h.call(A, "set_goal", goalInput(A, "AutoDev"));
         assert.notEqual(result.isError, true);
-        assert.ok(isRecord(result._meta) && isRecord(result._meta.autodevEnrollmentProof));
-        const proof = result._meta.autodevEnrollmentProof;
+        assert.ok(isRecord(result.structuredContent) && isRecord(result.structuredContent.enrollment));
+        const enrollmentId = String(result.structuredContent.enrollment.enrollmentId);
+        const proofResult = await h.proof(A, enrollmentId);
+        assert.notEqual(proofResult.isError, true);
+        assert.ok(isRecord(proofResult.structuredContent) && isRecord(proofResult.structuredContent.autodevEnrollmentProof));
+        const proof = proofResult.structuredContent.autodevEnrollmentProof;
         assert.equal(typeof proof.token, "string");
         const token = String(proof.token);
         assert.equal(JSON.stringify(result.structuredContent).includes(token), false);
@@ -1027,7 +1031,7 @@ test("without a browser bridge a /goal registers and allows first-turn work", as
         conversationIdentity: () => `raw-${A}`
     });
     const transport = new StreamableHTTPClientTransport(new URL("http://autodev-goal-enrollment.local/mcp"), {
-        fetch: (input, init) => cli.fetch(input instanceof Request && init === undefined ? input : new Request(input, init))
+        fetch: (input, init) => cli.fetch(init === undefined && input instanceof Request ? input : new Request(input, init))
     });
     const client = new Client({ name: "goal-enrollment-nobridge", version: "1" });
     try {

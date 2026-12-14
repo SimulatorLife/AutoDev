@@ -5,7 +5,7 @@ import { PLAYTEST_RUN_ID_PATTERN, PLAYTEST_WORKSPACE_ID_PATTERN } from "@simulat
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { jsonErrorResponse } from "../../../../../../src/lib/server/api-response.ts";
-import { controlApiFailureCode, cancelPlaytestingRun, readControlApiConfig } from "../../../../../../src/lib/server/control-api.ts";
+import { cancelPlaytestingRun, controlApiFailureCode, readControlApiConfig } from "../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest, context: { readonly params: Pro
     if (
         !form ||
         !PLAYTEST_RUN_ID_PATTERN.test(batchId) ||
-        [...form.keys()].some((key) => key !== "workspaceId") ||
+        form.keys().some((key) => key !== "workspaceId") ||
         form.getAll("workspaceId").length !== 1
     ) {
         return jsonErrorResponse(400, "autodev_console_playtesting_invalid_cancel_request", "A valid batchId and single workspaceId are required.");

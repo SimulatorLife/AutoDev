@@ -25,6 +25,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isRecord } from "@simulatorlife/autodev-core";
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
@@ -78,10 +79,6 @@ export function localFilesystemReadOnlyDirectories(runtimeSource: string, home: 
 
 type JsonRecord = Record<string, unknown>;
 
-function isJsonRecord(value: unknown): value is JsonRecord {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
 A stdio MCP server launch, in the shape every bridge's CLI config takes.
 */
@@ -129,7 +126,7 @@ export function readBridgeMcpCatalogue(codexHome: string = defaultCodexHome()): 
     const cataloguePath = bridgeMcpCataloguePath(codexHome);
     try {
         const catalogue: unknown = JSON.parse(readFileSync(cataloguePath, "utf8"));
-        if (isJsonRecord(catalogue)) return catalogue as Record<string, JsonRecord>;
+        if (isRecord(catalogue)) return catalogue as Record<string, JsonRecord>;
     } catch {
         /*
     reported below

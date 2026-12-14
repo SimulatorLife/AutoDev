@@ -1,16 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { z } from "zod";
+
 import { CONTROL_API_CONTRACT, controlApiContractResponseSchema } from "../src/control-api/contract.ts";
 import {
     controlApiEnablementSchema,
     controlApiErrorEnvelopeSchema,
     controlApiRevisionSchema,
+    type ControlApiValidationIssue,
+    type convergenceStatusSchema,
+    type operationHistoryEntrySchema,
     reconciliationDiffSchema,
     reconciliationStatusSchema,
     reconciliationViewSchema,
-    ruleSyncValidationIssueListSchema
+    ruleSyncValidationIssueListSchema,
+    type ruleSyncValidationIssueSchema
 } from "../src/control-api/shared.ts";
+import type {
+    ConvergenceStatus,
+    OperationHistoryEntry,
+    ReconciliationDiff,
+    ReconciliationStatus,
+    ReconciliationView
+} from "../src/reconciliation/types.ts";
+import type { RuleSyncValidationIssue } from "../src/validation/types.ts";
 
 const VALID_STATUS = {
     convergence: "converged",
@@ -102,4 +116,20 @@ test("shared revision, enablement, issue, and reconciliation schemas validate in
         }).success,
         true
     );
+});
+
+type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+
+const SHARED_TYPE_PARITY: [
+    AreMutuallyAssignable<RuleSyncValidationIssue, z.infer<typeof ruleSyncValidationIssueSchema>>,
+    AreMutuallyAssignable<ControlApiValidationIssue, z.infer<typeof ruleSyncValidationIssueSchema>>,
+    AreMutuallyAssignable<ConvergenceStatus, z.infer<typeof convergenceStatusSchema>>,
+    AreMutuallyAssignable<ReconciliationDiff, z.infer<typeof reconciliationDiffSchema>>,
+    AreMutuallyAssignable<ReconciliationStatus, z.infer<typeof reconciliationStatusSchema>>,
+    AreMutuallyAssignable<OperationHistoryEntry, z.infer<typeof operationHistoryEntrySchema>>,
+    AreMutuallyAssignable<ReconciliationView, z.infer<typeof reconciliationViewSchema>>
+] = [true, true, true, true, true, true, true];
+
+test("reconciliation and validation types match their canonical Control API schemas", () => {
+    assert.deepEqual(SHARED_TYPE_PARITY, [true, true, true, true, true, true, true]);
 });

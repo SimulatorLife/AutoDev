@@ -119,8 +119,8 @@ test("durable continuation permits are binding-scoped, invalidation-safe and sin
     assert.equal(reopened.continuationPermits.claim(BINDING_A, attempt.dispatchId, "wrong-token", revision, now), null);
 
     const claims = await Promise.all([
-        Promise.resolve().then(() => store.continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now)),
-        Promise.resolve().then(() => reopened.continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now))
+        Promise.try(() => store.continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now)),
+        Promise.try(() => reopened.continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now))
     ]);
     assert.deepEqual(
         claims.filter((claim) => claim !== null),

@@ -17,13 +17,9 @@ import {
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
 import { isOneJevLocalVisualPolicyAvailable } from "./onejev-local-policy.ts";
+import { type PlaytestMcpSession, PlaytestMcpUnavailableError, type PlaytestRunControl } from "./run-control.ts";
 import { isSmartDirectVisualPolicyAvailable } from "./smart-direct-policy.ts";
 import { isPlaytestVisualBrowserDriverAvailable } from "./visual-browser-driver.ts";
-import {
-    PlaytestMcpUnavailableError,
-    type PlaytestMcpSession,
-    type PlaytestRunControl
-} from "./run-control.ts";
 
 export interface PlaytestingCapabilitiesActor {
     readonly actor: string;

@@ -12,6 +12,7 @@ not hand it to a client as the endpoint to connect to.
 export const XACPX_SOCKET_DISABLED = "none";
 
 const UNIX_SOCKET_MAX_BYTES = 96;
+const WINDOWS_PIPE_ROOT = "\\\\.\\pipe\\";
 
 /**
 A configured socket path, or `null` when the value is absent or is the
@@ -33,6 +34,27 @@ function defaultXacpxSocketPath(codexHome: string | undefined, environment: Node
     // deterministic short socket path in /tmp so long CODEX_HOME paths work.
     const digest = createHash("sha256").update(preferred).digest("hex").slice(0, 16);
     return path.join("/tmp", `autodev-xacpx-${digest}.sock`);
+}
+
+/**
+Return whether an endpoint uses the Windows named-pipe namespace.
+*/
+export function isWindowsNamedPipePath(socketPath: string, platform: NodeJS.Platform = process.platform): boolean {
+    if (platform !== "win32") return false;
+    const normalized = socketPath.toLowerCase();
+    return normalized.startsWith(WINDOWS_PIPE_ROOT) || normalized.startsWith("\\\\?\\pipe\\");
+}
+
+/**
+Resolve a Router generation's XACPX endpoint.
+
+Unix keeps its per-generation socket beside the ingress control socket.
+Windows retains a filesystem path; the managed ingress control plane depends
+on Unix socket ownership and is not qualified on Windows.
+*/
+export function resolveXacpxWorkerSocketPath(controlSocketPath: string, generationId: string, platform: NodeJS.Platform = process.platform): string {
+    const pathApi = platform === "win32" ? path.win32 : path;
+    return pathApi.join(pathApi.dirname(controlSocketPath), `xacpx-${generationId}.sock`);
 }
 
 /**

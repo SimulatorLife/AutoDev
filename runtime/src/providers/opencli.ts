@@ -239,7 +239,8 @@ function nativeBridgeReadiness(): (contextId?: string) => Promise<OpencliBrowser
         (contextId) => checkOpencliBrowserBridgeReadiness(daemonClient, contextId),
         async (contextId) => {
             // Recheck before starting; another native client may have started it.
-            if ((await daemonClient.getDaemonHealth()).state === "stopped") {
+            const health = await daemonClient.getDaemonHealth();
+            if (health.state === "stopped") {
                 const spec = resolveDaemonLaunchSpec();
                 const daemon = spawn(spec.binary, spec.args, {
                     detached: true,

@@ -665,7 +665,7 @@ async function renderLiveUsagePage(
                 title: "Control API credential is not configured",
                 code: live.code,
                 message: "Set AUTODEV_CONTROL_API_TOKEN in the Next.js server environment to read live session state.",
-                hint: "Active sessions come from the Runtime's read-only /control/runtime projection."
+                hint: "Active sessions come from the generated get-runtime-status operation."
             }),
             React.createElement(UsageView, {
                 selection,

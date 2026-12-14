@@ -50,23 +50,23 @@ export function ensureConsoleSecrets(root = repositoryRoot): void {
     const consoleUsageToken = parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_TOKEN");
     const consolePlaytestRunnerToken = parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_PLAYTEST_CONTROL_API_TOKEN");
 
-    if (
-        consoleControlToken !== canonicalControlToken ||
-        consoleUsageToken !== canonicalUsageToken ||
-        consolePlaytestRunnerToken !== null ||
-        !consoleControlToken ||
-        !consoleUsageToken ||
-        !canonicalPlaytestRunnerToken ||
-        !PLAYTEST_RUNNER_TOKEN_PATTERN.test(canonicalPlaytestRunnerToken)
-    ) {
-        writeLine("[dev] Synchronizing console/.env.local with active OpenLIT secrets...");
-        const result = runCommandSync("bash", [script], {
-            stdio: "inherit",
-            cwd: root
-        });
-        if (result.error) throw result.error;
-        if (result.status !== 0) throw new Error(`Console secret synchronization failed with exit status ${String(result.status)}.`);
-    }
+    const isSecretsInSync =
+        consoleControlToken === canonicalControlToken &&
+        consoleUsageToken === canonicalUsageToken &&
+        consolePlaytestRunnerToken === null &&
+        consoleControlToken !== null &&
+        consoleUsageToken !== null &&
+        canonicalPlaytestRunnerToken !== null &&
+        PLAYTEST_RUNNER_TOKEN_PATTERN.test(canonicalPlaytestRunnerToken);
+    if (isSecretsInSync) return;
+
+    writeLine("[dev] Synchronizing console/.env.local with active OpenLIT secrets...");
+    const result = runCommandSync("bash", [script], {
+        stdio: "inherit",
+        cwd: root
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`Console secret synchronization failed with exit status ${String(result.status)}.`);
 }
 
 const OPENLIT_USAGE_BASE_URL_DEFAULT_PATTERN = /^\$\{AUTODEV_OPENLIT_USAGE_URL:-([^{}]+)\}$/u;
@@ -284,7 +284,19 @@ export interface DevelopmentConsolePortDependencies {
     readonly repoRoot: string;
 }
 
-export async function ensureConsolePortAvailable(port = 3300, overrides: Partial<DevelopmentConsolePortDependencies> = {}): Promise<void> {
+export interface EnsureConsolePortAvailableOptions {
+    /**
+    The port the Console dev server will bind.
+    */
+    readonly port?: number;
+    /**
+    The collaborators to use instead of the real ones.
+    */
+    readonly overrides?: Partial<DevelopmentConsolePortDependencies>;
+}
+
+export async function ensureConsolePortAvailable(options: EnsureConsolePortAvailableOptions = {}): Promise<void> {
+    const port = options.port ?? 3300;
     const dependencies: DevelopmentConsolePortDependencies = {
         isPortListening: (p) => isPortListening(p),
         runCommand: runDevelopmentCommand,
@@ -292,7 +304,7 @@ export async function ensureConsolePortAvailable(port = 3300, overrides: Partial
         writeLine,
         platform: process.platform,
         repoRoot: repositoryRoot,
-        ...overrides
+        ...options.overrides
     };
 
     const listening = await dependencies.isPortListening(port);
@@ -366,7 +378,7 @@ export async function startDevelopment(): Promise<void> {
             }
         }
         writeLine("[dev] ✔ AutoDev Control API matches the Console contracts.");
-        await ensureConsolePortAvailable(consolePort);
+        await ensureConsolePortAvailable({ port: consolePort });
     } catch (error) {
         const message = errorMessage(error);
         writeErrorLine(`[dev] Startup failed: ${message}`);
@@ -387,26 +399,40 @@ export async function startDevelopment(): Promise<void> {
         }
     });
 
-    child.on("error", (error) => {
-        writeErrorLine(`[dev] Failed to launch console: ${error.message}`);
-        process.exit(1);
-    });
-
-    child.on("exit", (code, signal) => {
-        if (signal) {
-            process.kill(process.pid, signal);
-        } else {
-            process.exit(code ?? 0);
-        }
-    });
-
     const forwardSignal = (sig: NodeJS.Signals) => {
         if (!child.killed) {
             child.kill(sig);
         }
     };
-    process.on("SIGINT", () => forwardSignal("SIGINT"));
-    process.on("SIGTERM", () => forwardSignal("SIGTERM"));
+    const onSigint = () => forwardSignal("SIGINT");
+    const onSigterm = () => forwardSignal("SIGTERM");
+    process.on("SIGINT", onSigint);
+    process.on("SIGTERM", onSigterm);
+
+    /**
+End the process with the status the Console child reported.
+
+The signal handlers keep the event loop alive, so they are removed before the
+status is set: the process then ends on its own with that status.
+    */
+    const exitWith = (code: number): void => {
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
+        process.exitCode = code;
+    };
+
+    child.on("error", (error) => {
+        writeErrorLine(`[dev] Failed to launch console: ${error.message}`);
+        exitWith(1);
+    });
+
+    child.on("exit", (code, signal) => {
+        if (signal) {
+            process.kill(process.pid, signal);
+            return;
+        }
+        exitWith(code ?? 0);
+    });
 }
 
 if (IS_MAIN) {

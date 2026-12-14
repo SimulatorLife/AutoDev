@@ -1,10 +1,13 @@
 /**
 Canonical AutoDev XACPX Orchestration IPC server.
 
-Speaks `@ganglion/xacpx`'s Unix-domain-socket JSON-lines RPC protocol so the
-official `xacpx mcp-stdio` frontend (reached through Supergateway by ChatGPT,
-Codex, Claude, Antigravity, Copilot, and any other authorized orchestrator)
-delegates directly through AutoDev's single `XacpxSessionManager` authority.
+Speaks `@ganglion/xacpx`'s JSON-lines RPC protocol over Unix-domain sockets on
+macOS/Linux so the official `xacpx mcp-stdio` frontend (reached through
+Supergateway by ChatGPT, Codex, Claude, Antigravity, Copilot, and any other
+authorized orchestrator) delegates through AutoDev's single
+`XacpxSessionManager` authority. An explicitly supplied Windows named-pipe
+endpoint can be used for functional fixtures, but Node's public API does not
+establish restrictive pipe ACLs; do not treat it as a production transport.
 
 Security invariants enforced at this boundary:
 - Role validation: unknown roles and orchestrator escalation (`role: "orchestrator"`)
@@ -49,6 +52,8 @@ import {
     type ProviderRoutingUpdateRequest,
     providerRoutingUpdateRpcSchema
 } from "../shared/provider-routing-contract.ts";
+import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
+import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import {
     isReadOnlyXacpxRpc,
     isSameXacpxCoordinatorSession,
@@ -227,8 +232,10 @@ function isTerminal(status: XacpxTaskStatus): boolean {
 }
 
 /**
-Start AutoDev's canonical XACPX orchestration Unix-socket IPC server backed by
-`XacpxSessionManager`.
+Start AutoDev's canonical XACPX orchestration IPC server backed by
+`XacpxSessionManager`. Unix-domain sockets are the qualified production
+transport. Windows named pipes are exercised in isolated fixtures, but Node's
+public API does not establish restrictive pipe ACLs.
 */
 function ignoreOrchestrationServerError(): void {
     // Post-listen socket errors are absorbed so transient accept failures do not
@@ -260,7 +267,7 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             // Reporting must never change an operation's outcome.
         }
     };
-    const workerTurnTails = new Map<string, Promise<void>>();
+    const enqueueWorkerTurn = createKeyedSerialQueue();
     const workerToCoordinator = new Map<string, string>();
     const sockets = new Set<Socket>();
     const activeRpcRequests = new Map<Promise<void>, string | null>();
@@ -781,25 +788,6 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
     }
 
     const formatAgentDisplayName = (session: PinnedSessionRecord): string => `${session.role} (${session.provider}/${session.model})`;
-
-    const enqueueWorkerTurn = async <T>(workerSession: string, operation: () => Promise<T>): Promise<T> => {
-        const previous = workerTurnTails.get(workerSession) ?? Promise.resolve();
-        const { promise: gate, resolve: release } = Promise.withResolvers<void>();
-        workerTurnTails.set(workerSession, gate);
-        try {
-            await previous;
-        } catch {
-            // A failed predecessor must not stop this turn from running.
-        }
-        try {
-            return await operation();
-        } finally {
-            if (workerTurnTails.get(workerSession) === gate) {
-                workerTurnTails.delete(workerSession);
-            }
-            release();
-        }
-    };
 
     const notifyWaiters = (taskId: string): void => {
         const set = waiters.get(taskId);
@@ -1930,9 +1918,12 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
         }
     };
 
-    mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
-    if (existsSync(socketPath)) {
-        rmSync(socketPath, { force: true });
+    const isNamedPipe = isWindowsNamedPipePath(socketPath);
+    if (!isNamedPipe) {
+        mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
+        if (existsSync(socketPath)) {
+            rmSync(socketPath, { force: true });
+        }
     }
 
     const server = createServer((socket) => {
@@ -2001,18 +1992,25 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
 
     await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
-        server.listen(socketPath, () => {
+        const onListening = () => {
             server.off("error", reject);
             server.on("error", ignoreOrchestrationServerError);
-            try {
-                chmodSync(socketPath, 0o600);
-            } catch {
-                /*
-        ignore chmod failure on platforms that disallow socket chmod
-        */
+            if (!isNamedPipe) {
+                try {
+                    chmodSync(socketPath, 0o600);
+                } catch {
+                    // Ignore chmod failures on platforms without Unix socket permissions.
+                }
             }
             resolve();
-        });
+        };
+        if (isNamedPipe) {
+            // Node does not apply a restrictive DACL for false/false on current
+            // Windows releases. Do not treat this as a production privacy boundary.
+            server.listen({ path: socketPath, readableAll: false, writableAll: false }, onListening);
+        } else {
+            server.listen(socketPath, onListening);
+        }
     });
 
     function checkpointSettledCoordinator(session: string): void {
@@ -2191,7 +2189,9 @@ export async function startXacpxOrchestrationIpcServer(options: XacpxOrchestrati
             journals.clear();
         }
         server.off("error", ignoreOrchestrationServerError);
-        rmSync(socketPath, { force: true });
+        if (!isNamedPipe) {
+            rmSync(socketPath, { force: true });
+        }
     };
     return {
         socketPath,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isCount, isRecord } from "../src/shared/object-guards.ts";
+import { asRecord, isCount, isRecord } from "../src/shared/object-guards.ts";
 
 /**
 The one owner of "this value is a keyed object" and "this value is a count".
@@ -40,6 +40,16 @@ test("isRecord narrows the value it was given", () => {
         assert.fail("the value is a record");
     }
     assert.equal(value.key, "value");
+});
+
+test("asRecord returns keyed objects as records and null for everything else", () => {
+    const object = { key: "value" };
+    assert.equal(asRecord(object), object);
+    assert.equal(asRecord(null), null);
+    assert.equal(asRecord(undefined), null);
+    assert.equal(asRecord([]), null);
+    assert.equal(asRecord("object"), null);
+    assert.equal(asRecord(42), null);
 });
 
 test("isCount accepts safe non-negative integers within the max bound", () => {

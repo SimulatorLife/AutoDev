@@ -1,23 +1,21 @@
 /**
 Canonical Incur operations for approved human-study management and aggregate reads.
 */
-import { Cli, z } from "incur";
-
 import {
     classifyPlaytestPreferenceSensitivity,
     compareStrings,
-    controlApiPlaytestingHumanConsentResponseSchema,
-    controlApiPlaytestingHumanImportResponseSchema,
-    controlApiPlaytestingHumanQuarantinesResponseSchema,
-    controlApiPlaytestingHumanStudyRegistrationResponseSchema,
-    controlApiPlaytestingHumanValidationResponseSchema,
-    controlApiPlaytestingHumanWithdrawalResponseSchema,
     type ControlApiPlaytestingHumanConsentResponse,
+    controlApiPlaytestingHumanConsentResponseSchema,
     type ControlApiPlaytestingHumanImportResponse,
+    controlApiPlaytestingHumanImportResponseSchema,
     type ControlApiPlaytestingHumanQuarantinesResponse,
+    controlApiPlaytestingHumanQuarantinesResponseSchema,
     type ControlApiPlaytestingHumanStudyRegistrationResponse,
+    controlApiPlaytestingHumanStudyRegistrationResponseSchema,
     type ControlApiPlaytestingHumanValidationResponse,
+    controlApiPlaytestingHumanValidationResponseSchema,
     type ControlApiPlaytestingHumanWithdrawalResponse,
+    controlApiPlaytestingHumanWithdrawalResponseSchema,
     type HumanPlaytestStudy,
     type HumanStudyExportManifest,
     type HumanStudyImportValidators,
@@ -43,6 +41,7 @@ import {
 } from "@simulatorlife/autodev-data/playtesting";
 import { WorkspacePlaytestApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
 import { EXPECTED_LOCK_TAG, RuntimePlaytestStatAnalysis } from "@simulatorlife/autodev-runtime/playtesting/statistics";
+import { type Cli, z } from "incur";
 
 import { registerAutoDevelopmentOperationPolicy } from "../operations/policy-metadata.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
@@ -50,9 +49,9 @@ import { writeErrorLine } from "../shared/output.ts";
 import {
     authorizeWorkspace,
     PlaytestMcpAuthorizationError,
-    PlaytestSessionContextError,
     playtestMcpErrorDetails,
-    type PlaytestMcpSession
+    type PlaytestMcpSession,
+    PlaytestSessionContextError
 } from "./run-control.ts";
 
 const WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
@@ -77,8 +76,14 @@ const humanPreferencePlanSchema = z.strictObject({
     questionHash: z.string().regex(SHA256_PATTERN),
     buildA: preferenceBuildSchema,
     buildB: preferenceBuildSchema,
-    maximumExclusionRate: z.number().min(0).refine((value) => value < 1),
-    practicalMargin: z.number().min(0).refine((value) => value < 0.5),
+    maximumExclusionRate: z
+        .number()
+        .min(0)
+        .refine((value) => value < 1),
+    practicalMargin: z
+        .number()
+        .min(0)
+        .refine((value) => value < 0.5),
     minimumIndependentParticipants: z.number().int().min(1).max(1_000_000),
     interval: z.strictObject({
         method: z.string().min(1).max(128),
@@ -116,11 +121,7 @@ const studyRegistrationSchema = z
         createdAt: z.string().regex(DATE_PATTERN)
     })
     .superRefine((study, context) => {
-        if (
-            study.eligibleCount > study.invitedCount ||
-            study.respondedCount > study.eligibleCount ||
-            study.withdrawnCount > study.invitedCount
-        ) {
+        if (study.eligibleCount > study.invitedCount || study.respondedCount > study.eligibleCount || study.withdrawnCount > study.invitedCount) {
             context.addIssue({ code: "custom", message: "Human-study counts are inconsistent." });
         }
         if ((study.instrument === "PXI") !== (study.pxiItemConstructMappingHash !== null)) {
@@ -378,11 +379,7 @@ function assertHumanStudyApproval(workspaceId: string, options: PlaytestingHuman
     }
 }
 
-async function studyFor(
-    workspaceId: string,
-    studyId: string,
-    options: PlaytestingHumanStudyOperationOptions
-): Promise<HumanPlaytestStudy> {
+async function studyFor(workspaceId: string, studyId: string, options: PlaytestingHumanStudyOperationOptions): Promise<HumanPlaytestStudy> {
     const study = await repositoryFor(options).getLatestHumanStudy(workspaceId, studyId);
     if (!study || study.workspaceId !== workspaceId || !study.approved) {
         fail(404, "autodev_control_playtesting_human_study_not_found", "The approved human study was not found in this workspace.");
@@ -617,10 +614,7 @@ async function safelyHumanStudy<T>(errorHandler: OperationError, operation: () =
     }
 }
 
-export function registerPlaytestingHumanStudyOperations(
-    cli: ReturnType<typeof Cli.create>,
-    options: PlaytestingHumanStudyOperationOptions
-): void {
+export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof Cli.create>, options: PlaytestingHumanStudyOperationOptions): void {
     cli.command("registerHumanStudy", {
         description: "Register an immutable human-study manifest for a workspace with active human-study approval.",
         options: registerAutoDevelopmentOperationPolicy(z.strictObject({ study: studyRegistrationSchema }), {
@@ -781,7 +775,12 @@ export function registerPlaytestingHumanStudyOperations(
                 const rows = parseHumanStudyExportRows(input.exportText, input.format);
                 const episodeIds = [...new Set(rows.map((row) => row[input.manifest.episodeIdColumn] ?? "").filter((id) => id.length > 0))];
                 const episodes = await episodesByIds(repositoryFor(options), workspaceId, episodeIds);
-                const report = responseStore.importRows(input.studyId, rows, input.manifest as HumanStudyExportManifest, validatorsForImport(study, options, episodes));
+                const report = responseStore.importRows(
+                    input.studyId,
+                    rows,
+                    input.manifest as HumanStudyExportManifest,
+                    validatorsForImport(study, options, episodes)
+                );
                 const rejectedByReason: Record<string, number> = {};
                 for (const rejection of report.rejected) {
                     rejectedByReason[rejection.reason] = (rejectedByReason[rejection.reason] ?? 0) + 1;
@@ -843,7 +842,9 @@ export function registerPlaytestingHumanStudyOperations(
                 const rows = parseHumanStudyExportRows(input.exportText, input.format);
                 const manifest = input.manifest as HumanStudyPreferenceExportManifest;
                 const episodeIds = [
-                    ...new Set(rows.flatMap((row) => [row[manifest.episodeAColumn] ?? "", row[manifest.episodeBColumn] ?? ""]).filter((id) => id.length > 0))
+                    ...new Set(
+                        rows.flatMap((row) => [row[manifest.episodeAColumn] ?? "", row[manifest.episodeBColumn] ?? ""]).filter((id) => id.length > 0)
+                    )
                 ];
                 const episodes = await episodesByIds(repositoryFor(options), workspaceId, episodeIds);
                 const report = responseStore.importPreferenceRows(
@@ -917,21 +918,19 @@ export function registerPlaytestingHumanStudyOperations(
                 const session = await options.sessionProvider.current(request, input.workspaceId);
                 const workspaceId = authorizeHumanWorkspace(input.workspaceId, session, options, false);
                 const study = await studyFor(workspaceId, input.studyId, options);
-                if (!study.allowedBuilds.some((build) => build.id === input.buildSha)) {
+                if (study.allowedBuilds.every((build) => build.id !== input.buildSha)) {
                     fail(400, "autodev_control_playtesting_invalid_human_build", "The requested build is not part of the approved human study.");
                 }
                 if (
                     input.aBuildSha !== undefined &&
                     input.bBuildSha !== undefined &&
-                    (!study.allowedBuilds.some((build) => build.id === input.aBuildSha) ||
-                        !study.allowedBuilds.some((build) => build.id === input.bBuildSha))
+                    (study.allowedBuilds.every((build) => build.id !== input.aBuildSha) ||
+                        study.allowedBuilds.every((build) => build.id !== input.bBuildSha))
                 ) {
                     fail(400, "autodev_control_playtesting_invalid_human_pair", "The paired-build request is invalid.");
                 }
                 const pairedArmBuildIds =
-                    input.aBuildSha !== undefined && input.bBuildSha !== undefined
-                        ? { a: input.aBuildSha, b: input.bBuildSha }
-                        : undefined;
+                    input.aBuildSha === undefined || input.bBuildSha === undefined ? undefined : { a: input.aBuildSha, b: input.bBuildSha };
                 const responseStore = responsesFor(options);
                 const summary = responseStore.getHumanValidationSummary(input.studyId, input.buildSha, {
                     ...(pairedArmBuildIds && { pairedArmBuildIds })

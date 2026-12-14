@@ -216,8 +216,8 @@ export default async function PlaytestingSessionPage({ params, searchParams }: P
                 workspaceId: scope.workspaceId,
                 episodeId: id,
                 artifactId: traceWindowPlan.artifactId,
-                startStep: traceWindowPlan.startStep,
-                endStep: traceWindowPlan.endStep
+                fromStep: traceWindowPlan.startStep,
+                toStep: traceWindowPlan.endStep
             },
             config
         );

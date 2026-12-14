@@ -5,8 +5,6 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -22,22 +20,24 @@ import {
 import { createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { admitExternalWorkspaceLocked, readExternalWorkspaceState, revokeExternalWorkspaceLocked } from "../src/mcp/external-workspace-state.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
-import { createWorkspaceControlServer } from "../src/mcp/workspace-control.ts";
+import type { WorkspaceControl } from "../src/mcp/workspace-control.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import type { WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { chatgptConversationDigest } from "../src/shared/native-session-observation.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-async function runIncurOperation(
+function createChatgptDiagnosticsCli(
     codexHome: string,
-    arguments_: string[],
-    options: { readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver } = {}
-): Promise<{ readonly status: number; readonly output: string }> {
-    const chunks: string[] = [];
-    let status = 0;
-    const cli = createAutoDevelopmentCli({
+    options: {
+        readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver;
+        readonly workspaceGoals?: WorkspaceGoalOperationsContext;
+    } = {}
+): ReturnType<typeof createAutoDevelopmentCli> {
+    return createAutoDevelopmentCli({
         environment: {
             ...process.env,
             AUTODEV_AGENT_ROLE: "orchestrator",
@@ -49,6 +49,16 @@ async function runIncurOperation(
         operatorActor: "test-operator",
         ...options
     });
+}
+
+async function runIncurOperation(
+    codexHome: string,
+    arguments_: string[],
+    options: { readonly chatgptBrowserTabDriver?: () => ChatgptBrowserTabDriver } = {}
+): Promise<{ readonly status: number; readonly output: string }> {
+    const chunks: string[] = [];
+    let status = 0;
+    const cli = createChatgptDiagnosticsCli(codexHome, options);
     await cli.serve(arguments_, {
         exit: (code) => {
             status = code;
@@ -59,7 +69,6 @@ async function runIncurOperation(
     });
     return { status, output: chunks.join("") };
 }
-
 function cliValue(output: string): unknown {
     const envelope = JSON.parse(output) as { readonly data?: unknown };
     return envelope.data ?? envelope;
@@ -203,7 +212,7 @@ test("syncVerifiedEnrollmentsToAliases safely backfills pre-existing verified en
     assert.equal(list[0]?.verifiedAt, verified.verifiedAt);
 });
 
-test("diagnostics-only verification via workspace__get_goal records alias without creating a goal-tab enrollment or binding workspace", async () => {
+test("diagnostics-only verification uses the canonical Incur workspace-goal operation without creating an enrollment or binding a workspace", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-verify-mcp-"));
     const codexHome = root.path;
     const gatewayDirectory = mcpGatewayDirectory(codexHome);
@@ -213,76 +222,54 @@ test("diagnostics-only verification via workspace__get_goal records alias withou
     const aliases = createChatgptConversationAliasStore(gatewayDirectory);
     const browserTabs = createBrowserEnrollmentStore(goalsDirectory);
     const goals = createChatgptGoalStore(goalsDirectory);
-
     const uuid = uuidForIndex(202);
     const identity = "ordinary-chat-no-goal";
     const key = chatgptConversationDigest(identity);
     const verification = aliases.beginVerification(uuid);
 
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const server = createWorkspaceControlServer({
+    const control: WorkspaceControl = {
+        list: () => [],
+        resolve: () => {
+            throw new Error("no workspace");
+        },
+        get: () => null,
+        goals,
+        browserTabs,
+        conversationAliases: aliases,
+        select: () => {
+            throw new Error("should not select workspace");
+        }
+    };
+    const workspaceGoals: WorkspaceGoalOperationsContext = {
         role: "orchestrator",
-        tools: ["get_goal"],
-        conversationKey: (meta) => {
-            const raw = (meta as Record<string, unknown> | undefined)?.["openai/session"];
+        control,
+        conversationKey: (metadata) => {
+            const raw = (metadata as Record<string, unknown> | undefined)?.["openai/session"];
             return typeof raw === "string" ? chatgptConversationDigest(raw) : null;
         },
-        conversationIdentity: (meta) => {
-            const raw = (meta as Record<string, unknown> | undefined)?.["openai/session"];
+        conversationIdentity: (metadata) => {
+            const raw = (metadata as Record<string, unknown> | undefined)?.["openai/session"];
             return typeof raw === "string" ? raw : null;
-        },
-        changeWorkspace: async () => {
-            throw new Error("should not change workspace");
-        },
-        control: {
-            list: () => [],
-            resolve: () => {
-                throw new Error("no workspace");
-            },
-            get: () => null,
-            goals,
-            browserTabs,
-            conversationAliases: aliases,
-            select: () => {
-                throw new Error("should not select workspace");
-            }
         }
+    };
+    const cli = createChatgptDiagnosticsCli(codexHome, { workspaceGoals });
+
+    const result = await callIncurMcpTool(cli, "get_goal", { enrollmentChallenge: verification.challenge }, { "openai/session": identity });
+    assert.notEqual(result.isError, true);
+    const structured = result.structuredContent as Record<string, unknown>;
+    assert.equal(structured.status, "unbound");
+    assert.equal(structured.identityVerified, true);
+    assert.equal(structured.continuationTransport, "unqualified");
+
+    assert.deepEqual(resolveChatgptConversationAlias(codexHome, uuid), {
+        status: "resolved",
+        sessionId: `native:chatgpt:${key}`
     });
-    const client = new Client({ name: "test-chatgpt", version: "1.0.0" });
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    assert.equal(browserTabs.list().length, 0);
 
-    try {
-        const result = await client.callTool({
-            name: "get_goal",
-            arguments: { enrollmentChallenge: verification.challenge },
-            _meta: { "openai/session": identity }
-        });
-        assert.notEqual(result.isError, true);
-        const structured = result.structuredContent as Record<string, unknown>;
-        assert.equal(structured.status, "unbound");
-        assert.equal(structured.identityVerified, true);
-        assert.equal(structured.continuationTransport, "unqualified");
-
-        // Verified alias persisted, but ZERO goal-tab enrollment was created!
-        assert.deepEqual(resolveChatgptConversationAlias(codexHome, uuid), {
-            status: "resolved",
-            sessionId: `native:chatgpt:${key}`
-        });
-        assert.equal(browserTabs.list().length, 0);
-
-        // Single-use: replaying the same challenge fails closed.
-        const replay = await client.callTool({
-            name: "get_goal",
-            arguments: { enrollmentChallenge: verification.challenge },
-            _meta: { "openai/session": identity }
-        });
-        assert.equal(replay.isError, true);
-    } finally {
-        await client.close();
-        await server.close();
-    }
+    const replay = await callIncurMcpTool(cli, "get_goal", { enrollmentChallenge: verification.challenge }, { "openai/session": identity });
+    assert.equal(replay.isError, true);
 });
-
 test("explicit diagnostics verification submits single-use prompt and immediately unbinds the selected tab", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-chatgpt-verify-focused-"));
     const aliases = createChatgptConversationAliasStore(root.path);
@@ -497,19 +484,28 @@ test("Control API conversation verification uses the canonical operator-scoped I
         assert.equal(result.browserConversationId, uuid);
         assert.equal(result.prompt, diagnosticsVerificationPrompt(String(result.challenge)));
 
-        const legacyPath = "/control/mcp-gateway/conversation-verification";
-        const legacyRequest = authedRequest(
-            "POST",
-            legacyPath,
-            {
-                authorization: `Bearer ${operatorToken}`,
-                "x-autodev-actor": "autodev-local"
+        const mcpConversationId = uuidForIndex(506);
+        const mcpCli = createAutoDevelopmentCli({
+            environment: {
+                ...process.env,
+                AUTODEV_AGENT_ROLE: "orchestrator",
+                AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+                AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+                AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-chatgpt-verification-mcp-test",
+                CODEX_HOME: codexHome
             },
-            { conversationId: uuid }
-        );
-        const legacyResponse = responseRecorder();
-        assert.equal(await didHandleControlApiRequest(legacyRequest, legacyResponse, legacyPath, { codexHome }), true);
-        assert.equal(legacyResponse.statusCode, 404, "the superseded route is removed");
+            operatorActor: "autodev-local"
+        });
+        const mcpResult = await callIncurMcpTool(mcpCli, "begin-chatgpt-conversation-verification", {
+            conversationId: mcpConversationId
+        });
+        assert.notEqual(mcpResult.isError, true);
+        const mcpData = mcpResult.structuredContent ?? JSON.parse(mcpResult.content?.find((block) => typeof block.text === "string")?.text ?? "null");
+        assert.ok(typeof mcpData === "object" && mcpData !== null && !Array.isArray(mcpData));
+        const verified = mcpData as Record<string, unknown>;
+        assert.equal(verified.mode, "manual");
+        assert.equal(verified.browserConversationId, mcpConversationId);
+        assert.equal(verified.prompt, diagnosticsVerificationPrompt(String(verified.challenge)));
     } finally {
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;

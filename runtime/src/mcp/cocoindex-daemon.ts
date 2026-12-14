@@ -22,7 +22,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCocoIndexBinary } from "../shared/executables.ts";
-import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
+import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 
 const DEFAULT_POLL_INTERVAL_MS = 200;
 const DEFAULT_START_TIMEOUT_MS = 30_000;
@@ -135,7 +135,7 @@ export function createCocoIndexDaemonSupervisor(
     options: CocoIndexDaemonSupervisorOptions = {}
 ): CocoIndexDaemonSupervisor {
     const resolveBinary = options.resolveBinary ?? resolveCocoIndexBinary;
-    const isListening = options.isListening ?? isUnixSocketListening;
+    const isListening = options.isListening ?? isIpcEndpointListening;
     const spawnProcess = options.spawnProcess ?? spawn;
     const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     const startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;

@@ -9,7 +9,6 @@ import {
     assertPlaytestSessionReviewHasEvidence,
     CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     controlApiPlaytestingActiveRunsOperationOutputSchema,
-    controlApiPlaytestingCapabilitiesOperationOutputSchema,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingRunCancellationResponseSchema,
     controlApiPlaytestingRunRequestLookupResponseSchema,
@@ -697,7 +696,7 @@ function hasValidCorePageRows(resource: "episodes" | "findings", page: { readonl
     }).success;
 }
 
-export const playtestCapabilitiesOutputSchema = controlApiPlaytestingCapabilitiesOperationOutputSchema;
+
 
 export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> = controlApiPlaytestingRunStartedResponseSchema
     .unwrap()
@@ -1189,4 +1188,4 @@ export const playtestCohortMixShiftOutputSchema = z.object({
     nextCursor: readonlyArray(z.string().nullable())
 });
 
-export { controlApiPlaytestingEpisodeDetailResponseSchema as playtestEpisodeReadOutputSchema } from "@simulatorlife/autodev-core";
+export { controlApiPlaytestingCapabilitiesOperationOutputSchema as playtestCapabilitiesOutputSchema,controlApiPlaytestingEpisodeDetailResponseSchema as playtestEpisodeReadOutputSchema } from "@simulatorlife/autodev-core";

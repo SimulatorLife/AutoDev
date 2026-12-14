@@ -18,11 +18,9 @@ refreshed provider state is authoritative.
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { isProvidersReturnPath, providersPath } from "../../../../../src/lib/routes.ts";
-import { readControlApiConfig, updateProviderHost } from "../../../../../src/lib/server/control-api.ts";
-import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
-import { mutationFailure, redirectTo, runtimeRejection } from "../../../../../src/lib/server/mutation-rejection.ts";
+import { updateProviderHost } from "../../../../../src/lib/server/control-api.ts";
+import { CONTROL_TARGET_SEGMENT_PATTERN, handleControlFormMutation } from "../../../../../src/lib/server/form-mutation.ts";
 
-const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const HOST_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
 const DEFAULT_HOST = "default";
 const MAX_FORM_BODY_BYTES = 2048;
@@ -32,28 +30,20 @@ const ROUTE = "/api/providers/[provider]/host";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function POST(request: NextRequest, context: { params: Promise<{ provider: string }> }): Promise<NextResponse> {
-    const failed = mutationFailure(ROUTE, providersPath());
-    if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
-
-    const { provider } = await context.params;
-    if (!PROVIDER_ID_PATTERN.test(provider)) return failed({ cause: "invalid_target" });
-    const resource = `providers/${provider}/host`;
-
-    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-    if (!form) return failed({ cause: "invalid_body" });
-
-    const returnTo = form.get("returnTo");
-    if (!isProvidersReturnPath(returnTo)) return failed({ cause: "invalid_return_path" });
-    const host = form.get("host");
-    if (host === null || !HOST_ID_PATTERN.test(host) || form.get("provider") !== provider) {
-        return failed({ cause: "invalid_fields", resource }, returnTo);
-    }
-
-    const config = readControlApiConfig();
-    if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
-
-    const result = await updateProviderHost({ provider, host: host === DEFAULT_HOST ? null : host }, config);
-    if (result.kind === "ok") return redirectTo(returnTo);
-    return failed({ ...runtimeRejection(result), resource }, returnTo);
+export function POST(request: NextRequest, context: { params: Promise<{ provider: string }> }): Promise<NextResponse> {
+    return handleControlFormMutation(request, context.params, {
+        route: ROUTE,
+        defaultReturnTo: providersPath(),
+        isReturnPath: isProvidersReturnPath,
+        maxBodyBytes: MAX_FORM_BODY_BYTES,
+        resolveTarget: ({ provider }) => (CONTROL_TARGET_SEGMENT_PATTERN.test(provider) ? `providers/${provider}/host` : null),
+        parseForm: (form, { provider }) => {
+            const host = form.get("host");
+            if (host === null || !HOST_ID_PATTERN.test(host) || form.get("provider") !== provider) {
+                return { ok: false };
+            }
+            return { ok: true, payload: { provider, host: host === DEFAULT_HOST ? null : host } };
+        },
+        execute: updateProviderHost
+    });
 }

@@ -35,10 +35,10 @@ import {
 
 import {
     isRuntimeSourceGenerationName,
+    isRuntimeSourceGenerationNameMatchingTree,
     readVerifiedRuntimeRelease,
     resolveRuntimeWorkerRelease,
     runtimeSourceGenerationName,
-    isRuntimeSourceGenerationNameMatchingTree,
     type RuntimeSourceTree
 } from "../../runtime/src/shared/runtime-source-release.ts";
 import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
@@ -50,7 +50,8 @@ function codexHome(): string {
 }
 
 function makeCodexHomeWritable(directory: string): void {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
         if (entry.isDirectory()) makeCodexHomeWritable(path.join(directory, entry.name));
     }
     chmodSync(directory, 0o755);

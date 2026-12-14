@@ -28,7 +28,7 @@ import {
     type RuntimeWorkerRelease
 } from "../shared/runtime-source-release.ts";
 import { runCommandSync } from "../shared/subprocess.ts";
-import { isUnixSocketListening } from "../shared/unix-socket-ownership.ts";
+import { isIpcEndpointListening } from "../shared/unix-socket-ownership.ts";
 import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path.ts";
 import { buildConsole } from "./console-build.ts";
 import { LABEL_AUTODEV_CONSOLE as CONSOLE_SERVICE_LABEL, resolveConsolePort } from "./console-ensure.ts";
@@ -360,7 +360,7 @@ function defaultDependencies(options: ServiceRestartOptions): ServiceRestartDepe
             // Check the stable ingress independently from its active worker.
             // An HTTP-ready old ingress must not suppress required IPC repair.
             const expectedSocket = resolveXacpxOrchestrationSocketPath(restartOptions.codexHome, {});
-            const maintenance = await assessRouterIngress(status, expectedSocket, routerSharedStateSocketPath(controlSocket), isUnixSocketListening);
+            const maintenance = await assessRouterIngress(status, expectedSocket, routerSharedStateSocketPath(controlSocket), isIpcEndpointListening);
             if (maintenance !== "compatible") {
                 writeErrorLine(
                     maintenance === "newer-contract"

@@ -238,3 +238,46 @@ test("live feed recorder drops non-positive durations and trims text fields", ()
     // can distinguish "zero" from "unknown" rather than collapsing both into `—`.
     assert.equal(event?.status, 0);
 });
+
+test("live feed recorder preserves chronological and reversed order across ring wrap-around and clear", () => {
+    const feed = new LiveFeedRecorder(3);
+    for (let index = 1; index <= 5; index += 1) {
+        const recorded = feed.record({
+            category: "tools",
+            type: "tool_executed",
+            summary: `event-${index}`,
+            timestamp: `2026-09-27T14:00:0${index}.000Z`,
+            agent: `agent-${index}`
+        });
+        assert.equal(recorded.agent, `agent-${index}`);
+    }
+
+    assert.deepEqual(
+        feed.getRecentEvents(false).map((event) => event.summary),
+        ["event-3", "event-4", "event-5"]
+    );
+    assert.deepEqual(
+        feed.getRecentEvents(true, true).map((event) => [event.summary, event.agent]),
+        [
+            ["event-5", "agent-5"],
+            ["event-4", "agent-4"],
+            ["event-3", "agent-3"]
+        ]
+    );
+    const firstPublic = feed.getRecentEvents(false)[0];
+    assert.ok(firstPublic);
+    assert.equal("agent" in firstPublic, false);
+
+    feed.clear();
+    assert.deepEqual(feed.getRecentEvents(), []);
+    feed.record({
+        category: "routing",
+        type: "routing.selected",
+        summary: "after-clear",
+        timestamp: "2026-09-27T14:00:10.000Z"
+    });
+    assert.deepEqual(
+        feed.getRecentEvents(false).map((event) => event.summary),
+        ["after-clear"]
+    );
+});

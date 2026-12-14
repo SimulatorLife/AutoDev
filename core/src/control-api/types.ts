@@ -237,7 +237,6 @@ export {
     type ControlApiModelsResponse,
     controlApiModelsResponseSchema
 } from "./models.ts";
-export { CONTROL_API_OPERATIONS_PATH } from "./operations.ts";
 export {
     approvalPolicySchema,
     CONTROL_API_PERMISSIONS_OPERATION_NAME,
@@ -271,10 +270,9 @@ export {
     CONTROL_API_PLAYTESTING_RUN_STATES,
     CONTROL_API_PLAYTESTING_RUN_STATUS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID,
     type ControlApiPlaytestingActiveRunsOperationOutput,
-    type ControlApiPlaytestingActiveRunsResponse,
     controlApiPlaytestingActiveRunsOperationOutputSchema,
+    type ControlApiPlaytestingActiveRunsResponse,
     controlApiPlaytestingActiveRunsResponseSchema,
     type ControlApiPlaytestingAnalysesResponse,
     controlApiPlaytestingAnalysesResponseSchema,
@@ -286,9 +284,9 @@ export {
     controlApiPlaytestingAnalystRunSchema,
     type ControlApiPlaytestingCancellationReason,
     controlApiPlaytestingCancellationReasonSchema,
-    controlApiPlaytestingCapabilitiesPreflightSchema,
     type ControlApiPlaytestingCapabilitiesOperationOutput,
     controlApiPlaytestingCapabilitiesOperationOutputSchema,
+    controlApiPlaytestingCapabilitiesPreflightSchema,
     type ControlApiPlaytestingCapabilitiesResponse,
     controlApiPlaytestingCapabilitiesResponseSchema,
     type ControlApiPlaytestingCapabilityReason,
@@ -354,8 +352,6 @@ export {
     controlApiPlaytestingVisualAssignmentSchema,
     type ControlApiPlaytestingVisualTargetReadiness,
     controlApiPlaytestingVisualTargetReadinessSchema,
-    type ControlApiPlaytestingWindowResponse,
-    controlApiPlaytestingWindowResponseSchema,
     isControlApiPlaytestingRunState,
     PLAYTEST_CAPABILITY_REVISION_PATTERN,
     PLAYTEST_ENTITY_ID_PATTERN,
@@ -578,6 +574,7 @@ export {
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    CONTROL_API_WORKSPACES_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_SCHEMA_ID,
     CONTROL_API_WORKSPACE_PATCH_SCHEMA_ID,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
@@ -635,3 +632,13 @@ export {
     workspaceVisualPlaytestTargetsListInputSchema,
     workspaceVisualPlaytestTargetsListOutputSchema
 } from "./workspaces.ts";
+
+/**
+The mount path of the Control API's Incur operation gateway.
+
+The Runtime serves its first-party operations under this prefix, and the
+Console reaches them by the same path. It is a contract between the two, so
+Core owns it: a caller that only knows the Control API contract must not
+depend on the Runtime module that serves it.
+*/
+export const CONTROL_API_OPERATIONS_PATH = "/control/operations";

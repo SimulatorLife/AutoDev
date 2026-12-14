@@ -13,6 +13,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { CONTROL_API_CONTRACT, CONTROL_API_CONTRACT_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 import { Cli, Openapi, z } from "incur";
 
+import type { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -184,6 +185,110 @@ test("authenticated Incur operations traverse the Control API over loopback HTTP
     const mcpContract = await client.callTool({ name: CONTROL_API_CONTRACT_OPERATION_NAME, arguments: {} });
     assert.notEqual(mcpContract.isError, true, "a real Streamable HTTP MCP client can call the contract operation");
     assert.ok(hasTextContent(mcpContract.content));
+});
+
+test("Streamable HTTP MCP keeps operator-only execution behind the authenticated gateway", { timeout: 10_000 }, async (t) => {
+    const restoreEnvironment = setControlApiEnvironment();
+    let mutationCalls = 0;
+    const cli = Cli.create("operation-transport-mcp-policy-test", {
+        mcp: { tools: { discovery: "direct" } }
+    }).command("restricted-mutation", {
+        description: "A test mutation guarded by the authenticated Control API.",
+        options: z.object({ value: z.string().min(1) }).strict(),
+        output: z.object({ value: z.string() }).strict(),
+        mcp: { annotations: { readOnlyHint: false } },
+        run: ({ options }) => {
+            mutationCalls += 1;
+            return { value: options.value };
+        }
+    });
+
+    let server: LoopbackServer;
+    try {
+        server = await startLoopbackServer(async (request, response, pathname) =>
+            (await didHandleControlApiRequest(request, response, pathname, {
+                repositoryRoot: REPOSITORY_ROOT,
+                // This synthetic command isolates gateway policy from the production operation inventory.
+                operationsCliFactory: () => cli as unknown as ReturnType<typeof createAutoDevelopmentCli>
+            }))
+                ? "handled"
+                : "unhandled"
+        );
+    } catch (error) {
+        restoreEnvironment();
+        throw error;
+    }
+
+    const operatorClient = new Client({ name: "operation-transport-mcp-operator-test", version: "1.0.0" });
+    const operatorTransport = new StreamableHTTPClientTransport(new URL(`${server.url}${CONTROL_API_OPERATIONS_PATH}/mcp`), {
+        requestInit: {
+            headers: {
+                authorization: `Bearer ${SERVICE_TOKEN}`,
+                "x-autodev-actor": OPERATOR
+            }
+        }
+    });
+    const viewerClient = new Client({ name: "operation-transport-mcp-viewer-test", version: "1.0.0" });
+    const viewerTransport = new StreamableHTTPClientTransport(new URL(`${server.url}${CONTROL_API_OPERATIONS_PATH}/mcp`), {
+        requestInit: {
+            headers: {
+                authorization: `Bearer ${SERVICE_TOKEN}`,
+                "x-autodev-actor": VIEWER
+            }
+        }
+    });
+    t.after(async () => {
+        try {
+            await closeQuietly(() => operatorClient.close());
+            await closeQuietly(() => operatorTransport.close());
+            await closeQuietly(() => viewerClient.close());
+            await closeQuietly(() => viewerTransport.close());
+        } finally {
+            try {
+                await server.close();
+            } finally {
+                restoreEnvironment();
+            }
+        }
+    });
+
+    await operatorClient.connect(operatorTransport);
+    const operatorTools = await operatorClient.listTools();
+    assert.ok(operatorTools.tools.some((tool) => tool.name === "restricted-mutation"));
+    const operatorCall = await operatorClient.callTool({
+        name: "restricted-mutation",
+        arguments: { value: "accepted" }
+    });
+    assert.notEqual(operatorCall.isError, true, "an operator can execute the operation through Streamable HTTP MCP");
+    assert.equal(mutationCalls, 1);
+
+    const viewerHeaders = {
+        authorization: `Bearer ${SERVICE_TOKEN}`,
+        "x-autodev-actor": VIEWER,
+        "content-type": "application/json"
+    };
+    const viewerHttpMutation = await fetch(`${server.url}${CONTROL_API_OPERATIONS_PATH}/restricted-mutation`, {
+        method: "POST",
+        headers: viewerHeaders,
+        body: JSON.stringify({ value: "blocked over HTTP" })
+    });
+    assert.equal(viewerHttpMutation.status, 403, "the same operation is denied over authenticated HTTP");
+    assert.equal(mutationCalls, 1, "HTTP denial happens before the operation handler runs");
+
+    await viewerClient.connect(viewerTransport);
+    const viewerTools = await viewerClient.listTools();
+    assert.ok(viewerTools.tools.some((tool) => tool.name === "restricted-mutation"));
+    try {
+        const viewerCall = await viewerClient.callTool({
+            name: "restricted-mutation",
+            arguments: { value: "blocked over MCP" }
+        });
+        assert.equal(viewerCall.isError, true, "an MCP viewer sees the operation denial as a tool error");
+    } catch (error) {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /autodev_control_api_forbidden/u, "the authenticated MCP gateway reports the viewer denial");
+    }
+    assert.equal(mutationCalls, 1, "MCP denial happens before the operation handler runs");
 });
 
 test("didHandleControlApiRequest authenticates before injecting a test Incur stream and cancels it on disconnect", { timeout: 10_000 }, async (t) => {

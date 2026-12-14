@@ -2,15 +2,14 @@
 Canonical Incur operations for conversation-scoped workspace goals.
 
 The gateway supplies authenticated workspace control, the role, trusted MCP
-conversation metadata, and lifecycle hooks. These definitions power the root
-CLI, MCP, and HTTP surfaces.
+conversation metadata, and lifecycle hooks. Mount these definitions in the root
+CLI and workspace MCP gateway only when that trusted context is available. The
+global Control API omits them because it cannot supply trusted conversation identity.
 */
 import path from "node:path";
 
 import { Cli } from "incur";
 
-import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
-import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 import {
     type BrowserEnrollmentStore,
     type BrowserTabEnrollment,
@@ -19,6 +18,7 @@ import {
     type HeldGoalEnrollmentResult
 } from "../mcp/chatgpt-browser-enrollments.ts";
 import { type ChatgptBrowserTabDriver, type ChatgptTurnState, isChatgptTabGone, isChatgptTabUnavailable } from "../mcp/chatgpt-browser-turns.ts";
+import { GOAL_UI_HTML, GOAL_UI_URI } from "../mcp/chatgpt-goal-ui.ts";
 import {
     canRequestGoalCompletion,
     type ChatgptGoal,
@@ -33,10 +33,10 @@ import {
     chatgptGoalStartToolInputSchema,
     type ChatgptGoalStore,
     type ChatgptGoalUpdateOptions,
-    GOAL_CONTINUATION_PERMIT_LIMIT,
-    GOAL_CONTINUE_TOOL,
     chatgptGoalUpdateToolInputSchema,
     computeGoalRemainingBudget,
+    GOAL_CONTINUATION_PERMIT_LIMIT,
+    GOAL_CONTINUE_TOOL,
     requestContinuationInputSchema,
     requestContinuationOutputSchema,
     summarizeGoalEvidence,
@@ -45,7 +45,8 @@ import {
 import type { WorkspaceRevisionObservation } from "../mcp/command-input-revision.ts";
 import type { CommandInputObservationFailure, ExcludedInput } from "../mcp/commands-catalogue.ts";
 import type { InspectWorkspaceScopeActivity, WorkspaceControl, WorkspaceScopeActivity } from "../mcp/workspace-control.ts";
-import { GOAL_UI_HTML, GOAL_UI_URI } from "../mcp/chatgpt-goal-ui.ts";
+import { declaredDelegatedRoleNames } from "../shared/execution-contract.ts";
+import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 
 const READ_ONLY_MCP_ANNOTATIONS = {
     readOnlyHint: true,
@@ -74,7 +75,9 @@ export const WORKSPACE_GOAL_TOOL_NAMES = [GET_GOAL_TOOL, SET_GOAL_TOOL, UPDATE_G
 export interface WorkspaceGoalOperationsContext {
     readonly role: string;
     readonly control: WorkspaceControl;
-    /** Resolves platform-provided or authenticated request metadata only. */
+    /**
+    Resolves platform-provided or authenticated request metadata only.
+    */
     readonly conversationKey: (metadata: unknown) => string | null;
     readonly conversationIdentity?: (metadata: unknown) => string | null;
     readonly browserDriver?: ChatgptBrowserTabDriver;
@@ -86,9 +89,13 @@ export interface WorkspaceGoalOperationsContext {
         excludedInputs: readonly ExcludedInput[]
     ) => Promise<WorkspaceRevisionObservation>;
     readonly requestGoalEnrollment?: (request: GoalEnrollmentRequest) => Promise<HeldGoalEnrollmentResult>;
-    /** True only when the app-only continuation bridge is granted. */
+    /**
+    True only when the app-only continuation bridge is granted.
+    */
     readonly continuationWidget?: boolean;
-    /** Authenticated HTTP context when the invocation is not MCP. */
+    /**
+    Authenticated HTTP context when the invocation is not MCP.
+    */
     readonly metadataForRequest?: (request: Request) => unknown;
 }
 
@@ -418,12 +425,12 @@ async function requestEnrollment(
             registeredWorkspace
         });
         return { ...result, enrollment: enrollmentStatus(held) };
-    } catch (cause) {
+    } catch (error) {
         return {
             ...result,
             enrollmentError:
                 "The goal is registered and work may proceed, but automatic browser enrollment could not be prepared: " +
-                (cause instanceof Error ? cause.message : "unknown error").slice(0, 500)
+                (error instanceof Error ? error.message : "unknown error").slice(0, 500)
         };
     }
 }
@@ -486,24 +493,25 @@ function callHandler<T>(
 ): Promise<T> {
     return Promise.resolve()
         .then(operation)
-        .catch((cause: unknown) => {
-            if (signal?.aborted) throw cause;
+        .catch((error_: unknown) => {
+            if (signal?.aborted) throw error_;
             return error({
                 code: "autodev_goal_operation_failed",
-                message: cause instanceof Error ? cause.message : "The workspace goal operation failed."
+                message: error_ instanceof Error ? error_.message : "The workspace goal operation failed."
             });
         });
 }
 
 /**
-Build the canonical conversation-scoped goal commands. The root Incur CLI
-mounts this child CLI, and the authenticated gateway serves the same instance
-through Cli.fetch().
+Build canonical conversation-scoped goal commands. Callers mount this child
+CLI only with a trusted WorkspaceGoalOperationsContext. The workspace MCP
+gateway serves the Incur definitions to clients through Cli.fetch().
 */
 export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsContext): Cli.Cli {
-    const continuationWidget = context?.continuationWidget === true;
+    const isContinuationWidget = context?.continuationWidget === true;
     let cli: Cli.Cli = Cli.create(WORKSPACE_GOAL_SERVER, {
-        description: "Read and update the authenticated conversation's workspace goal."
+        description: "Read and update the authenticated conversation's workspace goal.",
+        mcp: { tools: { discovery: "direct" } }
     }).app("goal-ui", {
         uri: GOAL_UI_URI,
         title: "AutoDev goal continuation and browser enrollment",
@@ -542,7 +550,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                         continuationTransport: active.control.browserTabs?.verifiedFor(conversationKey, active.role)
                             ? ("enrolled_browser_tab" as const)
                             : ("unqualified" as const),
-                        userConfirmedContinuation: continuationWidget ? ("configured" as const) : ("unavailable" as const),
+                        userConfirmedContinuation: isContinuationWidget ? ("configured" as const) : ("unavailable" as const),
                         ...(isIdentityVerified && { identityVerified: true }),
                         ...(goalEnrollment && { goalEnrollment })
                     };
@@ -614,7 +622,10 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                         beforeAssignment: (key) => active.control.goals.assertUnboundRegistration(key, input.expectedRevision)
                     });
                     const result = active.control.goals.set(scope, input);
-                    if (active.control.browserTabs?.verifiedFor(conversationKey, active.role) || (allowUserConfirmedFallback && continuationWidget)) {
+                    if (
+                        active.control.browserTabs?.verifiedFor(conversationKey, active.role) ||
+                        (allowUserConfirmedFallback && isContinuationWidget)
+                    ) {
                         return chatgptGoalStartOutputSchema.parse(result);
                     }
                     if (!result.goalId) {
@@ -732,9 +743,9 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                     if (activation && store && identity && enrollmentId) {
                         try {
                             store.cancelPendingActivation(conversationKey, active.role, identity, enrollmentId, activation.input.expectedRevision);
-                        } catch (cause) {
+                        } catch (error_) {
                             const verified = store.list().find((entry) => entry.id === enrollmentId && entry.status === "verified");
-                            if (verified?.activation?.conversationIdentity !== identity) throw cause;
+                            if (verified?.activation?.conversationIdentity !== identity) throw error_;
                             settleEnrolledGoalRegistration(active.control, verified);
                         }
                     }
@@ -745,7 +756,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
     });
 
     cli = cli.command(GOAL_CONTINUE_TOOL.replaceAll("_", "-"), {
-        description: continuationWidget
+        description: isContinuationWidget
             ? "Prepare one bounded single-flight continuation after checking budgets, workspace activity and reconciliation state. The user confirms it through the goal widget. An enrolled browser tab continues automatically after this turn and does not reserve a second dispatch."
             : "Report that user-confirmed continuation is unavailable on this surface. It issues no reservation.",
         options: registerAutoDevelopmentOperationPolicy(requestContinuationInputSchema, { requiredRole: "operator" }),
@@ -753,7 +764,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
         mcp: {
             name: GOAL_CONTINUE_TOOL,
             annotations: MUTATION_MCP_ANNOTATIONS,
-            ...(continuationWidget && { app: "goal-ui" })
+            ...(isContinuationWidget && { app: "goal-ui" })
         },
         run: ({ options, error, mcp, request }) =>
             callHandler(
@@ -780,7 +791,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                     const { expectedRevision, mode, providerBlockedReason } = options;
                     const shouldInspect = isContinuationActivityInspectable(
                         mode,
-                        continuationWidget,
+                        isContinuationWidget,
                         initial.goal,
                         initial.revision,
                         expectedRevision
@@ -788,10 +799,10 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                     const activity = shouldInspect ? await inspectCurrentScopeActivity(active, scope, metadata) : undefined;
                     const current = shouldInspect ? active.control.goals.get(scope) : initial;
                     const permits = active.control.goals.continuationPermits;
-                    const isPermitCapacityExhausted = mode === "user_confirmed" && continuationWidget && !permits.hasCapacity(scope);
-                    const transport = isPermitCapacityExhausted ? "unavailable" : continuationWidget ? "user_confirmed_only" : "unavailable";
+                    const isPermitCapacityExhausted = mode === "user_confirmed" && isContinuationWidget && !permits.hasCapacity(scope);
+                    const transport = isPermitCapacityExhausted ? "unavailable" : isContinuationWidget ? "user_confirmed_only" : "unavailable";
                     const attempt = current.goal?.inFlightDispatch;
-                    const unclaimableDispatchId = findUnclaimableDispatchId(mode, continuationWidget, attempt, scope, permits);
+                    const unclaimableDispatchId = findUnclaimableDispatchId(mode, isContinuationWidget, attempt, scope, permits);
                     const outcome = active.control.goals.beginContinuationDispatch(scope, {
                         mode,
                         expectedRevision,

@@ -18,12 +18,12 @@ import {
 import {
     defaultPlaytestingRepositoryReadiness,
     didHandlePlaytestingControlApiRequest,
-    startDefaultPlaytestingRepositoryWarmup,
-    type PlaytestingControlRepository
+    type PlaytestingControlRepository,
+    startDefaultPlaytestingRepositoryWarmup
 } from "../src/control-api/playtesting.ts";
-import type { PlaytestingCapabilitiesOptions } from "../src/playtesting/capabilities.ts";
 import { didHandleControlApiRequest, warmupDefaultPlaytestingRepository } from "../src/control-api/request-handler.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
+import type { PlaytestingCapabilitiesOptions } from "../src/playtesting/capabilities.ts";
 import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
 import { isOneJevLocalVisualPolicyAvailable, resetOneJevLocalPolicyAvailabilityCache } from "../src/playtesting/onejev-local-policy.ts";
 import {
@@ -68,12 +68,11 @@ function batchLaunch(input: {
     };
 }
 
-
 const WORKSPACE = "fixture/game";
 
-function request(method: string, url: string): IncomingMessage {
+function request(url: string): IncomingMessage {
     return Object.assign(Readable.from([]), {
-        method,
+        method: "GET",
         url,
         headers: { host: "127.0.0.1" }
     }) as IncomingMessage;
@@ -123,7 +122,7 @@ async function call(
 }> {
     const response = responseRecorder();
     await didHandlePlaytestingControlApiRequest(
-        request("GET", url),
+        request(url),
         response as unknown as ServerResponse,
         new URL(url, "http://127.0.0.1").pathname,
         { actor: "console-viewer", role: "viewer" },
@@ -136,10 +135,10 @@ async function call(
     };
 }
 
-function runRequest(method: string, url: string, body?: unknown): IncomingMessage {
+function runRequest(url: string, body?: unknown): IncomingMessage {
     const chunks = body === undefined ? [] : [JSON.stringify(body)];
     return Object.assign(Readable.from(chunks), {
-        method,
+        method: "POST",
         url,
         headers:
             body === undefined
@@ -600,7 +599,7 @@ test("capabilities expose approved visual targets without claiming an uninstalle
     assert.ok(unavailableModes["autonomous-visual"].reasons.some((reason) => reason.code === "visual-target-store-unavailable"));
 });
 
-test("default workspace-scoped Playtesting reads share and reuse schema initialization", async (t) => {
+test("default Playtesting media reads share and reuse schema initialization", async (t) => {
     let isFailSchemaInitialization = true;
     const clickHouseCalls: { query: string; workspaceId: string | null }[] = [];
     t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
@@ -617,10 +616,10 @@ test("default workspace-scoped Playtesting reads share and reuse schema initiali
     });
 
     const callDefaultRepository = async () => {
-        const url = `/control/playtesting/reviews?workspaceId=${encodeURIComponent(WORKSPACE)}`;
+        const url = `/control/playtesting/episodes/episode-1/media/frame-1?workspaceId=${encodeURIComponent(WORKSPACE)}`;
         const response = responseRecorder();
         await didHandlePlaytestingControlApiRequest(
-            request("GET", url),
+            request(url),
             response as unknown as ServerResponse,
             new URL(url, "http://127.0.0.1").pathname,
             { actor: "console-viewer", role: "viewer" },
@@ -654,21 +653,14 @@ test("default workspace-scoped Playtesting reads share and reuse schema initiali
 
     const reviews = await callDefaultRepository();
 
-    assert.equal(reviews.status, 200);
+    assert.equal(reviews.status, 404);
+    assert.equal((reviews.body.error as { code: string }).code, "autodev_control_playtesting_frame_not_found");
     const schemaCalls = clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim()));
     assert.ok(schemaCalls.length > 0, "the explicit retry provisions the Data schema");
-    const workspaceReads = clickHouseCalls.filter(
-        (statement) =>
-            /^SELECT/iu.test(statement.query.trim()) &&
-            !statement.query.includes("JSONExtractString(payload_json, 'schema')") &&
-            /playtest_/iu.test(statement.query)
-    );
-    assert.ok(workspaceReads.length > 0);
-    assert.ok(workspaceReads.every((statement) => statement.workspaceId === WORKSPACE));
-
     const schemaCallCount = schemaCalls.length;
     const repeated = await callDefaultRepository();
-    assert.equal(repeated.status, 200);
+    assert.equal(repeated.status, 404);
+    assert.equal((repeated.body.error as { code: string }).code, "autodev_control_playtesting_frame_not_found");
     assert.equal(
         clickHouseCalls.filter((statement) => /^(?:CREATE TABLE|ALTER TABLE)/iu.test(statement.query.trim())).length,
         schemaCallCount,
@@ -857,17 +849,13 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             session
         );
         const capabilityRevision = String(capabilities.body.capabilityRevision);
-        const scopedRequest = runRequest(
-            "POST",
-            "/control/operations/playtesting/run",
-            {
-                launchRequest: batchLaunch({
-                    workspaceId: WORKSPACE,
-                    capabilityRevision,
-                    assignments: [{ scenario: "tutorial", policy: "random", seed: "scoped-token-seed" }]
-                })
-            }
-        );
+        const scopedRequest = runRequest("/control/operations/playtesting/run", {
+            launchRequest: batchLaunch({
+                workspaceId: WORKSPACE,
+                capabilityRevision,
+                assignments: [{ scenario: "tutorial", policy: "random", seed: "scoped-token-seed" }]
+            })
+        });
         scopedRequest.headers = {
             host: "127.0.0.1",
             authorization: "Bearer scoped-playtest-secret",
@@ -889,7 +877,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             taskId: "analysis-task-1",
             runId: "analysis-run-1"
         };
-        const analystRequest = runRequest("POST", "/control/operations/playtesting/dispatchCrossSessionReview", {
+        const analystRequest = runRequest("/control/operations/playtesting/dispatchCrossSessionReview", {
             workspaceId: WORKSPACE,
             episodeIds: ["episode-1"]
         });
@@ -912,7 +900,7 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
         assert.equal(analystResponse.statusCode, 401);
         assert.equal(delegatedCalls.filter((entry) => (entry as { operation?: string }).operation === "start").length, 1);
 
-        const consoleDispatchRequest = runRequest("POST", "/control/operations/playtesting/dispatchCrossSessionReview", {
+        const consoleDispatchRequest = runRequest("/control/operations/playtesting/dispatchCrossSessionReview", {
             workspaceId: WORKSPACE,
             episodeIds: ["episode-1"]
         });
@@ -947,16 +935,12 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             }
         );
 
-        const analystCannotUseRunnerCredential = runRequest(
-            "POST",
-            "/control/operations/playtesting/run",
-            {
-                launchRequest: batchLaunch({
-                    workspaceId: WORKSPACE,
-                    assignments: [{ scenario: "tutorial", policy: "random", seed: "analyst-run-denied" }]
-                })
-            }
-        );
+        const analystCannotUseRunnerCredential = runRequest("/control/operations/playtesting/run", {
+            launchRequest: batchLaunch({
+                workspaceId: WORKSPACE,
+                assignments: [{ scenario: "tutorial", policy: "random", seed: "analyst-run-denied" }]
+            })
+        });
         analystCannotUseRunnerCredential.headers = {
             host: "127.0.0.1",
             authorization: "Bearer analyst-scoped-secret",
@@ -974,11 +958,13 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             }
         );
         assert.equal(analystRunDenied.statusCode, 401);
-        assert.equal(delegatedCalls.length, 5);
+        assert.deepEqual(
+            delegatedCalls.map((entry) => (entry as { operation?: string }).operation),
+            ["capabilities", "start", "analyst-dispatch"]
+        );
 
         const missingSessionResponse = responseRecorder();
         const missingSessionRequest = runRequest(
-            "POST",
             "/control/playtesting/runs",
             batchLaunch({
                 workspaceId: WORKSPACE,
@@ -995,18 +981,17 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             playtestingRunControl: runControlFixture(delegatedCalls)
         });
         assert.equal(missingSessionResponse.statusCode, 401);
-        assert.equal(delegatedCalls.length, 5);
-
-        const escalatedSessionRequest = runRequest(
-            "POST",
-            "/control/operations/playtesting/run",
-            {
-                launchRequest: batchLaunch({
-                    workspaceId: WORKSPACE,
-                    assignments: [{ scenario: "tutorial", policy: "random", seed: "escalated-role" }]
-                })
-            }
+        assert.deepEqual(
+            delegatedCalls.map((entry) => (entry as { operation?: string }).operation),
+            ["capabilities", "start", "analyst-dispatch"]
         );
+
+        const escalatedSessionRequest = runRequest("/control/operations/playtesting/run", {
+            launchRequest: batchLaunch({
+                workspaceId: WORKSPACE,
+                assignments: [{ scenario: "tutorial", policy: "random", seed: "escalated-role" }]
+            })
+        });
         escalatedSessionRequest.headers = {
             host: "127.0.0.1",
             authorization: "Bearer scoped-playtest-secret",
@@ -1019,7 +1004,10 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
             playtestingRunControl: runControlFixture(delegatedCalls)
         });
         assert.equal(escalated.statusCode, 403);
-        assert.equal(delegatedCalls.length, 5);
+        assert.deepEqual(
+            delegatedCalls.map((entry) => (entry as { operation?: string }).operation),
+            ["capabilities", "start", "analyst-dispatch"]
+        );
 
         const forbiddenSurface = responseRecorder();
         await didHandleControlApiRequest(
@@ -1054,64 +1042,6 @@ test("Playtesting run credentials cannot authorize cross-session analysis", asyn
     }
 });
 
-
-test("episode windows are workspace-bound, integrity-checked, and step-filtered", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-window-"));
-    try {
-        const store = new PlaytestArtifactStore({
-            workspaceId: WORKSPACE,
-            rootDirectory: root
-        });
-        const written = store.writeWindow({
-            entries: [
-                { type: "step", step: 0, actionId: "advance" },
-                { type: "event", event: { step: 1, eventId: "event-1" } },
-                { type: "step", step: 8, actionId: "finish" }
-            ]
-        });
-        const episode = {
-            episodeId: "episode-window",
-            trace: { kind: "replay-segment", id: written.reference.artifactId }
-        };
-        const repository = readRepository({
-            getEpisode: async () => episode as never
-        });
-        const response = await call(
-            `/control/playtesting/episodes/episode-window/windows/${written.reference.artifactId}?workspaceId=${encodeURIComponent(WORKSPACE)}&startStep=1&endStep=4`,
-            { repository, artifactStoreForWorkspace: () => store }
-        );
-        assert.equal(response.status, 200);
-        assert.deepEqual(response.body.entries, [{ type: "event", event: { step: 1, eventId: "event-1" } }]);
-        assert.equal(response.body.sourceLineCount, 3);
-        assert.equal(response.body.omittedLineCount, 2);
-
-        const unlinked = await call(
-            `/control/playtesting/episodes/episode-window/windows/other-window?workspaceId=${encodeURIComponent(WORKSPACE)}&startStep=1&endStep=4`,
-            { repository, artifactStoreForWorkspace: () => store }
-        );
-        assert.equal(unlinked.status, 404);
-    } finally {
-        rmSync(root, { recursive: true, force: true });
-    }
-});
-
-test("episode window API rejects invalid or oversized ranges before reading artifacts", async () => {
-    let reads = 0;
-    const response = await call(
-        `/control/playtesting/episodes/episode-window/windows/window-1?workspaceId=${encodeURIComponent(WORKSPACE)}&startStep=0&endStep=4096`,
-        {
-            repository: readRepository({
-                getEpisode: async () => {
-                    reads += 1;
-                    return null;
-                }
-            })
-        }
-    );
-    assert.equal(response.status, 400);
-    assert.equal(reads, 0);
-});
-
 test("frame API serves only linked, bounded, signature-checked raster images", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-playtesting-frame-"));
     try {
@@ -1133,10 +1063,7 @@ test("frame API serves only linked, bounded, signature-checked raster images", a
         });
         const response = responseRecorder();
         await didHandlePlaytestingControlApiRequest(
-            request(
-                "GET",
-                `/control/playtesting/episodes/episode-frame/media/${written.reference.artifactId}?workspaceId=${encodeURIComponent(WORKSPACE)}`
-            ),
+            request(`/control/playtesting/episodes/episode-frame/media/${written.reference.artifactId}?workspaceId=${encodeURIComponent(WORKSPACE)}`),
             response as unknown as ServerResponse,
             `/control/playtesting/episodes/episode-frame/media/${written.reference.artifactId}`,
             { actor: "console-viewer", role: "viewer" },
@@ -1153,7 +1080,7 @@ test("frame API serves only linked, bounded, signature-checked raster images", a
 
         const unlinked = responseRecorder();
         await didHandlePlaytestingControlApiRequest(
-            request("GET", `/control/playtesting/episodes/episode-frame/media/unlinked-frame?workspaceId=${encodeURIComponent(WORKSPACE)}`),
+            request(`/control/playtesting/episodes/episode-frame/media/unlinked-frame?workspaceId=${encodeURIComponent(WORKSPACE)}`),
             unlinked as unknown as ServerResponse,
             "/control/playtesting/episodes/episode-frame/media/unlinked-frame",
             { actor: "console-viewer", role: "viewer" },
@@ -1168,5 +1095,3 @@ test("frame API serves only linked, bounded, signature-checked raster images", a
         rmSync(root, { recursive: true, force: true });
     }
 });
-
-

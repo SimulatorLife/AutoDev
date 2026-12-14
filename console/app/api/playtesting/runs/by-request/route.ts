@@ -18,7 +18,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const workspaceId = parameters.get("workspaceId")?.trim() ?? "";
     const requestId = parameters.get("requestId")?.trim() ?? "";
     if (
-        [...parameters.keys()].some((key) => key !== "workspaceId" && key !== "requestId") ||
+        parameters.keys().some((key) => key !== "workspaceId" && key !== "requestId") ||
         parameters.getAll("workspaceId").length !== 1 ||
         parameters.getAll("requestId").length !== 1 ||
         !PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId) ||

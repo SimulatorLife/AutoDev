@@ -13,16 +13,19 @@ a refusal/failure query parameter.
 import type { ControlApiConcurrencyUpdateOptions } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { withControlRefusal } from "../../../../src/lib/control-failure.ts";
+import { type ControlRefusalReason, withControlRefusal } from "../../../../src/lib/control-failure.ts";
 import { AGENTS_PATH, isAgentsReturnPath } from "../../../../src/lib/routes.ts";
-import { readControlApiConfig, updateRuntimeConcurrency } from "../../../../src/lib/server/control-api.ts";
-import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
-import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../src/lib/server/mutation-rejection.ts";
+import { updateRuntimeConcurrency } from "../../../../src/lib/server/control-api.ts";
+import { handleControlFormMutation } from "../../../../src/lib/server/form-mutation.ts";
+import { redirectTo } from "../../../../src/lib/server/mutation-rejection.ts";
 
 const CONCURRENCY_LIMIT_PATTERN = /^\d{1,3}$/u;
 const REVISION_PATTERN = /^[1-9]\d{0,15}$/u;
-const MAX_FORM_BODY_BYTES = 4096;
 const MAX_CONCURRENCY_LIMIT = 999;
+const CONCURRENCY_REFUSAL_BY_STATUS: Readonly<Record<number, ControlRefusalReason>> = {
+    409: "conflicted",
+    403: "forbidden"
+};
 
 const ROUTE = "/api/agents/concurrency";
 
@@ -57,54 +60,30 @@ function resolvePayload(form: URLSearchParams, revision: number | undefined): Co
     return null;
 }
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
-    const failed = mutationFailure(ROUTE, AGENTS_PATH);
-
-    if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
-
-    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-    if (!form) return failed({ cause: "invalid_body" });
-
-    const returnTo = form.get("returnTo");
-    if (!isAgentsReturnPath(returnTo)) return failed({ cause: "invalid_return_path" });
-
-    const resource = "agents/concurrency";
-    const parsedRevision = parseRevision(form.get("revision"));
-    if (!parsedRevision.valid) return failed({ cause: "invalid_fields", resource }, returnTo);
-    const revision = parsedRevision.revision;
-
-    const requestPayload = resolvePayload(form, revision);
-    if (!requestPayload) return failed({ cause: "invalid_fields", resource }, returnTo);
-
-    const config = readControlApiConfig();
-    if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
-
-    const result = await updateRuntimeConcurrency(requestPayload, config);
-    if (result.kind === "ok") {
-        // The Runtime published its reconciliation view with the write, so the
-        // route can say whether the limit it is enforcing is the one that was
-        // asked for. A write that was accepted but not observed is neither a
-        // refusal nor a failure, and saying so is what keeps the redirect from
-        // claiming a limit the Runtime has not confirmed.
-        if (result.data.reconciliation.status.convergence !== "converged") {
-            return redirectTo(withControlRefusal(returnTo, "not_observed"));
-        }
-        return redirectTo(returnTo);
-    }
-
-    if (result.kind === "http-error") {
-        logMutationRejection({
+export function POST(request: NextRequest): Promise<NextResponse> {
+    return handleControlFormMutation(
+        request,
+        {},
+        {
             route: ROUTE,
-            ...runtimeRejection(result),
-            resource
-        });
-        if (result.status === 409) {
-            return redirectTo(withControlRefusal(returnTo, "conflicted"));
+            defaultReturnTo: AGENTS_PATH,
+            isReturnPath: isAgentsReturnPath,
+            resolveTarget: () => "agents/concurrency",
+            parseForm: (form) => {
+                const parsedRevision = parseRevision(form.get("revision"));
+                if (!parsedRevision.valid) return { ok: false };
+                const requestPayload = resolvePayload(form, parsedRevision.revision);
+                return requestPayload ? { ok: true, payload: requestPayload } : { ok: false };
+            },
+            execute: updateRuntimeConcurrency,
+            onSuccess: (data, returnTo) =>
+                // The Runtime published its reconciliation view with the write, so the
+                // route can say whether the limit it is enforcing is the one that was
+                // asked for. A write that was accepted but not observed is neither a
+                // refusal nor a failure, and saying so is what keeps the redirect from
+                // claiming a limit the Runtime has not confirmed.
+                redirectTo(data.reconciliation.status.convergence === "converged" ? returnTo : withControlRefusal(returnTo, "not_observed")),
+            refusalFor: (result) => (result.kind === "http-error" ? CONCURRENCY_REFUSAL_BY_STATUS[result.status] : undefined)
         }
-        if (result.status === 403) {
-            return redirectTo(withControlRefusal(returnTo, "forbidden"));
-        }
-    }
-
-    return failed({ ...runtimeRejection(result), resource }, returnTo);
+    );
 }

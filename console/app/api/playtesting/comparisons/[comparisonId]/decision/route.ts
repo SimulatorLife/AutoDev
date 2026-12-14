@@ -33,7 +33,7 @@ export async function POST(request: NextRequest, context: { readonly params: Pro
     const requiredFields = ["workspaceId", "expectedVersion", "disposition", "reason"];
     if (
         !form ||
-        [...form.keys()].some((key) => !requiredFields.includes(key)) ||
+        form.keys().some((key) => !requiredFields.includes(key)) ||
         requiredFields.some((key) => form.getAll(key).length !== 1)
     ) {
         return jsonErrorResponse(

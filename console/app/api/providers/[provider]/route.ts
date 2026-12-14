@@ -15,46 +15,27 @@ refreshed provider state is authoritative.
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { isProvidersReturnPath, providersPath } from "../../../../src/lib/routes.ts";
-import { readControlApiConfig, updateProviderRouting } from "../../../../src/lib/server/control-api.ts";
-import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../src/lib/server/form-mutation.ts";
-import { mutationFailure, redirectTo, runtimeRejection } from "../../../../src/lib/server/mutation-rejection.ts";
-
-const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-const MAX_FORM_BODY_BYTES = 4096;
+import { updateProviderRouting } from "../../../../src/lib/server/control-api.ts";
+import { CONTROL_TARGET_SEGMENT_PATTERN, handleControlFormMutation, parseEnabled } from "../../../../src/lib/server/form-mutation.ts";
 
 const ROUTE = "/api/providers/[provider]";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-function parseDisabled(raw: string | null): boolean | null {
-    if (raw === "true") return true;
-    if (raw === "false") return false;
-    return null;
-}
-
-export async function POST(request: NextRequest, context: { params: Promise<{ provider: string }> }): Promise<NextResponse> {
-    const failed = mutationFailure(ROUTE, providersPath());
-    if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
-
-    const { provider } = await context.params;
-    if (!PROVIDER_ID_PATTERN.test(provider)) return failed({ cause: "invalid_target" });
-    const resource = `providers/${provider}`;
-
-    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-    if (!form) return failed({ cause: "invalid_body" });
-
-    const returnTo = form.get("returnTo");
-    if (!isProvidersReturnPath(returnTo)) return failed({ cause: "invalid_return_path" });
-    const disabled = parseDisabled(form.get("disabled"));
-    if (disabled === null || form.get("provider") !== provider || form.size !== 3) {
-        return failed({ cause: "invalid_fields", resource }, returnTo);
-    }
-
-    const config = readControlApiConfig();
-    if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
-
-    const result = await updateProviderRouting({ provider, enabled: !disabled }, config);
-    if (result.kind === "ok") return redirectTo(returnTo);
-    return failed({ ...runtimeRejection(result), resource }, returnTo);
+export function POST(request: NextRequest, context: { params: Promise<{ provider: string }> }): Promise<NextResponse> {
+    return handleControlFormMutation(request, context.params, {
+        route: ROUTE,
+        defaultReturnTo: providersPath(),
+        isReturnPath: isProvidersReturnPath,
+        resolveTarget: ({ provider }) => (CONTROL_TARGET_SEGMENT_PATTERN.test(provider) ? `providers/${provider}` : null),
+        parseForm: (form, { provider }) => {
+            const disabled = parseEnabled(form.get("disabled"));
+            if (disabled === null || form.get("provider") !== provider || form.size !== 3) {
+                return { ok: false };
+            }
+            return { ok: true, payload: { provider, enabled: !disabled } };
+        },
+        execute: updateProviderRouting
+    });
 }

@@ -2,8 +2,7 @@
 Human change-sensitivity decision rules; interval estimation stays external.
 */
 import type { HumanPlaytestStudy, PlaytestHumanPreferencePlan } from "./artifacts.ts";
-import { isSamePlaytestBuild } from "./build-identity.ts";
-import { type PlaytestNumericInterval, PLAYTESTS_HUMAN_STUDY_SCHEMA } from "./types.ts";
+import { isSamePlaytestBuild, type PlaytestNumericInterval, PLAYTESTS_HUMAN_STUDY_SCHEMA } from "./types.ts";
 
 const SHA256_PATTERN = /^[a-f\d]{64}$/u;
 

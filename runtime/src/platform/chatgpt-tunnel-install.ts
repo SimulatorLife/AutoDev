@@ -64,8 +64,8 @@ The shapes the tunnel install inspects: a runtime key's characters, the HTTP
 status a failed tunnel call reports, an indented profile line, a file-backed
 API key reference and a remote tunnel ID.
 */
-const RUNTIME_KEY_CONTROL_CHARACTER_PATTERN = /[\s\u{0}-\u{1F}\u{7F}]/u;
-const TUNNEL_ERROR_STATUS_PATTERN = /(?:HTTP|status(?: code)?)\s*(?:[:=]\s*)?(401|403|404|429|5\d\d)\b/iu;
+const RUNTIME_KEY_CONTROL_CHARACTER_PATTERN = /[\p{Cc}\s]/u;
+const TUNNEL_ERROR_STATUS_PATTERN = /(?:HTTP|status(?: code)?)[\s:=]{0,4}(401|403|404|429|5\d\d)\b/iu;
 const INDENTED_LINE_PATTERN = /^\s/u;
 const FILE_API_KEY_PATTERN = /api_key:\s*["']?file:/u;
 const TUNNEL_ID_PATTERN = /^tunnel_[a-zA-Z0-9_-]+$/u;
@@ -98,9 +98,9 @@ const stateSchema = z.discriminatedUnion("enabled", [
 ]);
 type TunnelState = z.infer<typeof stateSchema>;
 type InstalledState = z.infer<typeof installedStateSchema>;
-function installedState(state: TunnelState | undefined): InstalledState | undefined {
-    if (!state) return undefined;
-    if (!state.enabled) return state.prior;
+function installedState(state: TunnelState | undefined): InstalledState | null {
+    if (!state) return null;
+    if (!state.enabled) return state.prior ?? null;
     const { enabled: _enabled, version: _version, ...installed } = state;
     return installed;
 }
@@ -303,9 +303,9 @@ function gatewayChannels(gateway: McpGatewayState): { channel: string; url: stri
     return [{ channel: CHATGPT_TUNNEL_MAIN_CHANNEL, url: mcpGatewaySurfaceUrl(gateway.mcpPort) }];
 }
 
-function stateAt(file: string): TunnelState | undefined {
+function stateAt(file: string): TunnelState | null {
     const text = privateRead(file);
-    if (!text) return undefined;
+    if (!text) return null;
     let parsed: unknown;
     try {
         parsed = JSON.parse(text);
@@ -313,7 +313,7 @@ function stateAt(file: string): TunnelState | undefined {
         throw new Error("ChatGPT tunnel state file is not valid JSON");
     }
     const result = stateSchema.safeParse(parsed);
-    return result.success ? result.data : undefined;
+    return result.success ? result.data : null;
 }
 
 /*
@@ -410,13 +410,13 @@ export async function chatgptTunnelStatus(
     const state = stateAt(tunnelStateFile(paths.codexHome));
     const prior = installedState(state);
     const surfaces = mcpGatewaySurfaceStatus(paths, readMcpGatewayState(paths.codexHome));
-    // Tunnel facts only. The gateway's surface and grants are published once,
-    // on the MCP catalog (`GET /control/mcps`); the tunnel reports the roles
+    // Tunnel facts only. The gateway's surface and grants are published by
+    // the canonical get-mcp-catalog operation; the tunnel reports the roles
     // its one surface serves.
     return {
         schema: "autodev-chatgpt-tunnel-v2",
         revision: controlRevision(paths, surfaces.reviewed),
-        configured: prior !== undefined,
+        configured: prior !== null,
         enabled: state?.enabled === true,
         ready: state?.enabled === true && (await isChatgptTunnelHealthy(paths, dependencies)),
         roles: surfaces.roles,
@@ -455,13 +455,13 @@ export async function ensureChatgptTunnel(
 function disable(
     paths: ServicePaths,
     stateFile: string,
-    prior: InstalledState | undefined,
+    prior: InstalledState | null,
     shouldForget: boolean,
     environment: NodeJS.ProcessEnv,
     dependencies: ChatgptTunnelDependencies
 ): void {
     const launchd = dependencies.launchd();
-    privateWrite(stateFile, JSON.stringify({ version: 1, enabled: false, prior }, null, 2) + "\n");
+    privateWrite(stateFile, JSON.stringify({ version: 1, enabled: false, prior: prior ?? undefined }, null, 2) + "\n");
     launchd.disable(label);
     launchd.bootout(label);
     rmSync(serviceLaunchAgentPath(paths, label), { force: true });
@@ -488,16 +488,7 @@ async function reconcile(
     const gateway = readMcpGatewayState(paths.codexHome);
     if (!gateway) throw new Error("The AutoDev MCP gateway is not installed; run pnpm run install:autodev first");
     const launchd = dependencies.launchd();
-    const org = environment.AUTODEV_CHATGPT_ORGANIZATION_ID?.trim() || prior?.organizationId;
-    const workspaceId = environment.AUTODEV_CHATGPT_WORKSPACE_ID?.trim() || prior?.workspaceId;
-    if (!org || !workspaceId) throw new Error("Set AUTODEV_CHATGPT_ORGANIZATION_ID and AUTODEV_CHATGPT_WORKSPACE_ID to verify tunnel scope");
-    const adminKey = environment.OPENAI_ADMIN_KEY?.trim() || undefined;
-    const rawKey =
-        (mutation?.action === "rotate" ? mutation.runtimeKey : undefined) ||
-        environment[CHATGPT_TUNNEL_API_KEY_ENV]?.trim() ||
-        dependencies.readKey(environment) ||
-        "";
-    validateRuntimeKey(rawKey, adminKey);
+    const target = resolveTunnelTarget(environment, prior, mutation, dependencies);
 
     const binary = dependencies.tunnelBinary(dependencyEnvironment(environment));
     const launchValues = dependencies.launchValues(paths);
@@ -508,57 +499,49 @@ async function reconcile(
     const cleanEnvironment = { HOME: paths.home, PATH: servicePath };
     const runtimeEnvironment = {
         ...cleanEnvironment,
-        [CHATGPT_TUNNEL_API_KEY_ENV]: rawKey
+        [CHATGPT_TUNNEL_API_KEY_ENV]: target.runtimeKey
     };
-    const idFile = path.join(directory, "tunnel-id");
-    const existingId = environment.CONTROL_PLANE_TUNNEL_ID?.trim() || prior?.tunnelId || privateRead(idFile);
-    const id = existingId || dependencies.create(binary, { ...cleanEnvironment, ...(adminKey && { OPENAI_ADMIN_KEY: adminKey }) }, org, workspaceId);
-    if (!TUNNEL_ID_PATTERN.test(id)) throw new Error("Invalid tunnel ID");
-    // Save newly created remote identity before further steps; never overwrite
-    // a working tunnel ID with an unverified user-supplied replacement.
-    if (!existingId) privateWrite(idFile, id + "\n");
-    // Newly created metadata can take up to 30 seconds to propagate. Retry
-    // only explicit transient not-found responses, not permission failures.
-    const observation: { metadata?: ReturnType<typeof tunnelMetadata> } = {};
-    if (
-        !(await dependencies.wait(
-            {
-                sleep,
-                probe: () => {
-                    try {
-                        observation.metadata = dependencies.metadata(binary, ["get", id], runtimeEnvironment);
-                        return Promise.resolve(true);
-                    } catch (error) {
-                        if (!existingId && error instanceof TunnelMetadataError && error.isTransient) return Promise.resolve(false);
-                        throw error;
-                    }
-                }
-            },
-            45_000
-        )) ||
-        !observation.metadata
-    )
-        throw new Error("New tunnel metadata did not become available");
-    assertTunnelScope(observation.metadata, id, org, workspaceId);
+    const id = await resolveTunnelId({
+        directory,
+        binary,
+        environment,
+        prior,
+        target,
+        cleanEnvironment,
+        runtimeEnvironment,
+        dependencies
+    });
+    const context: TunnelContext = {
+        paths,
+        directory,
+        stateFile,
+        environment,
+        dependencies,
+        launchd,
+        prior,
+        state,
+        target,
+        binary,
+        launchValues,
+        node,
+        port,
+        servicePath,
+        cleanEnvironment,
+        runtimeEnvironment,
+        gateway,
+        channels: gatewayChannels(gateway),
+        mutation
+    };
 
-    if (
-        prior &&
-        state?.enabled &&
-        prior.port === port &&
-        prior.tunnelId === id &&
-        prior.organizationId === org &&
-        prior.workspaceId === workspaceId &&
-        prior.binary === binary &&
-        prior.node === node &&
-        prior.servicePath === servicePath &&
-        dependencies.readKey(environment) === rawKey &&
-        (await isChatgptTunnelHealthy(paths, dependencies))
-    ) {
+    if (await isTunnelAlreadyReady(context, id)) {
         writeLine("AutoDev ChatGPT tunnel already ready: " + id);
         return;
     }
-    const channels = gatewayChannels(gateway);
-    const { headerFile } = mcpGatewayAuthPaths(paths.codexHome);
+    await installTunnel(context, id);
+}
+async function installTunnel(context: TunnelContext, id: string): Promise<void> {
+    const { paths, directory, stateFile, environment, dependencies, launchd, target, binary, launchValues, node, port, servicePath, mutation } =
+        context;
     const generation = mkdtempSync(path.join(directory, "generation-"));
     chmodSync(generation, 0o700);
     const profile = path.join(generation, "autodev.yaml");
@@ -570,150 +553,327 @@ async function reconcile(
     const nextState = installedStateSchema.parse({
         generation: path.basename(generation),
         port,
-        organizationId: org,
-        workspaceId,
+        organizationId: target.organizationId,
+        workspaceId: target.workspaceId,
         tunnelId: id,
         binary,
         node,
         servicePath
     });
-    let isKeyUpdated = false;
-    let isStopped = false;
-    let isCommitted = false;
-    let isRollbackFailed = false;
-    let stage = "tunnel-client init";
+    const progress: TunnelInstallProgress = {
+        stage: "tunnel-client init",
+        keyUpdated: false,
+        stopped: false,
+        committed: false,
+        rollbackFailed: false
+    };
     try {
-        dependencies.run(
-            binary,
-            [
-                "init",
-                "--sample",
-                "sample_mcp_remote_no_auth",
-                "--profile",
-                "autodev",
-                "--profile-dir",
-                generation,
-                "--tunnel-id",
-                id,
-                "--control-plane-api-key-ref",
-                CHATGPT_TUNNEL_API_KEY_REF,
-                "--mcp-server-url",
-                channels[0]!.url,
-                "--health-listen-addr",
-                `127.0.0.1:${port}`
-            ],
-            { env: cleanEnvironment, timeoutMs: 30_000 }
-        );
-        privateWrite(profile, withTunnelProfileChannels(readFileSync(profile, "utf8"), channels));
-        chmodSync(profile, 0o600);
+        runTunnelClientInit(context, generation, profile, id);
         // The gateway is a separate, already-reconciled service: doctor checks
         // the candidate profile against the live gateway the tunnel will reach.
-        stage = "tunnel-client doctor";
-        dependencies.run(
-            binary,
-            [
-                "doctor",
-                "--profile-file",
-                profile,
-                "--health.listen-addr",
-                "127.0.0.1:0",
-                ...channels.flatMap((entry) => ["--mcp.server-url", `url=${entry.url},channel=${entry.channel}`]),
-                "--mcp.oauth-discovery=disabled",
-                "--explain"
-            ],
-            {
-                env: {
-                    ...runtimeEnvironment,
-                    ...tunnelClientMcpEnvironment(headerFile)
-                },
-                timeoutMs: 60_000
-            }
-        );
+        progress.stage = "tunnel-client doctor";
+        runTunnelClientDoctor(context, profile);
 
-        stage = "keychain store";
-        if (!previousKey || mutation?.action === "rotate") {
-            dependencies.writeKey(rawKey, environment);
-            if (dependencies.readKey(environment) !== rawKey) throw new Error("Keychain verification failed for ChatGPT tunnel credential");
-            isKeyUpdated = true;
-        }
+        progress.stage = "keychain store";
+        progress.keyUpdated = storeTunnelRuntimeKey(context, previousKey, mutation);
 
         const candidatePlist = path.join(generation, label + ".plist");
         renderLaunchAgent(serviceTemplatePath(paths, label), candidatePlist, tunnelLaunchValues(paths, nextState, launchValues));
 
-        stage = "launchd stop";
+        progress.stage = "launchd stop";
         launchd.bootout(label);
-        isStopped = true;
-        stage = "readiness port check";
+        progress.stopped = true;
+        progress.stage = "readiness port check";
         if (!dependencies.portFree(port)) throw new Error("Tunnel readiness port is already in use or could not be checked");
-        stage = "launchd start";
+        progress.stage = "launchd start";
         privateWrite(stagedFile, JSON.stringify(nextState, null, 2) + "\n");
         privateWrite(plistFile, readFileSync(candidatePlist, "utf8"));
         launchd.enable(label);
         launchd.bootstrap(plistFile);
-        stage = "tunnel readiness";
+        progress.stage = "tunnel readiness";
         if (!(await dependencies.wait({ probe: () => dependencies.ready(launchd, label, port), sleep }, 60_000)))
             throw new Error("Tunnel did not become ready");
         privateWrite(stateFile, JSON.stringify({ version: 1, enabled: true, ...nextState }, null, 2) + "\n");
-        isCommitted = true;
+        progress.committed = true;
         writeLine("AutoDev ChatGPT tunnel ready: " + id);
         writeLine("ChatGPT Plugins > Add custom MCP server > Tunnel > AutoDev ChatGPT");
     } catch (error) {
-        if (isKeyUpdated) {
+        if (progress.keyUpdated) rollbackTunnelRuntimeKey(context, previousKey);
+        if (progress.stopped) {
             try {
-                if (previousKey) dependencies.writeKey(previousKey, environment);
-                else dependencies.deleteKey(environment);
+                rollbackTunnelService(context, plistFile, previousPlist, wasRunning);
             } catch {
-                /*
-        best effort rollback
-        */
-            }
-        }
-        if (isStopped) {
-            try {
-                launchd.bootout(label);
-                if (previousPlist) {
-                    privateWrite(plistFile, previousPlist);
-                    if (wasRunning) {
-                        launchd.enable(label);
-                        launchd.bootstrap(plistFile);
-                    } else launchd.disable(label);
-                } else {
-                    rmSync(plistFile, { force: true });
-                    launchd.disable(label);
-                }
-            } catch {
-                isRollbackFailed = true;
-                throw new Error(`ChatGPT tunnel setup (${stage}) and rollback failed; candidate generation retained for recovery`);
+                progress.rollbackFailed = true;
+                throw new Error(`ChatGPT tunnel setup (${progress.stage}) and rollback failed; candidate generation retained for recovery`);
             }
         }
         throw new Error(
-            `ChatGPT tunnel setup failed (${stage}): ${failureDetail(error)}; previous service configuration retained. Check tunnel diagnostics and ${path.join(directory, "stderr.log")}`,
+            `ChatGPT tunnel setup failed (${progress.stage}): ${failureDetail(error)}; previous service configuration retained. Check tunnel diagnostics and ${path.join(directory, "stderr.log")}`,
             { cause: error }
         );
     } finally {
         rmSync(stagedFile, { force: true });
-        if (!isCommitted && !isRollbackFailed) rmSync(generation, { recursive: true, force: true });
+        if (!progress.committed && !progress.rollbackFailed) rmSync(generation, { recursive: true, force: true });
     }
     // A previous generation is not needed after the new one is ready.
-    if (prior?.generation && prior.generation !== nextState.generation)
-        rmSync(path.join(directory, prior.generation), {
+    const previousGeneration = context.prior?.generation;
+    if (previousGeneration && previousGeneration !== nextState.generation)
+        rmSync(path.join(directory, previousGeneration), {
             recursive: true,
             force: true
         });
 }
 
+/*
+The organization, workspace and credential one reconcile step works with.
+*/
+interface TunnelTarget {
+    organizationId: string;
+    workspaceId: string;
+    adminKey: string | undefined;
+    runtimeKey: string;
+}
+
+/*
+The facts every install step shares: what the tunnel owns, where it runs and
+which dependency surface performs each step.
+*/
+interface TunnelContext {
+    paths: ServicePaths;
+    directory: string;
+    stateFile: string;
+    environment: NodeJS.ProcessEnv;
+    dependencies: ChatgptTunnelDependencies;
+    launchd: ReturnType<ChatgptTunnelDependencies["launchd"]>;
+    prior: InstalledState | null;
+    state: TunnelState | null;
+    target: TunnelTarget;
+    binary: string;
+    launchValues: LaunchAgentValues;
+    node: string;
+    port: number;
+    servicePath: string;
+    cleanEnvironment: Record<string, string>;
+    runtimeEnvironment: Record<string, string>;
+    channels: { channel: string; url: string }[];
+    mutation: ChatgptTunnelMutation | undefined;
+}
+
+/*
+The install's own progress: the step that failed and the rollbacks a failure
+has to undo.
+*/
+interface TunnelInstallProgress {
+    stage: string;
+    keyUpdated: boolean;
+    stopped: boolean;
+    committed: boolean;
+    rollbackFailed: boolean;
+}
+
+function resolveTunnelTarget(
+    environment: NodeJS.ProcessEnv,
+    prior: InstalledState | null,
+    mutation: ChatgptTunnelMutation | undefined,
+    dependencies: ChatgptTunnelDependencies
+): TunnelTarget {
+    const organizationId = environment.AUTODEV_CHATGPT_ORGANIZATION_ID?.trim() || prior?.organizationId;
+    const workspaceId = environment.AUTODEV_CHATGPT_WORKSPACE_ID?.trim() || prior?.workspaceId;
+    if (!organizationId || !workspaceId)
+        throw new Error("Set AUTODEV_CHATGPT_ORGANIZATION_ID and AUTODEV_CHATGPT_WORKSPACE_ID to verify tunnel scope");
+    const adminKey = environment.OPENAI_ADMIN_KEY?.trim() || undefined;
+    const runtimeKey =
+        (mutation?.action === "rotate" ? mutation.runtimeKey : undefined) ||
+        environment[CHATGPT_TUNNEL_API_KEY_ENV]?.trim() ||
+        dependencies.readKey(environment) ||
+        "";
+    validateRuntimeKey(runtimeKey, adminKey);
+    return { organizationId, workspaceId, adminKey, runtimeKey };
+}
+
+/*
+The remote tunnel identity one reconcile step installs or adopts.
+*/
+interface TunnelIdentityRequest {
+    directory: string;
+    binary: string;
+    environment: NodeJS.ProcessEnv;
+    prior: InstalledState | null;
+    target: TunnelTarget;
+    cleanEnvironment: Record<string, string>;
+    runtimeEnvironment: Record<string, string>;
+    dependencies: ChatgptTunnelDependencies;
+}
+
+async function resolveTunnelId(request: TunnelIdentityRequest): Promise<string> {
+    const { directory, binary, environment, prior, target, cleanEnvironment, runtimeEnvironment, dependencies } = request;
+    const idFile = path.join(directory, "tunnel-id");
+    const existingId = environment.CONTROL_PLANE_TUNNEL_ID?.trim() || prior?.tunnelId || privateRead(idFile);
+    const id =
+        existingId ||
+        dependencies.create(
+            binary,
+            { ...cleanEnvironment, ...(target.adminKey && { OPENAI_ADMIN_KEY: target.adminKey }) },
+            target.organizationId,
+            target.workspaceId
+        );
+    if (!TUNNEL_ID_PATTERN.test(id)) throw new Error("Invalid tunnel ID");
+    // Save newly created remote identity before further steps; never overwrite
+    // a working tunnel ID with an unverified user-supplied replacement.
+    if (!existingId) privateWrite(idFile, id + "\n");
+    // Newly created metadata can take up to 30 seconds to propagate. Retry
+    // only explicit transient not-found responses, not permission failures.
+    const metadata = await awaitTunnelMetadata(binary, id, runtimeEnvironment, Boolean(existingId), dependencies);
+    if (!metadata) throw new Error("New tunnel metadata did not become available");
+    assertTunnelScope(metadata, id, target.organizationId, target.workspaceId);
+    return id;
+}
+
+async function awaitTunnelMetadata(
+    binary: string,
+    id: string,
+    runtimeEnvironment: Record<string, string>,
+    isExisting: boolean,
+    dependencies: ChatgptTunnelDependencies
+): Promise<ReturnType<typeof tunnelMetadata> | null> {
+    const observation: { metadata?: ReturnType<typeof tunnelMetadata> } = {};
+    const ready = await dependencies.wait(
+        {
+            sleep,
+            probe: () => {
+                try {
+                    observation.metadata = dependencies.metadata(binary, ["get", id], runtimeEnvironment);
+                    return Promise.resolve(true);
+                } catch (error) {
+                    if (!isExisting && error instanceof TunnelMetadataError && error.isTransient) return Promise.resolve(false);
+                    throw error;
+                }
+            }
+        },
+        45_000
+    );
+    return ready && observation.metadata ? observation.metadata : null;
+}
+
+async function isTunnelAlreadyReady(context: TunnelContext, id: string): Promise<boolean> {
+    const { prior, state, target, port, binary, node, servicePath, environment, dependencies, paths } = context;
+    return Boolean(
+        prior &&
+        state?.enabled &&
+        prior.port === port &&
+        prior.tunnelId === id &&
+        prior.organizationId === target.organizationId &&
+        prior.workspaceId === target.workspaceId &&
+        prior.binary === binary &&
+        prior.node === node &&
+        prior.servicePath === servicePath &&
+        dependencies.readKey(environment) === target.runtimeKey &&
+        (await isChatgptTunnelHealthy(paths, dependencies))
+    );
+}
+
+function runTunnelClientInit(context: TunnelContext, generation: string, profile: string, id: string): void {
+    const { binary, cleanEnvironment, channels, port, dependencies } = context;
+    dependencies.run(
+        binary,
+        [
+            "init",
+            "--sample",
+            "sample_mcp_remote_no_auth",
+            "--profile",
+            "autodev",
+            "--profile-dir",
+            generation,
+            "--tunnel-id",
+            id,
+            "--control-plane-api-key-ref",
+            CHATGPT_TUNNEL_API_KEY_REF,
+            "--mcp-server-url",
+            channels[0]!.url,
+            "--health-listen-addr",
+            `127.0.0.1:${port}`
+        ],
+        { env: cleanEnvironment, timeoutMs: 30_000 }
+    );
+    privateWrite(profile, withTunnelProfileChannels(readFileSync(profile, "utf8"), channels));
+    chmodSync(profile, 0o600);
+}
+
+function runTunnelClientDoctor(context: TunnelContext, profile: string): void {
+    const { binary, runtimeEnvironment, channels, dependencies, paths } = context;
+    const { headerFile } = mcpGatewayAuthPaths(paths.codexHome);
+    dependencies.run(
+        binary,
+        [
+            "doctor",
+            "--profile-file",
+            profile,
+            "--health.listen-addr",
+            "127.0.0.1:0",
+            ...channels.flatMap((entry) => ["--mcp.server-url", `url=${entry.url},channel=${entry.channel}`]),
+            "--mcp.oauth-discovery=disabled",
+            "--explain"
+        ],
+        {
+            env: {
+                ...runtimeEnvironment,
+                ...tunnelClientMcpEnvironment(headerFile)
+            },
+            timeoutMs: 60_000
+        }
+    );
+}
+
+function storeTunnelRuntimeKey(context: TunnelContext, previousKey: string | null, mutation: ChatgptTunnelMutation | undefined): boolean {
+    const { dependencies, environment, target } = context;
+    if (previousKey && mutation?.action !== "rotate") return false;
+    dependencies.writeKey(target.runtimeKey, environment);
+    if (dependencies.readKey(environment) !== target.runtimeKey) throw new Error("Keychain verification failed for ChatGPT tunnel credential");
+    return true;
+}
+
+function rollbackTunnelRuntimeKey(context: TunnelContext, previousKey: string | null): void {
+    const { dependencies, environment } = context;
+    try {
+        if (previousKey) dependencies.writeKey(previousKey, environment);
+        else dependencies.deleteKey(environment);
+    } catch {
+        /*
+        best effort rollback
+        */
+    }
+}
+
+function rollbackTunnelService(context: TunnelContext, plistFile: string, previousPlist: string, wasRunning: boolean): void {
+    const { launchd } = context;
+    launchd.bootout(label);
+    if (previousPlist) {
+        privateWrite(plistFile, previousPlist);
+        if (wasRunning) {
+            launchd.enable(label);
+            launchd.bootstrap(plistFile);
+        } else launchd.disable(label);
+    } else {
+        rmSync(plistFile, { force: true });
+        launchd.disable(label);
+    }
+}
+
 /**
 Run `tunnel-client` against the live gateway with the Keychain credential.
 */
-export async function runChatgptTunnelDaemon(
-    paths: ServicePaths,
-    environment: NodeJS.ProcessEnv = process.env,
-    dependencies: {
+export interface ChatgptTunnelDaemonOptions {
+    environment?: NodeJS.ProcessEnv;
+    dependencies?: {
         readKey?: (environment: NodeJS.ProcessEnv) => string | null;
         spawnProcess?: typeof spawn;
         waitForGateway?: (mcpPort: number) => Promise<boolean>;
-    } = {}
-): Promise<number> {
+    };
+}
+
+export async function runChatgptTunnelDaemon(paths: ServicePaths, options: ChatgptTunnelDaemonOptions = {}): Promise<number> {
+    const environment = options.environment ?? process.env;
+    const dependencies = options.dependencies ?? {};
     const directory = tunnelDirectory(paths.codexHome);
     const stagedRaw = privateRead(path.join(directory, "staged.json"));
     const state = stagedRaw
@@ -735,7 +895,9 @@ export async function runChatgptTunnelDaemon(
     }
     const runtimeKey =
         environment[CHATGPT_TUNNEL_API_KEY_ENV]?.trim() ||
-        (dependencies.readKey ?? ((environment: NodeJS.ProcessEnv) => readKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, environment)))(environment);
+        (dependencies.readKey ?? ((keyEnvironment: NodeJS.ProcessEnv) => readKeychainSecret(CHATGPT_TUNNEL_API_KEY_ENV, keyEnvironment)))(
+            environment
+        );
     if (!runtimeKey) {
         process.stderr.write(
             "AutoDev ChatGPT tunnel runtime key is unavailable in macOS Keychain; rerun scripts/install.sh --enable-chatgpt-tunnel\n"
@@ -773,7 +935,7 @@ function isChatgptTunnelMode(mode: string | undefined): mode is "reconcile" | "e
     }
 }
 
-if (isEntryPoint(import.meta.url)) {
+async function runEntryPoint(): Promise<void> {
     const [mode, repositoryRoot, home, codexHome] = process.argv.slice(2);
     if (!repositoryRoot || !home || !codexHome) throw new Error("Expected tunnel mode and install paths");
     const paths = { repositoryRoot, home, codexHome };
@@ -805,4 +967,8 @@ if (isEntryPoint(import.meta.url)) {
             process.exitCode = 1;
         }
     } else throw new Error("Invalid ChatGPT tunnel mode");
+}
+
+if (isEntryPoint(import.meta.url)) {
+    await runEntryPoint();
 }

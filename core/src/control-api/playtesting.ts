@@ -8,7 +8,6 @@ against one contract without re-spelled local type guards.
 import { z } from "zod";
 
 import {
-    PLAYTESTS_BATCH_CANCELLATION_REASONS,
     type HumanPlaytestStudy,
     type PlaytestBatch,
     type PlaytestBenchmark,
@@ -17,13 +16,13 @@ import {
     type PlaytestEpisode,
     type PlaytestEvidencePacket,
     type PlaytestExperiment,
+    PLAYTESTS_BATCH_CANCELLATION_REASONS,
     type PlaytestSessionReview
 } from "../playtesting/artifacts.ts";
 import { assertPlaytestCoverageManifest } from "../playtesting/coverage.ts";
 import { assertPlaytestDiscoverySessionReview } from "../playtesting/discovery-evidence-packet.ts";
 import { playtestEpisodeSchema, playtestNumericResultSchema, playtestProvenanceSchema } from "../playtesting/episode-schema.ts";
 import { PLAYTESTS_FINDING_IDENTITY_SCHEMA } from "../playtesting/finding-identity.ts";
-import type { PlaytestHumanPreferenceCounts, PlaytestPreferenceSensitivityDecision } from "../playtesting/human-preference.ts";
 import { playtestJsonValueSchema } from "../playtesting/json-value.ts";
 import { playtestEvidenceLocatorSchema } from "../playtesting/protocol.ts";
 import type { PlaytestArtifactReference } from "../playtesting/protocol-types.ts";
@@ -31,7 +30,6 @@ import {
     PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
     type PlaytestComparison,
     type PlaytestFinding,
-    type PlaytestNumericInterval,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_BATCH_SCHEMA_V1,
     PLAYTESTS_BATCH_SCHEMA_V2,
@@ -86,7 +84,6 @@ export const CONTROL_API_PLAYTESTING_HUMAN_STUDY_REGISTRATION_SCHEMA_ID = "autod
 export const CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID = "autodev-control-playtesting-page-v1" as const;
 export const CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES = ["reviewed", "unreviewed"] as const;
 export const CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID = "autodev-control-playtesting-detail-v4" as const;
-export const CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID = "autodev-control-playtesting-window-v1" as const;
 
 export const PLAYTEST_WORKSPACE_ID_PATTERN = /^[^/\\\s]+\/[^/\\\s]+$/u;
 export const PLAYTEST_SHA_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
@@ -374,9 +371,7 @@ export const controlApiPlaytestingCapabilitiesOperationOutputSchema = controlApi
     .omit({ schema: true })
     .loose();
 
-export type ControlApiPlaytestingCapabilitiesOperationOutput = z.infer<
-    typeof controlApiPlaytestingCapabilitiesOperationOutputSchema
->;
+export type ControlApiPlaytestingCapabilitiesOperationOutput = z.infer<typeof controlApiPlaytestingCapabilitiesOperationOutputSchema>;
 
 export const controlApiPlaytestingSessionReferenceSchema = z
     .object({
@@ -874,54 +869,9 @@ export const controlApiPlaytestingHumanValidationResponseSchema = z
     .refine(hasNoRestrictedHumanFields, {
         message: "Restricted participant or free-text fields must not cross this boundary."
     })
-    .pipe(humanValidationEnvelopeSchema) as z.ZodType<ControlApiPlaytestingHumanValidationResponse>;
+    .pipe(humanValidationEnvelopeSchema);
 
-export interface ControlApiPlaytestingHumanValidationResponse {
-    readonly schema: "autodev-control-playtesting-human-validation-v1";
-    readonly workspaceId: string;
-    readonly studyId: string;
-    readonly buildSha: string;
-    readonly preference: {
-        readonly analysisPlanRef: string;
-        readonly suppressionState: "suppressed" | "unsuppressed";
-        readonly incompleteExposurePairs: number | null;
-        readonly counts: PlaytestHumanPreferenceCounts | null;
-        readonly interval: PlaytestNumericInterval | null;
-        readonly decision: PlaytestPreferenceSensitivityDecision;
-        readonly reasons: readonly string[];
-    } | null;
-    readonly summary: {
-        readonly revision: number;
-        readonly benchmarkId: string | null;
-        readonly instrument: string;
-        readonly measurementVersion: string;
-        readonly suppressionState: "suppressed" | "partially-suppressed" | "unsuppressed";
-        readonly retainedParticipants: number | null;
-        readonly items: readonly {
-            readonly itemId: string;
-            readonly suppressionState: "suppressed" | "partially-suppressed" | "unsuppressed";
-            readonly mean: number | null;
-            readonly respondentCount: number | null;
-            readonly missingCount: number | null;
-            readonly categoryCounts: Readonly<Record<string, number | null>> | null;
-            readonly unit: string;
-        }[];
-        readonly constructs: readonly {
-            readonly constructId: string;
-            readonly suppressionState: "suppressed" | "partially-suppressed" | "unsuppressed";
-            readonly mean: number | null;
-            readonly respondentCount: number | null;
-            readonly missingCount: number | null;
-            readonly unit: string;
-        }[];
-        readonly pairedDifferences: readonly {
-            readonly itemId: string;
-            readonly suppressionState: "suppressed" | "unsuppressed";
-            readonly pairedParticipants: number | null;
-            readonly meanDifference: number | null;
-        }[];
-    } | null;
-}
+export type ControlApiPlaytestingHumanValidationResponse = z.infer<typeof controlApiPlaytestingHumanValidationResponseSchema>;
 
 export const controlApiPlaytestingHumanImportResponseSchema = z
     .object({
@@ -1525,21 +1475,3 @@ export const controlApiPlaytestingEpisodeDetailResponseSchema = z
     }, "Episode detail must satisfy episode, review, and visual assignment invariants.");
 
 export type ControlApiPlaytestingEpisodeDetailResponse = z.infer<typeof controlApiPlaytestingEpisodeDetailResponseSchema>;
-
-export const controlApiPlaytestingWindowResponseSchema = z
-    .object({
-        schema: z.literal(CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID),
-        workspaceId: workspaceIdSchema,
-        episodeId: nonEmptyStringSchema,
-        artifactId: nonEmptyStringSchema,
-        sha256: shaHexSchema,
-        mediaType: nonEmptyStringSchema,
-        startStep: nonNegativeIntSchema,
-        endStep: nonNegativeIntSchema,
-        sourceLineCount: nonNegativeIntSchema,
-        omittedLineCount: nonNegativeIntSchema,
-        entries: z.array(playtestJsonValueSchema).readonly()
-    })
-    .readonly();
-
-export type ControlApiPlaytestingWindowResponse = z.infer<typeof controlApiPlaytestingWindowResponseSchema>;

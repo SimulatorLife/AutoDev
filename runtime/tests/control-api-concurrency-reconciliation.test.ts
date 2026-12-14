@@ -9,9 +9,11 @@ import { createAgentActivityTracker } from "../src/agents/agent-activity.ts";
 import { CONCURRENCY_UPDATE_AUDIT_RESOURCE } from "../src/control-api/concurrency-mutations.ts";
 import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { ConcurrencyManager, setDefaultConcurrencyManager } from "../src/router/concurrency/index.ts";
 import { type RouterPersistence, setDefaultPersistenceManager } from "../src/router/persistence/index.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
+import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 
 /**
 The concurrency limit is a mutable resource like every other one the
@@ -270,4 +272,74 @@ test("a persistence failure restores the file-backed concurrency limit", async (
     } finally {
         h.restore();
     }
+});
+
+test("the canonical concurrency operation has matching CLI, MCP, and authenticated HTTP execution", async () => {
+    const observations: unknown[] = [];
+    for (const surface of ["CLI", "MCP", "HTTP"] as const) {
+        resetOperationHistoryForTests();
+        const h = harness();
+        try {
+            const cli = createAutoDevelopmentCli({
+                operatorActor: OPERATOR_ACTOR,
+                environment: {
+                    ...process.env,
+                    AUTODEV_AGENT_ROLE: "orchestrator",
+                    AUTODEV_MCP_WORKSPACE: process.cwd(),
+                    AUTODEV_INTERNAL_REPO_ROOT: process.cwd(),
+                    AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-concurrency-parity"
+                }
+            });
+            let observed: unknown;
+            if (surface === "CLI") {
+                const chunks: string[] = [];
+                await cli.serve([CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, "--max-concurrent-threads-per-session", "12", "--json"], {
+                    stdout: (chunk) => chunks.push(chunk)
+                });
+                const envelope = JSON.parse(chunks.join("")) as { readonly data?: unknown };
+                observed = envelope.data ?? envelope;
+            } else if (surface === "MCP") {
+                const result = await callIncurMcpTool(cli, CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, {
+                    maxConcurrentThreadsPerSession: 12
+                });
+                assert.notEqual(result.isError, true);
+                observed = result.structuredContent ?? JSON.parse(result.content?.find((block) => typeof block.text === "string")?.text ?? "null");
+            } else {
+                const response = await h.call("PATCH", CONCURRENCY_OPERATION_PATH, {
+                    maxConcurrentThreadsPerSession: 12
+                });
+                assert.equal(response.status, 200);
+                observed = response.body?.data;
+            }
+
+            assert.ok(typeof observed === "object" && observed !== null && !Array.isArray(observed));
+            const result = observed as Record<string, unknown>;
+            assert.equal(result.schema, "autodev-control-concurrency-v2");
+            const reconciliation = result.reconciliation as Record<string, unknown>;
+            const status = reconciliation.status as Record<string, unknown>;
+            assert.equal(status.convergence, "converged");
+            assert.equal(status.desiredGeneration, "limit:12");
+            assert.equal(status.observedGeneration, "limit:12");
+            assert.equal(typeof status.lastApplyAt, "string");
+            assert.equal(typeof status.lastObservationAt, "string");
+            assert.deepEqual(reconciliation.history, []);
+
+            observations.push({
+                ...result,
+                reconciliation: {
+                    ...reconciliation,
+                    status: {
+                        ...status,
+                        lastApplyAt: "<operation application timestamp>",
+                        lastObservationAt: "<operation observation timestamp>"
+                    }
+                }
+            });
+        } finally {
+            h.restore();
+        }
+    }
+
+    assert.deepEqual(observations[1], observations[0], "MCP returns the same canonical concurrency result as CLI");
+    assert.deepEqual(observations[2], observations[0], "authenticated HTTP returns the same canonical concurrency result as CLI");
 });

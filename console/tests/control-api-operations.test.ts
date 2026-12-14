@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
     CHANGE_ATTRIBUTION_REPORT_SCHEMA,
+    CHATGPT_GOALS_SCHEMA_ID,
     CONTROL_API_AGENTS_SCHEMA_ID,
     CONTROL_API_HOOKS_SCHEMA_ID,
     CONTROL_API_MCP_CATALOG_OPERATION_NAME,
@@ -366,7 +367,16 @@ const GOAL_MUTATION_CASES: readonly {
 ];
 
 test("global ChatGPT goal controls read the generated status operation", async () => {
-    const status = { schema: "autodev-chatgpt-goals-v5", goals: [] };
+    const status = {
+        schema: CHATGPT_GOALS_SCHEMA_ID,
+        observedAt: "2026-12-01T09:00:00.000Z",
+        automaticContinuationTransport: "unqualified",
+        userConfirmedContinuationTransport: "configured",
+        userConfirmedContinuationRoles: ["orchestrator"],
+        diagnosticProbes: [],
+        browserTabs: [],
+        goals: []
+    };
     const statusFetch = stubbedFetch(incurSuccess(status));
     const fetched = await fetchChatgptGoals(CONFIG, { fetchImpl: statusFetch.fetchImpl });
     assert.deepEqual(fetched, { kind: "ok", data: status });
@@ -376,7 +386,16 @@ test("global ChatGPT goal controls read the generated status operation", async (
 });
 
 test("global ChatGPT goal mutations use their generated operations", async () => {
-    const status = { schema: "autodev-chatgpt-goals-v5", goals: [] };
+    const status = {
+        schema: CHATGPT_GOALS_SCHEMA_ID,
+        observedAt: "2026-12-01T09:00:00.000Z",
+        automaticContinuationTransport: "unqualified",
+        userConfirmedContinuationTransport: "configured",
+        userConfirmedContinuationRoles: ["orchestrator"],
+        diagnosticProbes: [],
+        browserTabs: [],
+        goals: []
+    };
     for (const { expectedPath, mutation } of GOAL_MUTATION_CASES) {
         const mutationFetch = stubbedFetch(incurSuccess(status));
         const updated = await updateChatgptGoal(mutation, CONFIG, { fetchImpl: mutationFetch.fetchImpl });
@@ -499,6 +518,28 @@ test("workspace catalog reads and writes use their generated Incur operations", 
     const listRequest = listFetch.requests[0]!.request;
     assert.equal(new URL(listRequest.url).pathname, "/control/operations/list-workspace-catalog");
     assert.equal(listRequest.method, "GET");
+
+    const invalidWorkspaces = await fetchWorkspaces(CONFIG, {
+        fetchImpl: stubbedFetch(incurSuccess({ ...catalog, schema: "wrong-schema" })).fetchImpl
+    });
+    assert.equal(invalidWorkspaces.kind, "invalid-response");
+
+    const invalidGoalMutation = await updateChatgptGoal(GOAL_MUTATION_CASES[0]!.mutation, CONFIG, {
+        fetchImpl: stubbedFetch(incurSuccess({ schema: "wrong-schema", goals: [] })).fetchImpl
+    });
+    assert.equal(invalidGoalMutation.kind, "invalid-response");
+
+    const invalidAdmissionMutation = await changeExternalWorkspaceAdmission(
+        {
+            action: "revoke",
+            expectedRevision: "a".repeat(64),
+            conversationKey: "0123456789abcdef01234567",
+            role: "orchestrator"
+        },
+        CONFIG,
+        { fetchImpl: stubbedFetch(incurSuccess({ schema: "wrong-schema" })).fetchImpl }
+    );
+    assert.equal(invalidAdmissionMutation.kind, "invalid-response");
 
     const updateRequest = {
         workspaceId,

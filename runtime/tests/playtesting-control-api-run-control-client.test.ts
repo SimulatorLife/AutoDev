@@ -10,8 +10,8 @@ import {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
-    PLAYTESTS_COMPARISON_SCHEMA,
-    type PlaytestLaunchRequest
+    type PlaytestLaunchRequest,
+    PLAYTESTS_COMPARISON_SCHEMA
 } from "@simulatorlife/autodev-core";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
@@ -20,6 +20,7 @@ import { createPlaytestControlApiRunClient, playtestControlApiRunClientFromEnvir
 import {
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
+    PlaytestMcpValidationError,
     type PlaytestMcpSession,
     PlaytestMcpUnavailableError,
     type PlaytestRunControl
@@ -357,6 +358,34 @@ test("Playtest Control API client forwards typed run operations and host-bound s
     assert.equal(calls[5]!.url, "http://127.0.0.1:4101/control/operations/playtesting/cancel");
     assert.equal(calls[5]!.method, "POST");
     assert.deepEqual(JSON.parse(calls[5]!.body!), { workspaceId: WORKSPACE, batchId: "batch-1" });
+});
+
+test("Playtest Control API client delegates requestId validation to the canonical operation", async () => {
+    const calls: Array<{ url: string; body: string | null }> = [];
+    const client = createPlaytestControlApiRunClient({
+        baseUrl: "http://127.0.0.1:4101",
+        serviceToken: "private-service-token",
+        actor: "playtest-runtime",
+        sessionRole: "playtester",
+        fetcher: async (input, init) => {
+            calls.push({
+                url: String(input),
+                body: typeof init?.body === "string" ? init.body : null
+            });
+            return jsonResponse(
+                {
+                    ok: false,
+                    error: { code: "invalid_request", message: "requestId is invalid." }
+                },
+                400
+            );
+        }
+    });
+
+    await assert.rejects(client.lookupRunByRequest(SESSION, WORKSPACE, "invalid request id"), PlaytestMcpValidationError);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.url, "http://127.0.0.1:4101/control/operations/playtesting/lookupRequest");
+    assert.deepEqual(JSON.parse(calls[0]!.body!), { workspaceId: WORKSPACE, requestId: "invalid request id" });
 });
 
 test("Playtest Control API rejects incomplete or duplicated session references", async () => {

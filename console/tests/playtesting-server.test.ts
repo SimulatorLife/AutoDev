@@ -42,10 +42,16 @@ test("run client forwards typed input through the generated operation and leaves
         requestedMethod = upstream.method;
         const body = await upstream.json();
         bodies.push(body);
-        const launch = (body as { readonly launchRequest: { readonly capabilityRevision: string; readonly operation: { readonly assignments: readonly unknown[] } } })
-            .launchRequest;
+        const launch = (
+            body as {
+                readonly launchRequest: { readonly capabilityRevision: string; readonly operation: { readonly assignments: readonly unknown[] } };
+            }
+        ).launchRequest;
         if (launch.operation.assignments.length > PLAYTESTS_MAX_BATCH_ASSIGNMENTS || launch.capabilityRevision === "stale") {
-            return Response.json({ error: { code: "autodev_control_api_validation_error", message: "The launch request is invalid." } }, { status: 400 });
+            return Response.json(
+                { error: { code: "autodev_control_api_validation_error", message: "The launch request is invalid." } },
+                { status: 400 }
+            );
         }
         return response({
             ok: true,
@@ -77,7 +83,9 @@ test("run client forwards typed input through the generated operation and leaves
         capabilityRevision,
         operation: { kind: "batch" as const, assignments: batch }
     });
-    const started = await startPlaytestingRun({ launchRequest: launch(assignments) } as Parameters<typeof startPlaytestingRun>[0], config, { fetchImpl });
+    const started = await startPlaytestingRun({ launchRequest: launch(assignments) } as Parameters<typeof startPlaytestingRun>[0], config, {
+        fetchImpl
+    });
     assert.equal(started.kind, "ok");
     assert.equal(new URL(requestedUrl).pathname, "/control/operations/playtesting/run");
     assert.equal(requestedMethod, "POST");
@@ -525,42 +533,47 @@ test("Playtesting persisted reviews use the generated Incur operation and Core r
     let requested = "";
     let authorization = "";
     let actor = "";
-    const result = await fetchPlaytestingReviews(workspaceId, config, {
-        fetchImpl: (async (input) => {
-            const request = input instanceof Request ? input : new Request(input);
-            requested = request.url;
-            authorization = request.headers.get("authorization") ?? "";
-            actor = request.headers.get("x-autodev-actor") ?? "";
-            return response({
-                ok: true,
-                data: {
-                    schema: "autodev-control-playtesting-reviews-v2",
-                    workspaceId,
-                    total: 1,
-                    rows: [
-                        {
-                            reviewId: "review-1",
-                            episodeId: "episode-1",
-                            workspaceId,
-                            kind: "discovery",
-                            status: "complete",
-                            createdAt: "2026-10-17T12:00:00.000Z",
-                            observationCount: 0,
-                            interpretationCount: 0,
-                            findingCount: 0,
-                            headline: "Review headline",
-                            summary: "Review summary.",
-                            hypotheses: [],
-                            findings: [],
-                            evidenceRefs: []
-                        }
-                    ],
-                    nextCursor: null
-                },
-                meta: { command: "playtesting.listReviews", duration: "0ms" }
-            });
-        }) as typeof fetch
-    }, 17);
+    const result = await fetchPlaytestingReviews(
+        workspaceId,
+        config,
+        {
+            fetchImpl: (async (input) => {
+                const request = input instanceof Request ? input : new Request(input);
+                requested = request.url;
+                authorization = request.headers.get("authorization") ?? "";
+                actor = request.headers.get("x-autodev-actor") ?? "";
+                return response({
+                    ok: true,
+                    data: {
+                        schema: "autodev-control-playtesting-reviews-v2",
+                        workspaceId,
+                        total: 1,
+                        rows: [
+                            {
+                                reviewId: "review-1",
+                                episodeId: "episode-1",
+                                workspaceId,
+                                kind: "discovery",
+                                status: "complete",
+                                createdAt: "2026-10-17T12:00:00.000Z",
+                                observationCount: 0,
+                                interpretationCount: 0,
+                                findingCount: 0,
+                                headline: "Review headline",
+                                summary: "Review summary.",
+                                hypotheses: [],
+                                findings: [],
+                                evidenceRefs: []
+                            }
+                        ],
+                        nextCursor: null
+                    },
+                    meta: { command: "playtesting.listReviews", duration: "0ms" }
+                });
+            }) as typeof fetch
+        },
+        17
+    );
 
     assert.equal(result.kind, "ok");
     if (result.kind === "ok") {
@@ -743,102 +756,140 @@ test("Playtesting episode detail preserves generated operation failures", async 
     assert.equal(unavailable.code, "autodev_control_playtesting_visual_assignment_unavailable");
 });
 
-test("Playtesting window fetch validates the exact episode, artifact, and step range", async () => {
+test("Playtesting window fetch uses the generated operation path and query contract", async () => {
     const requestArguments = {
         workspaceId,
         episodeId: "episode-1",
         artifactId: "trace-window-1",
-        startStep: 10,
-        endStep: 12
+        fromStep: 10,
+        toStep: 12
     } as const;
+    let requestedUrl = "";
+    let requestedMethod = "";
+    const bytesBase64 = Buffer.from('{"step":10,"eventId":"event-10"}\n').toString("base64");
     const result = await fetchPlaytestingWindow(requestArguments, config, {
-        fetchImpl: (async () =>
-            response({
-                schema: "autodev-control-playtesting-window-v1",
-                ...requestArguments,
-                sha256: "b".repeat(64),
-                mediaType: "application/x-ndjson",
-                sourceLineCount: 4,
-                omittedLineCount: 1,
-                entries: [{ step: 10, eventId: "event-10" }]
-            })) as typeof fetch
+        fetchImpl: (async (input, init) => {
+            const request = input instanceof Request ? input.clone() : new Request(input, init);
+            requestedUrl = request.url;
+            requestedMethod = request.method;
+            return response({
+                ok: true,
+                data: {
+                    artifactId: requestArguments.artifactId,
+                    sourceSha256: "b".repeat(64),
+                    contentSha256: "c".repeat(64),
+                    bytes: Buffer.from(bytesBase64, "base64").byteLength,
+                    fromStep: requestArguments.fromStep,
+                    toStep: requestArguments.toStep,
+                    lineCount: 1,
+                    bytesBase64
+                },
+                meta: { command: "playtest.readWindow", duration: "0ms" }
+            });
+        }) as typeof fetch
+    });
+    const url = new URL(requestedUrl);
+    assert.equal(requestedMethod, "GET");
+    assert.equal(url.pathname, "/control/operations/playtesting/readWindow");
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+        workspaceId,
+        episodeId: requestArguments.episodeId,
+        artifactId: requestArguments.artifactId,
+        fromStep: String(requestArguments.fromStep),
+        toStep: String(requestArguments.toStep)
     });
     assert.equal(result.kind, "ok");
-    if (result.kind === "ok") assert.equal(result.data.entries.length, 1);
+    if (result.kind === "ok") {
+        assert.equal(result.data.artifactId, requestArguments.artifactId);
+        assert.equal(result.data.bytesBase64, bytesBase64);
+    }
 });
 
 test("human validation read accepts only scoped suppression-aware aggregates", async () => {
     const studyId = "human-study-1";
     const buildSha = "b".repeat(40);
     let requested = "";
+    let requestedMethod = "";
+    let requestedBody: unknown;
     const result = await fetchPlaytestingHumanValidation(workspaceId, studyId, buildSha, config, {
-        fetchImpl: (async (input) => {
-            requested = String(input);
+        fetchImpl: (async (input, init) => {
+            const request = input instanceof Request ? input.clone() : new Request(input, init);
+            requested = request.url;
+            requestedMethod = request.method;
+            requestedBody = await request.json();
             return response({
-                schema: "autodev-control-playtesting-human-validation-v1",
-                workspaceId,
-                studyId,
-                buildSha,
-                preference: null,
-                summary: {
-                    revision: 2,
-                    benchmarkId: "benchmark-1",
-                    instrument: "miniPXI",
-                    measurementVersion: "playtesting-measurement-v2",
-                    suppressionState: "suppressed",
-                    retainedParticipants: null,
-                    items: [
-                        {
-                            itemId: "ENJ",
-                            suppressionState: "suppressed",
-                            mean: null,
-                            respondentCount: null,
-                            missingCount: null,
-                            categoryCounts: null,
-                            unit: "native-Likert-minus3-plus3"
-                        }
-                    ],
-                    constructs: [],
-                    pairedDifferences: []
-                }
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-human-validation-v1",
+                    workspaceId,
+                    studyId,
+                    buildSha,
+                    preference: null,
+                    summary: {
+                        revision: 2,
+                        benchmarkId: "benchmark-1",
+                        instrument: "miniPXI",
+                        measurementVersion: "playtesting-measurement-v2",
+                        suppressionState: "suppressed",
+                        retainedParticipants: null,
+                        items: [
+                            {
+                                itemId: "ENJ",
+                                suppressionState: "suppressed",
+                                mean: null,
+                                respondentCount: null,
+                                missingCount: null,
+                                categoryCounts: null,
+                                unit: "native-Likert-minus3-plus3"
+                            }
+                        ],
+                        constructs: [],
+                        pairedDifferences: []
+                    }
+                },
+                meta: { command: "playtest.humanValidationSummary", duration: "0ms" }
             });
         }) as typeof fetch
     });
     assert.equal(result.kind, "ok");
-    assert.match(requested, /human-studies\/human-study-1\/validation/u);
-    assert.match(requested, /workspaceId=owner%2Fgame/u);
-    assert.match(requested, /buildSha=b{40}/u);
+    assert.equal(new URL(requested).pathname, "/control/operations/playtesting/humanValidationSummary");
+    assert.equal(requestedMethod, "POST");
+    assert.deepEqual(requestedBody, { workspaceId, studyId, buildSha });
 
     const leaksIdentity = await fetchPlaytestingHumanValidation(workspaceId, studyId, buildSha, config, {
         fetchImpl: (async () =>
             response({
-                schema: "autodev-control-playtesting-human-validation-v1",
-                workspaceId,
-                studyId,
-                buildSha,
-                preference: null,
-                summary: {
-                    revision: 1,
-                    benchmarkId: null,
-                    instrument: "miniPXI",
-                    measurementVersion: "measurement-v1",
-                    suppressionState: "unsuppressed",
-                    retainedParticipants: 5,
-                    items: [
-                        {
-                            itemId: "ENJ",
-                            suppressionState: "unsuppressed",
-                            mean: 1,
-                            respondentCount: 5,
-                            missingCount: 0,
-                            categoryCounts: { "1": 5 },
-                            unit: "native-Likert-minus3-plus3",
-                            participantId: "must-not-cross-boundary"
-                        }
-                    ],
-                    constructs: [],
-                    pairedDifferences: []
-                }
+                ok: true,
+                data: {
+                    schema: "autodev-control-playtesting-human-validation-v1",
+                    workspaceId,
+                    studyId,
+                    buildSha,
+                    preference: null,
+                    summary: {
+                        revision: 1,
+                        benchmarkId: null,
+                        instrument: "miniPXI",
+                        measurementVersion: "measurement-v1",
+                        suppressionState: "unsuppressed",
+                        retainedParticipants: 5,
+                        items: [
+                            {
+                                itemId: "ENJ",
+                                suppressionState: "unsuppressed",
+                                mean: 1,
+                                respondentCount: 5,
+                                missingCount: 0,
+                                categoryCounts: { "1": 5 },
+                                unit: "native-Likert-minus3-plus3",
+                                participantId: "must-not-cross-boundary"
+                            }
+                        ],
+                        constructs: [],
+                        pairedDifferences: []
+                    }
+                },
+                meta: { command: "playtest.humanValidationSummary", duration: "0ms" }
             })) as typeof fetch
     });
     assert.equal(leaksIdentity.kind, "invalid-response");

@@ -578,14 +578,29 @@ export interface BridgeModelListSource {
     readonly modelPrefix?: string;
 }
 
+export interface DiscoverBridgeModelsOptions {
+    /**
+    The fetch implementation to use instead of the global one.
+    */
+    readonly fetchImpl?: typeof fetch;
+    /**
+    The signal that cancels a discovery the caller started.
+    */
+    readonly parentSignal?: AbortSignal;
+    /**
+    The operator endpoint to ask instead of the bridge itself.
+    */
+    readonly operatorEndpoint?: { readonly baseUrl: string; readonly token: string };
+}
+
 export async function discoverBridgeModels(
     source: BridgeModelListSource,
-    fetchImpl: typeof fetch = fetch,
-    parentSignal?: AbortSignal,
-    operatorEndpoint?: { readonly baseUrl: string; readonly token: string }
+    options: DiscoverBridgeModelsOptions = {}
 ): Promise<ProviderModelObservation> {
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const operatorEndpoint = options.operatorEndpoint;
     const timeout = AbortSignal.timeout(operatorEndpoint ? 28_000 : PROVIDER_API_DISCOVERY_TIMEOUT_MS);
-    const signal = parentSignal === undefined ? timeout : AbortSignal.any([parentSignal, timeout]);
+    const signal = options.parentSignal === undefined ? timeout : AbortSignal.any([options.parentSignal, timeout]);
     const baseUrl = operatorEndpoint?.baseUrl ?? `http://${source.host}:${source.port}`;
     const response = await fetchImpl(`${baseUrl}/v1/models${source.query ? `?${source.query}` : ""}`, {
         method: operatorEndpoint ? "POST" : "GET",
@@ -635,7 +650,11 @@ function bridgeModelAdapter(source: BridgeModelListSource, fetchImpl: typeof fet
     return {
         source: `${source.label} bridge GET /v1/models`,
         discover: (signal, options) =>
-            discoverBridgeModels(source, fetchImpl, signal, options?.isOperatorRequested ? resolveOpencliServiceEndpoint() : undefined)
+            discoverBridgeModels(source, {
+                fetchImpl,
+                parentSignal: signal,
+                ...(options?.isOperatorRequested && { operatorEndpoint: resolveOpencliServiceEndpoint() })
+            })
     };
 }
 

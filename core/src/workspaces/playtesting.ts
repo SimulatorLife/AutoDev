@@ -12,9 +12,9 @@ and recorded as that batch's {@link WorkspacePlaytestBuild}.
 */
 import { z } from "zod";
 
-import { hasControlCharacters } from "../shared/control-characters.ts";
 import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
+import { hasControlCharacters } from "../shared/text-guards.ts";
 
 export const WORKSPACE_PLAYTEST_APPROVAL_SCHEMA = "autodev-workspace-playtest-approval-v2" as const;
 

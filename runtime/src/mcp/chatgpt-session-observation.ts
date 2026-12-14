@@ -5,13 +5,14 @@ lifecycle or granting execution authority. One observer per gateway pool.
 import { isChatgptConversationDigest, NATIVE_TOOL_HEARTBEAT_MS } from "@simulatorlife/autodev-core";
 
 import { nativeSessionIdentity, type NativeSessionObservation, OBSERVED_WORKSPACE } from "../shared/native-session-observation.ts";
+import { createSerialQueue, type SerialQueue } from "../shared/serial-queue.ts";
 
 type PostObservation = (observation: NativeSessionObservation) => Promise<void>;
 
 interface ConversationActivity {
     count: number;
     workspace: string | null;
-    queue: Promise<void>;
+    queue: SerialQueue;
     heartbeat?: NodeJS.Timeout;
 }
 
@@ -42,7 +43,7 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
             let activity = active.get(key);
             if (!activity) {
                 if (active.size >= MAX_ACTIVE_CONVERSATIONS) return NO_OBSERVED_SESSION;
-                activity = { count: 0, workspace: label, queue: Promise.resolve() };
+                activity = { count: 0, workspace: label, queue: createSerialQueue() };
                 active.set(key, activity);
             }
             const entry = activity;
@@ -52,9 +53,7 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
             // failure never changes the tool result or blocks backend execution.
             const enqueue = (event: "tool_start" | "tool_stop") => {
                 const observedWorkspace = entry.workspace;
-                const previous = entry.queue;
-                entry.queue = (async () => {
-                    await previous;
+                void entry.queue(async () => {
                     try {
                         await post({
                             client: "chatgpt",
@@ -67,7 +66,7 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
                     } catch {
                         // The observation endpoint is best effort.
                     }
-                })();
+                });
             };
             entry.count += 1;
             if (entry.count === 1) {
@@ -89,9 +88,8 @@ export function createChatgptSessionObserver(post: PostObservation): ChatgptSess
                     if (entry.count !== 0) return;
                     clearInterval(entry.heartbeat);
                     enqueue("tool_stop");
-                    const drained = entry.queue;
-                    void drained.then(() => {
-                        if (entry.count === 0 && entry.queue === drained && active.get(key) === entry) {
+                    void entry.queue.onIdle().then(() => {
+                        if (entry.count === 0 && active.get(key) === entry) {
                             active.delete(key);
                         }
                         return undefined;

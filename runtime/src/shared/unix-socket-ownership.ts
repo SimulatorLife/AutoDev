@@ -3,10 +3,12 @@ import { createConnection, type Server, type Socket } from "node:net";
 
 import { flockSync } from "fs-ext";
 
+import { isWindowsNamedPipePath } from "./xacpx-socket-path.ts";
+
 /**
 Bounded connect-only observation; never sends an RPC or claims ownership.
 */
-export function isUnixSocketListening(socketPath: string, timeoutMs = 250): Promise<boolean> {
+export function isIpcEndpointListening(socketPath: string, timeoutMs = 250): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
         let isSettled = false;
         const socket = createConnection({ path: socketPath });
@@ -81,9 +83,10 @@ function ignoreServerError(): void {
     // crash the long-lived daemon process.
 }
 
-export async function listenOnOwnedUnixSocket(server: Server, socketPath: string): Promise<() => Promise<void>> {
-    const lock = tryLockRouterSocket(socketPath);
-    if (lock === null) {
+export async function listenOnOwnedIpcEndpoint(server: Server, socketPath: string): Promise<() => Promise<void>> {
+    const isNamedPipe = isWindowsNamedPipePath(socketPath);
+    const lock = isNamedPipe ? null : tryLockRouterSocket(socketPath);
+    if (!isNamedPipe && lock === null) {
         throw new Error("Router socket already has an owner: " + socketPath);
     }
     const connections = new Set<Socket>();
@@ -104,20 +107,25 @@ export async function listenOnOwnedUnixSocket(server: Server, socketPath: string
         } finally {
             server.off("connection", trackConnection);
             server.off("error", ignoreServerError);
-            closeSync(lock);
+            if (lock !== null) closeSync(lock);
         }
     };
     try {
-        await clearStaleSocket(socketPath);
+        if (!isNamedPipe) await clearStaleSocket(socketPath);
         await new Promise<void>((resolve, reject) => {
             server.once("error", reject);
-            server.listen(socketPath, () => {
+            const onListening = () => {
                 server.off("error", reject);
                 server.on("error", ignoreServerError);
                 resolve();
-            });
+            };
+            if (isNamedPipe) {
+                server.listen({ path: socketPath, readableAll: false, writableAll: false }, onListening);
+            } else {
+                server.listen(socketPath, onListening);
+            }
         });
-        chmodSync(socketPath, 0o600);
+        if (!isNamedPipe) chmodSync(socketPath, 0o600);
         return close;
     } catch (error) {
         await close();

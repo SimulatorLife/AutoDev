@@ -19,6 +19,7 @@ import { getOperationHistory, resetOperationHistoryForTests } from "../src/contr
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 
 const SERVICE_TOKEN = "test-control-service-token";
 const GITHUB_WORKFLOWS_PATH = "/control/operations/get-github-workflows";
@@ -533,6 +534,105 @@ test("GitHub workflow catalog operation has the same CLI, MCP, and HTTP result",
             else process.env[key] = value;
         }
         rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("GitHub workflow enablement has the same CLI, MCP, and HTTP mutation result", async () => {
+    const savedEnvironment = {
+        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
+        AUTODEV_CONTROL_OPERATORS: process.env.AUTODEV_CONTROL_OPERATORS,
+        AUTODEV_CONTROL_VIEWERS: process.env.AUTODEV_CONTROL_VIEWERS,
+        AUTODEV_GITHUB_REPOSITORY: process.env.AUTODEV_GITHUB_REPOSITORY,
+        AUTODEV_GITHUB_TOKEN: process.env.AUTODEV_GITHUB_TOKEN
+    };
+    const [cliRoot, mcpRoot, httpRoot] = [createFixtureRepository(), createFixtureRepository(), createFixtureRepository()];
+    let workflowState = "active";
+    const workflow = () => ({
+        id: 101,
+        name: "scheduler",
+        path: ".github/workflows/_scheduler.yml",
+        state: workflowState,
+        html_url: "https://github.com/SimulatorLife/AutoDev/actions/workflows/_scheduler.yml",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-02T00:00:00Z"
+    });
+    const mockFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+        if (method === "GET" && (url.includes("/actions/workflows?") || url.endsWith("/actions/workflows"))) {
+            return Response.json({ total_count: 1, workflows: [workflow()] });
+        }
+        if (method === "GET" && url.endsWith("/actions/workflows/101")) return Response.json(workflow());
+        if (method === "GET" && url.includes("/actions/runs")) return Response.json({ total_count: 0, workflow_runs: [] });
+        if (method === "PUT" && url.endsWith("/actions/workflows/101/disable")) {
+            workflowState = "disabled_manually";
+            return new Response(null, { status: 204 });
+        }
+        if (method === "PUT" && url.endsWith("/actions/workflows/101/enable")) {
+            workflowState = "active";
+            return new Response(null, { status: 204 });
+        }
+        return new Response("Not Found", { status: 404 });
+    };
+
+    try {
+        process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
+        process.env.AUTODEV_CONTROL_OPERATORS = "operator-a";
+        process.env.AUTODEV_CONTROL_VIEWERS = "viewer-a";
+        process.env.AUTODEV_GITHUB_REPOSITORY = "SimulatorLife/AutoDev";
+        process.env.AUTODEV_GITHUB_TOKEN = "ghp_server_write_token";
+        setGithubActionsAdapterForTests(new GithubActionsAdapter({ fetchFn: mockFetch }));
+        resetOperationHistoryForTests();
+
+        const operation = EXECUTION_PARITY_FIXTURE_GROUPS["GitHub workflow enablement parity"]![0]!;
+        const input = { workflowId: "_scheduler.yml", enabled: false, expectedState: "active" };
+        const cli = createAutoDevelopmentCli({
+            environment: operationEnvironment(cliRoot, "github-workflow-enable-cli"),
+            operatorActor: "operator-a"
+        });
+        const mcp = createAutoDevelopmentCli({
+            environment: operationEnvironment(mcpRoot, "github-workflow-enable-mcp"),
+            operatorActor: "operator-a"
+        });
+
+        const cliResult = controlApiGithubWorkflowEnablementPatchResponseSchema.parse(
+            await cliOperationData(cli, operation, [
+                "--workflow-id",
+                input.workflowId,
+                "--enabled",
+                "false",
+                "--expected-state",
+                input.expectedState,
+                "--json"
+            ])
+        );
+        workflowState = "active";
+        const mcpResult = controlApiGithubWorkflowEnablementPatchResponseSchema.parse(await mcpOperationData(mcp, operation, input));
+        workflowState = "active";
+        const httpResponse = await invokeControlApi("PATCH", GITHUB_WORKFLOW_ENABLEMENT_PATH, {
+            role: "operator",
+            body: input,
+            repositoryRoot: httpRoot
+        });
+        assert.equal(httpResponse.statusCode, 200);
+        const httpResult = controlApiGithubWorkflowEnablementPatchResponseSchema.parse(operationData(httpResponse.body));
+
+        assert.deepEqual(mcpResult, cliResult);
+        assert.deepEqual(httpResult, cliResult);
+        assert.equal(cliResult.workflowId, input.workflowId);
+        assert.equal(cliResult.enabled, false);
+        assert.equal(cliResult.previousState, "active");
+        assert.equal(cliResult.observedState, "disabled_manually");
+        assert.equal(cliResult.confirmed, true);
+        assert.equal(cliResult.actor, "operator-a");
+    } finally {
+        setGithubActionsAdapterForTests(null);
+        resetOperationHistoryForTests();
+        for (const [key, value] of Object.entries(savedEnvironment)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+        for (const root of [cliRoot, mcpRoot, httpRoot]) rmSync(root, { recursive: true, force: true });
     }
 });
 

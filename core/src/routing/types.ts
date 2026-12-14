@@ -1,3 +1,7 @@
+import type { z } from "zod";
+
+import type { providerRoleAssignmentSchema, providerRolePrioritySchema } from "../control-api/providers.ts";
+
 /**
 The credential a provider's quota evidence must be attributed to.
 
@@ -30,7 +34,7 @@ export type ProviderRole = (typeof PROVIDER_ROLES)[number];
 Priority a provider holds in a role. `auto` means unset/neutral (no explicit
 operator priority band), and `disabled` excludes the provider from the role.
 */
-export type ProviderRolePriority = 1 | 2 | 3 | "auto" | "disabled";
+export type ProviderRolePriority = z.infer<typeof providerRolePrioritySchema>;
 
 export interface RouteDefinition {
     readonly provider: string;
@@ -164,11 +168,7 @@ One provider's assignment for one role: the priority it competes at and the
 model it serves that role with. A `disabled` priority keeps its `model` so
 re-enabling restores the previous choice instead of forcing it to be re-picked.
 */
-export interface ProviderRoleAssignment {
-    readonly priority: ProviderRolePriority;
-    readonly model: string | null;
-    readonly reasoningEffort?: string | null;
-}
+export type ProviderRoleAssignment = z.infer<typeof providerRoleAssignmentSchema>;
 
 /**
 Provider-wide concurrent-agent limits. `null` means unlimited, which is a

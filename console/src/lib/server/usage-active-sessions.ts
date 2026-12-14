@@ -22,17 +22,17 @@ export type UsageActiveSessionsResult =
 Narrow a possibly-absent counter.
 
 The whole point of this module is that `undefined` and `0` stay different
-facts, so nothing here may fall back to a default. `/control/runtime` declares
-the concurrency counters optional precisely because a Runtime that has not
-measured one is not reporting zero of them.
+facts, so nothing here may fall back to a default. The generated
+`get-runtime-status` operation leaves concurrency counters optional because a
+Runtime that has not measured one is not reporting zero of them.
 */
 function observedCount(value: number | undefined): number | null {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 /**
-Project the Runtime's read-only `/control/runtime` response into the Usage
-live-session scope.
+Project the generated `get-runtime-status` response into the Usage live-session
+scope.
 
 Exported separately from the fetch so the projection is testable without a
 transport, and so the Console never has to re-derive "unavailable means

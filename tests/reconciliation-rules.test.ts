@@ -32,7 +32,7 @@ const CONVERGED_EXPLANATION = "The runtime has observed the latest desired gener
 function makeEntry(overrides: Partial<OperationHistoryEntry> = {}): OperationHistoryEntry {
     return {
         action: "patch_provider_role",
-        resource: "/control/providers/claude/roles/orchestrator",
+        resource: "provider/claude/roles/orchestrator",
         timestamp: "2026-01-01T00:00:00.000Z",
         actor: "operator-a",
         outcome: "ok",

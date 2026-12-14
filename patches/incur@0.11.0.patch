@@ -1,5 +1,5 @@
 diff --git a/dist/Cli.d.ts b/dist/Cli.d.ts
-index 8dd617f..e1af077 100644
+index 8dd617f..609ba58 100644
 --- a/dist/Cli.d.ts
 +++ b/dist/Cli.d.ts
 @@ -240,6 +240,8 @@ export declare namespace create {
@@ -11,7 +11,16 @@ index 8dd617f..e1af077 100644
              options: InferOutput<options>;
              /** Variables set by middleware. */
              var: InferVars<vars>;
-@@ -519,6 +521,8 @@ type CommandDefinition<args extends z.ZodObject<any> | undefined = undefined, en
+@@ -468,6 +470,8 @@ type CommandDefinition<args extends z.ZodObject<any> | undefined = undefined, en
+         instructions?: string | undefined;
+         /** Human-readable tool title. */
+         title?: string | undefined;
++        /** MCP App UI visibility (`_meta.ui.visibility`). Restricts whether the model, app views, or both may call this tool. Applies to directly listed tools. */
++        visibility?: readonly Mcp.ToolVisibility[] | undefined;
+     } | undefined;
+     /** Zod schema for the command's return value. */
+     output?: output | undefined;
+@@ -519,6 +523,8 @@ type CommandDefinition<args extends z.ZodObject<any> | undefined = undefined, en
          }) => never;
          /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
          request?: Request | undefined;
@@ -70,10 +79,10 @@ index 4d6e56c..0bd9406 100644
      return executeCommand(path, command, rest, inputOptions, req, start, {
          ...options,
 diff --git a/dist/Mcp.d.ts b/dist/Mcp.d.ts
-index 05b9cab..c57c202 100644
+index 05b9cab..72c580e 100644
 --- a/dist/Mcp.d.ts
 +++ b/dist/Mcp.d.ts
-@@ -1,9 +1,16 @@
+@@ -1,9 +1,18 @@
 -import type { InputRequiredResult, McpServer } from '@modelcontextprotocol/server';
 +import type { InputRequiredResult, McpServer, ServerContext } from '@modelcontextprotocol/server';
  import type { Readable, Writable } from 'node:stream';
@@ -81,6 +90,8 @@ index 05b9cab..c57c202 100644
  import * as Command from './internal/command.js';
  import { type FormattedCtaBlock } from './internal/cta.js';
  import type { Handler as MiddlewareHandler } from './middleware.js';
++/** Who may call an MCP tool under the `io.modelcontextprotocol/ui` extension (`_meta.ui.visibility`). */
++export type ToolVisibility = 'app' | 'model';
 +/** Request-scoped MCP metadata and cancellation context for a command invocation. */
 +export type RequestContext = {
 +    /** Metadata from the original MCP request, excluding the protocol envelope. */
@@ -91,8 +102,17 @@ index 05b9cab..c57c202 100644
  /** Starts a stdio MCP server that exposes commands as tools. Serves the 2026-07-28 protocol and the 2025 `initialize` handshake. */
  export declare function serve<const globals extends z.ZodObject<any> | undefined = undefined>(name: string, version: string, commands: Map<string, any>, options?: serve.Options<globals>): Promise<void>;
  /** @internal Creates an MCP server instance with every command tool registered. Stdio serves one per connection; HTTP serves one per request. */
+@@ -299,6 +308,8 @@ export type ToolEntry = {
+     headers?: Record<string, string> | undefined;
+     /** Name of the MCP App the tool links to. */
+     app?: string | undefined;
++    /** MCP App UI visibility (`_meta.ui.visibility`) for the tool. */
++    visibility?: readonly ToolVisibility[] | undefined;
+     command: any;
+     middlewares?: MiddlewareHandler[] | undefined;
+ };
 diff --git a/dist/Mcp.js b/dist/Mcp.js
-index 88b0d10..7943276 100644
+index 88b0d10..52b0da3 100644
 --- a/dist/Mcp.js
 +++ b/dist/Mcp.js
 @@ -343,6 +343,10 @@ async function runTool(tool, params, options = {}) {
@@ -106,7 +126,7 @@ index 88b0d10..7943276 100644
          request: options.request,
          vars: options.vars,
          version: options.version,
-@@ -459,12 +463,18 @@ function registerDirectTool(server, tool, options) {
+@@ -459,28 +463,44 @@ function registerDirectTool(server, tool, options) {
      // `x-mcp-header` asks 2026-07-28 HTTP clients to mirror the argument into `Mcp-Param-{name}`.
      for (const [key, header] of Object.entries(tool.headers ?? {}))
          mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header });
@@ -117,7 +137,17 @@ index 88b0d10..7943276 100644
 +        options.globals,
 +    ].some((schema) => schema !== undefined &&
 +        Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false);
-+    const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape);
++    const inputSchema = !tool.command.args && !options.globals && !tool.headers && tool.command.options
++        ? tool.command.options
++        : strictInput
++            ? z.strictObject(mergedShape)
++            : z.object(mergedShape);
++    const uiMeta = tool.app || tool.visibility
++        ? {
++            ...(tool.app ? { resourceUri: appUri(options.apps, tool) } : undefined),
++            ...(tool.visibility ? { visibility: [...tool.visibility] } : undefined),
++        }
++        : undefined;
      server.registerTool(tool.name, {
          ...(tool.title ? { title: tool.title } : undefined),
          ...(tool.icons ? { icons: tool.icons } : undefined),
@@ -127,7 +157,15 @@ index 88b0d10..7943276 100644
          ...(tool.outputSchema
              ? { outputSchema: options.fromJsonSchema(tool.outputSchema) }
              : undefined),
-@@ -478,9 +488,9 @@ function registerDirectTool(server, tool, options) {
+         ...(tool.annotations ? { annotations: tool.annotations } : undefined),
+-        ...(tool.instructions || tool.app
++        ...(tool.instructions || uiMeta
+             ? {
+                 _meta: {
+                     ...(tool.instructions ? { instructions: tool.instructions } : undefined),
+-                    ...(tool.app ? { ui: { resourceUri: appUri(options.apps, tool) } } : undefined),
++                    ...(uiMeta ? { ui: uiMeta } : undefined),
+                 },
              }
              : undefined),
      }, async (...callArgs) => {
@@ -140,7 +178,47 @@ index 88b0d10..7943276 100644
          // The SDK has already parsed `params` with `mergedShape`, so globals are not parsed again.
          return callTool(tool, params, { ...callOptions(options, extra), parsed: true });
      });
-@@ -736,6 +746,4 @@ function mcpOutputSchema(output) {
+@@ -663,6 +683,7 @@ function toToolEntry(entry, path, middlewares, globals, config) {
+     const inputSchema = buildToolSchema(entry.args, options, globals);
+     if (mcp?.headers)
+         assertHeaders(name, mcp.headers, inputSchema);
++    const visibility = mcp?.visibility !== undefined ? normalizeVisibility(name, mcp.visibility) : undefined;
+     return {
+         name,
+         description: mcp?.description ?? entry.description,
+@@ -674,10 +695,30 @@ function toToolEntry(entry, path, middlewares, globals, config) {
+         ...(mcp?.headers ? { headers: mcp.headers } : undefined),
+         ...(mcp?.instructions ? { instructions: mcp.instructions } : undefined),
+         ...(mcp?.app ? { app: mcp.app } : undefined),
++        ...(visibility ? { visibility } : undefined),
+         command,
+         ...(middlewares.length > 0 ? { middlewares } : undefined),
+     };
+ }
++/** Validates and clones `_meta.ui.visibility` entries for a tool. */
++function normalizeVisibility(name, visibility) {
++    const fail = (reason) => {
++        throw new Error(`Invalid MCP visibility on tool ${name}: ${reason}`);
++    };
++    if (!Array.isArray(visibility) || visibility.length === 0)
++        fail(`expected a non-empty array of 'app' or 'model'`);
++    const normalized = [];
++    const seen = new Set();
++    for (const entry of visibility) {
++        if (entry !== 'app' && entry !== 'model')
++            fail(`'${String(entry)}' is not a valid visibility target (expected 'app' or 'model')`);
++        if (seen.has(entry))
++            fail(`duplicate visibility '${entry}'`);
++        seen.add(entry);
++        normalized.push(entry);
++    }
++    return normalized;
++}
+ /** Returns `schema` with parsed `values` as the defaults of their fields. */
+ function withDefaults(schema, values) {
+     if (!schema || !values || Object.keys(values).length === 0)
+@@ -735,9 +776,7 @@ function assertUniqueToolNames(tools) {
+ }
  function mcpOutputSchema(output) {
      const schema = Schema.toJsonSchema(output);
 -    if (schema.type === 'object')
@@ -148,6 +226,8 @@ index 88b0d10..7943276 100644
 -    return undefined;
 +    return schema;
  }
+ /** @internal Builds a merged JSON Schema from args, options, and globals Zod schemas. */
+ function buildToolSchema(args, options, globals) {
 diff --git a/dist/Openapi.js b/dist/Openapi.js
 index 07335ad..cb51c1b 100644
 --- a/dist/Openapi.js
@@ -427,7 +507,7 @@ index bf9fbe9..594ed90 100644
      set<key extends string & keyof InferVars<vars>>(key: key, value: InferVars<vars>[key]): void;
      /** Variables set by upstream middleware. */
 diff --git a/src/Cli.ts b/src/Cli.ts
-index 72ac0e1..0e8f4b3 100644
+index 72ac0e1..8a5d893 100644
 --- a/src/Cli.ts
 +++ b/src/Cli.ts
 @@ -722,6 +722,8 @@ export declare namespace create {
@@ -480,7 +560,16 @@ index 72ac0e1..0e8f4b3 100644
    const groupMiddlewares = 'middlewares' in resolved ? resolved.middlewares : []
    return executeCommand(path, command, rest, inputOptions, req, start, {
      ...options,
-@@ -4380,6 +4403,8 @@ type CommandDefinition<
+@@ -4330,6 +4353,8 @@ type CommandDefinition<
+         instructions?: string | undefined
+         /** Human-readable tool title. */
+         title?: string | undefined
++        /** MCP App UI visibility (`_meta.ui.visibility`). Restricts whether the model, app views, or both may call this tool. Applies to directly listed tools. */
++        visibility?: readonly Mcp.ToolVisibility[] | undefined
+       }
+     | undefined
+   /** Zod schema for the command's return value. */
+@@ -4380,6 +4405,8 @@ type CommandDefinition<
      ok: (data: InferReturn<output>, meta?: { cta?: CtaBlock | undefined }) => never
      /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
      request?: Request | undefined
@@ -490,7 +579,7 @@ index 72ac0e1..0e8f4b3 100644
      /** Variables set by middleware. */
      var: InferVars<vars>
 diff --git a/src/Mcp.ts b/src/Mcp.ts
-index 2539c45..ab9f5ac 100644
+index 2539c45..9d77c3b 100644
 --- a/src/Mcp.ts
 +++ b/src/Mcp.ts
 @@ -1,4 +1,4 @@
@@ -499,10 +588,13 @@ index 2539c45..ab9f5ac 100644
  import type { Readable, Writable } from 'node:stream'
  import { z } from 'zod'
  
-@@ -10,6 +10,15 @@ import type { Handler as MiddlewareHandler } from './middleware.js'
+@@ -10,6 +10,18 @@ import type { Handler as MiddlewareHandler } from './middleware.js'
  import * as Parser from './Parser.js'
  import * as Schema from './Schema.js'
  
++/** Who may call an MCP tool under the `io.modelcontextprotocol/ui` extension (`_meta.ui.visibility`). */
++export type ToolVisibility = 'app' | 'model'
++
 +/** Request-scoped MCP metadata and cancellation context for a command invocation. */
 +export type RequestContext = {
 +  /** Metadata from the original MCP request, excluding the protocol envelope. */
@@ -515,7 +607,7 @@ index 2539c45..ab9f5ac 100644
  /** Starts a stdio MCP server that exposes commands as tools. Serves the 2026-07-28 protocol and the 2025 `initialize` handshake. */
  export async function serve<const globals extends z.ZodObject<any> | undefined = undefined>(
    name: string,
-@@ -647,6 +656,10 @@ async function runTool(
+@@ -647,6 +659,10 @@ async function runTool(
      parseMode: 'flat',
      path: tool.name,
      elicit: options.elicit,
@@ -526,7 +618,16 @@ index 2539c45..ab9f5ac 100644
      request: options.request,
      vars: options.vars,
      version: options.version,
-@@ -916,7 +929,16 @@ function registerDirectTool(
+@@ -757,6 +773,8 @@ export type ToolEntry = {
+   headers?: Record<string, string> | undefined
+   /** Name of the MCP App the tool links to. */
+   app?: string | undefined
++  /** MCP App UI visibility (`_meta.ui.visibility`) for the tool. */
++  visibility?: readonly ToolVisibility[] | undefined
+   command: any
+   middlewares?: MiddlewareHandler[] | undefined
+ }
+@@ -916,7 +934,28 @@ function registerDirectTool(
    // `x-mcp-header` asks 2026-07-28 HTTP clients to mirror the argument into `Mcp-Param-{name}`.
    for (const [key, header] of Object.entries(tool.headers ?? {}))
      mergedShape[key] = mergedShape[key].meta({ 'x-mcp-header': header })
@@ -540,11 +641,23 @@ index 2539c45..ab9f5ac 100644
 +      schema !== undefined &&
 +      Schema.toJsonSchema(schema, { io: 'input' }).additionalProperties === false,
 +  )
-+  const inputSchema = strictInput ? z.strictObject(mergedShape) : z.object(mergedShape)
++  const inputSchema =
++    !tool.command.args && !options.globals && !tool.headers && tool.command.options
++      ? tool.command.options
++      : strictInput
++        ? z.strictObject(mergedShape)
++        : z.object(mergedShape)
++  const uiMeta =
++    tool.app || tool.visibility
++      ? {
++          ...(tool.app ? { resourceUri: appUri(options.apps, tool) } : undefined),
++          ...(tool.visibility ? { visibility: [...tool.visibility] } : undefined),
++        }
++      : undefined
  
    server.registerTool(
      tool.name,
-@@ -924,7 +946,7 @@ function registerDirectTool(
+@@ -924,24 +963,24 @@ function registerDirectTool(
        ...(tool.title ? { title: tool.title } : undefined),
        ...(tool.icons ? { icons: tool.icons } : undefined),
        ...(tool.description ? { description: tool.description } : undefined),
@@ -553,7 +666,16 @@ index 2539c45..ab9f5ac 100644
        ...(tool.outputSchema
          ? { outputSchema: options.fromJsonSchema(tool.outputSchema) }
          : undefined),
-@@ -939,9 +961,9 @@ function registerDirectTool(
+       ...(tool.annotations ? { annotations: tool.annotations } : undefined),
+-      ...(tool.instructions || tool.app
++      ...(tool.instructions || uiMeta
+         ? {
+             _meta: {
+               ...(tool.instructions ? { instructions: tool.instructions } : undefined),
+-              ...(tool.app ? { ui: { resourceUri: appUri(options.apps, tool) } } : undefined),
++              ...(uiMeta ? { ui: uiMeta } : undefined),
+             },
+           }
          : undefined),
      },
      async (...callArgs: any[]) => {
@@ -566,13 +688,60 @@ index 2539c45..ab9f5ac 100644
        // The SDK has already parsed `params` with `mergedShape`, so globals are not parsed again.
        return callTool(tool, params, { ...callOptions(options, extra), parsed: true })
      },
-@@ -1272,5 +1285,4 @@ function mcpOutputSchema(output: any): Record<string, unknown> | undefined {
+@@ -1182,6 +1221,8 @@ function toToolEntry(
+   const name = mcp?.name ?? path.join('_')
+   const inputSchema = buildToolSchema(entry.args, options, globals)
+   if (mcp?.headers) assertHeaders(name, mcp.headers, inputSchema)
++  const visibility =
++    mcp?.visibility !== undefined ? normalizeVisibility(name, mcp.visibility) : undefined
+   return {
+     name,
+     description: mcp?.description ?? entry.description,
+@@ -1193,11 +1234,34 @@ function toToolEntry(
+     ...(mcp?.headers ? { headers: mcp.headers } : undefined),
+     ...(mcp?.instructions ? { instructions: mcp.instructions } : undefined),
+     ...(mcp?.app ? { app: mcp.app } : undefined),
++    ...(visibility ? { visibility } : undefined),
+     command,
+     ...(middlewares.length > 0 ? { middlewares } : undefined),
+   }
+ }
+ 
++/** Validates and clones `_meta.ui.visibility` entries for a tool. */
++function normalizeVisibility(
++  name: string,
++  visibility: readonly ToolVisibility[],
++): ToolVisibility[] {
++  const fail = (reason: string): never => {
++    throw new Error(`Invalid MCP visibility on tool ${name}: ${reason}`)
++  }
++  if (!Array.isArray(visibility) || visibility.length === 0)
++    fail(`expected a non-empty array of 'app' or 'model'`)
++  const normalized: ToolVisibility[] = []
++  const seen = new Set<ToolVisibility>()
++  for (const entry of visibility) {
++    if (entry !== 'app' && entry !== 'model')
++      fail(`'${String(entry)}' is not a valid visibility target (expected 'app' or 'model')`)
++    if (seen.has(entry)) fail(`duplicate visibility '${entry}'`)
++    seen.add(entry)
++    normalized.push(entry)
++  }
++  return normalized
++}
++
+ /** Returns `schema` with parsed `values` as the defaults of their fields. */
+ function withDefaults(
+   schema: z.ZodObject<any> | undefined,
+@@ -1262,8 +1326,7 @@ function assertUniqueToolNames(tools: ToolEntry[]) {
+ 
  function mcpOutputSchema(output: any): Record<string, unknown> | undefined {
    const schema = Schema.toJsonSchema(output) as Record<string, unknown>
 -  if (schema.type === 'object') return schema
 -  return undefined
 +  return schema
  }
+ 
+ /** @internal Builds a merged JSON Schema from args, options, and globals Zod schemas. */
 diff --git a/src/Openapi.ts b/src/Openapi.ts
 index d7d0898..f255627 100644
 --- a/src/Openapi.ts

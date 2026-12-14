@@ -87,9 +87,9 @@ export interface UsageViewProperties {
     /**
   Live gateway MCP runtime evidence for the `ACTIVE_SESSIONS` scope.
 
-  Read independently of `/control/runtime` so a missing or stale gateway
-  observation leaves live session counts intact and renders Native MCP Tasks as
-  Not observed.
+  Read through the generated MCP Runtime operation, separately from the
+  `get-runtime-status` operation. An unavailable or stale gateway observation
+  leaves live session counts intact and renders Native MCP Tasks as Not observed.
   */
     readonly activeMcpRuntime?: ControlApiMcpRuntimeResponse | null | undefined;
     /**
@@ -1792,7 +1792,7 @@ function renderMcpServersPanel(mcpInventory: UsageMcpInventory | undefined, dura
     const windowNote = React.createElement(
         "p",
         { className: `${MUTED_META_CLASS} mb-3` },
-        "Inventory from Control API (/control/mcps). Calls in the selected range come from the durable MCP telemetry (OpenLIT), which keeps the calls the shared gateway served before its last restart. Calls since start come from the Runtime's live gateway ledger (/control/mcp-runtime). A server counts as used when either source observed a call for it."
+        "Server inventory and live gateway call counts come from the generated Control API operations. Calls in the selected range come from durable MCP telemetry (OpenLIT), which retains calls the shared gateway served before its last restart. A server counts as used when either source observed a call for it."
     );
     const coverageNote = durable.partial
         ? React.createElement(

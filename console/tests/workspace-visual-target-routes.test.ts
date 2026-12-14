@@ -82,6 +82,14 @@ function targetResponse(): ControlApiWorkspaceVisualPlaytestTargetsResponse {
     };
 }
 
+function operationResponse(data: unknown, command: string): Response {
+    return Response.json({
+        ok: true,
+        data,
+        meta: { command, duration: "1ms" }
+    });
+}
+
 test("same-origin target form pins exact origins and grants no shell or repository authority", async () => {
     const prior = {
         token: process.env.AUTODEV_CONTROL_API_TOKEN,
@@ -94,10 +102,11 @@ test("same-origin target form pins exact origins and grants no shell or reposito
     let outboundBody: Record<string, unknown> | null = null;
     let outboundActor: string | null = null;
     const fetchMock1 = mock.method(globalThis, "fetch", (async (input, init) => {
-        outboundUrl = String(input);
-        outboundActor = new Headers(init?.headers).get("X-AutoDev-Actor");
-        outboundBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        return Response.json(targetResponse());
+        const upstream = input instanceof Request ? input : new Request(input, init);
+        outboundUrl = upstream.url;
+        outboundActor = upstream.headers.get("X-AutoDev-Actor");
+        outboundBody = (await upstream.clone().json()) as Record<string, unknown>;
+        return operationResponse(targetResponse(), "approve-workspace-visual-playtest-target");
     }) as typeof fetch);
     try {
         const response = await POST(formRequest(), {
@@ -113,7 +122,7 @@ test("same-origin target form pins exact origins and grants no shell or reposito
         };
         assert.equal(envelope.kind, "ok");
         assert.equal(envelope.data.targets[0]?.entryUrl, "http://localhost:5173/");
-        assert.equal(outboundUrl, "http://127.0.0.1:4191/control/workspaces/SimulatorLife%2FFixtureGame/playtesting-visual-targets");
+        assert.equal(outboundUrl, "http://127.0.0.1:4191/control/operations/approve-workspace-visual-playtest-target");
         assert.equal(outboundActor, "autodev-local");
         const forwardedBody = outboundBody as Record<string, unknown> | null;
         assert.ok(forwardedBody);
@@ -167,14 +176,14 @@ test("visual target revocation accepts the body the Console manager sends", asyn
     let outboundUrl = "";
     let outboundBody: Record<string, unknown> | null = null;
     const fetchMock2 = mock.method(globalThis, "fetch", (async (input, init) => {
-        outboundUrl = String(input);
-        outboundBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        return Response.json(targetResponse());
+        const upstream = input instanceof Request ? input : new Request(input, init);
+        outboundUrl = upstream.url;
+        outboundBody = (await upstream.clone().json()) as Record<string, unknown>;
+        return operationResponse(targetResponse(), "revoke-workspace-visual-playtest-target");
     }) as typeof fetch);
     try {
-        // The target id travels in the route path. The Console manager must not
-        // repeat it in the body, because the route refuses unknown body fields and
-        // a repeated identity would be a second source of truth for one target.
+        // The Console route binds its path parameter into the canonical operation
+        // input, which carries target identity in its generated request schema.
         const response = await REVOKE_POST(revocationRequest(revocationForm()), {
             params: Promise.resolve({
                 owner: "SimulatorLife",
@@ -188,16 +197,13 @@ test("visual target revocation accepts the body the Console manager sends", asyn
             data: ControlApiWorkspaceVisualPlaytestTargetsResponse;
         };
         assert.equal(envelope.kind, "ok");
-        assert.equal(
-            outboundUrl,
-            "http://127.0.0.1:4191/control/workspaces/SimulatorLife%2FFixtureGame/playtesting-visual-targets/racinggame-local/revoke"
-        );
+        assert.equal(outboundUrl, "http://127.0.0.1:4191/control/operations/revoke-workspace-visual-playtest-target");
         const forwardedBody = outboundBody as Record<string, unknown> | null;
         assert.ok(forwardedBody);
         assert.equal(forwardedBody.expectedRevision, 1);
         assert.equal(forwardedBody.approvalId, "visual-approval-1");
         assert.equal(forwardedBody.reason, "Approved origin no longer serves the game.");
-        assert.equal(forwardedBody.targetId, undefined);
+        assert.equal(forwardedBody.targetId, "racinggame-local");
     } finally {
         fetchMock2.mock.restore();
         if (prior.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -211,7 +217,7 @@ test("visual target revocation refuses a body that repeats the routed target id"
     let isCalled = false;
     const fetchMock3 = mock.method(globalThis, "fetch", (async () => {
         isCalled = true;
-        return Response.json(targetResponse());
+        return operationResponse(targetResponse(), "approve-workspace-visual-playtest-target");
     }) as typeof fetch);
     try {
         const response = await REVOKE_POST(revocationRequest(revocationForm({ targetId: "racinggame-local" })), {

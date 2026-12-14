@@ -17,8 +17,10 @@ state instead of fabricating values.
 import nodePath from "node:path";
 
 import {
+    CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_SCHEMA_ID,
     type ChatgptConversationLookup,
+    chatgptGoalsStatusSchema,
     type ChatgptTunnelMutation,
     type ChatgptTunnelStatus,
     chatgptTunnelStatusSchema,
@@ -65,6 +67,7 @@ import {
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_TOOLS_SCHEMA_ID,
+    CONTROL_API_WORKSPACES_SCHEMA_ID,
     type ControlApiAgentDetailResponse,
     controlApiAgentDetailResponseSchema,
     type ControlApiAgentEnablementPatchResponse,
@@ -151,8 +154,10 @@ import {
     controlApiSkillsResponseSchema,
     type ControlApiToolsResponse,
     controlApiToolsResponseSchema,
+    controlApiWorkspacesResponseSchema,
     type DelegatedTaskLookup,
     delegatedTaskLookupSchema,
+    EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
     type ExternalWorkspaceAdmissionMutation,
     type ExternalWorkspaceAdmissionsStatus,
     externalWorkspaceAdmissionsStatusSchema,
@@ -664,10 +669,6 @@ export function postControlApi<T>(
 }
 
 export const CONTROL_API_PATHS = {
-    mcps: "/control/mcps",
-    skills: "/control/skills",
-    prompts: "/control/prompts",
-    workspaces: "/control/workspaces",
     playtesting: "/control/playtesting",
     operations: "/control/operations"
 } as const;
@@ -703,10 +704,8 @@ type PlaytestingDispatchCrossSessionReviewOperation = AutoDevelopmentOperations[
 export type PlaytestingCapabilitiesOutput = ControlApiPlaytestingCapabilitiesOperationOutput;
 type PlaytestingActiveRunsOpenApiOutput = PlaytestingActiveRunsOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingActiveRunsOutput = PlaytestingActiveRunsOpenApiOutput;
-export type PlaytestingAnalystRunsOutput =
-    PlaytestingListAnalystReviewRunsOperation["responses"][200]["content"]["application/json"]["data"];
-export type PlaytestingAnalysisDispatchInput =
-    PlaytestingDispatchCrossSessionReviewOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingAnalystRunsOutput = PlaytestingListAnalystReviewRunsOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingAnalysisDispatchInput = PlaytestingDispatchCrossSessionReviewOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingAnalysisDispatchOutput =
     PlaytestingDispatchCrossSessionReviewOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingEpisodesQuery = NonNullable<PlaytestingListEpisodesOperation["parameters"]["query"]> & {
@@ -736,6 +735,11 @@ export type PlaytestingFindingsQuery = NonNullable<PlaytestingFindingsOperation[
 export type PlaytestingEpisodeReadQuery = PlaytestingReadEpisodeOperation["parameters"]["query"] & {
     readonly workspaceId: string;
 };
+type PlaytestingReadWindowOperation = AutoDevelopmentOperations["getPlaytestingReadWindow"];
+export type PlaytestingReadWindowQuery = NonNullable<PlaytestingReadWindowOperation["parameters"]["query"]> & {
+    readonly workspaceId: string;
+};
+export type PlaytestingReadWindowOutput = PlaytestingReadWindowOperation["responses"][200]["content"]["application/json"]["data"];
 type PlaytestingRunOperation = AutoDevelopmentOperations["postPlaytestingRun"];
 type PlaytestingLookupRequestOperation = AutoDevelopmentOperations["postPlaytestingLookupRequest"];
 type PlaytestingWaitOperation = AutoDevelopmentOperations["postPlaytestingWait"];
@@ -744,16 +748,13 @@ type PlaytestingDecideComparisonOperation = AutoDevelopmentOperations["postPlayt
 export type PlaytestingRunInput = PlaytestingRunOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingRunOutput = PlaytestingRunOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingLookupRequestInput = PlaytestingLookupRequestOperation["requestBody"]["content"]["application/json"];
-export type PlaytestingLookupRequestOutput =
-    PlaytestingLookupRequestOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingLookupRequestOutput = PlaytestingLookupRequestOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingWaitInput = PlaytestingWaitOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingWaitOutput = PlaytestingWaitOperation["responses"][200]["content"]["application/json"]["data"];
 export type PlaytestingCancelInput = PlaytestingCancelOperation["requestBody"]["content"]["application/json"];
 export type PlaytestingCancelOutput = PlaytestingCancelOperation["responses"][200]["content"]["application/json"]["data"];
-export type PlaytestingDecideComparisonInput =
-    PlaytestingDecideComparisonOperation["requestBody"]["content"]["application/json"];
-export type PlaytestingDecideComparisonOutput =
-    PlaytestingDecideComparisonOperation["responses"][200]["content"]["application/json"]["data"];
+export type PlaytestingDecideComparisonInput = PlaytestingDecideComparisonOperation["requestBody"]["content"]["application/json"];
+export type PlaytestingDecideComparisonOutput = PlaytestingDecideComparisonOperation["responses"][200]["content"]["application/json"]["data"];
 type BeginChatgptConversationVerificationOperation = AutoDevelopmentOperations["postBeginChatgptConversationVerification"];
 type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgentEnablement"];
 export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
@@ -892,11 +893,7 @@ async function fetchPlaytestingPageOperation<R extends ControlApiPlaytestingReso
     if (parsed.success && parsed.data.workspaceId === workspaceId) {
         return { kind: "ok", data: parsed.data };
     }
-    return invalidResponse(
-        "Playtesting " + resource,
-        CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
-        "autodev_control_playtesting_invalid_response"
-    );
+    return invalidResponse("Playtesting " + resource, CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
 }
 
 export function fetchPlaytestingBatches(
@@ -989,11 +986,7 @@ export async function fetchPlaytestingReviews(
     if (parsed.success && parsed.data.workspaceId === request.workspaceId) {
         return { kind: "ok", data: parsed.data };
     }
-    return invalidResponse(
-        "Playtesting reviews",
-        CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID,
-        "autodev_control_playtesting_invalid_response"
-    );
+    return invalidResponse("Playtesting reviews", CONTROL_API_PLAYTESTING_REVIEWS_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
 }
 
 export function fetchPlaytestingFindings(
@@ -1007,6 +1000,18 @@ export function fetchPlaytestingFindings(
         (client, signal) => client.POST("/playtesting/findings", { body: request, signal }),
         config,
         options
+    );
+}
+
+export function fetchPlaytestingWindow(
+    request: PlaytestingReadWindowQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<PlaytestingReadWindowOutput>> {
+    return fetchIncurOperation<PlaytestingReadWindowOutput>(
+        (client, signal) => client.GET("/playtesting/readWindow", { params: { query: request }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
     );
 }
 
@@ -1051,6 +1056,17 @@ export async function fetchPlaytestingDataReadinessOperation(
         config,
         { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
     );
+}
+
+export function fetchPlaytestingHumanValidationSummaryOperation(
+    request: AutoDevelopmentOperations["postPlaytestingHumanValidationSummary"]["requestBody"]["content"]["application/json"],
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<unknown>> {
+    return fetchIncurOperation<unknown>((client, signal) => client.POST("/playtesting/humanValidationSummary", { body: request, signal }), config, {
+        ...options,
+        timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS
+    });
 }
 
 export async function fetchPlaytestingCapabilities(
@@ -1115,11 +1131,7 @@ export async function fetchPlaytestingAnalystRuns(
     if (result.kind !== "ok") return result;
     const parsed = controlApiPlaytestingAnalysesResponseSchema.safeParse(result.data);
     if (parsed.success && parsed.data.workspaceId === workspaceId) return { kind: "ok", data: result.data };
-    return invalidResponse(
-        "Playtesting analyst status",
-        CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
-        "autodev_control_playtesting_invalid_response"
-    );
+    return invalidResponse("Playtesting analyst status", CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
 }
 
 export async function dispatchPlaytestingAnalysis(
@@ -1136,11 +1148,7 @@ export async function dispatchPlaytestingAnalysis(
     if (result.kind !== "ok") return result;
     const parsed = controlApiPlaytestingAnalysisDispatchResponseSchema.safeParse(result.data);
     if (!parsed.success) {
-        return invalidResponse(
-            "Playtesting analysis",
-            CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
-            "autodev_control_playtesting_invalid_response"
-        );
+        return invalidResponse("Playtesting analysis", CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
     }
     const selected = new Set(request.episodeIds);
     const accounted = [...parsed.data.packets, ...parsed.data.receipts];
@@ -1150,11 +1158,7 @@ export async function dispatchPlaytestingAnalysis(
         accounted.some((entry) => !selected.has(entry.episodeId)) ||
         (parsed.data.analysis !== null && parsed.data.analysis.requestedEpisodeIds.some((episodeId) => !selected.has(episodeId)))
     ) {
-        return invalidResponse(
-            "Playtesting analysis",
-            CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
-            "autodev_control_playtesting_invalid_response"
-        );
+        return invalidResponse("Playtesting analysis", CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
     }
     return { kind: "ok", data: result.data };
 }
@@ -1164,11 +1168,11 @@ export function startPlaytestingRun(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<PlaytestingRunOutput>> {
-    return fetchIncurOperation<PlaytestingRunOutput>(
-        (client, signal) => client.POST("/playtesting/run", { body: request, signal }),
-        config,
-        { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
-    );
+    return fetchIncurOperation<PlaytestingRunOutput>((client, signal) => client.POST("/playtesting/run", { body: request, signal }), config, {
+        ...options,
+        maxRetries: 0,
+        timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS
+    });
 }
 
 export function lookupPlaytestingRequest(
@@ -1188,11 +1192,10 @@ export function waitForPlaytestingRun(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<PlaytestingWaitOutput>> {
-    return fetchIncurOperation<PlaytestingWaitOutput>(
-        (client, signal) => client.POST("/playtesting/wait", { body: request, signal }),
-        config,
-        { ...options, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
-    );
+    return fetchIncurOperation<PlaytestingWaitOutput>((client, signal) => client.POST("/playtesting/wait", { body: request, signal }), config, {
+        ...options,
+        timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS
+    });
 }
 
 export function cancelPlaytestingRun(
@@ -1200,11 +1203,11 @@ export function cancelPlaytestingRun(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<PlaytestingCancelOutput>> {
-    return fetchIncurOperation<PlaytestingCancelOutput>(
-        (client, signal) => client.POST("/playtesting/cancel", { body: request, signal }),
-        config,
-        { ...options, maxRetries: 0, timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS }
-    );
+    return fetchIncurOperation<PlaytestingCancelOutput>((client, signal) => client.POST("/playtesting/cancel", { body: request, signal }), config, {
+        ...options,
+        maxRetries: 0,
+        timeoutMs: options.timeoutMs ?? PLAYTESTING_CONTROL_API_TIMEOUT_MS
+    });
 }
 
 export function decidePlaytestingComparison(
@@ -1949,8 +1952,15 @@ export async function updateProviderRouting(
 /**
 Read the Runtime's canonical workspace catalog.
 */
-export function fetchWorkspaces(config: ControlApiConfig, options: FetchControlApiOptions = {}): Promise<ControlApiResult<WorkspaceCatalogResponse>> {
-    return fetchIncurOperation<WorkspaceCatalogResponse>((client, signal) => client.GET("/list-workspace-catalog", { signal }), config, options);
+export async function fetchWorkspaces(
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<WorkspaceCatalogResponse>> {
+    const result = await fetchIncurOperation<unknown>((client, signal) => client.GET("/list-workspace-catalog", { signal }), config, options);
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiWorkspacesResponseSchema.safeParse(result.data);
+    if (!parsed.success) return invalidResponse("Workspaces", CONTROL_API_WORKSPACES_SCHEMA_ID);
+    return { kind: "ok", data: parsed.data as WorkspaceCatalogResponse };
 }
 
 /**
@@ -2453,97 +2463,113 @@ export async function updateChatgptTunnel(
     return { kind: "ok", data: parsed.data };
 }
 
+function parseExternalWorkspaceAdmissionsResponse(result: ControlApiResult<unknown>): ControlApiResult<ExternalWorkspaceAdmissionsStatus> {
+    if (result.kind !== "ok") return result;
+    const parsed = externalWorkspaceAdmissionsStatusSchema.safeParse(result.data);
+    if (!parsed.success) {
+        return invalidResponse("ExternalWorkspaceAdmissions", EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID);
+    }
+    return { kind: "ok", data: parsed.data };
+}
+
 export async function fetchExternalWorkspaceAdmissions(
     config: ControlApiConfig,
     options?: FetchControlApiOptions
 ): Promise<ControlApiResult<ExternalWorkspaceAdmissionsStatus>> {
-    const result = await fetchIncurOperation(
-        (client, signal) => client.GET("/list-external-workspace-admissions", { signal }),
-        config,
-        options ?? {}
+    return parseExternalWorkspaceAdmissionsResponse(
+        await fetchIncurOperation((client, signal) => client.GET("/list-external-workspace-admissions", { signal }), config, options ?? {})
     );
-    if (result.kind !== "ok") return result;
-    const parsed = externalWorkspaceAdmissionsStatusSchema.safeParse(result.data);
-    if (!parsed.success) {
-        return invalidResponse("ExternalWorkspaceAdmissions", "autodev-external-workspace-admissions-v1");
-    }
-    return { kind: "ok", data: parsed.data };
 }
 
 /**
 Send an operator mutation through the canonical Incur operation.
 */
-export function changeExternalWorkspaceAdmission(
+export async function changeExternalWorkspaceAdmission(
     mutation: ExternalWorkspaceAdmissionMutation,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<unknown>> {
-    return fetchIncurOperation(
-        (client, signal) =>
-            mutation.action === "admit"
-                ? client.POST("/admit-external-workspace", {
-                      body: {
-                          expectedRevision: mutation.expectedRevision,
-                          conversationKey: mutation.conversationKey,
-                          role: mutation.role,
-                          workspace: mutation.workspace,
-                          ...(mutation.rebind !== undefined && { rebind: mutation.rebind })
-                      },
-                      signal
-                  })
-                : client.POST("/revoke-external-workspace", {
-                      body: {
-                          expectedRevision: mutation.expectedRevision,
-                          conversationKey: mutation.conversationKey,
-                          role: mutation.role
-                      },
-                      signal
-                  }),
-        config,
-        { ...options, maxRetries: 0 }
+): Promise<ControlApiResult<ExternalWorkspaceAdmissionsStatus>> {
+    return parseExternalWorkspaceAdmissionsResponse(
+        await fetchIncurOperation(
+            (client, signal) =>
+                mutation.action === "admit"
+                    ? client.POST("/admit-external-workspace", {
+                          body: {
+                              expectedRevision: mutation.expectedRevision,
+                              conversationKey: mutation.conversationKey,
+                              role: mutation.role,
+                              workspace: mutation.workspace,
+                              ...(mutation.rebind !== undefined && { rebind: mutation.rebind })
+                          },
+                          signal
+                      })
+                    : client.POST("/revoke-external-workspace", {
+                          body: {
+                              expectedRevision: mutation.expectedRevision,
+                              conversationKey: mutation.conversationKey,
+                              role: mutation.role
+                          },
+                          signal
+                      }),
+            config,
+            { ...options, maxRetries: 0 }
+        )
     );
 }
 
-export function fetchChatgptGoals(
+function parseChatgptGoalsResponse(result: ControlApiResult<unknown>): ControlApiResult<ChatgptGoalsOperationStatus> {
+    if (result.kind !== "ok") return result;
+    const parsed = chatgptGoalsStatusSchema.safeParse(result.data);
+    if (!parsed.success) {
+        return invalidResponse("ChatgptGoals", CHATGPT_GOALS_SCHEMA_ID);
+    }
+    return { kind: "ok", data: parsed.data as ChatgptGoalsOperationStatus };
+}
+
+export async function fetchChatgptGoals(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ChatgptGoalsOperationStatus>> {
-    return fetchIncurOperation((client, signal) => client.GET("/get-chatgpt-goal-status", { signal }), config, {
-        timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
-        ...options
-    });
+    return parseChatgptGoalsResponse(
+        await fetchIncurOperation((client, signal) => client.GET("/get-chatgpt-goal-status", { signal }), config, {
+            timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS,
+            ...options
+        })
+    );
 }
 
-export function updateChatgptGoal(
+export async function updateChatgptGoal(
     mutation: ChatgptGoalOperationMutation,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ChatgptGoalsOperationStatus>> {
-    return fetchIncurOperation<ChatgptGoalsOperationStatus>(
-        (client, signal) => {
-            switch (mutation.action) {
-                case "pause": {
-                    return client.POST("/pause-chatgpt-goal", { body: mutation.body, signal });
+    return parseChatgptGoalsResponse(
+        await fetchIncurOperation(
+            (client, signal) => {
+                switch (mutation.action) {
+                    case "pause": {
+                        return client.POST("/pause-chatgpt-goal", { body: mutation.body, signal });
+                    }
+                    case "resume": {
+                        return client.POST("/resume-chatgpt-goal", { body: mutation.body, signal });
+                    }
+                    case "cancel": {
+                        return client.POST("/cancel-chatgpt-goal", { body: mutation.body, signal });
+                    }
+                    case "clear": {
+                        return client.POST("/archive-chatgpt-goal", { body: mutation.body, signal });
+                    }
+                    case "reconcile_ambiguous": {
+                        return client.POST("/reconcile-chatgpt-goal", { body: mutation.body, signal });
+                    }
+                    default: {
+                        throw new Error("Unsupported ChatGPT goal operation.");
+                    }
                 }
-                case "resume": {
-                    return client.POST("/resume-chatgpt-goal", { body: mutation.body, signal });
-                }
-                case "cancel": {
-                    return client.POST("/cancel-chatgpt-goal", { body: mutation.body, signal });
-                }
-                case "clear": {
-                    return client.POST("/archive-chatgpt-goal", { body: mutation.body, signal });
-                }
-                case "reconcile_ambiguous": {
-                    return client.POST("/reconcile-chatgpt-goal", { body: mutation.body, signal });
-                }
-                default: {
-                    throw new Error("Unsupported ChatGPT goal operation.");
-                }
-            }
-        },
-        config,
-        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options, maxRetries: 0 }
+            },
+            config,
+            { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options, maxRetries: 0 }
+        )
     );
 }
 

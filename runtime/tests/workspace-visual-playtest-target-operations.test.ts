@@ -14,8 +14,8 @@ import {
 } from "@simulatorlife/autodev-core";
 import { WorkspaceVisualPlaytestTargetRepository } from "@simulatorlife/autodev-data/workspaces";
 
-import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";
 
 const TOKEN = "v".repeat(64);
@@ -63,21 +63,19 @@ function approvalBody(expectedRevision: number | null) {
     };
 }
 
-function environment(root: string) {
+function environment(root: string, workspaceIds: readonly string[] = [WORKSPACE_ID]) {
     mkdirSync(path.join(root, "config"), { recursive: true });
     const catalogPath = path.join(root, "config", "workspaces.json");
     writeFileSync(
         catalogPath,
         JSON.stringify({
             schema: "autodev-workspaces-v1",
-            workspaces: [
-                {
-                    id: WORKSPACE_ID,
-                    baseBranch: "main",
-                    enabled: true,
-                    agentRoles: null
-                }
-            ]
+            workspaces: workspaceIds.map((id) => ({
+                id,
+                baseBranch: "main",
+                enabled: true,
+                agentRoles: null
+            }))
         }),
         "utf8"
     );
@@ -144,10 +142,10 @@ function operationCli(root: string, coordinatorSession: string): CanonicalOperat
     });
 }
 
-async function runCliOperation(cli: CanonicalOperationCli, name: string, args: readonly string[]): Promise<Record<string, unknown>> {
+async function runCliOperation(cli: CanonicalOperationCli, name: string, arguments_: readonly string[]): Promise<Record<string, unknown>> {
     const chunks: string[] = [];
     let exitCode = 0;
-    await cli.serve([name, ...args, "--json"], {
+    await cli.serve([name, ...arguments_, "--json"], {
         exit: (code) => {
             exitCode = code;
         },
@@ -165,10 +163,21 @@ async function runCliOperation(cli: CanonicalOperationCli, name: string, args: r
     return data;
 }
 
-async function runCliOperationFailure(cli: CanonicalOperationCli, name: string, args: readonly string[]): Promise<string> {
+async function runCliOperationWithConfig(cli: CanonicalOperationCli, name: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const directory = mkdtempSync(path.join(tmpdir(), "autodev-visual-target-operation-config-"));
+    const configPath = path.join(directory, "config.json");
+    writeFileSync(configPath, JSON.stringify({ commands: { [name]: { options: input } } }), "utf8");
+    try {
+        return await runCliOperation(cli, name, ["--config", configPath]);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+}
+
+async function runCliOperationFailure(cli: CanonicalOperationCli, name: string, arguments_: readonly string[]): Promise<string> {
     const chunks: string[] = [];
     let exitCode = 0;
-    await cli.serve([name, ...args, "--json"], {
+    await cli.serve([name, ...arguments_, "--json"], {
         exit: (code) => {
             exitCode = code;
         },
@@ -342,6 +351,99 @@ test("visual target operations bind workspace scope and refuse unsafe URLs and u
         );
         const disabled = await call(root, repository, "POST", APPROVE_TARGET_PATH, "workspace-operator", approvalBody(null));
         assert.equal(disabled.status, 409);
+    } finally {
+        environment_.restore();
+        rmSync(rawRoot, { recursive: true, force: true });
+    }
+});
+
+test("visual target approvals and revocations return the same results through CLI, MCP, and authenticated HTTP", async () => {
+    const rawRoot = mkdtempSync(path.join(tmpdir(), "visual-target-mutation-parity-"));
+    const root = realpathSync(rawRoot);
+    const workspaceIds = [WORKSPACE_ID, "fixture/mcp", "fixture/http"];
+    const environment_ = environment(root, workspaceIds);
+    const repository = new WorkspaceVisualPlaytestTargetRepository();
+    const cli = operationCli(root, "workspace-visual-target-mutation-parity");
+    const executionCases = [
+        { surface: "cli" as const, workspaceId: WORKSPACE_ID },
+        { surface: "mcp" as const, workspaceId: "fixture/mcp" },
+        { surface: "http" as const, workspaceId: "fixture/http" }
+    ];
+    const execute = async (
+        surface: (typeof executionCases)[number]["surface"],
+        method: string,
+        name: string,
+        route: string,
+        input: Record<string, unknown>
+    ) => {
+        if (surface === "cli") return runCliOperationWithConfig(cli, name, input);
+        if (surface === "mcp") return callMcpOperation(cli, name, input);
+        const response = await call(root, repository, method, route, "workspace-operator", input);
+        assert.equal(response.status, 200);
+        return response.body;
+    };
+    const normalize = (value: Record<string, unknown>) => {
+        const normalizeFields = (fields: Record<string, unknown>) =>
+            Object.fromEntries(
+                Object.entries(fields).map(([key, fieldValue]) => [
+                    key,
+                    key === "workspaceId"
+                        ? "<workspace>"
+                        : key === "approvalId"
+                          ? "<approval-id>"
+                          : key === "approvedAt" || key === "revokedAt"
+                            ? fieldValue === null
+                                ? null
+                                : "<timestamp>"
+                            : fieldValue
+                ])
+            );
+        return {
+            ...normalizeFields(value),
+            targets: (value.targets as Record<string, unknown>[]).map(normalizeFields)
+        };
+    };
+
+    try {
+        const approvedResults: Record<string, unknown>[] = [];
+        for (const { surface, workspaceId } of executionCases) {
+            const approved = await execute(
+                surface,
+                "POST",
+                CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
+                APPROVE_TARGET_PATH,
+                { workspaceId, ...approvalBody(null) }
+            );
+            const saved = repository.list(workspaceId)[0];
+            assert.ok(saved);
+            assert.equal(saved.revision, 1);
+            assert.equal(saved.approvedBy, "workspace-operator");
+            assert.deepEqual(approved.targets, repository.list(workspaceId));
+            approvedResults.push(normalize(approved));
+        }
+        assert.deepEqual(approvedResults[1], approvedResults[0]);
+        assert.deepEqual(approvedResults[2], approvedResults[0]);
+
+        const revokedResults: Record<string, unknown>[] = [];
+        for (const { surface, workspaceId } of executionCases) {
+            const saved = repository.list(workspaceId)[0];
+            assert.ok(saved);
+            const revoked = await execute(surface, "POST", CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME, REVOKE_TARGET_PATH, {
+                workspaceId,
+                targetId: saved.targetId,
+                expectedRevision: saved.revision,
+                approvalId: saved.approvalId,
+                reason: "The target URL is no longer controlled"
+            });
+            const revokedTarget = (revoked.targets as Record<string, unknown>[])[0];
+            assert.ok(revokedTarget);
+            assert.equal(revokedTarget.revision, 2);
+            assert.equal(revokedTarget.revokedBy, "workspace-operator");
+            assert.deepEqual(revoked.targets, repository.list(workspaceId));
+            revokedResults.push(normalize(revoked));
+        }
+        assert.deepEqual(revokedResults[1], revokedResults[0]);
+        assert.deepEqual(revokedResults[2], revokedResults[0]);
     } finally {
         environment_.restore();
         rmSync(rawRoot, { recursive: true, force: true });

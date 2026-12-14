@@ -19,6 +19,8 @@ import {
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
+import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "i".repeat(64);
@@ -98,7 +100,7 @@ function emptyCodexHome(): { readonly codexHome: string; remove(): void } {
 test("Control API discovers the live MCP tool inventory only on role surfaces that declare the server", async () => {
     const home = emptyCodexHome();
     const requested: string[] = [];
-    const h = harness(home.codexHome, async (codexHome, role, server) => {
+    const discoverServerTools: DiscoverMcpServerTools = async (codexHome, role, server) => {
         assert.equal(codexHome, home.codexHome);
         assert.equal(server, "lsp");
         requested.push(role);
@@ -118,7 +120,8 @@ test("Control API discovers the live MCP tool inventory only on role surfaces th
                 }
             ]
         };
-    });
+    };
+    const h = harness(home.codexHome, discoverServerTools);
     try {
         const catalogue = await h.call("GET", MCP_CATALOG_OPERATION_PATH);
         assert.equal(catalogue.status, 200);
@@ -143,6 +146,49 @@ test("Control API discovers the live MCP tool inventory only on role surfaces th
         );
         assert.deepEqual(requested, server.roles);
         assert.deepEqual(parsed.data.roles[0]?.tools[0]?.annotations, { readOnlyHint: true });
+
+        const operation = EXECUTION_PARITY_FIXTURE_GROUPS["MCP inventory parity"]![0]!;
+        const cli = createAutoDevelopmentCli({
+            operatorActor: OPERATOR_ACTOR,
+            environment: {
+                ...process.env,
+                CODEX_HOME: home.codexHome,
+                AUTODEV_AGENT_ROLE: "orchestrator",
+                AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+                AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+                AUTODEV_XACPX_COORDINATOR_SESSION: "mcp-tool-inventory-parity"
+            },
+            mcpToolInventory: { discoverServerTools }
+        });
+        const cliOutput: string[] = [];
+        let cliExitCode = 0;
+        requested.length = 0;
+        await cli.serve([operation, "--server", "lsp", "--json"], {
+            exit: (code) => {
+                cliExitCode = code;
+            },
+            stdout: (chunk) => {
+                cliOutput.push(chunk);
+            }
+        });
+        assert.equal(cliExitCode, 0, "CLI executes the canonical MCP inventory operation");
+        const cliEnvelope = JSON.parse(cliOutput.join("")) as { readonly data?: unknown };
+        const cliData = cliEnvelope.data ?? cliEnvelope;
+        assert.deepEqual(requested, server.roles, "CLI discovers every declared MCP role");
+        const stableInventory = (value: unknown): unknown => {
+            assert.ok(typeof value === "object" && value !== null);
+            const result = { ...(value as Record<string, unknown>) };
+            delete result.observedAt;
+            return result;
+        };
+        assert.deepEqual(stableInventory(cliData), stableInventory(parsed.data), "CLI matches the authenticated HTTP result");
+
+        requested.length = 0;
+        const mcpResult = await callIncurMcpTool(cli, operation, { server: "lsp" });
+        assert.notEqual(mcpResult.isError, true, "MCP executes the canonical inventory operation");
+        const mcpData = mcpResult.structuredContent ?? JSON.parse(mcpResult.content?.find((block) => typeof block.text === "string")?.text ?? "null");
+        assert.deepEqual(requested, server.roles, "MCP discovers every declared MCP role");
+        assert.deepEqual(stableInventory(mcpData), stableInventory(parsed.data), "MCP matches the authenticated HTTP result");
     } finally {
         h.restore();
         home.remove();

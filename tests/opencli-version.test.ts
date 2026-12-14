@@ -184,7 +184,7 @@ describe("the drift check", () => {
     test("a workspace that patches another version is drift", () => {
         const drift = opencliVersionDrift({
             manifest: readManifest(),
-            workspace: readWorkspace().replace(opencliPatchKey(OPENCLI_VERSION), `${OPENCLI_PACKAGE}@0.0.1`)
+            workspace: readWorkspace().replace(opencliPatchKey(OPENCLI_VERSION), () => `${OPENCLI_PACKAGE}@0.0.1`)
         });
         assert.equal(drift.length, 1);
         assert.equal(drift[0]!.file, "pnpm-workspace.yaml");

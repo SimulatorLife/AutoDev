@@ -1,7 +1,5 @@
 import { z } from "zod";
 
-import type { RuleSyncValidationIssue } from "../validation/types.ts";
-
 /**
 A Control API revision: the sha256 digest of a canonical file.
 
@@ -118,4 +116,4 @@ export const controlApiErrorEnvelopeSchema = z
 export type ControlApiError = z.infer<typeof controlApiErrorSchema>;
 export type ControlApiErrorEnvelope = z.infer<typeof controlApiErrorEnvelopeSchema>;
 export type ControlApiEnablement = z.infer<typeof controlApiEnablementSchema>;
-export type ControlApiValidationIssue = RuleSyncValidationIssue;
+export type ControlApiValidationIssue = z.infer<typeof ruleSyncValidationIssueSchema>;

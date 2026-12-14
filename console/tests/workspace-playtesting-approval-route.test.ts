@@ -63,10 +63,11 @@ async function withMockedFetch<T>(respond: () => Response, run: () => Promise<T>
     process.env.AUTODEV_CONTROL_API_TOKEN = "p".repeat(64);
     const sent: Sent[] = [];
     const fetchMock1 = mock.method(globalThis, "fetch", (async (input: string | URL | Request, init?: RequestInit) => {
+        const outgoing = input instanceof Request ? input : new Request(input, init);
         sent.push({
-            url: String((input as Request).url ?? input),
-            method: init?.method ?? "GET",
-            body: String(init?.body ?? "")
+            url: outgoing.url,
+            method: outgoing.method,
+            body: await outgoing.clone().text()
         });
         return respond();
     }) as typeof fetch);
@@ -81,6 +82,14 @@ async function withMockedFetch<T>(respond: () => Response, run: () => Promise<T>
             process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
         }
     }
+}
+
+function operationResponse(data: unknown, command: string): Response {
+    return Response.json({
+        ok: true,
+        data,
+        meta: { command, duration: "1ms" }
+    });
 }
 
 const APPROVE_FIELDS = {
@@ -108,7 +117,7 @@ const APPROVE_FIELDS = {
 } as const;
 
 function okApprovalResponse(): Response {
-    return Response.json(
+    return operationResponse(
         {
             schema: "autodev-control-workspace-playtest-approval-v1",
             workspaceId: WORKSPACE_ID,
@@ -145,7 +154,7 @@ function okApprovalResponse(): Response {
                 revocationReason: null
             }
         },
-        { status: 200 }
+        "approve-workspace-playtest"
     );
 }
 
@@ -160,7 +169,7 @@ test("a well-formed approval reaches the exact playtesting-approval endpoint", a
     );
 
     assert.equal(sent.length, 1, "the submission should be one request");
-    assert.match(sent[0]?.url ?? "", /\/control\/workspaces\/SimulatorLife%2FFixtureGame\/playtesting-approval$/u);
+    assert.equal(sent[0]?.url, "http://127.0.0.1:4101/control/operations/approve-workspace-playtest");
     assert.equal(sent[0]?.method, "POST");
     assert.equal(result.status, 303);
     assert.equal(result.headers.get("location"), RETURN_TO);
@@ -179,12 +188,15 @@ test("approval route returns a typed JSON result for in-place Console submission
 
 test("an in-place revision conflict returns the freshly read approval state", async () => {
     let callCount = 0;
-    const active = (await okApprovalResponse().json()) as {
-        schema: string;
-        workspaceId: string;
-        workspaceEnabled: boolean;
-        approval: Record<string, unknown>;
+    const activeEnvelope = (await okApprovalResponse().json()) as {
+        data: {
+            schema: string;
+            workspaceId: string;
+            workspaceEnabled: boolean;
+            approval: Record<string, unknown>;
+        };
     };
+    const active = activeEnvelope.data;
     const latest = {
         ...active,
         approval: { ...active.approval, revision: 2 }
@@ -202,7 +214,7 @@ test("an in-place revision conflict returns the freshly read approval state", as
                       },
                       { status: 409 }
                   )
-                : Response.json(latest);
+                : operationResponse(latest, "get-workspace-playtest-approval");
         },
         () => approvalRoute.POST(request(APPROVAL_PATH, { ...APPROVE_FIELDS }, "application/json"), parameters())
     );
@@ -229,6 +241,7 @@ test("the sent approval body carries the whole checkout grant, and no pinned com
     assert.deepEqual(
         new Set(Object.keys(body)),
         new Set([
+            "workspaceId",
             "expectedRevision",
             "checkoutRoot",
             "adapterImageDigest",
@@ -379,7 +392,7 @@ const REVOKE_FIELDS = {
 } as const;
 
 function okRevokeResponse(): Response {
-    return Response.json(
+    return operationResponse(
         {
             schema: "autodev-control-workspace-playtest-approval-v1",
             workspaceId: WORKSPACE_ID,
@@ -416,7 +429,7 @@ function okRevokeResponse(): Response {
                 revocationReason: "synthetic usability fixture"
             }
         },
-        { status: 200 }
+        "revoke-workspace-playtest"
     );
 }
 
@@ -426,9 +439,10 @@ test("a well-formed revocation reaches the exact revoke endpoint", async () => {
     );
 
     assert.equal(sent.length, 1);
-    assert.match(sent[0]?.url ?? "", /\/control\/workspaces\/SimulatorLife%2FFixtureGame\/playtesting-approval\/revoke$/u);
+    assert.equal(sent[0]?.url, "http://127.0.0.1:4101/control/operations/revoke-workspace-playtest");
     const body = JSON.parse(sent[0]?.body ?? "{}") as Record<string, unknown>;
     assert.deepEqual(body, {
+        workspaceId: WORKSPACE_ID,
         expectedRevision: 1,
         approvalId: REVOKE_FIELDS.approvalId,
         reason: REVOKE_FIELDS.reason

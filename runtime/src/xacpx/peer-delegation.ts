@@ -15,6 +15,7 @@ import path from "node:path";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 
 import type { XacpxTaskProvenance } from "../shared/execution-context.ts";
+import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import { isSameXacpxCoordinatorSession } from "../shared/xacpx-coordinator-session.ts";
 import { type PinnedSessionRecord, type SessionTurnResult, validateDelegatedRole, validateDelegatedWorkspace } from "./manager.ts";
 import {
@@ -170,7 +171,7 @@ export class PeerDelegationController {
     private readonly now: () => Date;
     private readonly records = new Map<string, XacpxPeerRequestRecord>();
     private readonly targetSessions = new Map<string, string>();
-    private readonly locks = new Map<string, Promise<void>>();
+    private readonly requestQueue = createKeyedSerialQueue();
     private readonly executions = new Map<string, { coordinator: string; finished: Promise<void> }>();
     private readonly waiters = new Map<string, Set<() => void>>();
     private closed = false;
@@ -187,23 +188,8 @@ export class PeerDelegationController {
         for (const wake of set) wake();
     }
 
-    private async withRequestLock<T>(requestId: string, operation: () => T | Promise<T>): Promise<T> {
-        const previous = this.locks.get(requestId) ?? Promise.resolve();
-        const { promise: gate, resolve: release } = Promise.withResolvers<void>();
-        this.locks.set(requestId, gate);
-        try {
-            await previous;
-        } catch {
-            // A failed earlier holder must not block the next one.
-        }
-        try {
-            return await operation();
-        } finally {
-            if (this.locks.get(requestId) === gate) {
-                this.locks.delete(requestId);
-            }
-            release();
-        }
+    private withRequestLock<T>(requestId: string, operation: () => T | Promise<T>): Promise<T> {
+        return this.requestQueue(requestId, operation);
     }
 
     private upsert(record: XacpxPeerRequestRecord): XacpxPeerRequestRecord {

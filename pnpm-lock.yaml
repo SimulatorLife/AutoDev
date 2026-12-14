@@ -186,15 +186,6 @@ catalogs:
     '@opentelemetry/api':
       specifier: ^1.10.0
       version: 1.10.0
-    '@opentelemetry/context-async-hooks':
-      specifier: ^3.1.2
-      version: 3.1.2
-    '@opentelemetry/core':
-      specifier: ^3.1.2
-      version: 3.1.2
-    '@opentelemetry/resources':
-      specifier: ^3.1.2
-      version: 3.1.2
     '@opentelemetry/sdk-metrics':
       specifier: ^3.1.2
       version: 3.1.2
@@ -237,7 +228,7 @@ overrides:
 patchedDependencies:
   '@ganglion/xacpx@0.24.10': befd3d0f9a73036d4b041b3bb65a0a7d9d08e96715b9ba14a27bb01ecc514d3d
   '@jackwener/opencli@2.0.3': e6f09af65cde9bf8733f1803632898134a0ed04865758869ce6399053862d5c5
-  incur@0.11.0: 9d2c31725b1e9efbe92dd301b3fdb2ce82aab8e74ce86bead1aae84a5479a354
+  incur@0.11.0: 7f149d8daf3729be43776868ae72f12cfefc4d42ec127ecd30f4f2e9f6280174
   supergateway@4.4.0: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
   zod@3.25.76: cb9e5439444816fe787af573a161ccd944a7fc2fe530929493bae426c567139e
 
@@ -507,10 +498,10 @@ importers:
         specifier: 'catalog:'
         version: 1.10.0
       '@opentelemetry/context-async-hooks':
-        specifier: 'catalog:'
+        specifier: ^3.1.2
         version: 3.1.2(@opentelemetry/api@1.10.0)
       '@opentelemetry/core':
-        specifier: 'catalog:'
+        specifier: ^3.1.2
         version: 3.1.2(@opentelemetry/api@1.10.0)
       '@opentelemetry/exporter-metrics-otlp-http':
         specifier: ^0.302.0
@@ -519,7 +510,7 @@ importers:
         specifier: ^0.302.0
         version: 0.302.0(@opentelemetry/api@1.10.0)
       '@opentelemetry/resources':
-        specifier: 'catalog:'
+        specifier: ^3.1.2
         version: 3.1.2(@opentelemetry/api@1.10.0)
       '@opentelemetry/sdk-metrics':
         specifier: 'catalog:'
@@ -553,7 +544,7 @@ importers:
         version: 2.1.1
       incur:
         specifier: 0.11.0
-        version: 0.11.0(patch_hash=9d2c31725b1e9efbe92dd301b3fdb2ce82aab8e74ce86bead1aae84a5479a354)
+        version: 0.11.0(patch_hash=7f149d8daf3729be43776868ae72f12cfefc4d42ec127ecd30f4f2e9f6280174)
       lsp-mcp-server:
         specifier: ^1.1.28
         version: 1.1.28(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)
@@ -6875,7 +6866,7 @@ snapshots:
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.3.0(supports-color@7.2.0)
-      express-rate-limit: 8.7.5(express@5.3.0(supports-color@10.2.2))(supports-color@7.2.0)
+      express-rate-limit: 8.7.5(express@5.3.0(supports-color@7.2.0))(supports-color@7.2.0)
       hono: 4.13.23
       jose: 6.2.19
       json-schema-typed: 8.0.2
@@ -6899,7 +6890,7 @@ snapshots:
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.3.0(supports-color@7.2.0)
-      express-rate-limit: 8.7.5(express@5.3.0(supports-color@10.2.2))(supports-color@7.2.0)
+      express-rate-limit: 8.7.5(express@5.3.0(supports-color@7.2.0))(supports-color@7.2.0)
       hono: 4.13.23
       jose: 6.2.19
       json-schema-typed: 8.0.2
@@ -9062,10 +9053,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  express-rate-limit@8.7.5(express@5.3.0(supports-color@10.2.2))(supports-color@7.2.0):
+  express-rate-limit@8.7.5(express@5.3.0(supports-color@7.2.0))(supports-color@7.2.0):
     dependencies:
       debug: 4.4.3(supports-color@7.2.0)
-      express: 5.3.0(supports-color@10.2.2)
+      express: 5.3.0(supports-color@7.2.0)
       ip-address: 10.7.7
     transitivePeerDependencies:
       - supports-color
@@ -9549,7 +9540,7 @@ snapshots:
 
   imurmurhash@0.1.4: {}
 
-  incur@0.11.0(patch_hash=9d2c31725b1e9efbe92dd301b3fdb2ce82aab8e74ce86bead1aae84a5479a354):
+  incur@0.11.0(patch_hash=7f149d8daf3729be43776868ae72f12cfefc4d42ec127ecd30f4f2e9f6280174):
     dependencies:
       '@cfworker/json-schema': 4.1.8
       '@modelcontextprotocol/server': 2.4.0

@@ -1,21 +1,19 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-import { NextRequest } from "next/server.js";
-
-import { GET, POST } from "../app/api/playtesting/analyses/route.ts";
-
 import {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID
 } from "@simulatorlife/autodev-core";
+import { NextRequest } from "next/server.js";
+
+import { GET, POST } from "../app/api/playtesting/analyses/route.ts";
 
 const WORKSPACE_ID = "owner/game";
 const API_PATH = "http://console.test/api/playtesting/analyses";
 const OPERATION_PATH = "/control/operations/playtesting/";
-const CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
 
-function dispatchResponse(episodeIds: readonly string[], requireFindings = false) {
+function dispatchResponse(episodeIds: readonly string[], hasRequiredFindings = false) {
     const packets = episodeIds.length > 0 ? [{ episodeId: episodeIds[0]!, batchId: "batch-1", packetId: "packet-a" }] : [];
     const receipts = episodeIds.slice(packets.length).map((episodeId) => ({
         episodeId,
@@ -47,7 +45,7 @@ function dispatchResponse(episodeIds: readonly string[], requireFindings = false
                       reviews: [],
                       synthesisId: null,
                       error: null,
-                      ...(requireFindings && { analysisKind: "confirmatory", requireFindings: true })
+                      ...(hasRequiredFindings && { analysisKind: "confirmatory", requireFindings: true })
                   }
     };
 }

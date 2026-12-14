@@ -396,3 +396,25 @@ test(
         }
     }
 );
+
+test("shared-state RPC dispatch rejects unknown or prototype action names and restricts standalone clients", async (t) => {
+    const fixture = await createFixture(t);
+    const worker = new SharedRouterStateClient({
+        socketPath: fixture.socketPath,
+        generationId: "worker-caller",
+        onSync: () => {}
+    });
+    const standalone = fixture.standalone();
+    try {
+        await Promise.all([worker.connectAndSync(), standalone.connectAndSync()]);
+        for (const action of ["nonexistent_action", "toString", "constructor"]) {
+            await assert.rejects(worker.call(action as never, {}), /Unknown shared-state RPC action\./u);
+        }
+        for (const mutation of ["set_concurrency_limit", "patch_routing_policy"] as const) {
+            await assert.rejects(standalone.call(mutation, {}), /Standalone allocation client cannot mutate Router state\./u);
+        }
+    } finally {
+        worker.close();
+        standalone.close();
+    }
+});

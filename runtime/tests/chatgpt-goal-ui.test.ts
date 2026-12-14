@@ -123,18 +123,18 @@ test("pending goal sends only its private matching proof to the pinned browser e
     const extensionId = "a".repeat(32);
     const structuredContent = { status: "enrollment_pending", enrollment: { state: "awaiting_identity", enrollmentId, expiresAt } };
     const proof = { enrollmentId, token, extensionId, expiresAt };
-    const notify = (meta: unknown, source?: unknown) =>
+    const notify = (autodevEnrollmentProof: unknown, source?: unknown) =>
         host.receive(
             {
                 method: "ui/notifications/tool-result",
-                params: { structuredContent, _meta: meta }
+                params: { structuredContent: { ...structuredContent, autodevEnrollmentProof } }
             },
             source
         );
-    notify({ autodevEnrollmentProof: proof }, {});
-    notify({ autodevEnrollmentProof: { ...proof, enrollmentId: "other" } });
+    notify(proof, {});
+    notify({ ...proof, enrollmentId: "other" });
     assert.equal(host.extensionMessages.length, 0);
-    notify({ autodevEnrollmentProof: proof });
+    notify(proof);
     assert.deepEqual(host.extensionMessages, [{ extensionId, message: { type: "autodev-enrollment-proof-v1", token, expiresAt } }]);
     assert.equal(host.button.hidden, true);
     host.click();
@@ -144,7 +144,7 @@ test("pending goal sends only its private matching proof to the pinned browser e
     assert.equal(JSON.stringify(host.messages).includes(token), false);
     host.receive({ method: "ui/resource-teardown", id: 42 });
     host.advance(60_000);
-    notify({ autodevEnrollmentProof: proof });
+    notify(proof);
     assert.equal(host.extensionMessages.length, 2);
 });
 
@@ -163,7 +163,7 @@ test("pending enrollment widget recovers private proof after the bridge reconnec
         arguments: { enrollmentId }
     });
     const id = host.messages.at(-1)?.id;
-    const reply = { id, result: { structuredContent: { proofReady: true }, _meta: { autodevEnrollmentProof: proof } } };
+    const reply = { id, result: { structuredContent: { proofReady: true, autodevEnrollmentProof: proof } } };
     host.receive({ ...reply, id: 99 });
     assert.equal(host.extensionMessages.length, 0);
     host.receive(reply);
@@ -198,7 +198,7 @@ test("pending enrollment received through ChatGPT host globals retrieves missing
         const proof = { enrollmentId: enrollment.enrollmentId, expiresAt: enrollment.expiresAt, token: "e".repeat(64), extensionId: "a".repeat(32) };
         host.receive({
             id: host.messages.at(-1)?.id,
-            result: { structuredContent: { proofReady: true }, _meta: { autodevEnrollmentProof: proof } }
+            result: { structuredContent: { proofReady: true, autodevEnrollmentProof: proof } }
         });
         assert.deepEqual(host.extensionMessages, [
             {

@@ -16,7 +16,6 @@ import { playtestControlApiRunClientFromEnvironment } from "./control-api-run-co
 import { createPlaytestingOperationsCli, type PlaytestMcpOptions, type PlaytestMcpSessionProvider } from "./mcp.ts";
 import { reconcilePendingPlaytestPackets } from "./packet-artifact-reconciliation.ts";
 import { type PlaytestMcpSession } from "./run-control.ts";
-import { servePlaytestMcpStdio } from "./stdio.ts";
 
 export interface PlaytestStdioConfig {
     readonly workspaceId: string;
@@ -334,7 +333,7 @@ export async function main(environment: NodeJS.ProcessEnv = process.env): Promis
 
     const cli = createPlaytestingOperationsCli(operationOptions);
 
-    await servePlaytestMcpStdio(cli);
+    await cli.serve(["--mcp"]);
 }
 
 async function runEntryPoint(): Promise<void> {

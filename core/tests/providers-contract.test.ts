@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { z } from "zod";
+
 import {
     CONTROL_API_PROVIDER_CHECK_SCHEMA_ID,
     CONTROL_API_PROVIDER_VERSIONS_SCHEMA_ID,
@@ -8,8 +10,11 @@ import {
     CONTROL_API_PROVIDERS_SCHEMA_ID,
     controlApiProviderCheckResponseSchema,
     controlApiProvidersResponseSchema,
-    controlApiProviderVersionsResponseSchema
+    controlApiProviderVersionsResponseSchema,
+    type providerRoleAssignmentSchema,
+    type providerRolePrioritySchema
 } from "../src/control-api/providers.ts";
+import type { ProviderRoleAssignment, ProviderRolePriority } from "../src/routing/types.ts";
 
 const TS = "2026-11-27T08:00:00.000Z";
 const RECONCILIATION = {
@@ -122,4 +127,15 @@ test("provider check and CLI versions contracts validate observed and unavailabl
         }).success,
         true
     );
+});
+
+type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+
+const PROVIDER_TYPE_PARITY: [
+    AreMutuallyAssignable<ProviderRolePriority, z.infer<typeof providerRolePrioritySchema>>,
+    AreMutuallyAssignable<ProviderRoleAssignment, z.infer<typeof providerRoleAssignmentSchema>>
+] = [true, true];
+
+test("routing provider role assignment types match their canonical Control API schemas", () => {
+    assert.deepEqual(PROVIDER_TYPE_PARITY, [true, true]);
 });

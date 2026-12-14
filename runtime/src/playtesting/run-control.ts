@@ -20,6 +20,7 @@ import {
     canonicalPlaytestJson,
     isPlaytestActionRefusalFromPageMovement,
     isPlaytestVisualProgressStuck,
+    isRecord,
     PLAYTEST_PLAYER_DEBRIEF_SCHEMA,
     PLAYTEST_VISUAL_ACTION_SCHEMA,
     PLAYTEST_VISUAL_OBSERVATION_SCHEMA,
@@ -2550,10 +2551,6 @@ const OMITTED_FRAME_REASONS = {
 } as const;
 const REVIEWABLE_FRAME_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-function isTraceRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function malformedTrace(message: string): ReviewPacketPreparationError {
     return new ReviewPacketPreparationError(PACKET_TRACE_MALFORMED_REASON, message);
 }
@@ -2648,7 +2645,7 @@ function projectTraceEvents(value: unknown, step: number): PlaytestEvidenceTrace
         throw malformedTrace("The stored episode trace has no event list.");
     }
     return value.map((event) => {
-        if (!isTraceRecord(event) || event.step !== step) {
+        if (!isRecord(event) || event.step !== step) {
             throw malformedTrace("The stored episode trace contains an invalid or misplaced event.");
         }
         return {
@@ -2687,7 +2684,7 @@ function projectTraceSteps(input: {
         } catch {
             throw malformedTrace("The stored episode trace contains malformed JSON.");
         }
-        if (!isTraceRecord(entry) || !Number.isSafeInteger(entry.step)) {
+        if (!isRecord(entry) || !Number.isSafeInteger(entry.step)) {
             throw malformedTrace("The stored episode trace contains an invalid step.");
         }
         const step = entry.step as number;

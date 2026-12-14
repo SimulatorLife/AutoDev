@@ -23,7 +23,7 @@ export async function GET(request: NextRequest, context: { readonly params: Prom
     const workspaceId = parameters.get("workspaceId")?.trim() ?? "";
     if (
         !PLAYTEST_RUN_ID_PATTERN.test(batchId) ||
-        [...parameters.keys()].some((key) => key !== "workspaceId") ||
+        parameters.keys().some((key) => key !== "workspaceId") ||
         parameters.getAll("workspaceId").length !== 1 ||
         !PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)
     ) {

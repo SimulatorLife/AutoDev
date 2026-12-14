@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { ConfigRepository, WORKSPACE_CATALOG_SCHEMA } from "@simulatorlife/autodev-data";
 import { ZodError } from "zod";
 
+import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { dispatchConfigCommand } from "../src/cli/config.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -23,11 +24,11 @@ function temporaryRoot(): string {
     return root;
 }
 
-function withWorkspaceCatalogFile<T>(catalogPath: string, run: () => T): T {
+async function withWorkspaceCatalogFile<T>(catalogPath: string, run: () => Promise<T>): Promise<T> {
     const previous = process.env.AUTODEV_WORKSPACES_FILE;
     process.env.AUTODEV_WORKSPACES_FILE = catalogPath;
     try {
-        return run();
+        return await run();
     } finally {
         if (previous === undefined) delete process.env.AUTODEV_WORKSPACES_FILE;
         else process.env.AUTODEV_WORKSPACES_FILE = previous;
@@ -45,14 +46,14 @@ function writeBundle(root: string, bundle: unknown): string {
     return bundlePath;
 }
 
-test("config import replaces workspace entries through canonical upserts", () => {
+test("config import replaces workspace entries through canonical operations", async () => {
     const root = temporaryRoot();
     const catalogPath = path.join(root, "config", "workspaces.json");
     const bundlePath = writeBundle(root, {
         workspaces: [{ id: "owner/new" }, { id: "local/tools" }]
     });
 
-    const { before, after } = withWorkspaceCatalogFile(catalogPath, () => {
+    const { before, after } = await withWorkspaceCatalogFile(catalogPath, async () => {
         writeCatalog(catalogPath, [
             {
                 id: "stale/entry",
@@ -62,7 +63,7 @@ test("config import replaces workspace entries through canonical upserts", () =>
             }
         ]);
         const revisionBefore = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog().revision;
-        assert.equal(dispatchConfigCommand("import", ["--file", bundlePath]), 0);
+        assert.equal(await dispatchConfigCommand("import", ["--file", bundlePath]), 0);
         return { before: revisionBefore, after: new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog() };
     });
 
@@ -85,17 +86,37 @@ test("config import replaces workspace entries through canonical upserts", () =>
             visibility: "local"
         }
     ]);
+    const auditedMutations = getOperationHistory("/control/workspaces/")
+        .slice(0, 3)
+        .map((entry) => `${String(entry.action)}:${String(entry.actor)}`)
+        .sort();
+    assert.deepEqual(auditedMutations, [
+        "remove_workspace_catalog_entry:cli",
+        "upsert_workspace_catalog_entry:cli",
+        "upsert_workspace_catalog_entry:cli"
+    ]);
 });
 
-test("config import validates workspace entries with the canonical upsert schema", () => {
+test("config import validates all workspace entries before changing the catalog", async () => {
     const root = temporaryRoot();
     const catalogPath = path.join(root, "config", "workspaces.json");
     const bundlePath = writeBundle(root, {
         workspaces: [{ id: "owner/app", unexpected: true }]
     });
 
-    withWorkspaceCatalogFile(catalogPath, () => {
-        writeCatalog(catalogPath, []);
-        assert.throws(() => dispatchConfigCommand("import", ["--file", bundlePath]), ZodError);
+    await withWorkspaceCatalogFile(catalogPath, async () => {
+        writeCatalog(catalogPath, [
+            {
+                id: "owner/existing",
+                baseBranch: "main",
+                enabled: true,
+                agentRoles: null
+            }
+        ]);
+        const before = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog();
+        await assert.rejects(async () => await dispatchConfigCommand("import", ["--file", bundlePath]), ZodError);
+        const after = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog();
+        assert.equal(after.revision, before.revision);
+        assert.deepEqual(after.workspaces, before.workspaces);
     });
 });

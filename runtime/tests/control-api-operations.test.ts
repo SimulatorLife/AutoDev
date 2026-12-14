@@ -1136,9 +1136,7 @@ test("gateway audit changes callbacks receive canonical operation output", async
         requiredRole: "operator",
         audit: {
             changes: (_input, output) =>
-                typeof output === "object" && output !== null
-                    ? { importedRows: (output as { importedRows: number }).importedRows }
-                    : null
+                typeof output === "object" && output !== null ? { importedRows: (output as { importedRows: number }).importedRows } : null
         }
     });
     const cli = Cli.create("operations").command("import-human-responses", {
@@ -1157,7 +1155,9 @@ test("gateway audit changes callbacks receive canonical operation output", async
         {
             cli,
             fetch: (request) => cli.fetch(request),
-            audit: (record) => deniedAudit.push(record)
+            audit: (record) => {
+                deniedAudit.push(record);
+            }
         }
     );
     assert.equal(deniedResponse.statusCode, 403);
@@ -1175,7 +1175,9 @@ test("gateway audit changes callbacks receive canonical operation output", async
         {
             cli,
             fetch: (request) => cli.fetch(request),
-            audit: (record) => audit.push(record)
+            audit: (record) => {
+                audit.push(record);
+            }
         }
     );
 
@@ -1269,6 +1271,153 @@ test("canonical input-schema body limits are enforced by the HTTP gateway", asyn
         assert.equal((responseBody(response)?.error as { readonly code?: string }).code, "autodev_control_api_payload_too_large", operation);
         assert.equal(wasCalled, false, operation + " is rejected before its handler executes");
     }
+});
+
+test("canonical input-schema body limits are enforced for MCP tools/call requests", async () => {
+    const maxRequestBodyBytes = 256;
+    const input = registerAutoDevelopmentOperationPolicy(z.object({ note: z.string() }).strict(), {
+        requiredRole: "operator",
+        maxRequestBodyBytes
+    });
+    const cli = Cli.create("operations").command("record-note", {
+        options: input,
+        output: z.object({ ok: z.boolean() }).strict(),
+        run: () => ({ ok: true })
+    });
+    const route = CONTROL_API_OPERATIONS_PATH + "/mcp";
+
+    const oversizedEnvelope = {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "record-note", arguments: { note: "x".repeat(maxRequestBodyBytes) } }
+    };
+    const oversizedArgumentBytes = Buffer.byteLength(JSON.stringify(oversizedEnvelope.params.arguments), "utf8");
+    const oversizedEnvelopeBytes = Buffer.byteLength(JSON.stringify(oversizedEnvelope), "utf8");
+    assert.ok(oversizedArgumentBytes > maxRequestBodyBytes && oversizedEnvelopeBytes < 65_536);
+
+    const oversizedResponse = responseRecorder();
+    const oversizedAudit: AutoDevelopmentOperationAudit[] = [];
+    let wasOversizedCalled = false;
+    await didHandleAutoDevelopmentOperationsRequest(
+        makeRequest("POST", route, oversizedEnvelope),
+        oversizedResponse,
+        route,
+        { actor: "operator", role: "operator" },
+        {
+            cli,
+            fetch: async () => {
+                wasOversizedCalled = true;
+                return Response.json({ ok: true });
+            },
+            audit: (record) => {
+                oversizedAudit.push(record);
+            }
+        }
+    );
+
+    assert.equal(oversizedResponse.statusCode, 413);
+    assert.equal((responseBody(oversizedResponse)?.error as { readonly code?: string }).code, "autodev_control_api_payload_too_large");
+    assert.equal(
+        (responseBody(oversizedResponse)?.error as { readonly message?: string }).message,
+        `Control API body exceeds ${maxRequestBodyBytes} bytes.`
+    );
+    assert.equal(wasOversizedCalled, false, "oversized MCP tool call is rejected before handler execution");
+    assert.equal(oversizedAudit[0]?.outcome, "error");
+    assert.equal(oversizedAudit[0]?.reason, "autodev_control_api_payload_too_large");
+
+    // Viewer rejection must run before the per-operation argument cap.
+    const viewerResponse = responseRecorder();
+    const viewerAudit: AutoDevelopmentOperationAudit[] = [];
+    let wasViewerCalled = false;
+    await didHandleAutoDevelopmentOperationsRequest(
+        makeRequest("POST", route, oversizedEnvelope),
+        viewerResponse,
+        route,
+        { actor: "viewer", role: "viewer" },
+        {
+            cli,
+            fetch: async () => {
+                wasViewerCalled = true;
+                return Response.json({ ok: true });
+            },
+            audit: (record) => {
+                viewerAudit.push(record);
+            }
+        }
+    );
+    assert.equal(viewerResponse.statusCode, 403);
+    assert.equal((responseBody(viewerResponse)?.error as { readonly code?: string }).code, "autodev_control_api_forbidden");
+    assert.equal(wasViewerCalled, false);
+    assert.equal(viewerAudit[0]?.outcome, "denied");
+
+    // JSON-RPC envelope overhead does not count against per-operation maxRequestBodyBytes.
+    const allowedEnvelope = {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+            name: "record-note",
+            _meta: { traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" },
+            arguments: { note: "x".repeat(maxRequestBodyBytes - 20) }
+        }
+    };
+    const allowedArgumentBytes = Buffer.byteLength(JSON.stringify(allowedEnvelope.params.arguments), "utf8");
+    const allowedEnvelopeBytes = Buffer.byteLength(JSON.stringify(allowedEnvelope), "utf8");
+    assert.ok(allowedArgumentBytes <= maxRequestBodyBytes, "arguments stay within per-operation limit");
+    assert.ok(allowedEnvelopeBytes > maxRequestBodyBytes && allowedEnvelopeBytes < 65_536, "envelope exceeds per-operation limit");
+
+    const allowedResponse = responseRecorder();
+    let forwardedRequest: Request | undefined;
+    await didHandleAutoDevelopmentOperationsRequest(
+        makeRequest("POST", route, allowedEnvelope),
+        allowedResponse,
+        route,
+        { actor: "operator", role: "operator" },
+        {
+            cli,
+            fetch: async (request) => {
+                forwardedRequest = request;
+                return Response.json({ ok: true });
+            }
+        }
+    );
+
+    assert.equal(allowedResponse.statusCode, 200, allowedResponse.body);
+    assert.deepEqual(await forwardedRequest?.json(), allowedEnvelope);
+
+    // The 65,536-byte limit still bounds the full JSON-RPC envelope even when arguments are small.
+    const hugeEnvelope = {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+            name: "record-note",
+            _meta: { padding: "p".repeat(65_536) },
+            arguments: { note: "ok" }
+        }
+    };
+    assert.ok(Buffer.byteLength(JSON.stringify(hugeEnvelope.params.arguments), "utf8") <= maxRequestBodyBytes);
+    assert.ok(Buffer.byteLength(JSON.stringify(hugeEnvelope), "utf8") > 65_536);
+
+    const hugeResponse = responseRecorder();
+    let wasHugeCalled = false;
+    await didHandleAutoDevelopmentOperationsRequest(
+        makeRequest("POST", route, hugeEnvelope),
+        hugeResponse,
+        route,
+        { actor: "operator", role: "operator" },
+        {
+            cli,
+            fetch: async () => {
+                wasHugeCalled = true;
+                return Response.json({ ok: true });
+            }
+        }
+    );
+    assert.equal(hugeResponse.statusCode, 413);
+    assert.equal((responseBody(hugeResponse)?.error as { readonly code?: string }).code, "autodev_control_api_payload_too_large");
+    assert.equal(wasHugeCalled, false);
 });
 
 test("the Control API streams Incur MCP responses without buffering", async () => {

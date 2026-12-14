@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
@@ -104,11 +106,24 @@ async function harness(): Promise<{
         actor?: string
     ) => Promise<{ status: number; body: Record<string, unknown> | null }>;
 }> {
-    const directory = createShortTemporaryDirectory("provider-reconcile-", DAEMON_SOCKET_RESERVED_BYTES);
-    const socketPath = path.join(directory, "xacpx.sock");
+    const directory =
+        process.platform === "win32"
+            ? mkdtempSync(path.join(tmpdir(), "provider-reconcile-"))
+            : createShortTemporaryDirectory("provider-reconcile-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath =
+        process.platform === "win32"
+            ? "\\\\.\\pipe\\autodev-provider-reconcile-" + process.pid + "-" + randomUUID()
+            : path.join(directory, "xacpx.sock");
+    const environment: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: directory,
+        CODEX_HOME: path.join(directory, ".codex"),
+        AUTODEV_XACPX_COORDINATOR_JOURNAL_DIR: undefined
+    };
     const orchestration = await startXacpxOrchestrationIpcServer({
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
+        env: environment,
         manager: new XacpxSessionManager()
     });
     const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;

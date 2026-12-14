@@ -34,8 +34,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import path from "node:path";
 import { createInterface, type Interface } from "node:readline";
 
-import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { isTerminal } from "@modelcontextprotocol/sdk/experimental/tasks/interfaces.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
@@ -61,6 +61,13 @@ import { isRecord, type NativeTaskCounts, safeAutoDevelopmentSessionId } from "@
 import { arePathsOverlapping } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
+import {
+    createWorkspaceGoalOperations,
+    settleEnrolledGoalRegistration,
+    WORKSPACE_GOAL_SERVER,
+    WORKSPACE_GOAL_TOOL_NAMES,
+    type WorkspaceGoalOperationsContext
+} from "../operations/workspace-goals.ts";
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
 import { didSettleWithin, didStopChild, signalChild } from "../shared/bounded-wait.ts";
 import { didVerifyCodeGraphWorkspaceListing, scopedCodeGraphArguments, verifyCodeGraphWorkspaceStats } from "../shared/code-graph-workspace.ts";
@@ -69,6 +76,7 @@ import { EXECUTION_CONTEXT_META_KEY, type GoalIncarnation, issueDelegationContex
 import { chatgptConversationDigest, nativeSessionIdentity } from "../shared/native-session-observation.ts";
 import { codexTurnSessionId } from "../shared/resolve-workspace.ts";
 import { AUTODEV_DISABLE_KEYCHAIN_ENV, KEYCHAIN_SECRET_NAMES } from "../shared/runtime-secrets.ts";
+import { createSerialQueue } from "../shared/serial-queue.ts";
 import { reportGatewaySkillReads } from "../shared/skill-read-observation.ts";
 import {
     MCP_SERVER_AUTODEV,
@@ -94,7 +102,12 @@ import {
     snapshotGitCommitCommand
 } from "../telemetry/change-attribution-ledger.ts";
 import { readOtlpHeaders, readOtlpTraceEndpoint } from "../telemetry/otlp-config.ts";
-import { readXacpxCoordinatorCheckpoint, XACPX_COORDINATOR_JOURNAL_ENV, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
+import {
+    readXacpxCoordinatorCheckpoint,
+    XACPX_COORDINATOR_JOURNAL_ENV,
+    type XacpxCoordinatorCheckpoint,
+    xacpxCoordinatorJournalDirectory
+} from "../xacpx/coordinator-journal.ts";
 import { requestXacpxOrchestration } from "../xacpx/orchestration-client.ts";
 import {
     TERMINAL_XACPX_PEER_STATES,
@@ -114,14 +127,14 @@ import { appendGoalMutationReceipt, reconcileGoalMutationReceipts } from "./chat
 import { GOAL_CONTINUE_BRIDGE_TOOL, GOAL_UI_HTML, GOAL_UI_MIME, GOAL_UI_URI, hasGoalUiResource } from "./chatgpt-goal-ui.ts";
 import {
     AUTOMATIC_READINESS_MAX_AGE_MS,
-    GOAL_CONTINUE_TOOL,
-    requestContinuationOutputSchema,
     type ChatgptGoal,
     chatgptGoalMutationOutputSchema,
     type ChatgptGoalProviderBlocker,
     type ChatgptGoalScope,
     formatCheckScope,
-    goalBindingDigests
+    GOAL_CONTINUE_TOOL,
+    goalBindingDigests,
+    requestContinuationOutputSchema
 } from "./chatgpt-goals.ts";
 import type { ChatgptSessionObserver } from "./chatgpt-session-observation.ts";
 import { createCocoIndexDaemonSupervisor } from "./cocoindex-daemon.ts";
@@ -158,7 +171,7 @@ import {
 } from "./session-grant.ts";
 import {
     continuationBridgeOutputSchema,
-    createWorkspaceControlServer,
+    createWorkspaceControlOperations,
     goalControlCallKind,
     goalControlCorrelationId,
     type InspectWorkspaceScopeActivity,
@@ -168,16 +181,28 @@ import {
     type WorkspaceControl,
     type WorkspaceScopeActivity
 } from "./workspace-control.ts";
-import {
-    createWorkspaceGoalOperations,
-    settleEnrolledGoalRegistration,
-    WORKSPACE_GOAL_SERVER,
-    WORKSPACE_GOAL_TOOL_NAMES,
-    type WorkspaceGoalOperationsContext
-} from "../operations/workspace-goals.ts";
 
 type JsonRecord = Record<string, unknown>;
 type JsonRpcId = string | number;
+
+/**
+One collator for every string comparison in this module, so ordering never
+depends on the runtime locale the comparison happens to run under.
+*/
+const STRING_COLLATOR = new Intl.Collator();
+
+function compareStrings(left: string, right: string): number {
+    return STRING_COLLATOR.compare(left, right);
+}
+
+/**
+The MCP SDK transports report through the `Transport` contract's callback
+properties: they are not `EventTarget`s and expose no `addEventListener`.
+Installing the callbacks through one seam keeps that contract explicit.
+*/
+function assignTransportCallbacks(transport: Transport, callbacks: Partial<Transport>): void {
+    Object.assign(transport, callbacks);
+}
 
 function errorResponse(id: JsonRpcId, message: string, code = -32_601): JsonRecord {
     return { jsonrpc: "2.0", id, error: { code, message } };
@@ -218,7 +243,7 @@ function canonicalJsonValue(value: unknown): unknown {
     if (value !== null && typeof value === "object") {
         const record = value as Record<string, unknown>;
         const sorted: Record<string, unknown> = {};
-        for (const key of Object.keys(record).sort()) {
+        for (const key of Object.keys(record).sort(compareStrings)) {
             const entry = record[key];
             if (entry !== undefined) sorted[key] = canonicalJsonValue(entry);
         }
@@ -422,6 +447,109 @@ function xacpxJournalRootForEnvironment(environment: Readonly<Record<string, str
     return path.join(autodevRunDirectory(environment ?? process.env), "xacpx-coordinators");
 }
 
+type OfflineXacpxPayload = Record<string, unknown>;
+
+/**
+A retained task or peer whose status is not terminal is unverified: the live
+worker that would confirm it is gone.
+*/
+function annotateOfflineXacpxTask(task: XacpxTaskRecord): XacpxTaskRecord & { readonly liveStatusUnverified?: boolean } {
+    return {
+        ...task,
+        ...(!TERMINAL_XACPX_TASK_STATES.has(task.status) && { liveStatusUnverified: true })
+    };
+}
+
+function annotateOfflineXacpxPeer(peer: XacpxPeerRequestRecord): XacpxPeerRequestRecord & { readonly liveStatusUnverified?: boolean } {
+    return {
+        ...peer,
+        ...(!TERMINAL_XACPX_PEER_STATES.has(peer.status) && { liveStatusUnverified: true })
+    };
+}
+
+function offlineXacpxPayloadBase(unavailableReason: string): OfflineXacpxPayload {
+    return {
+        source: "retained_coordinator_journal",
+        liveWorkerUnavailable: true,
+        reason: unavailableReason
+    };
+}
+
+function offlineXacpxStatusFilter(parameters: JsonRecord): string | null {
+    return typeof parameters.status === "string" && parameters.status.trim().length > 0 ? parameters.status.trim() : null;
+}
+
+function offlineXacpxCallerAlias(parameters: JsonRecord): string | null {
+    return typeof parameters.callerAlias === "string" && parameters.callerAlias.trim().length > 0 ? parameters.callerAlias.trim() : null;
+}
+
+function offlineXacpxTaskListPayload(parameters: JsonRecord, checkpoint: XacpxCoordinatorCheckpoint, unavailableReason: string): OfflineXacpxPayload {
+    const statusFilter = offlineXacpxStatusFilter(parameters);
+    const sort = parameters.sort === "createdAt" ? "createdAt" : "updatedAt";
+    const order = parameters.order === "asc" ? 1 : -1;
+    const tasks = checkpoint.tasks
+        .filter((task) => !statusFilter || task.status === statusFilter)
+        .sort((a, b) => compareStrings(a[sort], b[sort]) * order)
+        .map(annotateOfflineXacpxTask);
+    return {
+        ...offlineXacpxPayloadBase(unavailableReason),
+        mayHaveExecuted: checkpoint.mayHaveExecuted,
+        tasks
+    };
+}
+
+function offlineXacpxTaskGetPayload(parameters: JsonRecord, checkpoint: XacpxCoordinatorCheckpoint, unavailableReason: string): OfflineXacpxPayload {
+    const taskId = typeof parameters.taskId === "string" ? parameters.taskId.trim() : "";
+    const task = taskId ? (checkpoint.tasks.find((entry) => entry.taskId === taskId) ?? null) : null;
+    return {
+        ...offlineXacpxPayloadBase(unavailableReason),
+        task: task ? annotateOfflineXacpxTask(task) : null
+    };
+}
+
+function offlineXacpxPeerListPayload(parameters: JsonRecord, checkpoint: XacpxCoordinatorCheckpoint, unavailableReason: string): OfflineXacpxPayload {
+    const statusFilter = offlineXacpxStatusFilter(parameters);
+    const callerAlias = offlineXacpxCallerAlias(parameters);
+    const peers = checkpoint.peers
+        .filter((peer) => {
+            if (statusFilter && peer.status !== statusFilter) return false;
+            if (callerAlias && peer.originator.alias !== callerAlias && peer.target.alias !== callerAlias) return false;
+            return true;
+        })
+        .map(annotateOfflineXacpxPeer);
+    return {
+        ...offlineXacpxPayloadBase(unavailableReason),
+        peers
+    };
+}
+
+function offlineXacpxPeerGetPayload(parameters: JsonRecord, checkpoint: XacpxCoordinatorCheckpoint, unavailableReason: string): OfflineXacpxPayload {
+    const requestId = typeof parameters.requestId === "string" ? parameters.requestId.trim() : "";
+    const callerAlias = offlineXacpxCallerAlias(parameters);
+    const peer = requestId
+        ? (checkpoint.peers.find(
+              (entry) =>
+                  entry.requestId === requestId && (!callerAlias || entry.originator.alias === callerAlias || entry.target.alias === callerAlias)
+          ) ?? null)
+        : null;
+    return {
+        ...offlineXacpxPayloadBase(unavailableReason),
+        peer: peer ? annotateOfflineXacpxPeer(peer) : null
+    };
+}
+
+function offlineXacpxPayload(
+    toolName: string,
+    parameters: JsonRecord,
+    checkpoint: XacpxCoordinatorCheckpoint,
+    unavailableReason: string
+): OfflineXacpxPayload {
+    if (toolName === "task_list") return offlineXacpxTaskListPayload(parameters, checkpoint, unavailableReason);
+    if (toolName === "task_get") return offlineXacpxTaskGetPayload(parameters, checkpoint, unavailableReason);
+    if (toolName === "peer_list") return offlineXacpxPeerListPayload(parameters, checkpoint, unavailableReason);
+    return offlineXacpxPeerGetPayload(parameters, checkpoint, unavailableReason);
+}
+
 function buildOfflineXacpxReadOnlyResponse(
     id: unknown,
     toolName: string,
@@ -441,73 +569,7 @@ function buildOfflineXacpxReadOnlyResponse(
     const checkpoint = readXacpxCoordinatorCheckpoint(journalRoot, coordinatorSession, workspace);
     if (!checkpoint || checkpoint === "unavailable") return null;
     const notice = `Live XACPX worker execution is currently unavailable (${unavailableReason}). Showing authoritative retained coordinator journal evidence; non-terminal statuses are unverified until a live worker resumes.`;
-    const annotateTask = (task: XacpxTaskRecord) => ({
-        ...task,
-        ...(!TERMINAL_XACPX_TASK_STATES.has(task.status) && { liveStatusUnverified: true })
-    });
-    const annotatePeer = (peer: XacpxPeerRequestRecord) => ({
-        ...peer,
-        ...(!TERMINAL_XACPX_PEER_STATES.has(peer.status) && { liveStatusUnverified: true })
-    });
-    let payload: Record<string, unknown>;
-    if (toolName === "task_list") {
-        const statusFilter = typeof parameters.status === "string" && parameters.status.trim().length > 0 ? parameters.status.trim() : null;
-        const sort = parameters.sort === "createdAt" ? "createdAt" : "updatedAt";
-        const order = parameters.order === "asc" ? 1 : -1;
-        const tasks = checkpoint.tasks
-            .filter((task) => !statusFilter || task.status === statusFilter)
-            .sort((a, b) => a[sort].localeCompare(b[sort]) * order)
-            .map(annotateTask);
-        payload = {
-            source: "retained_coordinator_journal",
-            liveWorkerUnavailable: true,
-            reason: unavailableReason,
-            mayHaveExecuted: checkpoint.mayHaveExecuted,
-            tasks
-        };
-    } else if (toolName === "task_get") {
-        const taskId = typeof parameters.taskId === "string" ? parameters.taskId.trim() : "";
-        const task = taskId ? (checkpoint.tasks.find((entry) => entry.taskId === taskId) ?? null) : null;
-        payload = {
-            source: "retained_coordinator_journal",
-            liveWorkerUnavailable: true,
-            reason: unavailableReason,
-            task: task ? annotateTask(task) : null
-        };
-    } else if (toolName === "peer_list") {
-        const statusFilter = typeof parameters.status === "string" && parameters.status.trim().length > 0 ? parameters.status.trim() : null;
-        const callerAlias =
-            typeof parameters.callerAlias === "string" && parameters.callerAlias.trim().length > 0 ? parameters.callerAlias.trim() : null;
-        const peers = checkpoint.peers
-            .filter((peer) => {
-                if (statusFilter && peer.status !== statusFilter) return false;
-                if (callerAlias && peer.originator.alias !== callerAlias && peer.target.alias !== callerAlias) return false;
-                return true;
-            })
-            .map(annotatePeer);
-        payload = {
-            source: "retained_coordinator_journal",
-            liveWorkerUnavailable: true,
-            reason: unavailableReason,
-            peers
-        };
-    } else {
-        const requestId = typeof parameters.requestId === "string" ? parameters.requestId.trim() : "";
-        const callerAlias =
-            typeof parameters.callerAlias === "string" && parameters.callerAlias.trim().length > 0 ? parameters.callerAlias.trim() : null;
-        const peer = requestId
-            ? (checkpoint.peers.find(
-                  (entry) =>
-                      entry.requestId === requestId && (!callerAlias || entry.originator.alias === callerAlias || entry.target.alias === callerAlias)
-              ) ?? null)
-            : null;
-        payload = {
-            source: "retained_coordinator_journal",
-            liveWorkerUnavailable: true,
-            reason: unavailableReason,
-            peer: peer ? annotatePeer(peer) : null
-        };
-    }
+    const payload = offlineXacpxPayload(toolName, parameters, checkpoint, unavailableReason);
     return {
         jsonrpc: "2.0",
         id,
@@ -531,6 +593,7 @@ function isXacpxGenerationLostResponse(response: JsonRecord): boolean {
 
 const TASK_RESULT_METHOD = "tasks/result";
 const TOOL_CALL_METHOD = "tools/call";
+const TOOLS_LIST_METHOD = "tools/list";
 const TASK_LIST_METHOD = "tasks/list";
 const CANCELLED_NOTIFICATION_METHOD = "notifications/cancelled";
 const WORKSPACE_CONTROL_BACKEND_KIND = "workspace-control";
@@ -546,7 +609,7 @@ const EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE = "External MCP request cancelled";
 const CLIENT_METHODS = new Set([
     "initialize",
     "ping",
-    "tools/list",
+    TOOLS_LIST_METHOD,
     TOOL_CALL_METHOD,
     "tasks/get",
     TASK_LIST_METHOD,
@@ -672,11 +735,13 @@ The one surface every ChatGPT conversation reaches. Each server on it is
 served by the role routes listed for it, and each call goes to the route of
 the role its conversation is bound to (the primary role when it has none).
 */
+const roleIdentifier = z.string().regex(/^[a-z0-9-]+$/u);
+const chatgptRouteSchema = z.record(roleIdentifier, identifier);
 const chatgptSurfaceSchema = z
     .object({
-        primaryRole: z.string().regex(/^[a-z0-9-]+$/u),
+        primaryRole: roleIdentifier,
         // Server name to its pooled route key per role.
-        servers: z.record(identifier, z.record(z.string().regex(/^[a-z0-9-]+$/u), identifier))
+        servers: z.record(identifier, chatgptRouteSchema)
     })
     .strict();
 
@@ -1240,7 +1305,7 @@ class PooledBackendController {
     private pruneTaskPins(): void {
         const now = performance.now();
         for (const [id, pin] of this.taskPins) {
-            if (pin.expiresAt === null || !(pin.expiresAt <= now)) {
+            if (pin.expiresAt === null || pin.expiresAt > now) {
                 continue;
             }
 
@@ -1289,40 +1354,39 @@ class PooledBackendController {
         pin.status = task.status;
         pin.statusUpdatedAt = updatedAt;
         if (task.statusMessage !== undefined) pin.statusMessage = task.statusMessage.slice(0, MAX_TASK_STATUS_MESSAGE);
-        if (isTerminal(task.status)) {
-            this.markTaskTerminal(pin);
-            if (task.status === "cancelled") {
-                this.abortTaskChangeCapture(pin);
-            }
-            // If this is a hosted command or observed task that finished while no client was
-            // actively awaiting tasks/result, eagerly collect its result once
-            // so goal/attribution evidence settles and the durable recovery index keeps it.
-            const isHosted = this.hostedCommandTasks.values().toArray().includes(task.taskId);
-            const hasResultPending = this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskId === task.taskId);
-            if ((isHosted || pin.goalCommand || pin.changeCapture) && !hasResultPending && task.status !== "cancelled") {
-                pin.bgSettle = (async () => {
-                    try {
-                        const reply = await this.sendRawRequest(
-                            backend,
-                            TASK_RESULT_METHOD,
-                            { taskId: task.taskId },
-                            `bg-settle:${task.taskId}`,
-                            null,
-                            this.requestTimeoutMs,
-                            pin.owner,
-                            undefined,
-                            pin
-                        );
-                        await pin.changeCaptureSettlement;
-                        if (isHosted && isRecord(reply.result)) {
-                            const index = this.hostedIndex();
-                            if (index) this.persistHostedResult(index, backend, task.taskId, reply.result);
-                        }
-                    } catch {
-                        // A background settle must not fail the task that triggered it.
+        if (!isTerminal(task.status)) return;
+        this.markTaskTerminal(pin);
+        if (task.status === "cancelled") {
+            this.abortTaskChangeCapture(pin);
+        }
+        // If this is a hosted command or observed task that finished while no client was
+        // actively awaiting tasks/result, eagerly collect its result once
+        // so goal/attribution evidence settles and the durable recovery index keeps it.
+        const isHosted = this.hostedCommandTasks.values().toArray().includes(task.taskId);
+        const hasResultPending = this.pending.values().some((entry) => entry.method === TASK_RESULT_METHOD && entry.taskId === task.taskId);
+        if (!hasResultPending && (isHosted || pin.goalCommand || pin.changeCapture) && task.status !== "cancelled") {
+            pin.bgSettle = (async () => {
+                try {
+                    const reply = await this.sendRawRequest(
+                        backend,
+                        TASK_RESULT_METHOD,
+                        { taskId: task.taskId },
+                        `bg-settle:${task.taskId}`,
+                        null,
+                        this.requestTimeoutMs,
+                        pin.owner,
+                        undefined,
+                        pin
+                    );
+                    await pin.changeCaptureSettlement;
+                    if (isHosted && isRecord(reply.result)) {
+                        const index = this.hostedIndex();
+                        if (index) this.persistHostedResult(index, backend, task.taskId, reply.result);
                     }
-                })();
-            }
+                } catch {
+                    // A background settle must not fail the task that triggered it.
+                }
+            })();
         }
     }
 
@@ -1835,17 +1899,17 @@ class PooledBackendController {
                 void close().catch(() => {});
             }
         };
-        /* eslint-disable unicorn/prefer-add-event-listener -- The MCP SDK's in-memory transport reports through the Transport contract's callbacks; it is not an EventTarget and has no `addEventListener`. */
-        client.onmessage = (message) => this.handleBackendMessage(live, message as unknown as JsonRecord);
-        // The in-memory transport reports its close through the SDK's transport
-        // contract (`onclose`), not through the DOM event API: it invokes the
-        // callback when either side of the linked pair closes.
-        client.onclose = () => {
-            if (closing) return;
-            this.handleBackendExit(live, failureMessage);
-            void close().catch(() => {});
-        };
-        /* eslint-enable unicorn/prefer-add-event-listener */
+        assignTransportCallbacks(client, {
+            onmessage: (message) => this.handleBackendMessage(live, message as unknown as JsonRecord),
+            // The in-memory transport reports its close through the SDK's transport
+            // contract (`onclose`), not through the DOM event API: it invokes the
+            // callback when either side of the linked pair closes.
+            onclose: () => {
+                if (closing) return;
+                this.handleBackendExit(live, failureMessage);
+                void close().catch(() => {});
+            }
+        });
         try {
             await client.start();
             return live;
@@ -1883,14 +1947,13 @@ class PooledBackendController {
             };
             const cli = createWorkspaceGoalOperations(context);
             const transport = new StreamableHTTPClientTransport(new URL("http://autodev-workspace-goals.local/mcp"), {
-                fetch: (input, init) => cli.fetch(input instanceof Request && init === undefined ? input : new Request(input, init))
+                fetch: (input, init) => cli.fetch(init === undefined && input instanceof Request ? input : new Request(input, init))
             });
             return this.transportBackend(transport, async () => {}, "Workspace goal Incur transport closed");
         }
         if (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND) {
             if (!this.workspaceControl) throw new Error("Workspace control is unavailable.");
-            const [client, transport] = InMemoryTransport.createLinkedPair();
-            const server = createWorkspaceControlServer({
+            const cli = createWorkspaceControlOperations({
                 role: this.spec.role,
                 tools: this.spec.tools,
                 control: this.workspaceControl,
@@ -1902,59 +1965,45 @@ class PooledBackendController {
                 ...(this.inspectScopeActivity && {
                     inspectScopeActivity: this.inspectScopeActivity
                 }),
-                ...(this.commandsScheduler && {
-                    observeWorkspaceRevision: (workspace: string, signal: AbortSignal, excludedInputs: readonly ExcludedInput[]) =>
-                        observeCommandWorkspaceRevision(workspace, signal, true, excludedInputs)
-                }),
                 changeWorkspace: this.changeExternalWorkspace ?? (() => Promise.reject(new Error("Workspace switching is unavailable."))),
-                ...(this.browserDriver &&
-                    this.workspaceControl.browserTabs && {
-                        browserDriver: this.browserDriver,
-                        requestGoalEnrollment: requestGoalTabEnrollment.bind(undefined, {
-                            enrollments: this.workspaceControl.browserTabs,
-                            driver: this.browserDriver
-                        })
-                    })
+                ...(this.browserDriver && {
+                    browserDriver: this.browserDriver
+                })
             });
-            await server.connect(transport);
-            return this.transportBackend(client, () => server.close(), "Workspace control transport closed");
+            const transport = new StreamableHTTPClientTransport(new URL("http://autodev-workspace-control.local/mcp"), {
+                fetch: (input, init) => cli.fetch(init === undefined && input instanceof Request ? input : new Request(input, init))
+            });
+            return this.transportBackend(transport, async () => {}, "Workspace control Incur transport closed");
         }
         if (this.spec.kind === "remote") {
             // The credential refusal names the server the operator declared,
             // not the pool's route key, which is a gateway internal.
             const transport = createRemoteMcpTransport(this.spec, this.spec.server, this.secretEnv);
             let isClosed = false;
-            let sendChain: Promise<void> = Promise.resolve();
-            const sendQueuedMessage = async (previousSend: Promise<void>, message: unknown, releaseSend: () => void): Promise<void> => {
-                try {
-                    await previousSend;
-                    if (isClosed) return;
-                    await transport.send(message as JSONRPCMessage);
-                } catch (error) {
-                    const messageId =
-                        isRecord(message) && (typeof message.id === "string" || typeof message.id === "number") ? String(message.id) : null;
-                    if (messageId) {
-                        const entry = this.pending.get(messageId);
-                        if (entry && entry.backend === live) {
-                            if (entry.createsTask) this.uncertainTaskBackend = live;
-                            this.removePending(entry);
-                            entry.resolve(errorResponse(entry.clientId, remoteTransportErrorMessage(error)));
-                        }
-                    }
-                } finally {
-                    releaseSend();
-                }
-            };
+            const sendQueue = createSerialQueue();
             const live: LiveBackend = {
                 setProtocolVersion: (version) => {
                     transport.setProtocolVersion(version);
                 },
                 send: (message) => {
                     if (isClosed) return;
-                    const previousSend = sendChain;
-                    const queuedSend = Promise.withResolvers<void>();
-                    sendChain = queuedSend.promise;
-                    void sendQueuedMessage(previousSend, message, queuedSend.resolve);
+                    void sendQueue(async () => {
+                        if (isClosed) return;
+                        try {
+                            await transport.send(message as JSONRPCMessage);
+                        } catch (error) {
+                            const messageId =
+                                isRecord(message) && (typeof message.id === "string" || typeof message.id === "number") ? String(message.id) : null;
+                            if (messageId) {
+                                const entry = this.pending.get(messageId);
+                                if (entry && entry.backend === live) {
+                                    if (entry.createsTask) this.uncertainTaskBackend = live;
+                                    this.removePending(entry);
+                                    entry.resolve(errorResponse(entry.clientId, remoteTransportErrorMessage(error)));
+                                }
+                            }
+                        }
+                    });
                 },
                 close: async () => {
                     if (isClosed) return;
@@ -1970,23 +2019,24 @@ class PooledBackendController {
                     void live.close();
                 }
             };
-            transport.onmessage = (message) => {
-                this.handleBackendMessage(live, publicRemoteMcpMessage(message) as unknown as JsonRecord);
-            };
-            transport.onerror = () => {
-                /*
+            assignTransportCallbacks(transport, {
+                onmessage: (message) => {
+                    this.handleBackendMessage(live, publicRemoteMcpMessage(message) as unknown as JsonRecord);
+                },
+                onerror: () => {
+                    /*
         Surface errors through pending requests rather than leaking URLs/headers.
         */
-            };
-            // eslint-disable-next-line unicorn/prefer-add-event-listener -- MCP SDK StreamableHTTPClientTransport exposes an onclose callback property, not EventTarget.
-            transport.onclose = () => {
-                if (isClosed) {
-                    return;
-                }
+                },
+                onclose: () => {
+                    if (isClosed) {
+                        return;
+                    }
 
-                isClosed = true;
-                this.handleBackendExit(live, `Remote MCP "${this.name}" closed`);
-            };
+                    isClosed = true;
+                    this.handleBackendExit(live, `Remote MCP "${this.name}" closed`);
+                }
+            });
             return live;
         }
 
@@ -2577,7 +2627,7 @@ class PooledBackendController {
         const collected: unknown[] = [];
         const seenCursors = new Set<string>();
         const collectPage = async (cursor?: string): Promise<void> => {
-            const response = await this.sendRawRequest(backend, "tools/list", cursor ? { cursor } : {}, 0, null, this.requestTimeoutMs);
+            const response = await this.sendRawRequest(backend, TOOLS_LIST_METHOD, cursor ? { cursor } : {}, 0, null, this.requestTimeoutMs);
             if (response.error || !isRecord(response.result)) {
                 throw new Error(
                     isRecord(response.error) && typeof response.error.message === "string"
@@ -2696,61 +2746,680 @@ class PooledBackendController {
     /**
   Include task execution and result retention, not just pending RPCs.
   */
-    busy(): boolean {
-        this.pruneTaskPins();
-        return this.activeCalls > 0 || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null;
+    /**
+Static UI resources are served only by the gateway-owned workspace
+controller; never relay resource operations to arbitrary backends.
+*/
+    private isApprovedResourceMethod(method: unknown): boolean {
+        return (
+            this.hasApprovedUiResource() &&
+            typeof method === "string" &&
+            ["resources/list", "resources/templates/list", "resources/read"].includes(method)
+        );
+    }
+
+    private isApprovedMethod(method: unknown, hasApprovedResourceMethod: boolean): boolean {
+        return typeof method === "string" && (hasApprovedResourceMethod || CLIENT_METHODS.has(method));
+    }
+
+    private handleCancelledNotification(message: JsonRecord, sessionId: string | null, ownerOverride: string | undefined): void {
+        const parsed = CancelledNotificationSchema.safeParse(message);
+        if (sessionId && parsed.success && parsed.data.params.requestId !== undefined) {
+            this.handleCancellation(sessionId, parsed.data.params.requestId, ownerOverride);
+        }
+    }
+
+    private remoteAuthorizationRefusal(method: string, message: JsonRecord): string | null {
+        if (method !== TOOL_CALL_METHOD && !method.startsWith("tasks/")) return null;
+        return this.remoteAuthorizationFailure(message);
+    }
+
+    private async handleInitialize(id: JsonRpcId, message: JsonRecord): Promise<JsonRecord> {
+        const requestedProtocol =
+            isRecord(message.params) && typeof message.params.protocolVersion === "string" ? message.params.protocolVersion : undefined;
+        // Match the SDK server's negotiation contract. The pool terminates
+        // the client and backend handshakes separately; pinning either to an
+        // old revision prevents native Tasks negotiation.
+        const negotiatedProtocol =
+            requestedProtocol && SUPPORTED_PROTOCOL_VERSIONS.includes(requestedProtocol) ? requestedProtocol : LATEST_PROTOCOL_VERSION;
+        if (!this.cachedInitialize) {
+            try {
+                if (this.shareDiscovery) {
+                    const init = await this.ensureSharedInitialize();
+                    this.cachedInitialize = {
+                        serverInfo: init.serverInfo,
+                        capabilities: init.capabilities,
+                        ...(init.instructions !== undefined && {
+                            instructions: init.instructions
+                        })
+                    };
+                } else {
+                    await this.ensureStarted();
+                }
+            } catch (error) {
+                return errorResponse(id, error instanceof Error ? error.message : "Backend failed to start");
+            }
+        }
+        const init = this.cachedInitialize!;
+        return {
+            jsonrpc: "2.0",
+            id,
+            result: {
+                protocolVersion: negotiatedProtocol,
+                serverInfo: init.serverInfo,
+                capabilities: init.capabilities,
+                ...(init.instructions !== undefined && {
+                    instructions: init.instructions
+                })
+            }
+        };
+    }
+
+    private async handleToolsList(id: JsonRpcId): Promise<JsonRecord> {
+        try {
+            const tools = await this.fetchFilteredTools();
+            return { jsonrpc: "2.0", id, result: { tools } };
+        } catch (error) {
+            return errorResponse(id, error instanceof Error ? error.message : "Failed to list MCP tools");
+        }
+    }
+
+    private async handleApprovedResourceMethod(
+        id: JsonRpcId,
+        method: string,
+        message: JsonRecord,
+        sessionId: string | null,
+        signal: AbortSignal | undefined
+    ): Promise<JsonRecord> {
+        const parameters = isRecord(message.params) ? message.params : {};
+        if (method === "resources/read" && parameters.uri !== GOAL_UI_URI) return errorResponse(id, "MCP resource is not externally approved");
+        if (parameters.cursor !== undefined) return errorResponse(id, "Invalid resource cursor", -32_602);
+        if (method === "resources/templates/list") return { jsonrpc: "2.0", id, result: { resourceTemplates: [] } };
+        this.activeCalls += 1;
+        this.clearIdleTimer();
+        try {
+            const backend = await this.ensureStarted();
+            if (!isRecord(this.cachedInitialize?.capabilities.resources)) return errorResponse(id, "Approved UI resource is unavailable");
+            const response = await this.sendRawRequest(
+                backend,
+                method,
+                method === "resources/read" ? { uri: GOAL_UI_URI } : {},
+                id,
+                sessionId,
+                this.requestTimeoutMs,
+                null,
+                signal
+            );
+            if (response.error) return response;
+            // Never publish unreviewed resource descriptors or dynamic content,
+            // even if the gateway-owned controller registers more resources later.
+            return method === "resources/list"
+                ? this.approvedResourceListResponse(id, response.result)
+                : this.approvedResourceContentResponse(id, response.result);
+        } catch (error) {
+            return errorResponse(id, error instanceof Error ? error.message : "Failed to read approved UI resource");
+        } finally {
+            this.activeCalls = Math.max(0, this.activeCalls - 1);
+            this.armIdleTimer();
+        }
+    }
+
+    private approvedResourceListResponse(id: JsonRpcId, result: unknown): JsonRecord {
+        const parsed = ListResourcesResultSchema.safeParse(result);
+        if (!parsed.success || parsed.data.nextCursor !== undefined) return errorResponse(id, "Invalid static resource catalogue");
+        const resources = parsed.data.resources.filter((resource) => resource.uri === GOAL_UI_URI && resource.mimeType === GOAL_UI_MIME);
+        if (resources.length !== 1) return errorResponse(id, "Approved UI resource is unavailable");
+        return { jsonrpc: "2.0", id, result: { resources } };
+    }
+
+    private approvedResourceContentResponse(id: JsonRpcId, result: unknown): JsonRecord {
+        const parsed = ReadResourceResultSchema.safeParse(result);
+        const item = parsed.success && parsed.data.contents.length === 1 ? parsed.data.contents[0] : undefined;
+        if (!item || item.uri !== GOAL_UI_URI || item.mimeType !== GOAL_UI_MIME || !("text" in item) || item.text !== GOAL_UI_HTML)
+            return errorResponse(id, "Unexpected static UI resource content");
+        return { jsonrpc: "2.0", id, result: { contents: [item] } };
+    }
+
+    private async handleToolCall(options: {
+        readonly id: JsonRpcId;
+        readonly message: JsonRecord;
+        readonly sessionId: string | null;
+        readonly signal: AbortSignal | undefined;
+        readonly owner: string | null;
+        readonly correlation: McpToolCallCorrelation | undefined;
+        readonly goalCommand: GoalCommandObservation | undefined;
+        readonly changeCapture: PendingChangeAttribution | null | undefined;
+    }): Promise<JsonRecord | null> {
+        const { id, message, sessionId, signal, owner, goalCommand } = options;
+        let correlation = options.correlation;
+        const parameters = isRecord(message.params) ? message.params : null;
+        const toolName = parameters?.name;
+        const conversation = this.chatgptSessions ? chatgptConversationKey(parameters?._meta) : null;
+        if (typeof toolName !== "string" || !this.allowed.has(toolName)) {
+            await this.recordDeniedToolCall(correlation, conversation, toolName, parameters);
+            return errorResponse(id, "Tool is not enabled for this role");
+        }
+        let forwardedParameters = parameters;
+        const graphWorkspace = this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_CODEGRAPHCONTEXT ? this.spec.cwd : undefined;
+        if (graphWorkspace !== undefined) {
+            try {
+                forwardedParameters = {
+                    ...parameters,
+                    arguments: scopedCodeGraphArguments(graphWorkspace, toolName, parameters?.arguments)
+                };
+            } catch (error) {
+                return errorResponse(id, error instanceof Error ? error.message : "Invalid graph scope", -32_602);
+            }
+        }
+        if (owner === null && parameters?.task !== undefined) {
+            return errorResponse(id, TASK_OWNER_REQUIRED);
+        }
+        // External routes are distinct from locally admitted routes. Correlation
+        // is observation only: never turn platform metadata into an execution grant.
+        const isGoalControlBackend = this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND || this.spec.kind === WORKSPACE_GOAL_BACKEND_KIND;
+        const isGoalMutation = isGoalControlBackend && GOAL_MUTATION_TOOLS.has(toolName);
+        correlation = this.toolCallCorrelation(correlation, conversation, toolName, parameters, isGoalMutation);
+        const observed = conversation ? this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null) : undefined;
+        if (observed) {
+            correlation = { ...correlation, sessionId: observed.sessionId };
+        }
+        const invocation = this.toolInvocation(correlation, toolName);
+        this.activeCalls += 1;
+        this.clearIdleTimer();
+        try {
+            let callResult: JsonRecord | undefined;
+            const runCall = async (): Promise<ToolCallOutcome> => {
+                const { response, outcome } = await this.executeToolCall({
+                    id,
+                    toolName,
+                    parameters,
+                    forwardedParameters,
+                    graphWorkspace,
+                    sessionId,
+                    owner,
+                    signal,
+                    invocation,
+                    goalCommand,
+                    changeCapture: options.changeCapture,
+                    isGoalMutation,
+                    isGoalControlBackend
+                });
+                callResult = response;
+                return outcome;
+            };
+            try {
+                const telemetry = await loadSharedTelemetryOrNull();
+                await this.observedToolCall(invocation, () =>
+                    telemetry
+                        ? telemetry.recordToolCallSpan(`${this.name}__${toolName}`, runCall, parameters?._meta, {
+                              ...correlation,
+                              server: invocation.server,
+                              toolName: invocation.tool
+                          })
+                        : runCall()
+                );
+            } catch (error) {
+                return errorResponse(id, error instanceof Error ? error.message : "External MCP call failed");
+            }
+            this.publishToolCallObservations({
+                conversation,
+                toolName,
+                parameters,
+                invocation,
+                callResult
+            });
+            return callResult ?? errorResponse(id, "External MCP call returned no reply");
+        } finally {
+            observed?.finish();
+            this.activeCalls = Math.max(0, this.activeCalls - 1);
+            this.armIdleTimer();
+        }
+    }
+
+    private toolCallCorrelation(
+        correlation: McpToolCallCorrelation | undefined,
+        conversation: string | null,
+        toolName: string,
+        parameters: JsonRecord | null,
+        isGoalMutation: boolean
+    ): McpToolCallCorrelation | undefined {
+        let next = correlation;
+        if (this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND || this.spec.kind === WORKSPACE_GOAL_BACKEND_KIND) {
+            const { server, role } = this.spec;
+            next = { ...next, server, role };
+            if (conversation) {
+                next = this.goalControlCorrelation(next, conversation, toolName, isGoalMutation, parameters, role);
+            }
+        }
+        if (this.spec.kind === "remote") {
+            // A remote backend's authority is the caller's own grant, verified
+            // against this backend's role before the request reaches the
+            // vendor, so the gateway's ledger attributes the call to that
+            // role like it attributes an admitted local call.
+            next = { ...next, role: this.spec.role };
+        }
+        return next;
+    }
+
+    private toolInvocation(correlation: McpToolCallCorrelation | undefined, toolName: string): GatewayInvocation {
+        return gatewayInvocation({
+            server: correlation?.server ?? ("server" in this.spec ? this.spec.server : this.name),
+            tool: toolName,
+            role: correlation?.role ?? null,
+            workspace: correlation?.workspace ?? null,
+            sessionId: correlation?.sessionId ?? null
+        });
+    }
+
+    private async recordDeniedToolCall(
+        correlation: McpToolCallCorrelation | undefined,
+        conversation: string | null,
+        toolName: unknown,
+        parameters: JsonRecord | null
+    ): Promise<void> {
+        if (!conversation || typeof toolName !== "string") return;
+        const deniedObserved = this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null);
+        try {
+            const telemetry = await loadSharedTelemetryOrNull();
+            const deniedCorrelation: McpToolCallCorrelation = {
+                ...correlation,
+                server: correlation?.server ?? ("server" in this.spec ? this.spec.server : this.name),
+                toolName,
+                ...(deniedObserved && { sessionId: deniedObserved.sessionId })
+            };
+            await telemetry?.recordToolCallSpan(
+                `${this.name}__${toolName}`,
+                () => Promise.resolve({ status: "error", errorType: "denied" }),
+                parameters?._meta,
+                deniedCorrelation
+            );
+        } finally {
+            deniedObserved?.finish();
+        }
     }
 
     /**
-    Reconcile the existing retained result without consuming its delivery
-    receipt. Admission is immutable: no historical or foreign run can earn
-    credit merely because a new goal asks for its result.
-    */
-    reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string, recovery?: NativeHostedRecovery): boolean {
-        if (!this.goals) return false;
-        const owner = `external:${scope.conversationKey}:${scope.session}`;
-        const scopeDigest = goalBindingDigests(scope).scope;
-        const index = this.hostedIndex();
-        if (!index) return false;
-        let isUnresolved = false;
-        for (const entry of index.read().values()) {
-            if (entry.owner !== owner || entry.goalAdmission?.goalId !== goalId || entry.goalAdmission.scopeDigest !== scopeDigest) continue;
-            let recovered = entry;
-            if (entry.status !== "settled") {
-                const outcome = recovery && index.reconcileNative(entry, recovery);
-                if (!outcome || outcome.status !== "settled") {
-                    isUnresolved = true;
-                    continue;
-                }
-                recovered = outcome.entry;
+Goal correlation is observation only: it never grants execution and never
+changes the tool reply.
+*/
+    private goalControlCorrelation(
+        correlation: McpToolCallCorrelation | undefined,
+        conversation: string,
+        toolName: string,
+        isGoalMutation: boolean,
+        parameters: JsonRecord | null,
+        role: string
+    ): McpToolCallCorrelation | undefined {
+        let next = correlation;
+        try {
+            const binding = this.workspaceControl?.get(conversation, role);
+            if (!binding || !this.workspaceControl) return next;
+            next = { ...next, workspace: path.basename(binding.workspace) };
+            const scope = { conversationKey: conversation, role, ...binding };
+            if (GOAL_CONTROL_CONTEXT_TOOLS.has(toolName)) {
+                const arguments_ = parameters?.arguments;
+                const goalId = goalControlCorrelationId(this.workspaceControl.goals.get(scope), toolName, arguments_);
+                next = {
+                    ...next,
+                    goalId,
+                    ...(goalId !== null && { goalCallKind: goalControlCallKind(toolName, arguments_) })
+                };
+            } else if (isGoalMutation) {
+                // Capture the current incarnation only for a current-revision
+                // mutation. A successful registration may replace it with the
+                // owning result's incarnation after the call settles.
+                const current = this.workspaceControl.goals.get(scope);
+                const arguments_ = parameters?.arguments;
+                const goalId = isRecord(arguments_) && arguments_.expectedRevision === current.revision ? (current.goal?.id ?? null) : null;
+                next = { ...next, goalId, goalCallKind: "operation" };
             }
-            if (!recovered.settledResult) continue;
-            const result = recovered.settledResult;
-            const command = commandResultSchema.safeParse(result.structuredContent);
-            if (!command.success || command.data.commandId !== recovered.toolName) continue;
-            // An interrupted native receipt can explain a pending check, but
-            // cannot establish a fresh pass without a verified settlement time.
-            if (!command.data.settledAt && command.data.status === "succeeded") {
-                isUnresolved = true;
-                continue;
-            }
-            recordGoalCommandResult(
-                this.goals,
-                recovered.toolName,
-                observeRun(
-                    {
-                        scope,
-                        attempt: { expectedGoalId: goalId, startedAt: new Date(recovered.createdAt).toISOString() },
-                        isGoalWorkspaceRoot: true
-                    },
-                    recovered.taskId,
-                    recovered.createdAt
-                ),
-                isRecord(result.structuredContent) ? result.structuredContent : null,
-                result.isError === true
-            );
+            return next;
+        } catch {
+            // Goal correlation is best effort and never affects the tool reply.
+            return next;
         }
-        return isUnresolved;
+    }
+
+    private publishToolCallObservations(options: {
+        readonly conversation: string | null;
+        readonly toolName: string;
+        readonly parameters: JsonRecord | null;
+        readonly invocation: GatewayInvocation;
+        readonly callResult: JsonRecord | undefined;
+    }): void {
+        const { conversation, toolName, parameters, invocation, callResult } = options;
+        // The gateway serves every `filesystem` call on every provider, so it
+        // observes a SKILL.md read -- delivered or failed -- unless the
+        // client's host reports it with the session the gateway cannot see.
+        if (callResult && invocation.server === MCP_SERVER_FILESYSTEM) {
+            const hasReadFailed = Boolean(callResult.error) || (isRecord(callResult.result) && callResult.result.isError === true);
+            void reportGatewaySkillReads(toolName, parameters?.arguments, invocation, hasReadFailed);
+        }
+        // After a workspace assignment/switch succeeds, immediately publish
+        // the newly bound workspace label to the native-session observer.
+        if (
+            callResult &&
+            conversation &&
+            this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND &&
+            (toolName === "set_workspace" || toolName === "change_workspace") &&
+            !callResult.error &&
+            (!isRecord(callResult.result) || callResult.result.isError !== true)
+        ) {
+            try {
+                const updatedBinding = this.workspaceControl?.get(conversation, this.spec.role);
+                if (updatedBinding) {
+                    this.chatgptSessions?.begin(conversation, path.basename(updatedBinding.workspace))?.finish();
+                }
+            } catch {
+                // Best-effort workspace observation refresh.
+            }
+        }
+    }
+
+    private async executeToolCall(options: {
+        readonly id: JsonRpcId;
+        readonly toolName: string;
+        readonly parameters: JsonRecord | null;
+        readonly forwardedParameters: JsonRecord | null;
+        readonly graphWorkspace: string | undefined;
+        readonly sessionId: string | null;
+        readonly owner: string | null;
+        readonly signal: AbortSignal | undefined;
+        readonly invocation: GatewayInvocation;
+        readonly goalCommand: GoalCommandObservation | undefined;
+        readonly changeCapture: PendingChangeAttribution | null | undefined;
+        readonly isGoalMutation: boolean;
+        readonly isGoalControlBackend: boolean;
+    }): Promise<{ response: JsonRecord; outcome: ToolCallOutcome }> {
+        const {
+            id,
+            toolName,
+            parameters,
+            forwardedParameters,
+            graphWorkspace,
+            sessionId,
+            owner,
+            signal,
+            invocation,
+            goalCommand,
+            changeCapture,
+            isGoalMutation,
+            isGoalControlBackend
+        } = options;
+        if (graphWorkspace !== undefined) this.ensureCodeGraphWorkspace?.(graphWorkspace);
+        const graphLease = graphWorkspace === undefined ? undefined : this.acquireCodeGraphReadLease?.(graphWorkspace);
+        try {
+            if (this.spec.kind === "stdio" && this.spec.command === "/usr/bin/sandbox-exec" && this.spec.server === MCP_SERVER_COCOINDEX) {
+                await this.ensureCocoIndexDaemon?.();
+            }
+            let backend: LiveBackend;
+            try {
+                backend = await this.ensureStarted();
+            } catch (startupError) {
+                const message = errorMessage(startupError);
+                const offline = this.offlineXacpxStartupResponse(id, toolName, parameters, message);
+                if (offline) {
+                    return { response: offline, outcome: { status: "ok" } };
+                }
+                throw startupError;
+            }
+            if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
+                await this.preflightCodeGraphWorkspace(backend, graphWorkspace, toolName, id, sessionId, owner, signal);
+            }
+            const sendToolCall = (targetBackend: LiveBackend): Promise<JsonRecord> =>
+                this.sendRawRequest(
+                    targetBackend,
+                    TOOL_CALL_METHOD,
+                    forwardedParameters,
+                    id,
+                    sessionId,
+                    this.effectiveToolCallTimeoutMs(targetBackend, parameters, toolName),
+                    owner,
+                    signal,
+                    undefined,
+                    invocation,
+                    goalCommand,
+                    changeCapture ?? undefined
+                );
+            // Only hosted ChatGPT requests carry the tunnel deadline;
+            // local clients wait on their own terms.
+            const isHostedCommand =
+                !this.name.startsWith("local.") &&
+                chatgptConversationKey(parameters?._meta) !== null &&
+                owner !== null &&
+                parameters?.task === undefined &&
+                ((backend.commandTimeoutMs?.(toolName) ?? 0) > this.hostedResponseBudgetMs ||
+                    this.hostedIndex()
+                        ?.read()
+                        .has(hostedCommandRejoinKey(owner, toolName, forwardedParameters?.arguments)) === true);
+            let response =
+                isHostedCommand && forwardedParameters
+                    ? await this.hostedCommandCall({
+                          backend,
+                          toolName,
+                          parameters: forwardedParameters,
+                          id,
+                          sessionId,
+                          owner,
+                          signal,
+                          invocation,
+                          ...(goalCommand && { goalCommand }),
+                          ...(changeCapture && { changeCapture })
+                      })
+                    : await sendToolCall(backend);
+            response = await this.retryAfterXacpxGenerationLost(response, backend, sendToolCall, signal);
+            response = this.offlineXacpxUnavailableResponse(response, id, toolName, parameters);
+            this.verifyCodeGraphToolResponse(graphWorkspace, toolName, response, graphLease);
+            return {
+                response,
+                outcome: this.toolCallOutcome(toolName, parameters, response, isGoalMutation, isGoalControlBackend)
+            };
+        } finally {
+            graphLease?.release();
+        }
+    }
+
+    private offlineXacpxStartupResponse(id: JsonRpcId, toolName: string, parameters: JsonRecord | null, message: string): JsonRecord | null {
+        if (this.spec.kind !== "stdio" || this.spec.server !== MCP_SERVER_XACPX || !isXacpxUnavailableText(message)) return null;
+        return buildOfflineXacpxReadOnlyResponse(id, toolName, parameters?.arguments, { ...this.gatewayEnv, ...this.spec.env }, message);
+    }
+
+    private async preflightCodeGraphWorkspace(
+        backend: LiveBackend,
+        graphWorkspace: string,
+        toolName: string,
+        id: JsonRpcId,
+        sessionId: string | null,
+        owner: string | null,
+        signal: AbortSignal | undefined
+    ): Promise<void> {
+        const preflight = (name: string): Promise<JsonRecord> =>
+            this.sendRawRequest(
+                backend,
+                TOOL_CALL_METHOD,
+                {
+                    name,
+                    arguments: scopedCodeGraphArguments(graphWorkspace, name, {})
+                },
+                id,
+                sessionId,
+                this.toolCallTimeoutMs,
+                owner,
+                signal
+            );
+        const listing = await preflight("list_indexed_repositories");
+        if (listing.error || !didVerifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
+            throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
+        if (toolName !== "get_repository_stats") return;
+        const stats = await preflight("get_repository_stats");
+        verifyCodeGraphWorkspaceStats(graphWorkspace, stats.result);
+    }
+
+    private effectiveToolCallTimeoutMs(targetBackend: LiveBackend, parameters: JsonRecord | null, toolName: string): number {
+        if (parameters?.task !== undefined) return this.toolCallTimeoutMs;
+        if (this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_XACPX && XACPX_WATCH_TOOLS.has(toolName)) {
+            return Math.max(this.toolCallTimeoutMs, XACPX_WATCH_POOL_TIMEOUT_MS);
+        }
+        return commandRequestTimeout(this.toolCallTimeoutMs, targetBackend.commandTimeoutMs?.(toolName));
+    }
+
+    private async retryAfterXacpxGenerationLost(
+        response: JsonRecord,
+        backend: LiveBackend,
+        sendToolCall: (targetBackend: LiveBackend) => Promise<JsonRecord>,
+        signal: AbortSignal | undefined
+    ): Promise<JsonRecord> {
+        if (
+            this.spec.kind !== "stdio" ||
+            this.spec.server !== MCP_SERVER_XACPX ||
+            signal?.aborted === true ||
+            !isXacpxGenerationLostResponse(response)
+        ) {
+            return response;
+        }
+        // xacpx-ipc-proxy guarantees ORCHESTRATION_SESSION_GENERATION_LOST
+        // is emitted before forwarding to any worker (zero side effects).
+        // Recycle the stale xacpx frontend once so existing conversations
+        // seamlessly re-register against the active Router generation.
+        if (this.live === backend) {
+            this.live = null;
+            this.cachedInitialize = null;
+            this.cachedTools = null;
+        }
+        try {
+            await backend.close();
+        } catch {
+            // Retry against a fresh backend even if stale transport cleanup fails.
+        }
+        const freshBackend = await this.ensureStarted();
+        return sendToolCall(freshBackend);
+    }
+
+    private offlineXacpxUnavailableResponse(response: JsonRecord, id: JsonRpcId, toolName: string, parameters: JsonRecord | null): JsonRecord {
+        if (this.spec.kind !== "stdio" || this.spec.server !== MCP_SERVER_XACPX || !isXacpxUnavailableResponse(response)) return response;
+        const offline = buildOfflineXacpxReadOnlyResponse(
+            id,
+            toolName,
+            parameters?.arguments,
+            { ...this.gatewayEnv, ...this.spec.env },
+            "Router has no live XACPX worker generation"
+        );
+        return offline ?? response;
+    }
+
+    private verifyCodeGraphToolResponse(
+        graphWorkspace: string | undefined,
+        toolName: string,
+        response: JsonRecord,
+        graphLease: { release(): void } | undefined
+    ): void {
+        if (graphWorkspace === undefined) return;
+        if (toolName === "list_indexed_repositories") {
+            const listed = didVerifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
+            if (graphLease && !listed) throw new Error("CodeGraphContext workspace graph disappeared; indexing must be repaired.");
+        } else if (toolName === "get_repository_stats") {
+            verifyCodeGraphWorkspaceStats(graphWorkspace, response.result);
+        }
+    }
+
+    private toolCallOutcome(
+        toolName: string,
+        parameters: JsonRecord | null,
+        response: JsonRecord,
+        isGoalMutation: boolean,
+        isGoalControlBackend: boolean
+    ): ToolCallOutcome {
+        const resultObject = isRecord(response.result) ? response.result : null;
+        const mutation =
+            isGoalMutation && !response.error && resultObject?.isError !== true
+                ? chatgptGoalMutationOutputSchema.safeParse(resultObject?.structuredContent)
+                : null;
+        const hasFailed = Boolean(response.error || resultObject?.isError === true);
+        const goalContinuation = isGoalControlBackend
+            ? continuationInvocationOutcome(toolName, parameters?.arguments, resultObject?.structuredContent, hasFailed)
+            : undefined;
+        return hasFailed
+            ? { status: "error", errorType: "tool_error", ...(goalContinuation && { goalContinuation }) }
+            : {
+                  status: "ok",
+                  ...(mutation?.success && mutation.data.goalId && { resultGoalId: mutation.data.goalId }),
+                  ...(goalContinuation && { goalContinuation })
+              };
+    }
+
+    /**
+The tasks/* methods are forwarded to the warm backend, each confined to the
+tasks its caller created.
+*/
+    private async handleTaskMethod(options: {
+        readonly id: JsonRpcId;
+        readonly message: JsonRecord;
+        readonly method: string;
+        readonly sessionId: string | null;
+        readonly signal: AbortSignal | undefined;
+        readonly owner: string | null;
+        readonly correlation: McpToolCallCorrelation | undefined;
+    }): Promise<JsonRecord> {
+        const { id, message, method, sessionId, signal, owner, correlation } = options;
+        if (owner === null) return errorResponse(id, TASK_OWNER_REQUIRED);
+        const named = isRecord(message.params) && typeof message.params.taskId === "string" ? message.params.taskId : undefined;
+        let requestedPin: TaskPin | undefined;
+        if (method !== TASK_LIST_METHOD) {
+            this.pruneTaskPins();
+            // Not found, whether it never existed or belongs to someone else.
+            requestedPin = named === undefined ? undefined : this.taskPins.get(named);
+            if (!requestedPin || requestedPin.owner !== owner) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
+        }
+        const taskConversation = this.chatgptSessions && isRecord(message.params) ? chatgptConversationKey(message.params._meta) : null;
+        const taskObserved = taskConversation ? this.chatgptSessions?.begin(taskConversation, correlation?.workspace ?? null) : undefined;
+        this.activeCalls += 1;
+        this.clearIdleTimer();
+        try {
+            const backend = await this.ensureStarted();
+            const reply = await this.sendRawRequest(
+                backend,
+                method,
+                message.params,
+                id,
+                sessionId,
+                method === TASK_RESULT_METHOD && requestedPin
+                    ? commandRequestTimeout(this.requestTimeoutMs, backend.commandTimeoutMs?.(requestedPin.invocation.tool))
+                    : this.requestTimeoutMs,
+                owner,
+                signal,
+                requestedPin
+            );
+            const observedReply = await this.observeGoalResultOnTaskStatus(reply, {
+                backend,
+                method,
+                params: message.params,
+                id,
+                sessionId,
+                owner,
+                signal,
+                pin: requestedPin
+            });
+            if (
+                requestedPin &&
+                (method === TASK_RESULT_METHOD ||
+                    (method === "tasks/get" && (requestedPin.status === "completed" || requestedPin.status === "failed")))
+            ) {
+                await requestedPin.bgSettle;
+                await requestedPin.changeCaptureSettlement;
+            }
+            return observedReply;
+        } catch (error) {
+            return errorResponse(id, error instanceof Error ? error.message : "External MCP request failed");
+        } finally {
+            taskObserved?.finish();
+            this.activeCalls = Math.max(0, this.activeCalls - 1);
+            this.armIdleTimer();
+        }
+    }
+
+    supportsToolListChanged(): boolean {
+        const tools = this.cachedInitialize?.capabilities.tools;
+        return isRecord(tools) && tools.listChanged === true;
     }
 
     busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
@@ -2903,7 +3572,7 @@ class PooledBackendController {
             });
     }
 
-    async handleRequest(
+    handleRequest(
         message: JsonRecord,
         sessionId: string | null,
         signal?: AbortSignal,
@@ -2917,517 +3586,129 @@ class PooledBackendController {
         const method = message.method;
         const rawId = message.id;
         const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
+        if (typeof method !== "string") return Promise.resolve(null);
 
         // Static UI resources are served only by the gateway-owned workspace
         // controller; never relay resource operations to arbitrary backends.
-        const approvedResourceMethod =
-            this.hasApprovedUiResource() &&
-            typeof method === "string" &&
-            ["resources/list", "resources/templates/list", "resources/read"].includes(method);
-        if (typeof method !== "string" || (!approvedResourceMethod && !CLIENT_METHODS.has(method))) {
-            return id !== null && typeof method === "string" ? errorResponse(id, "MCP capability is not externally approved") : null;
+        const approvedResourceMethod = this.isApprovedResourceMethod(method);
+        if (!this.isApprovedMethod(method, approvedResourceMethod)) {
+            return Promise.resolve(id !== null && typeof method === "string" ? errorResponse(id, "MCP capability is not externally approved") : null);
         }
 
         if (method === "notifications/initialized") {
-            return null;
+            return Promise.resolve(null);
         }
 
         if (method === CANCELLED_NOTIFICATION_METHOD) {
-            const parsed = CancelledNotificationSchema.safeParse(message);
-            if (sessionId && parsed.success && parsed.data.params.requestId !== undefined) {
-                this.handleCancellation(sessionId, parsed.data.params.requestId, ownerOverride);
-            }
-            return null;
+            this.handleCancelledNotification(message, sessionId, ownerOverride);
+            return Promise.resolve(null);
         }
 
-        if (id === null) return null;
-        if (signal?.aborted) return errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
+        if (id === null) return Promise.resolve(null);
+        if (signal?.aborted) return Promise.resolve(errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE));
 
         if (method === "ping") {
-            return { jsonrpc: "2.0", id, result: {} };
+            return Promise.resolve({ jsonrpc: "2.0", id, result: {} });
         }
 
         // A remote backend is shared by every session of its role, so its
         // authority is the caller's own grant, verified before the request
         // reaches the backend.
-        if (method === TOOL_CALL_METHOD || method.startsWith("tasks/")) {
-            const refusal = this.remoteAuthorizationFailure(message);
-            if (refusal) return errorResponse(id, refusal);
-        }
+        const refusal = this.remoteAuthorizationRefusal(method, message);
+        if (refusal) return Promise.resolve(errorResponse(id, refusal));
 
         if (method === "initialize") {
-            const requestedProtocol =
-                isRecord(message.params) && typeof message.params.protocolVersion === "string" ? message.params.protocolVersion : undefined;
-            // Match the SDK server's negotiation contract. The pool terminates
-            // the client and backend handshakes separately; pinning either to an
-            // old revision prevents native Tasks negotiation.
-            const negotiatedProtocol =
-                requestedProtocol && SUPPORTED_PROTOCOL_VERSIONS.includes(requestedProtocol) ? requestedProtocol : LATEST_PROTOCOL_VERSION;
-            if (!this.cachedInitialize) {
-                try {
-                    if (this.shareDiscovery) {
-                        const init = await this.ensureSharedInitialize();
-                        this.cachedInitialize = {
-                            serverInfo: init.serverInfo,
-                            capabilities: init.capabilities,
-                            ...(init.instructions !== undefined && {
-                                instructions: init.instructions
-                            })
-                        };
-                    } else {
-                        await this.ensureStarted();
-                    }
-                } catch (error) {
-                    return errorResponse(id, error instanceof Error ? error.message : "Backend failed to start");
-                }
-            }
-            const init = this.cachedInitialize!;
-            return {
-                jsonrpc: "2.0",
-                id,
-                result: {
-                    protocolVersion: negotiatedProtocol,
-                    serverInfo: init.serverInfo,
-                    capabilities: init.capabilities,
-                    ...(init.instructions !== undefined && {
-                        instructions: init.instructions
-                    })
-                }
-            };
+            return this.handleInitialize(id, message);
         }
 
-        if (method === "tools/list") {
-            try {
-                const tools = await this.fetchFilteredTools();
-                return { jsonrpc: "2.0", id, result: { tools } };
-            } catch (error) {
-                return errorResponse(id, error instanceof Error ? error.message : "Failed to list MCP tools");
-            }
+        if (method === TOOLS_LIST_METHOD) {
+            return this.handleToolsList(id);
         }
 
         if (approvedResourceMethod) {
-            const parameters = isRecord(message.params) ? message.params : {};
-            if (method === "resources/read" && parameters.uri !== GOAL_UI_URI) return errorResponse(id, "MCP resource is not externally approved");
-            if (parameters.cursor !== undefined) return errorResponse(id, "Invalid resource cursor", -32_602);
-            if (method === "resources/templates/list") return { jsonrpc: "2.0", id, result: { resourceTemplates: [] } };
-            this.activeCalls += 1;
-            this.clearIdleTimer();
-            try {
-                const backend = await this.ensureStarted();
-                if (!isRecord(this.cachedInitialize?.capabilities.resources)) return errorResponse(id, "Approved UI resource is unavailable");
-                const response = await this.sendRawRequest(
-                    backend,
-                    method,
-                    method === "resources/read" ? { uri: GOAL_UI_URI } : {},
-                    id,
-                    sessionId,
-                    this.requestTimeoutMs,
-                    null,
-                    signal
-                );
-                if (response.error) return response;
-                // Never publish unreviewed resource descriptors or dynamic content,
-                // even if the gateway-owned controller registers more resources later.
-                if (method === "resources/list") {
-                    const parsed = ListResourcesResultSchema.safeParse(response.result);
-                    if (!parsed.success || parsed.data.nextCursor !== undefined) return errorResponse(id, "Invalid static resource catalogue");
-                    const resources = parsed.data.resources.filter((resource) => resource.uri === GOAL_UI_URI && resource.mimeType === GOAL_UI_MIME);
-                    if (resources.length !== 1) return errorResponse(id, "Approved UI resource is unavailable");
-                    return { jsonrpc: "2.0", id, result: { resources } };
-                }
-                const parsed = ReadResourceResultSchema.safeParse(response.result);
-                const item = parsed.success && parsed.data.contents.length === 1 ? parsed.data.contents[0] : undefined;
-                if (!item || item.uri !== GOAL_UI_URI || item.mimeType !== GOAL_UI_MIME || !("text" in item) || item.text !== GOAL_UI_HTML)
-                    return errorResponse(id, "Unexpected static UI resource content");
-                return { jsonrpc: "2.0", id, result: { contents: [item] } };
-            } catch (error) {
-                return errorResponse(id, error instanceof Error ? error.message : "Failed to read approved UI resource");
-            } finally {
-                this.activeCalls = Math.max(0, this.activeCalls - 1);
-                this.armIdleTimer();
-            }
+            return this.handleApprovedResourceMethod(id, method, message, sessionId, signal);
         }
 
         const owner = ownerOverride ?? taskOwner(message.params, sessionId);
         if (method === TOOL_CALL_METHOD) {
-            const parameters = isRecord(message.params) ? message.params : null;
-            const toolName = parameters?.name;
-            const conversation = this.chatgptSessions ? chatgptConversationKey(parameters?._meta) : null;
-            if (typeof toolName !== "string" || !this.allowed.has(toolName)) {
-                if (conversation && typeof toolName === "string") {
-                    const deniedObserved = this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null);
-                    try {
-                        const telemetry = await loadSharedTelemetryOrNull();
-                        const deniedCorrelation: McpToolCallCorrelation = {
-                            ...correlation,
-                            server: correlation?.server ?? ("server" in this.spec ? this.spec.server : this.name),
-                            toolName,
-                            ...(deniedObserved && { sessionId: deniedObserved.sessionId })
-                        };
-                        await telemetry?.recordToolCallSpan(
-                            `${this.name}__${toolName}`,
-                            () => Promise.resolve({ status: "error", errorType: "denied" }),
-                            parameters?._meta,
-                            deniedCorrelation
-                        );
-                    } finally {
-                        deniedObserved?.finish();
-                    }
-                }
-                return errorResponse(id, "Tool is not enabled for this role");
-            }
-            let forwardedParameters = parameters;
-            const graphWorkspace = this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_CODEGRAPHCONTEXT ? this.spec.cwd : undefined;
-            if (graphWorkspace !== undefined) {
-                try {
-                    forwardedParameters = {
-                        ...parameters,
-                        arguments: scopedCodeGraphArguments(graphWorkspace, toolName, parameters?.arguments)
-                    };
-                } catch (error) {
-                    return errorResponse(id, error instanceof Error ? error.message : "Invalid graph scope", -32_602);
-                }
-            }
-            if (owner === null && parameters?.task !== undefined) {
-                return errorResponse(id, TASK_OWNER_REQUIRED);
-            }
-            // External routes are distinct from locally admitted routes. Correlation
-            // is observation only: never turn platform metadata into an execution grant.
-            const isGoalControlBackend = this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND || this.spec.kind === WORKSPACE_GOAL_BACKEND_KIND;
-            const isGoalMutation = isGoalControlBackend && GOAL_MUTATION_TOOLS.has(toolName);
-            if (isGoalControlBackend) {
-                correlation = { ...correlation, server: this.spec.server, role: this.spec.role };
-                if (conversation) {
-                    try {
-                        const binding = this.workspaceControl?.get(conversation, this.spec.role);
-                        if (binding && this.workspaceControl) {
-                            correlation = { ...correlation, workspace: path.basename(binding.workspace) };
-                            const scope = { conversationKey: conversation, role: this.spec.role, ...binding };
-                            if (GOAL_CONTROL_CONTEXT_TOOLS.has(toolName)) {
-                                const arguments_ = parameters?.arguments;
-                                const goalId = goalControlCorrelationId(this.workspaceControl.goals.get(scope), toolName, arguments_);
-                                correlation = {
-                                    ...correlation,
-                                    goalId,
-                                    ...(goalId !== null && { goalCallKind: goalControlCallKind(toolName, arguments_) })
-                                };
-                            } else if (isGoalMutation) {
-                                // Capture the current incarnation only for a current-revision
-                                // mutation. A successful registration may replace it with the
-                                // owning result's incarnation after the call settles.
-                                const current = this.workspaceControl.goals.get(scope);
-                                const arguments_ = parameters?.arguments;
-                                const goalId =
-                                    isRecord(arguments_) && arguments_.expectedRevision === current.revision ? (current.goal?.id ?? null) : null;
-                                correlation = { ...correlation, goalId, goalCallKind: "operation" };
-                            }
-                        }
-                    } catch {
-                        // Goal correlation is best effort and never affects the tool reply.
-                    }
-                }
-            }
-            if (this.spec.kind === "remote") {
-                // A remote backend's authority is the caller's own grant, verified
-                // against this backend's role before the request reaches the
-                // vendor, so the gateway's ledger attributes the call to that
-                // role like it attributes an admitted local call.
-                correlation = { ...correlation, role: this.spec.role };
-            }
-            const observed = conversation ? this.chatgptSessions?.begin(conversation, correlation?.workspace ?? null) : undefined;
-            if (observed) {
-                correlation = { ...correlation, sessionId: observed.sessionId };
-            }
-            const invocation = gatewayInvocation({
-                server: correlation?.server ?? ("server" in this.spec ? this.spec.server : this.name),
-                tool: toolName,
-                role: correlation?.role ?? null,
-                workspace: correlation?.workspace ?? null,
-                sessionId: correlation?.sessionId ?? null
-            });
-            this.activeCalls += 1;
-            this.clearIdleTimer();
-            try {
-                const executeCall = async (): Promise<{
-                    response: JsonRecord;
-                    outcome: ToolCallOutcome;
-                }> => {
-                    if (graphWorkspace !== undefined) this.ensureCodeGraphWorkspace?.(graphWorkspace);
-                    const graphLease = graphWorkspace === undefined ? undefined : this.acquireCodeGraphReadLease?.(graphWorkspace);
-                    try {
-                        if (
-                            this.spec.kind === "stdio" &&
-                            this.spec.command === "/usr/bin/sandbox-exec" &&
-                            this.spec.server === MCP_SERVER_COCOINDEX
-                        ) {
-                            await this.ensureCocoIndexDaemon?.();
-                        }
-                        let backend: LiveBackend;
-                        try {
-                            backend = await this.ensureStarted();
-                        } catch (startupError) {
-                            const message = errorMessage(startupError);
-                            if (this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_XACPX && isXacpxUnavailableText(message)) {
-                                const offline = buildOfflineXacpxReadOnlyResponse(
-                                    id,
-                                    toolName,
-                                    parameters?.arguments,
-                                    { ...this.gatewayEnv, ...this.spec.env },
-                                    message
-                                );
-                                if (offline) {
-                                    return { response: offline, outcome: { status: "ok" } };
-                                }
-                            }
-                            throw startupError;
-                        }
-                        if (graphWorkspace !== undefined && toolName !== "list_indexed_repositories") {
-                            const preflight = (name: string) =>
-                                this.sendRawRequest(
-                                    backend,
-                                    TOOL_CALL_METHOD,
-                                    {
-                                        name,
-                                        arguments: scopedCodeGraphArguments(graphWorkspace, name, {})
-                                    },
-                                    id,
-                                    sessionId,
-                                    this.toolCallTimeoutMs,
-                                    owner,
-                                    signal
-                                );
-                            const listing = await preflight("list_indexed_repositories");
-                            if (listing.error || !didVerifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
-                                throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
-                            if (toolName !== "get_repository_stats") {
-                                const stats = await preflight("get_repository_stats");
-                                verifyCodeGraphWorkspaceStats(graphWorkspace, stats.result);
-                            }
-                        }
-                        const effectiveToolTimeoutMs = (targetBackend: LiveBackend): number => {
-                            if (parameters?.task !== undefined) return this.toolCallTimeoutMs;
-                            if (this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_XACPX && XACPX_WATCH_TOOLS.has(toolName)) {
-                                return Math.max(this.toolCallTimeoutMs, XACPX_WATCH_POOL_TIMEOUT_MS);
-                            }
-                            return commandRequestTimeout(this.toolCallTimeoutMs, targetBackend.commandTimeoutMs?.(toolName));
-                        };
-                        const sendToolCall = (targetBackend: LiveBackend) =>
-                            this.sendRawRequest(
-                                targetBackend,
-                                TOOL_CALL_METHOD,
-                                forwardedParameters,
-                                id,
-                                sessionId,
-                                effectiveToolTimeoutMs(targetBackend),
-                                owner,
-                                signal,
-                                undefined,
-                                invocation,
-                                goalCommand,
-                                changeCapture ?? undefined
-                            );
-                        // Only hosted ChatGPT requests carry the tunnel deadline;
-                        // local clients wait on their own terms.
-                        const isHostedCommand =
-                            !this.name.startsWith("local.") &&
-                            chatgptConversationKey(parameters?._meta) !== null &&
-                            owner !== null &&
-                            parameters?.task === undefined &&
-                            ((backend.commandTimeoutMs?.(toolName) ?? 0) > this.hostedResponseBudgetMs ||
-                                this.hostedIndex()
-                                    ?.read()
-                                    .has(hostedCommandRejoinKey(owner, toolName, forwardedParameters?.arguments)) === true);
-                        let response =
-                            isHostedCommand && forwardedParameters
-                                ? await this.hostedCommandCall({
-                                      backend,
-                                      toolName,
-                                      parameters: forwardedParameters,
-                                      id,
-                                      sessionId,
-                                      owner,
-                                      signal,
-                                      invocation,
-                                      ...(goalCommand && { goalCommand }),
-                                      ...(changeCapture && { changeCapture })
-                                  })
-                                : await sendToolCall(backend);
-                        if (
-                            this.spec.kind === "stdio" &&
-                            this.spec.server === MCP_SERVER_XACPX &&
-                            !signal?.aborted &&
-                            isXacpxGenerationLostResponse(response)
-                        ) {
-                            // xacpx-ipc-proxy guarantees ORCHESTRATION_SESSION_GENERATION_LOST
-                            // is emitted before forwarding to any worker (zero side effects).
-                            // Recycle the stale xacpx frontend once so existing conversations
-                            // seamlessly re-register against the active Router generation.
-                            if (this.live === backend) {
-                                this.live = null;
-                                this.cachedInitialize = null;
-                                this.cachedTools = null;
-                            }
-                            try {
-                                await backend.close();
-                            } catch {
-                                // Retry against a fresh backend even if stale transport cleanup fails.
-                            }
-                            const freshBackend = await this.ensureStarted();
-                            response = await sendToolCall(freshBackend);
-                        }
-                        if (this.spec.kind === "stdio" && this.spec.server === MCP_SERVER_XACPX && isXacpxUnavailableResponse(response)) {
-                            const offline = buildOfflineXacpxReadOnlyResponse(
-                                id,
-                                toolName,
-                                parameters?.arguments,
-                                { ...this.gatewayEnv, ...this.spec.env },
-                                "Router has no live XACPX worker generation"
-                            );
-                            if (offline) {
-                                response = offline;
-                            }
-                        }
-                        if (graphWorkspace !== undefined) {
-                            if (toolName === "list_indexed_repositories") {
-                                const listed = didVerifyCodeGraphWorkspaceListing(graphWorkspace, response.result);
-                                if (graphLease && !listed)
-                                    throw new Error("CodeGraphContext workspace graph disappeared; indexing must be repaired.");
-                            } else if (toolName === "get_repository_stats") {
-                                verifyCodeGraphWorkspaceStats(graphWorkspace, response.result);
-                            }
-                        }
-                        const resultObject = isRecord(response.result) ? response.result : null;
-                        const mutation =
-                            isGoalMutation && !response.error && resultObject?.isError !== true
-                                ? chatgptGoalMutationOutputSchema.safeParse(resultObject?.structuredContent)
-                                : null;
-                        const hasFailed = Boolean(response.error || resultObject?.isError === true);
-                        const goalContinuation = isGoalControlBackend
-                            ? continuationInvocationOutcome(toolName, parameters?.arguments, resultObject?.structuredContent, hasFailed)
-                            : undefined;
-                        const outcome: ToolCallOutcome = hasFailed
-                            ? { status: "error", errorType: "tool_error", ...(goalContinuation && { goalContinuation }) }
-                            : {
-                                  status: "ok",
-                                  ...(mutation?.success && mutation.data.goalId && { resultGoalId: mutation.data.goalId }),
-                                  ...(goalContinuation && { goalContinuation })
-                              };
-                        return { response, outcome };
-                    } finally {
-                        graphLease?.release();
-                    }
-                };
-
-                let callResult: JsonRecord | undefined;
-                const runCall = async (): Promise<ToolCallOutcome> => {
-                    const { response, outcome } = await executeCall();
-                    callResult = response;
-                    return outcome;
-                };
-                try {
-                    const telemetry = await loadSharedTelemetryOrNull();
-                    await this.observedToolCall(invocation, () =>
-                        telemetry
-                            ? telemetry.recordToolCallSpan(`${this.name}__${toolName}`, runCall, parameters?._meta, {
-                                  ...correlation,
-                                  server: invocation.server,
-                                  toolName: invocation.tool
-                              })
-                            : runCall()
-                    );
-                } catch (error) {
-                    return errorResponse(id, error instanceof Error ? error.message : "External MCP call failed");
-                }
-                // The gateway serves every `filesystem` call on every provider, so it
-                // observes a SKILL.md read -- delivered or failed -- unless the
-                // client's host reports it with the session the gateway cannot see.
-                if (callResult && invocation.server === MCP_SERVER_FILESYSTEM) {
-                    const hasReadFailed = Boolean(callResult.error) || (isRecord(callResult.result) && callResult.result.isError === true);
-                    void reportGatewaySkillReads(toolName, parameters?.arguments, invocation, hasReadFailed);
-                }
-                // After a workspace assignment/switch succeeds, immediately publish
-                // the newly bound workspace label to the native-session observer.
-                if (
-                    conversation &&
-                    this.spec.kind === WORKSPACE_CONTROL_BACKEND_KIND &&
-                    (toolName === "set_workspace" || toolName === "change_workspace") &&
-                    callResult &&
-                    !callResult.error &&
-                    (!isRecord(callResult.result) || callResult.result.isError !== true)
-                ) {
-                    try {
-                        const updatedBinding = this.workspaceControl?.get(conversation, this.spec.role);
-                        if (updatedBinding) {
-                            this.chatgptSessions?.begin(conversation, path.basename(updatedBinding.workspace))?.finish();
-                        }
-                    } catch {
-                        // Best-effort workspace observation refresh.
-                    }
-                }
-                return callResult ?? errorResponse(id, "External MCP call returned no reply");
-            } finally {
-                observed?.finish();
-                this.activeCalls = Math.max(0, this.activeCalls - 1);
-                this.armIdleTimer();
-            }
-        }
-
-        // tasks/* methods forwarded to the warm backend, each confined to the
-        // tasks its caller created.
-        if (owner === null) return errorResponse(id, TASK_OWNER_REQUIRED);
-        const named = isRecord(message.params) && typeof message.params.taskId === "string" ? message.params.taskId : undefined;
-        let requestedPin: TaskPin | undefined;
-        if (method !== TASK_LIST_METHOD) {
-            this.pruneTaskPins();
-            // Not found, whether it never existed or belongs to someone else.
-            requestedPin = named === undefined ? undefined : this.taskPins.get(named);
-            if (!requestedPin || requestedPin.owner !== owner) return errorResponse(id, TASK_NOT_FOUND_MESSAGE);
-        }
-        const taskConversation = this.chatgptSessions && isRecord(message.params) ? chatgptConversationKey(message.params._meta) : null;
-        const taskObserved = taskConversation ? this.chatgptSessions?.begin(taskConversation, correlation?.workspace ?? null) : undefined;
-        this.activeCalls += 1;
-        this.clearIdleTimer();
-        try {
-            const backend = await this.ensureStarted();
-            const reply = await this.sendRawRequest(
-                backend,
-                method,
-                message.params,
+            return this.handleToolCall({
                 id,
+                message,
                 sessionId,
-                method === TASK_RESULT_METHOD && requestedPin
-                    ? commandRequestTimeout(this.requestTimeoutMs, backend.commandTimeoutMs?.(requestedPin.invocation.tool))
-                    : this.requestTimeoutMs,
-                owner,
                 signal,
-                requestedPin
+                owner,
+                correlation,
+                goalCommand,
+                changeCapture
+            });
+        }
+
+        return this.handleTaskMethod({
+            id,
+            message,
+            method,
+            sessionId,
+            signal,
+            owner,
+            correlation
+        });
+    }
+
+    busy(): boolean {
+        this.pruneTaskPins();
+        return this.activeCalls > 0 || this.pending.size > 0 || this.taskPins.size > 0 || this.uncertainTaskBackend !== null;
+    }
+
+    /**
+    Reconcile the existing retained result without consuming its delivery
+    receipt. Admission is immutable: no historical or foreign run can earn
+    credit merely because a new goal asks for its result.
+    */
+    reconcileHostedGoalCommands(scope: ChatgptGoalScope, goalId: string, recovery?: NativeHostedRecovery): boolean {
+        if (!this.goals) return false;
+        const owner = `external:${scope.conversationKey}:${scope.session}`;
+        const scopeDigest = goalBindingDigests(scope).scope;
+        const index = this.hostedIndex();
+        if (!index) return false;
+        let isUnresolved = false;
+        for (const entry of index.read().values()) {
+            if (entry.owner !== owner || entry.goalAdmission?.goalId !== goalId || entry.goalAdmission.scopeDigest !== scopeDigest) continue;
+            let recovered = entry;
+            if (entry.status !== "settled") {
+                const outcome = recovery && index.reconcileNative(entry, recovery);
+                if (!outcome || outcome.status !== "settled") {
+                    isUnresolved = true;
+                    continue;
+                }
+                recovered = outcome.entry;
+            }
+            if (!recovered.settledResult) continue;
+            const result = recovered.settledResult;
+            const command = commandResultSchema.safeParse(result.structuredContent);
+            if (!command.success || command.data.commandId !== recovered.toolName) continue;
+            // An interrupted native receipt can explain a pending check, but
+            // cannot establish a fresh pass without a verified settlement time.
+            if (!command.data.settledAt && command.data.status === "succeeded") {
+                isUnresolved = true;
+                continue;
+            }
+            recordGoalCommandResult(
+                this.goals,
+                recovered.toolName,
+                observeRun(
+                    {
+                        scope,
+                        attempt: { expectedGoalId: goalId, startedAt: new Date(recovered.createdAt).toISOString() },
+                        isGoalWorkspaceRoot: true
+                    },
+                    recovered.taskId,
+                    recovered.createdAt
+                ),
+                isRecord(result.structuredContent) ? result.structuredContent : null,
+                result.isError === true
             );
-            const observedReply = await this.observeGoalResultOnTaskStatus(reply, {
-                backend,
-                method,
-                params: message.params,
-                id,
-                sessionId,
-                owner,
-                signal,
-                pin: requestedPin
-            });
-            if (
-                requestedPin &&
-                (method === TASK_RESULT_METHOD ||
-                    (method === "tasks/get" && (requestedPin.status === "completed" || requestedPin.status === "failed")))
-            ) {
-                await requestedPin.bgSettle;
-                await requestedPin.changeCaptureSettlement;
-            }
-            return observedReply;
-        } catch (error) {
-            return errorResponse(id, error instanceof Error ? error.message : "External MCP request failed");
-        } finally {
-            taskObserved?.finish();
-            this.activeCalls = Math.max(0, this.activeCalls - 1);
-            this.armIdleTimer();
         }
+        return isUnresolved;
     }
 
     async close(): Promise<void> {
@@ -3643,21 +3924,26 @@ interface GoalCommandObservation {
 
 export type GoalCommandEvidenceOutcome = "passed" | "failed" | "pending" | "interrupted" | "unavailable" | "unknown" | "blocked";
 
+interface GoalCommandCheckOptions {
+    readonly observedAt?: string;
+    readonly extra?: {
+        readonly scope?: string;
+        readonly stale?: boolean;
+        readonly workspaceRevision?: string;
+        readonly workspaceExclusions?: readonly ExcludedInput[];
+    };
+}
+
 function didRecordGoalCommandCheck(
     goals: WorkspaceControl["goals"],
     tool: string,
     { scope, attempt, isGoalWorkspaceRoot }: GoalCommandObservation,
     outcome: GoalCommandEvidenceOutcome,
     detail: string,
-    observedAt = new Date().toISOString(),
-    extra: {
-        readonly scope?: string;
-        readonly stale?: boolean;
-        readonly workspaceRevision?: string;
-        readonly workspaceExclusions?: readonly ExcludedInput[];
-    } = {}
+    options: GoalCommandCheckOptions = {}
 ): boolean {
     if (!isGoalWorkspaceRoot || !isGoalEvidenceCommand(tool)) return false;
+    const { observedAt = new Date().toISOString(), extra = {} } = options;
     return goals.recordObservedCheck(scope, {
         ...attempt,
         observedAt,
@@ -3824,18 +4110,21 @@ function recordGoalCommandResult(
     const outcome = classifyGoalCommandResult(command, hasToolError);
     const detail = goalCommandResultDetail(tool, command, outcome);
     const scope = formatCheckScope(command?.selection);
-    didRecordGoalCommandCheck(goals, tool, observation, outcome, detail, command?.settledAt ?? new Date().toISOString(), {
-        ...(scope !== undefined && { scope }),
-        ...(outcome === "passed" &&
-            command?.inputFreshness === "changed" && {
-                stale: true
-            }),
-        ...(outcome === "passed" &&
-            command?.inputFreshness === "unchanged" &&
-            command.workspaceRevision && {
-                workspaceRevision: command.workspaceRevision,
-                ...(command.workspaceExclusions && { workspaceExclusions: command.workspaceExclusions })
-            })
+    didRecordGoalCommandCheck(goals, tool, observation, outcome, detail, {
+        observedAt: command?.settledAt ?? new Date().toISOString(),
+        extra: {
+            ...(scope !== undefined && { scope }),
+            ...(outcome === "passed" &&
+                command?.inputFreshness === "changed" && {
+                    stale: true
+                }),
+            ...(outcome === "passed" &&
+                command?.inputFreshness === "unchanged" &&
+                command.workspaceRevision && {
+                    workspaceRevision: command.workspaceRevision,
+                    ...(command.workspaceExclusions && { workspaceExclusions: command.workspaceExclusions })
+                })
+        }
     });
     return command;
 }
@@ -4142,14 +4431,14 @@ async function didObserveGoalToolChange(
         }
         if (!goalScope || !attempt.expectedGoalId) return false;
         if (server === MCP_SERVER_COMMANDS) {
+            // Hosted task creation and result collection own the original
+            // admission. A rejoin must not assign an older run to a new goal.
+            if (hostedCommandRun(resultObject)) return false;
             const call: GoalCommandObservation = {
                 scope: goalScope,
                 attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
                 isGoalWorkspaceRoot: toolWorkspace === undefined || toolWorkspace === goalScope.workspace
             };
-            // Hosted task creation and result collection own the original
-            // admission. A rejoin must not assign an older run to a new goal.
-            if (hostedCommandRun(resultObject)) return false;
             recordGoalCommandResult(workspaceControl.goals, toolName, call, structured, isFailed);
             return false;
         }
@@ -4294,6 +4583,226 @@ class ScopedController {
         return controller;
     }
 
+    private async handleCancelledRequest(
+        message: JsonRecord,
+        sessionId: string | null,
+        signal: AbortSignal | undefined,
+        isSettlementProbe: boolean
+    ): Promise<void> {
+        // Supergateway strips/omits conversation metadata on MCP client
+        // cancellations; on external/conversation-scoped routes without
+        // metadata, allow cancelling only an unambiguous single pending RPC on
+        // the caller's own session. Local admitted routes always require grants.
+        const parameters = isRecord(message.params) ? message.params : {};
+        const meta = isRecord(parameters._meta) ? parameters._meta : {};
+        if (sessionId && this.allowUnscopedSessionCancellation && !Object.hasOwn(meta, CHATGPT_CONVERSATION_META_KEY)) {
+            const parsed = CancelledNotificationSchema.safeParse(message);
+            if (parsed.success && parsed.data.params.requestId !== undefined) {
+                const requestId = parsed.data.params.requestId;
+                const matches = this.scopes
+                    .values()
+                    .filter((controller) => controller.matchingPendingCount(sessionId, requestId) > 0)
+                    .take(2)
+                    .toArray();
+                const [controller] = matches;
+                if (matches.length === 1 && controller?.matchingPendingCount(sessionId, requestId) === 1) {
+                    await controller.handleRequest(message, sessionId, signal);
+                }
+            }
+            return;
+        }
+        // Resolve the same scope and owner as the original invocation.
+        // A cancellation never provisions a new backend or searches unrelated
+        // scopes. Missing/expired grants and ambiguous identities fail closed.
+        const resolution = this.resolve(message, isSettlementProbe);
+        if (!sessionId || typeof resolution === "string" || "refusal" in resolution) return;
+        const owner = resolution.owner ?? taskOwner(resolution.message.params, sessionId);
+        if (owner === null) return;
+        await this.scopes.get(resolution.key)?.handleRequest(resolution.message, sessionId, signal, owner);
+    }
+
+    private async recordDeniedToolCall(message: JsonRecord): Promise<void> {
+        if (message.method !== TOOL_CALL_METHOD || this.name.startsWith("local.") || !this.options.chatgptSessions) return;
+        const deniedParameters = isRecord(message.params) ? message.params : null;
+        const deniedTool = typeof deniedParameters?.name === "string" ? deniedParameters.name : null;
+        const deniedConversation = chatgptConversationKey(deniedParameters?._meta);
+        if (!deniedConversation || !deniedTool) return;
+        const deniedObserved = this.options.chatgptSessions.begin(deniedConversation, null);
+        try {
+            const telemetry = await loadSharedTelemetryOrNull();
+            await telemetry?.recordToolCallSpan(
+                `${this.name}__${deniedTool}`,
+                () => Promise.resolve({ status: "error", errorType: "denied" }),
+                deniedParameters?._meta,
+                {
+                    server: this.name.includes(".") ? this.name.slice(this.name.indexOf(".") + 1) : this.name,
+                    role: this.name.includes(".") ? this.name.slice(0, this.name.indexOf(".")) : null,
+                    workspace: null,
+                    sessionId: deniedObserved?.sessionId ?? null,
+                    toolName: deniedTool
+                }
+            );
+        } finally {
+            deniedObserved?.finish();
+        }
+    }
+
+    private runAdmittedRequest(
+        resolution: AdmittedScope,
+        id: JsonRpcId | null,
+        sessionId: string | null,
+        signal: AbortSignal | undefined
+    ): Promise<JsonRecord | null> {
+        const controller = this.scope(resolution.key, resolution.spec);
+        if (!controller)
+            return Promise.resolve(
+                id === null ? null : errorResponse(id, `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`)
+            );
+        const owner = resolution.owner;
+        const mutationWorkspace = resolution.server === MCP_SERVER_FILESYSTEM ? resolution.toolWorkspace : undefined;
+        const finishMutation = trackActiveCall(this.filesystemMutations, mutationWorkspace);
+        const finishOwner = trackActiveCall(this.activeOwners, owner);
+        return this.runScopedRequest(resolution, controller, id, sessionId, signal, owner, finishMutation, finishOwner);
+    }
+
+    private async runScopedRequest(
+        resolution: AdmittedScope,
+        controller: PooledBackendController,
+        id: JsonRpcId | null,
+        sessionId: string | null,
+        signal: AbortSignal | undefined,
+        owner: string | undefined,
+        finishMutation: () => void,
+        finishOwner: () => void
+    ): Promise<JsonRecord | null> {
+        try {
+            const workspaceControl = this.options.admission?.workspaceControl;
+            const goalId =
+                workspaceControl && resolution.message.method === TOOL_CALL_METHOD
+                    ? activeToolGoalId(workspaceControl.goals, resolution.goalScope, resolution.delegatedGoalId)
+                    : null;
+            const parameters = isRecord(resolution.message.params) ? resolution.message.params : null;
+            const toolName = typeof parameters?.name === "string" ? parameters.name : null;
+            const scoped = this.attributedResolution(resolution, workspaceControl);
+            if (typeof scoped === "string") return id === null ? null : errorResponse(id, scoped);
+            const attempt = await goalToolAttempt(workspaceControl, scoped, goalId, signal);
+            let changeCapture =
+                scoped.message.method === TOOL_CALL_METHOD
+                    ? await beginChangeAttributionCapture(scoped, toolName, parameters?.arguments, goalId, id, sessionId)
+                    : null;
+            const goalCommand = this.goalCommandObservation(attempt, scoped, toolName) ?? undefined;
+            try {
+                const response = await controller.handleRequest(
+                    scoped.message,
+                    sessionId,
+                    signal,
+                    owner,
+                    goalId ? { ...scoped.correlation, goalId } : scoped.correlation,
+                    goalCommand,
+                    changeCapture
+                );
+                const isGoalChangeObserved = await this.observeGoalToolChange(
+                    workspaceControl,
+                    scoped,
+                    goalCommand,
+                    toolName,
+                    parameters,
+                    response,
+                    attempt,
+                    signal
+                );
+                const pendingCapture = changeCapture;
+                changeCapture = null;
+                await this.settleChangeCapture(pendingCapture, response, parameters, workspaceControl, isGoalChangeObserved);
+                return this.hostedCallOutcome(response, scoped, parameters);
+            } finally {
+                if (changeCapture && !changeCapture.handedOff) {
+                    abortChangeAttributionCapture(changeCapture);
+                }
+            }
+        } finally {
+            finishMutation();
+            finishOwner();
+        }
+    }
+
+    private attributedResolution(resolution: AdmittedScope, workspaceControl: WorkspaceControl | undefined): AdmittedScope | string {
+        if (!resolution.delegation) return resolution;
+        const attributed = attributeDelegation(this.options.admission?.secret, resolution, resolution.delegation, workspaceControl);
+        if (typeof attributed === "string") return attributed;
+        return { ...resolution, message: attributed };
+    }
+
+    private goalCommandObservation(
+        attempt: GoalToolAttempt | null,
+        resolution: AdmittedScope,
+        toolName: string | null
+    ): GoalCommandObservation | null {
+        if (!toolName || !resolution.goalScope || !attempt?.expectedGoalId || resolution.server !== MCP_SERVER_COMMANDS) return null;
+        return {
+            attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
+            scope: resolution.goalScope,
+            isGoalWorkspaceRoot: resolution.toolWorkspace === undefined || resolution.toolWorkspace === resolution.goalScope.workspace
+        };
+    }
+
+    private observeGoalToolChange(
+        workspaceControl: WorkspaceControl | undefined,
+        resolution: AdmittedScope,
+        goalCommand: GoalCommandObservation | undefined,
+        toolName: string | null,
+        parameters: JsonRecord | null,
+        response: JsonRecord | null,
+        attempt: GoalToolAttempt | null,
+        signal: AbortSignal | undefined
+    ): Promise<boolean> {
+        if (!goalCommand || parameters?.task === undefined) {
+            return didObserveGoalToolChange(workspaceControl, resolution, response, attempt, signal);
+        }
+        if (workspaceControl && toolName) {
+            const taskResult = isRecord(response?.result) ? response.result : null;
+            if (response?.error || !isRecord(taskResult?.task)) {
+                try {
+                    didRecordGoalCommandCheck(
+                        workspaceControl.goals,
+                        toolName,
+                        goalCommand,
+                        "unknown",
+                        `commands__${toolName}: task creation did not return a valid task receipt; outcome=unknown.`
+                    );
+                } catch {
+                    // A task creation error must not replace its primary response.
+                }
+            }
+        }
+        return Promise.resolve(false);
+    }
+
+    private async settleChangeCapture(
+        pendingCapture: PendingChangeAttribution | null,
+        response: JsonRecord | null,
+        parameters: JsonRecord | null,
+        workspaceControl: WorkspaceControl | undefined,
+        isGoalChangeObserved: boolean
+    ): Promise<void> {
+        if (!pendingCapture || pendingCapture.handedOff) return;
+        if (parameters?.task !== undefined) {
+            abortChangeAttributionCapture(pendingCapture);
+            return;
+        }
+        await finishChangeAttributionCapture(pendingCapture, response, {
+            codexHome: this.options.codexHome,
+            goals: workspaceControl?.goals,
+            isGoalChangeObserved
+        });
+    }
+
+    private hostedCallOutcome(response: JsonRecord | null, resolution: AdmittedScope, parameters: JsonRecord | null): JsonRecord | null {
+        const isHostedChatgptCall = !this.name.startsWith("local.") && chatgptConversationKey(parameters?._meta) !== null;
+        return response && isHostedChatgptCall && resolution.server === MCP_SERVER_COMMANDS && parameters?.task === undefined
+            ? hostedCommandOutcome(response)
+            : response;
+    }
     createSession(): LogicalSession {
         return this.catalogue.createSession();
     }
@@ -4313,36 +4822,7 @@ class ScopedController {
     async handleRequest(message: JsonRecord, sessionId: string | null, signal?: AbortSignal, isSettlementProbe = false): Promise<JsonRecord | null> {
         const method = message.method;
         if (method === CANCELLED_NOTIFICATION_METHOD) {
-            // Supergateway strips/omits conversation metadata on MCP client
-            // cancellations; on external/conversation-scoped routes without
-            // metadata, allow cancelling only an unambiguous single pending RPC on
-            // the caller's own session. Local admitted routes always require grants.
-            const parameters = isRecord(message.params) ? message.params : {};
-            const meta = isRecord(parameters._meta) ? parameters._meta : {};
-            if (sessionId && this.allowUnscopedSessionCancellation && !Object.hasOwn(meta, CHATGPT_CONVERSATION_META_KEY)) {
-                const parsed = CancelledNotificationSchema.safeParse(message);
-                if (parsed.success && parsed.data.params.requestId !== undefined) {
-                    const requestId = parsed.data.params.requestId;
-                    const matches = this.scopes
-                        .values()
-                        .filter((controller) => controller.matchingPendingCount(sessionId, requestId) > 0)
-                        .take(2)
-                        .toArray();
-                    const [controller] = matches;
-                    if (matches.length === 1 && controller?.matchingPendingCount(sessionId, requestId) === 1) {
-                        await controller.handleRequest(message, sessionId, signal);
-                    }
-                }
-                return null;
-            }
-            // Resolve the same scope and owner as the original invocation.
-            // A cancellation never provisions a new backend or searches unrelated
-            // scopes. Missing/expired grants and ambiguous identities fail closed.
-            const resolution = this.resolve(message, isSettlementProbe);
-            if (!sessionId || typeof resolution === "string" || "refusal" in resolution) return null;
-            const owner = resolution.owner ?? taskOwner(resolution.message.params, sessionId);
-            if (owner === null) return null;
-            await this.scopes.get(resolution.key)?.handleRequest(resolution.message, sessionId, signal, owner);
+            await this.handleCancelledRequest(message, sessionId, signal, isSettlementProbe);
             return null;
         }
         if (typeof method !== "string" || (method !== TOOL_CALL_METHOD && !method.startsWith("tasks/")))
@@ -4352,123 +4832,11 @@ class ScopedController {
         if (signal?.aborted) return id === null ? null : errorResponse(id, EXTERNAL_MCP_REQUEST_CANCELLED_MESSAGE);
         const resolved = this.resolve(message, isSettlementProbe);
         if (typeof resolved === "string" || "refusal" in resolved) {
-            if (method === TOOL_CALL_METHOD && !this.name.startsWith("local.") && this.options.chatgptSessions) {
-                const deniedParameters = isRecord(message.params) ? message.params : null;
-                const deniedTool = typeof deniedParameters?.name === "string" ? deniedParameters.name : null;
-                const deniedConversation = chatgptConversationKey(deniedParameters?._meta);
-                if (deniedConversation && deniedTool) {
-                    const deniedObserved = this.options.chatgptSessions.begin(deniedConversation, null);
-                    try {
-                        const telemetry = await loadSharedTelemetryOrNull();
-                        await telemetry?.recordToolCallSpan(
-                            `${this.name}__${deniedTool}`,
-                            () => Promise.resolve({ status: "error", errorType: "denied" }),
-                            deniedParameters?._meta,
-                            {
-                                server: this.name.includes(".") ? this.name.slice(this.name.indexOf(".") + 1) : this.name,
-                                role: this.name.includes(".") ? this.name.slice(0, this.name.indexOf(".")) : null,
-                                workspace: null,
-                                sessionId: deniedObserved?.sessionId ?? null,
-                                toolName: deniedTool
-                            }
-                        );
-                    } finally {
-                        deniedObserved?.finish();
-                    }
-                }
-            }
+            await this.recordDeniedToolCall(message);
             if (typeof resolved === "string") return id === null ? null : errorResponse(id, resolved);
             return id === null ? null : errorResponse(id, resolved.refusal, resolved.code);
         }
-        let resolution = resolved;
-        const controller = this.scope(resolution.key, resolution.spec);
-        if (!controller)
-            return id === null ? null : errorResponse(id, `${this.name} is busy in ${this.maxScopes} other scopes; retry when one finishes.`);
-        const owner = resolution.owner;
-        const mutationWorkspace = resolution.server === MCP_SERVER_FILESYSTEM ? resolution.toolWorkspace : undefined;
-        const finishMutation = trackActiveCall(this.filesystemMutations, mutationWorkspace);
-        const finishOwner = trackActiveCall(this.activeOwners, owner);
-        try {
-            const workspaceControl = this.options.admission?.workspaceControl;
-            const goalId =
-                workspaceControl && resolution.message.method === TOOL_CALL_METHOD
-                    ? activeToolGoalId(workspaceControl.goals, resolution.goalScope, resolution.delegatedGoalId)
-                    : null;
-            const parameters = isRecord(resolution.message.params) ? resolution.message.params : null;
-            const toolName = typeof parameters?.name === "string" ? parameters.name : null;
-            if (resolution.delegation) {
-                const attributed = attributeDelegation(this.options.admission?.secret, resolution, resolution.delegation, workspaceControl);
-                if (typeof attributed === "string") return id === null ? null : errorResponse(id, attributed);
-                resolution = { ...resolution, message: attributed };
-            }
-            const attempt = await goalToolAttempt(workspaceControl, resolution, goalId, signal);
-            let changeCapture =
-                resolution.message.method === TOOL_CALL_METHOD
-                    ? await beginChangeAttributionCapture(resolution, toolName, parameters?.arguments, goalId, id, sessionId)
-                    : null;
-            const goalCommand =
-                attempt?.expectedGoalId && resolution.goalScope && resolution.server === MCP_SERVER_COMMANDS && toolName
-                    ? {
-                          attempt: { ...attempt, expectedGoalId: attempt.expectedGoalId },
-                          scope: resolution.goalScope,
-                          isGoalWorkspaceRoot: resolution.toolWorkspace === undefined || resolution.toolWorkspace === resolution.goalScope.workspace
-                      }
-                    : undefined;
-            try {
-                const response = await controller.handleRequest(
-                    resolution.message,
-                    sessionId,
-                    signal,
-                    owner,
-                    goalId ? { ...resolution.correlation, goalId } : resolution.correlation,
-                    goalCommand,
-                    changeCapture
-                );
-                let isGoalChangeObserved = false;
-                if (!goalCommand || parameters?.task === undefined) {
-                    isGoalChangeObserved = await didObserveGoalToolChange(workspaceControl, resolution, response, attempt, signal);
-                } else if (workspaceControl && toolName) {
-                    const taskResult = isRecord(response?.result) ? response.result : null;
-                    if (response?.error || !isRecord(taskResult?.task)) {
-                        try {
-                            didRecordGoalCommandCheck(
-                                workspaceControl.goals,
-                                toolName,
-                                goalCommand,
-                                "unknown",
-                                `commands__${toolName}: task creation did not return a valid task receipt; outcome=unknown.`
-                            );
-                        } catch {
-                            // A task creation error must not replace its primary response.
-                        }
-                    }
-                }
-                const pendingCapture = changeCapture;
-                changeCapture = null;
-                if (pendingCapture && !pendingCapture.handedOff) {
-                    if (parameters?.task === undefined) {
-                        await finishChangeAttributionCapture(pendingCapture, response, {
-                            codexHome: this.options.codexHome,
-                            goals: workspaceControl?.goals,
-                            isGoalChangeObserved
-                        });
-                    } else {
-                        abortChangeAttributionCapture(pendingCapture);
-                    }
-                }
-                const isHostedChatgptCall = !this.name.startsWith("local.") && chatgptConversationKey(parameters?._meta) !== null;
-                return response && isHostedChatgptCall && resolution.server === MCP_SERVER_COMMANDS && parameters?.task === undefined
-                    ? hostedCommandOutcome(response)
-                    : response;
-            } finally {
-                if (changeCapture && !changeCapture.handedOff) {
-                    abortChangeAttributionCapture(changeCapture);
-                }
-            }
-        } finally {
-            finishMutation();
-            finishOwner();
-        }
+        return this.runAdmittedRequest(resolved, id, sessionId, signal);
     }
 
     busyForOwner(owner: string, canIgnoreSettledGoalResults = false): boolean {
@@ -4582,6 +4950,166 @@ function conversationScoped(
 // Local grants travel in request metadata; external grants are resolved from
 // the operator-authorized conversation binding. Both use the same provisioning,
 // ownership, and correlation path after verification.
+interface AdmittedRequest {
+    readonly message: JsonRecord;
+    readonly meta: JsonRecord;
+    readonly parameters: JsonRecord;
+    readonly settlementProbe: boolean;
+}
+
+interface AdmittedClaims {
+    readonly claims: SessionGrantClaims;
+    readonly conversationKey: string | null;
+}
+
+/**
+An external conversation's workspace authorization: the platform
+conversation identity, its grant, and the workspace selection it earned.
+*/
+function resolveExternalClaims(
+    name: string,
+    spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec,
+    options: ChatgptBackendPoolOptions,
+    admission: GatewayAdmission,
+    request: AdmittedRequest
+): AdmittedClaims | string {
+    const { message, meta, parameters, settlementProbe } = request;
+    const conversationKey = chatgptConversationKey(meta);
+    if (!conversationKey) return `${name} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`;
+    if (!settlementProbe && options.isExternalSwitching?.(conversationKey, spec.role)) {
+        return "This conversation is changing workspace; retry after selection settles.";
+    }
+    let claims = admission.resolveExternal?.(conversationKey, spec.role) ?? null;
+    if (!claims && message.method === TOOL_CALL_METHOD && admission.selectExternalForPath) {
+        const selected = selectExternalWorkspace(spec, admission, conversationKey, parameters);
+        if (typeof selected === "string") return selected;
+        if (selected) claims = selected;
+    }
+    if (!claims) {
+        // Retain pending observation for exceptional operator intervention,
+        // not as a prerequisite to ordinary in-policy assignment.
+        if (message.method === TOOL_CALL_METHOD) admission.recordPendingExternal?.(conversationKey, spec.role);
+        return `External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.`;
+    }
+    return { claims, conversationKey };
+}
+
+/**
+The workspace an external conversation selects for the tool it calls.
+*/
+function selectExternalWorkspace(
+    spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec,
+    admission: GatewayAdmission,
+    conversationKey: string,
+    parameters: JsonRecord
+): SessionGrantClaims | string | null {
+    const select = admission.selectExternalForPath;
+    if (!select) return null;
+    const selectedToolName = parameters.name;
+    if (typeof selectedToolName !== "string" || !spec.tools.includes(selectedToolName)) return null;
+    const paths = nominatedWorkspacePaths(spec.server, selectedToolName, parameters.arguments);
+    if (paths.length === 0) return null;
+    try {
+        return select(conversationKey, spec.role, paths);
+    } catch (error) {
+        return error instanceof Error ? error.message : "Workspace selection failed.";
+    }
+}
+
+/**
+A local route's own signed grant; the caller never supplies its own.
+*/
+function resolveLocalClaims(name: string, admission: GatewayAdmission, meta: JsonRecord): AdmittedClaims | string {
+    const claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
+    if (!claims) return `${name} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`;
+    return { claims, conversationKey: null };
+}
+
+/**
+The admitted scope of one call: the provisioned backend, its owner, and the
+correlation facts its span carries.
+*/
+function admittedScope(options: {
+    readonly name: string;
+    readonly spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec;
+    readonly admission: GatewayAdmission;
+    readonly message: JsonRecord;
+    readonly meta: JsonRecord;
+    readonly parameters: JsonRecord;
+    readonly claims: SessionGrantClaims;
+    readonly conversationKey: string | null;
+    readonly isExternal: boolean;
+    readonly provisioned: (workspace: string, session?: string) => PooledBackendSpec;
+}): AdmittedScope {
+    const { spec, admission, message, meta, parameters, claims, conversationKey, isExternal, provisioned } = options;
+    // Neither a local signed grant nor any caller-supplied grant on an
+    // external route is forwarded to the backend.
+    // Nor is a caller-supplied execution context: only the gateway
+    // issues one, below, for an admitted delegation.
+    const attributionContext = isExternal
+        ? null
+        : verifySessionAttributionContext(admission.secret, meta[MCP_ATTRIBUTION_CONTEXT_META_KEY], meta[SESSION_GRANT_META_KEY]);
+    const {
+        [SESSION_GRANT_META_KEY]: _grant,
+        [EXECUTION_CONTEXT_META_KEY]: _context,
+        [MCP_ATTRIBUTION_CONTEXT_META_KEY]: _attributionContext,
+        ...forwardedMeta
+    } = meta;
+    const { workspace, session, role, runtimeSession } = claims;
+    // A backend that holds mutable state of its own -- a browser, an
+    // agent coordinator -- is provisioned per session, so one session
+    // never inherits another's state. The others are workspace-scoped
+    // by design: a project has one index and one filesystem.
+    const scopeSession = SESSION_SCOPED_SERVERS.has(spec.server) ? session : undefined;
+    const tool = parameters.name;
+    const isAdmittedToolCall = message.method === TOOL_CALL_METHOD && typeof tool === "string" && spec.tools.includes(tool);
+    const delegatedGoal = !isExternal && isAdmittedToolCall ? admission.resolveDelegatedGoal?.(claims) : null;
+    const coordinatorSession =
+        isAdmittedToolCall && spec.server === MCP_SERVER_XACPX && XACPX_DELEGATION_TOOLS.has(tool)
+            ? admission.provision(spec.server, spec.role, workspace, scopeSession, isExternal ? "external" : "local").env
+                  ?.AUTODEV_XACPX_COORDINATOR_SESSION
+            : undefined;
+    return {
+        key: JSON.stringify([workspace, scopeSession ?? null]),
+        spec: () => provisioned(workspace, scopeSession),
+        owner: isExternal ? `external:${conversationKey}:${session}` : `grant:${session}`,
+        correlation: {
+            server: spec.server,
+            role,
+            workspace: admission.workspaceKey(workspace),
+            // A Runtime session's grant names its session; a host's own
+            // launcher (the Codex app shares one across its threads)
+            // does not, and Codex names the session on each call.
+            sessionId: isExternal ? null : runtimeSession ? session : safeAutoDevelopmentSessionId(codexTurnSessionId(meta)),
+            ...(attributionContext?.provider && { provider: attributionContext.provider }),
+            ...(attributionContext?.model && { model: attributionContext.model })
+        },
+        ...(isExternal &&
+            isAdmittedToolCall &&
+            conversationKey && {
+                goalScope: {
+                    conversationKey,
+                    role,
+                    workspace,
+                    session
+                },
+                server: spec.server
+            }),
+        ...(isAdmittedToolCall && {
+            toolWorkspace: workspace,
+            server: spec.server,
+            clientSurface: isExternal ? ("chatgpt" as const) : ("local" as const)
+        }),
+        ...(delegatedGoal && {
+            goalScope: delegatedGoal.scope,
+            delegatedGoalId: delegatedGoal.goalId
+        }),
+        ...(coordinatorSession && {
+            delegation: { coordinatorSession, workspace, conversation: conversationDigest(conversationKey, claims) }
+        }),
+        message: { ...message, params: { ...parameters, _meta: forwardedMeta } }
+    };
+}
 function admitted(
     name: string,
     spec: AdmittedBackendSpec | ExternalAdmittedBackendSpec,
@@ -4604,109 +5132,25 @@ function admitted(
         (message, settlementProbe) => {
             const parameters = isRecord(message.params) ? message.params : {};
             const meta = isRecord(parameters._meta) ? parameters._meta : {};
-            let claims: SessionGrantClaims | null;
-            let conversationKey: string | null = null;
-            if (isExternal) {
-                conversationKey = chatgptConversationKey(meta);
-                if (!conversationKey) return refuse(`${name} requires a platform conversation identity (_meta "${CHATGPT_CONVERSATION_META_KEY}").`);
-                if (!settlementProbe && options.isExternalSwitching?.(conversationKey, spec.role)) {
-                    return refuse("This conversation is changing workspace; retry after selection settles.");
-                }
-                claims = admission.resolveExternal?.(conversationKey, spec.role) ?? null;
-                if (!claims && message.method === TOOL_CALL_METHOD && admission.selectExternalForPath) {
-                    const selectedToolName = parameters.name;
-                    if (typeof selectedToolName === "string" && spec.tools.includes(selectedToolName)) {
-                        const paths = nominatedWorkspacePaths(spec.server, selectedToolName, parameters.arguments);
-                        if (paths.length > 0) {
-                            try {
-                                claims = admission.selectExternalForPath(conversationKey, spec.role, paths);
-                            } catch (error) {
-                                return refuse(error instanceof Error ? error.message : "Workspace selection failed.");
-                            }
-                        }
-                    }
-                }
-                if (!claims) {
-                    // Retain pending observation for exceptional operator intervention,
-                    // not as a prerequisite to ordinary in-policy assignment.
-                    if (message.method === TOOL_CALL_METHOD) admission.recordPendingExternal?.(conversationKey, spec.role);
-                    return refuse(
-                        `External conversation ${conversationKey} (role ${spec.role}) is not authorized for a workspace. Call workspace__list_workspaces or workspace__set_workspace with an eligible project; do not retry against a default directory.`
-                    );
-                }
-            } else {
-                claims = verifySessionGrant(admission.secret, meta[SESSION_GRANT_META_KEY]);
-                if (!claims) return refuse(`${name} needs a valid AutoDev session grant (_meta "${SESSION_GRANT_META_KEY}").`);
-            }
+            const request: AdmittedRequest = { message, meta, parameters, settlementProbe: settlementProbe === true };
+            const admittedClaims = isExternal
+                ? resolveExternalClaims(name, spec, options, admission, request)
+                : resolveLocalClaims(name, admission, meta);
+            if (typeof admittedClaims === "string") return refuse(admittedClaims);
+            const { claims, conversationKey } = admittedClaims;
             if (claims.role !== spec.role) return refuse(`This session's grant is for the ${claims.role} role, not ${spec.role}.`);
-            // Neither a local signed grant nor any caller-supplied grant on an
-            // external route is forwarded to the backend.
-            // Nor is a caller-supplied execution context: only the gateway
-            // issues one, below, for an admitted delegation.
-            const attributionContext = isExternal
-                ? null
-                : verifySessionAttributionContext(admission.secret, meta[MCP_ATTRIBUTION_CONTEXT_META_KEY], meta[SESSION_GRANT_META_KEY]);
-            const {
-                [SESSION_GRANT_META_KEY]: _grant,
-                [EXECUTION_CONTEXT_META_KEY]: _context,
-                [MCP_ATTRIBUTION_CONTEXT_META_KEY]: _attributionContext,
-                ...forwardedMeta
-            } = meta;
-            const { workspace, session, role, runtimeSession } = claims;
-            // A backend that holds mutable state of its own -- a browser, an
-            // agent coordinator -- is provisioned per session, so one session
-            // never inherits another's state. The others are workspace-scoped
-            // by design: a project has one index and one filesystem.
-            const scopeSession = SESSION_SCOPED_SERVERS.has(spec.server) ? session : undefined;
-            const tool = parameters.name;
-            const isAdmittedToolCall = message.method === TOOL_CALL_METHOD && typeof tool === "string" && spec.tools.includes(tool);
-            const isMutation = typeof tool === "string" && isGoalWorkspaceMutation(spec.server, tool);
-            const delegatedGoal = !isExternal && isAdmittedToolCall ? admission.resolveDelegatedGoal?.(claims) : null;
-            const coordinatorSession =
-                isAdmittedToolCall && spec.server === MCP_SERVER_XACPX && XACPX_DELEGATION_TOOLS.has(tool)
-                    ? admission.provision(spec.server, spec.role, workspace, scopeSession, isExternal ? "external" : "local").env
-                          ?.AUTODEV_XACPX_COORDINATOR_SESSION
-                    : undefined;
-            return {
-                key: JSON.stringify([workspace, scopeSession ?? null]),
-                spec: () => provisioned(workspace, scopeSession),
-                owner: isExternal ? `external:${conversationKey}:${session}` : `grant:${session}`,
-                correlation: {
-                    server: spec.server,
-                    role,
-                    workspace: admission.workspaceKey(workspace),
-                    // A Runtime session's grant names its session; a host's own
-                    // launcher (the Codex app shares one across its threads)
-                    // does not, and Codex names the session on each call.
-                    sessionId: isExternal ? null : runtimeSession ? session : safeAutoDevelopmentSessionId(codexTurnSessionId(meta)),
-                    ...(attributionContext?.provider && { provider: attributionContext.provider }),
-                    ...(attributionContext?.model && { model: attributionContext.model })
-                },
-                ...(isExternal &&
-                    isAdmittedToolCall &&
-                    conversationKey && {
-                        goalScope: {
-                            conversationKey,
-                            role,
-                            workspace,
-                            session
-                        },
-                        server: spec.server
-                    }),
-                ...(isAdmittedToolCall && {
-                    toolWorkspace: workspace,
-                    server: spec.server,
-                    clientSurface: isExternal ? ("chatgpt" as const) : ("local" as const)
-                }),
-                ...(delegatedGoal && {
-                    goalScope: delegatedGoal.scope,
-                    delegatedGoalId: delegatedGoal.goalId
-                }),
-                ...(coordinatorSession && {
-                    delegation: { coordinatorSession, workspace, conversation: conversationDigest(conversationKey, claims) }
-                }),
-                message: { ...message, params: { ...parameters, _meta: forwardedMeta } }
-            };
+            return admittedScope({
+                name,
+                spec,
+                admission,
+                message,
+                meta,
+                parameters,
+                claims,
+                conversationKey,
+                isExternal,
+                provisioned
+            });
         },
         options,
         { cache: discoveryCache, shareDiscovery: true },
@@ -4755,6 +5199,60 @@ interface SurfaceRoleRoute {
     readonly tools: ReadonlySet<string>;
 }
 
+interface SurfaceRoleToolsResult {
+    readonly reply: JsonRecord | null;
+    readonly tools: readonly unknown[] | null;
+}
+
+async function listSurfaceRoleTools(
+    role: string,
+    server: string,
+    route: BackendRoute,
+    approvedTools: ReadonlySet<string>,
+    message: JsonRecord,
+    sessionId: string | null,
+    signal?: AbortSignal
+): Promise<SurfaceRoleToolsResult> {
+    const reply = await route.handleRequest(message, sessionId, signal);
+    const result = isRecord(reply?.result) ? reply.result : null;
+    if (!result || !Array.isArray(result.tools)) {
+        return {
+            reply: reply ?? {
+                jsonrpc: "2.0",
+                id: message.id ?? null,
+                error: {
+                    code: -32_000,
+                    message: `The ${role} role's ${server} tools/list request was not answered.`
+                }
+            },
+            tools: null
+        };
+    }
+
+    const listedNames = result.tools.flatMap((entry) => (isRecord(entry) && typeof entry.name === "string" ? [entry.name] : []));
+    const listedTools = new Set(listedNames);
+    if (
+        route instanceof PooledBackendController &&
+        !route.supportsToolListChanged() &&
+        (listedNames.length !== approvedTools.size || approvedTools.values().some((name) => !listedTools.has(name)))
+    ) {
+        return {
+            reply: {
+                jsonrpc: "2.0",
+                id: message.id ?? null,
+                error: {
+                    code: -32_000,
+                    message: `The ${role} role's ${server} tool inventory is incomplete.`
+                }
+            },
+            tools: null
+        };
+    }
+
+    const tools = result.tools.filter((entry) => isRecord(entry) && typeof entry.name === "string" && approvedTools.has(entry.name));
+    return { reply: null, tools };
+}
+
 /**
 One server on the shared ChatGPT surface. ChatGPT lists one tool set for the
 app, so discovery answers the union of every role's tools; each call then runs
@@ -4787,48 +5285,19 @@ class ConversationRoleRoute {
 
     private async listTools(message: JsonRecord, sessionId: string | null, signal?: AbortSignal): Promise<JsonRecord | null> {
         const replies = await Promise.all(
-            Array.from(this.routes, async ([role, { route, tools: approvedTools }]) => {
-                const reply = await route.handleRequest(message, sessionId, signal);
-                const result = isRecord(reply?.result) ? reply.result : null;
-                if (!result || !Array.isArray(result.tools)) {
-                    return {
-                        reply: reply ?? {
-                            jsonrpc: "2.0",
-                            id: message.id ?? null,
-                            error: {
-                                code: -32_000,
-                                message: `The ${role} role's ${this.server} tools/list request was not answered.`
-                            }
-                        },
-                        tools: null
-                    };
-                }
-                const listedNames = result.tools.flatMap((entry) => (isRecord(entry) && typeof entry.name === "string" ? [entry.name] : []));
-                const listedTools = new Set(listedNames);
-                if (listedNames.length !== approvedTools.size || [...approvedTools].some((name) => !listedTools.has(name))) {
-                    return {
-                        reply: {
-                            jsonrpc: "2.0",
-                            id: message.id,
-                            error: {
-                                code: -32_000,
-                                message: `The ${role} role's ${this.server} tool inventory is incomplete.`
-                            }
-                        },
-                        tools: null
-                    };
-                }
-                return { reply: null, tools: result.tools };
-            })
+            Array.from(this.routes, ([role, { route, tools }]) => listSurfaceRoleTools(role, this.server, route, tools, message, sessionId, signal))
         );
         const failure = replies.find(({ reply }) => reply !== null);
         if (failure) return failure.reply;
-        const roleTools = replies.flatMap(({ tools: listedTools }) => listedTools ?? []);
+
         const tools = new Map<string, unknown>();
-        for (const entry of roleTools) {
-            const name = isRecord(entry) ? entry.name : null;
-            // The first role to list a tool describes it; the roles share one definition.
-            if (typeof name === "string" && !tools.has(name)) tools.set(name, entry);
+        for (const reply of replies) {
+            const roleTools = reply.tools ?? [];
+            for (const entry of roleTools) {
+                const name = isRecord(entry) ? entry.name : null;
+                // The first role to list a tool describes it; the roles share one definition.
+                if (typeof name === "string" && !tools.has(name)) tools.set(name, entry);
+            }
         }
         return { jsonrpc: "2.0", id: message.id, result: { tools: tools.values().toArray() } };
     }
@@ -4851,7 +5320,7 @@ class ConversationRoleRoute {
 
     async handleRequest(message: JsonRecord, sessionId: string | null, signal?: AbortSignal): Promise<JsonRecord | null> {
         const method = message.method;
-        if (method === "tools/list") return this.listTools(message, sessionId, signal);
+        if (method === TOOLS_LIST_METHOD) return this.listTools(message, sessionId, signal);
         const parameters = isRecord(message.params) ? message.params : {};
         const isCall = method === TOOL_CALL_METHOD;
         if (
@@ -5115,24 +5584,7 @@ export async function startChatgptBackendPool(
         ]);
         const activity = inspectCommandWorkspaceActivity(autodevRunDirectory(options.gatewayEnv), [...workspaces], quarantined);
         if (activity === "idle") {
-            if (isReadOnly && pendingCommands.length > 0) {
-                return { busy: true, summary: "Commands recovery has not reconciled workspace execution." };
-            }
-            if (!isReadOnly) {
-                goals?.recoverWorkspaceCommands(pendingCommands);
-                const goal = goals?.get(scope).goal;
-                const commands = controllers.get(`${scope.role}.${MCP_SERVER_COMMANDS}`);
-                if (goal?.status === "open" && commands instanceof ScopedController) {
-                    try {
-                        if (await commands.reconcileHostedGoalCommands(scope, goal.id)) {
-                            return { busy: true, summary: "A hosted Commands submission is awaiting verified native recovery." };
-                        }
-                    } catch {
-                        return { busy: true, summary: "Hosted Commands recovery evidence could not be verified." };
-                    }
-                }
-            }
-            return null;
+            return reconcileGoalWorkspaceActivity(scope, isReadOnly, goals, pendingCommands);
         }
         if (!isReadOnly) {
             try {
@@ -5149,6 +5601,35 @@ export async function startChatgptBackendPool(
                     ? "A Commands recovery lease still protects an active workspace execution."
                     : "Commands workspace cleanup could not be verified from its recovery lease."
         };
+    }
+
+    type PendingWorkspaceCommand = ReturnType<WorkspaceControl["goals"]["pendingWorkspaceCommands"]>[number];
+
+    async function reconcileGoalWorkspaceActivity(
+        scope: ChatgptGoalScope,
+        isReadOnly: boolean,
+        goals: WorkspaceControl["goals"] | undefined,
+        pendingCommands: readonly PendingWorkspaceCommand[]
+    ): Promise<WorkspaceScopeActivity | null> {
+        if (isReadOnly) {
+            if (pendingCommands.length > 0) {
+                return { busy: true, summary: "Commands recovery has not reconciled workspace execution." };
+            }
+            return null;
+        }
+        goals?.recoverWorkspaceCommands(pendingCommands);
+        const goal = goals?.get(scope).goal;
+        const commands = controllers.get(`${scope.role}.${MCP_SERVER_COMMANDS}`);
+        if (goal?.status === "open" && commands instanceof ScopedController) {
+            try {
+                if (await commands.reconcileHostedGoalCommands(scope, goal.id)) {
+                    return { busy: true, summary: "A hosted Commands submission is awaiting verified native recovery." };
+                }
+            } catch {
+                return { busy: true, summary: "Hosted Commands recovery evidence could not be verified." };
+            }
+        }
+        return null;
     }
 
     async function inspectProviderWait(

@@ -186,7 +186,36 @@ test("source declares each launch definition consistently", () => {
     );
 });
 
-test("Codex projection matches the Codex declaration without mutating the portable source", () => {
+/**
+The Codex projection of one canonical MCP server declaration.
+*/
+function codexProjectedServer(server: McpServer): JsonObject {
+    const projected: JsonObject = {};
+    for (const key of ["command", "args", "env", "url", "bearer_token_env_var", "default_tools_approval_mode", "cwd", "enabled_tools"])
+        if (Object.hasOwn(server, key)) projected[key] = server[key];
+    // RuleSync translates a canonical `headers` entry whose whole value is a
+    // `${VAR}` reference into Codex's native `env_http_headers` table, leaving
+    // literal header values in `http_headers`.
+    const headers = server.headers;
+    if (Object.hasOwn(server, "headers") && headers && typeof headers === "object" && !Array.isArray(headers)) {
+        const environmentHeaders: Record<string, string> = {};
+        const httpHeaders: Record<string, string> = {};
+        for (const [header, value] of Object.entries(headers as Record<string, string>)) {
+            const match = ENVIRONMENT_REFERENCE.exec(value);
+            if (match?.[1]) environmentHeaders[header] = match[1];
+            else httpHeaders[header] = value;
+        }
+        if (Object.keys(environmentHeaders).length > 0) projected.env_http_headers = environmentHeaders;
+        if (Object.keys(httpHeaders).length > 0) projected.http_headers = httpHeaders;
+    }
+    if (server.disabled) projected.enabled = false;
+    return projected;
+}
+
+/**
+Every file the Codex target wrote below its output root.
+*/
+function codexProjectedFiles(root: string): string[] {
     const files: string[] = [];
     const walk = (directory: string): void => {
         const entries = readdirSync(directory, { withFileTypes: true });
@@ -196,8 +225,12 @@ test("Codex projection matches the Codex declaration without mutating the portab
             else if (entry.isFile()) files.push(relative(codexRoot, path));
         }
     };
-    walk(codexRoot);
-    assert.deepEqual(files, [".codex/config.toml"]);
+    walk(root);
+    return files;
+}
+
+test("Codex projection matches the Codex declaration without mutating the portable source", () => {
+    assert.deepEqual(codexProjectedFiles(codexRoot), [".codex/config.toml"]);
     const generatedPath = join(codexRoot, ".codex/config.toml");
     const generatedSource = readFileSync(generatedPath, "utf8");
     const generatedConfig = parse(generatedSource) as Record<string, unknown>;
@@ -205,27 +238,9 @@ test("Codex projection matches the Codex declaration without mutating the portab
     const expected = declared("codexcli");
     assert.deepEqual(Object.keys(generated).sort(compareStrings), Object.keys(expected).sort(compareStrings));
     for (const [name, server] of Object.entries(expected)) {
-        const projected: JsonObject = {};
-        for (const key of ["command", "args", "env", "url", "bearer_token_env_var", "default_tools_approval_mode", "cwd", "enabled_tools"])
-            if (Object.hasOwn(server, key)) projected[key] = server[key];
-        // RuleSync translates a canonical `headers` entry whose whole value is a
-        // `${VAR}` reference into Codex's native `env_http_headers` table, leaving
-        // literal header values in `http_headers`.
-        if (Object.hasOwn(server, "headers") && server.headers && typeof server.headers === "object" && !Array.isArray(server.headers)) {
-            const environmentHeaders: Record<string, string> = {};
-            const httpHeaders: Record<string, string> = {};
-            for (const [header, value] of Object.entries(server.headers as Record<string, string>)) {
-                const match = ENVIRONMENT_REFERENCE.exec(value);
-                if (match?.[1]) environmentHeaders[header] = match[1];
-                else httpHeaders[header] = value;
-            }
-            if (Object.keys(environmentHeaders).length > 0) projected.env_http_headers = environmentHeaders;
-            if (Object.keys(httpHeaders).length > 0) projected.http_headers = httpHeaders;
-        }
-        if (server.disabled) projected.enabled = false;
         // smol-toml returns null-prototype objects; normalise before strict deep
         // comparison so structural equality is checked without dropping keys.
-        assert.deepEqual(toPlain(generated[name]), projected);
+        assert.deepEqual(toPlain(generated[name]), codexProjectedServer(server));
     }
     assert.deepEqual(readFileSync(portableConfig), portableBefore);
 });

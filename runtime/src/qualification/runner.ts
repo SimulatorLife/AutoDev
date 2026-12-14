@@ -91,13 +91,13 @@ export async function runQualification(options: QualificationRunOptions): Promis
     const startedAt = now().toISOString();
     const checks: QualificationEvidence[] = [];
 
-    for (const check of selected) {
+    const runCheck = async (check: QualificationCheck): Promise<void> => {
         assertGenerationUnchanged(options.codexHome, generation);
         const reused = reusable.get(check.id);
         if (reused) {
             checks.push(reused);
             options.onEvidence?.(reused);
-            continue;
+            return;
         }
         const evidence = await observeCheck(check, context, options.timeoutMs ?? QUALIFICATION_CHECK_TIMEOUT_MS, now);
         assertGenerationUnchanged(options.codexHome, generation);
@@ -115,7 +115,8 @@ export async function runQualification(options: QualificationRunOptions): Promis
             counts: qualificationCounts(checks.map((entry) => entry.status)),
             checks
         });
-    }
+    };
+    await runChecksInOrder(selected, runCheck);
 
     assertGenerationUnchanged(options.codexHome, generation);
     const statuses = checks.map((entry) => entry.status);
@@ -131,6 +132,19 @@ export async function runQualification(options: QualificationRunOptions): Promis
     };
     writeQualificationRun(options.stateHome, run);
     return run;
+}
+
+/**
+Run the checks one after another.
+
+The checks observe the installed runtime in order, and each one asserts that
+the generation did not change under it, so they must not overlap.
+*/
+async function runChecksInOrder(checks: readonly QualificationCheck[], run: (check: QualificationCheck) => Promise<void>): Promise<void> {
+    const [check, ...rest] = checks;
+    if (check === undefined) return;
+    await run(check);
+    await runChecksInOrder(rest, run);
 }
 
 function assertGenerationUnchanged(codexHome: string, expected: string): void {

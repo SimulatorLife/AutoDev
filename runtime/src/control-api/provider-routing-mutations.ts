@@ -47,8 +47,7 @@ import {
 import { createSourceSlot } from "../shared/source-slot.ts";
 import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
 import { auditMutation, historyForResource } from "./operation-audit.ts";
-import { modelApiView } from "./provider-catalog.ts";
-import { CONTROL_API_PROVIDERS_PATH } from "./provider-path.ts";
+import { CONTROL_API_PROVIDERS_PATH, modelApiView } from "./provider-catalog.ts";
 import { providerMutationReconciliation } from "./provider-reconciliation.ts";
 
 export { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";

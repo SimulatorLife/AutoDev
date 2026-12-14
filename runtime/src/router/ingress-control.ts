@@ -34,7 +34,8 @@ import {
 } from "../shared/runtime-source-release.ts";
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
-import { isUnixSocketListening, listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
+import { isIpcEndpointListening, listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
+import { isWindowsNamedPipePath, resolveXacpxWorkerSocketPath } from "../shared/xacpx-socket-path.ts";
 import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import {
     findCoordinatorForPeerRequest,
@@ -352,7 +353,7 @@ export class RouterIngressSupervisor {
         xacpxSocket: string | null;
     }> {
         return new Promise((resolve, reject) => {
-            const workerXacpxSocket = this.xacpxSocketRouter ? path.join(path.dirname(this.controlSocket), `xacpx-${id}.sock`) : null;
+            const workerXacpxSocket = this.xacpxSocketRouter ? resolveXacpxWorkerSocketPath(this.controlSocket, id) : null;
             const environment: NodeJS.ProcessEnv = {
                 ...process.env,
                 CODEX_MODEL_ROUTER_HOST: "127.0.0.1",
@@ -387,7 +388,7 @@ export class RouterIngressSupervisor {
                 if (!error && reportedXacpxSocket !== workerXacpxSocket) {
                     error = new Error("Worker did not announce its assigned XACPX socket");
                 }
-                if (!error && workerXacpxSocket && !(await isUnixSocketListening(workerXacpxSocket, 1000))) {
+                if (!error && workerXacpxSocket && !(await isIpcEndpointListening(workerXacpxSocket, 1000))) {
                     error = new Error("Worker XACPX socket is not listening");
                 }
                 if (!error && (child.exitCode !== null || child.signalCode !== null)) {
@@ -596,7 +597,7 @@ export class RouterIngressSupervisor {
         }
 
         this.workerXacpxSockets.delete(id);
-        rmSync(workerXacpxSocket, { force: true });
+        if (!isWindowsNamedPipePath(workerXacpxSocket)) rmSync(workerXacpxSocket, { force: true });
     }
 
     /**
@@ -1020,7 +1021,7 @@ export class RouterIngressSupervisor {
         // The private control socket owns the supervisor's lifecycle and is
         // acquired before starting either shared-state listener.
         await this.assertPrivateSocketDirectory();
-        this.closeControlSocket = await listenOnOwnedUnixSocket(this.controlServer, this.controlSocket);
+        this.closeControlSocket = await listenOnOwnedIpcEndpoint(this.controlServer, this.controlSocket);
         try {
             if (!readControlTokenFile(this.controlTokenFile)) {
                 throw new Error("The installer-provisioned Router control secret is missing or invalid; run the AutoDev installer");

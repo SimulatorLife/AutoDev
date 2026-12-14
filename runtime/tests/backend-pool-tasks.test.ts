@@ -420,7 +420,7 @@ test("native Task attribution uses the original verified session grant, not requ
             server: "fixture",
             tool: "echo",
             role: "explorer",
-            workspace: path.basename(f.workspace),
+            workspace: "task-fixture",
             count: 1
         };
         assert.deepEqual(f.pool.nativeTaskEvidence().attribution, {

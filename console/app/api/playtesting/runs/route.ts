@@ -1,7 +1,7 @@
 /**
 Same-origin Playtesting batch boundary; the authenticated Runtime operation owns launch validation and execution.
 */
-import { PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES, PLAYTEST_WORKSPACE_ID_PATTERN } from "@simulatorlife/autodev-core";
+import { PLAYTEST_WORKSPACE_ID_PATTERN,PLAYTESTS_MAX_ASSIGNMENT_MANIFEST_BYTES } from "@simulatorlife/autodev-core";
 import { type NextRequest, NextResponse } from "next/server.js";
 
 import { controlApiReadResponse, jsonErrorResponse } from "../../../../src/lib/server/api-response.ts";
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const parameters = request.nextUrl.searchParams;
     const workspaceId = parameters.get("workspaceId")?.trim() ?? "";
     if (
-        [...parameters.keys()].some((key) => key !== "workspaceId") ||
+        parameters.keys().some((key) => key !== "workspaceId") ||
         parameters.getAll("workspaceId").length !== 1 ||
         !PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)
     ) {
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
     const launchValues = form?.getAll("launchRequest") ?? [];
     const rawLaunchRequest = launchValues.length === 1 ? launchValues[0] : undefined;
-    if (!form || [...form.keys()].some((key) => !ALLOWED_FIELDS.has(key)) || rawLaunchRequest === undefined) {
+    if (!form || rawLaunchRequest === undefined || form.keys().some((key) => !ALLOWED_FIELDS.has(key))) {
         return jsonErrorResponse(400, "autodev_console_playtesting_invalid_request", "One bounded JSON launchRequest is required.");
     }
     if (Buffer.byteLength(rawLaunchRequest, "utf8") > MAX_LAUNCH_JSON_BYTES) {

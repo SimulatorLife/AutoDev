@@ -1,3 +1,6 @@
+import type { z } from "zod";
+
+import type { hookActionSchema, hookDeclarationOriginSchema } from "../control-api/hooks.ts";
 import type { RuleSyncValidationIssue } from "../validation/types.ts";
 
 /**
@@ -63,12 +66,7 @@ export function isHookEvent(value: string): value is HookEvent {
     return (HOOK_EVENTS as readonly string[]).includes(value);
 }
 
-export interface HookAction {
-    readonly type: "command";
-    readonly command: string;
-    readonly matcher?: string;
-    readonly statusMessage?: string;
-}
+export type HookAction = z.infer<typeof hookActionSchema>;
 
 /**
 One hook event, as one target receives it.
@@ -92,7 +90,7 @@ declared for this one alone. The origin is published because it is the
 difference between an edit that reaches every target and an edit that
 reaches one, and an operator cannot tell them apart from the value alone.
 */
-export type HookDeclarationOrigin = "shared" | "target";
+export type HookDeclarationOrigin = z.infer<typeof hookDeclarationOriginSchema>;
 
 /**
 One event, as one target's declaration gives it.

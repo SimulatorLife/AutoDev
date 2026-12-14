@@ -3,6 +3,8 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isRecord } from "@simulatorlife/autodev-core";
+
 import { atomicWriteSync } from "../files/atomic-write.ts";
 
 /**
@@ -93,10 +95,6 @@ export class WorkspaceCatalogError extends Error {
     }
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
 One entry's role scope.
 
@@ -164,7 +162,7 @@ function readLocalPath(raw: unknown, id: string): string {
 }
 
 function readWorkspaceEntry(value: unknown): WorkspaceCatalogEntry {
-    if (!isPlainRecord(value)) {
+    if (!isRecord(value)) {
         throw new WorkspaceCatalogError("Workspace catalog contains an entry that is not a workspace.");
     }
     const id = typeof value.id === "string" ? value.id.trim() : "";
@@ -214,7 +212,7 @@ shape it claims to be is refused, because a reader that carried on would
 be reporting a workspace the workflows cannot act on.
 */
 export function parseWorkspaceCatalog(raw: unknown): WorkspaceCatalog {
-    if (!isPlainRecord(raw) || raw.schema !== WORKSPACE_CATALOG_SCHEMA || !Array.isArray(raw.workspaces)) {
+    if (!isRecord(raw) || raw.schema !== WORKSPACE_CATALOG_SCHEMA || !Array.isArray(raw.workspaces)) {
         throw new WorkspaceCatalogError("Workspace catalog is invalid.");
     }
     const workspaces = new Map<string, WorkspaceCatalogEntry>();
@@ -594,7 +592,7 @@ function readCatalogDocument(bytes: Buffer): Record<string, unknown> {
     } catch (error) {
         throw new WorkspaceCatalogValidationError(`Workspace catalog is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (!isPlainRecord(raw) || !Array.isArray(raw.workspaces)) {
+    if (!isRecord(raw) || !Array.isArray(raw.workspaces)) {
         throw new WorkspaceCatalogValidationError("Workspace catalog is invalid.");
     }
     try {
@@ -613,7 +611,7 @@ The catalog's entry for one workspace.
 function findCatalogEntry(document: Record<string, unknown>, workspaceId: string): Record<string, unknown> {
     const id = workspaceId.trim();
     const entries = document.workspaces as readonly unknown[];
-    const index = entries.findIndex((entry) => isPlainRecord(entry) && typeof entry.id === "string" && entry.id.trim() === id);
+    const index = entries.findIndex((entry) => isRecord(entry) && typeof entry.id === "string" && entry.id.trim() === id);
     if (index === -1) {
         throw new WorkspaceCatalogUnknownWorkspaceError(`Workspace ${workspaceId} is not in the canonical catalog.`);
     }
@@ -924,7 +922,7 @@ export function upsertWorkspaceCatalogEntry(
     const document = readCatalogDocument(bytes);
     const rawEntries = [...(document.workspaces as unknown[])];
     const index = rawEntries.findIndex(
-        (candidate) => isPlainRecord(candidate) && typeof candidate.id === "string" && candidate.id.trim() === normalized.id
+        (candidate) => isRecord(candidate) && typeof candidate.id === "string" && candidate.id.trim() === normalized.id
     );
     const isCreated = index === -1;
     if (isCreated) {
@@ -961,9 +959,7 @@ export function removeWorkspaceCatalogEntry(
     const document = readCatalogDocument(bytes);
     const targetId = workspaceId.trim();
     const rawEntries = document.workspaces as unknown[];
-    const filtered = rawEntries.filter(
-        (candidate) => !isPlainRecord(candidate) || typeof candidate.id !== "string" || candidate.id.trim() !== targetId
-    );
+    const filtered = rawEntries.filter((candidate) => !isRecord(candidate) || typeof candidate.id !== "string" || candidate.id.trim() !== targetId);
     if (filtered.length === rawEntries.length) {
         return {
             path: absolute,

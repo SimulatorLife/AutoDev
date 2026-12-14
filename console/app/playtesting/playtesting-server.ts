@@ -1,14 +1,13 @@
 /**
 Server-only authenticated Playtesting reads for the Console resource.
 
-Every Control API payload is validated against its owning Zod schema from
-`@simulatorlife/autodev-core` rather than re-spelled in local guards.
+Console requests use generated OpenAPI operation types for canonical operations
+and owning Core contracts for the remaining Control API projections.
 */
 import {
     CONTROL_API_PLAYTESTING_EPISODE_REVIEW_STATUSES,
     CONTROL_API_PLAYTESTING_HUMAN_VALIDATION_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
-    CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID,
     type ControlApiPlaytestingEntityMap,
     type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingHumanValidationResponse,
@@ -18,8 +17,6 @@ import {
     controlApiPlaytestingReadinessResponseSchema,
     type ControlApiPlaytestingResource,
     type ControlApiPlaytestingReviewsResponse,
-    type ControlApiPlaytestingWindowResponse,
-    controlApiPlaytestingWindowResponseSchema,
     PLAYTEST_ENTITY_ID_PATTERN,
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
@@ -35,7 +32,6 @@ import {
     type ControlApiConfig,
     controlApiFailureCode,
     type ControlApiResult,
-    fetchControlApi,
     fetchControlApiBinary,
     type FetchControlApiOptions,
     fetchPlaytestingEpisodeDetail,
@@ -48,8 +44,12 @@ import {
     fetchPlaytestingHumanStudies,
     fetchPlaytestingReviews as fetchPlaytestingReviewsOperation,
     fetchPlaytestingDataReadinessOperation,
+    fetchPlaytestingHumanValidationSummaryOperation,
     PLAYTESTING_CONTROL_API_TIMEOUT_MS,
     type PlaytestingEpisodesQuery,
+    type PlaytestingReadWindowQuery,
+    type PlaytestingReadWindowOutput,
+    fetchPlaytestingWindow as fetchPlaytestingWindowOperation,
     type PlaytestingBatchesQuery,
     type PlaytestingComparisonsQuery,
     type PlaytestingBenchmarksQuery,
@@ -153,15 +153,7 @@ export interface PlaytestingPageRequest {
     readonly findingId?: string | null | undefined;
 }
 
-export interface PlaytestingWindowRequest {
-    readonly workspaceId: string;
-    readonly episodeId: string;
-    readonly artifactId: string;
-    readonly startStep: number;
-    readonly endStep: number;
-}
-
-type PlaytestingPageResource = Exclude<ControlApiPlaytestingResource, "episodes">;
+export type PlaytestingPageResource = Exclude<ControlApiPlaytestingResource, "episodes">;
 
 function operationPageQuery(request: PlaytestingPageRequest) {
     return {
@@ -378,26 +370,12 @@ export function fetchPlaytestingFrame(
     return fetchControlApiBinary(path, config, playtestingControlApiOptions(options));
 }
 
-export async function fetchPlaytestingWindow(
-    request: PlaytestingWindowRequest,
+export function fetchPlaytestingWindow(
+    request: PlaytestingReadWindowQuery,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
-): Promise<ControlApiResult<ControlApiPlaytestingWindowResponse>> {
-    const path = `${CONTROL_API_PATHS.playtesting}/episodes/${encodeURIComponent(request.episodeId)}/windows/${encodeURIComponent(request.artifactId)}?workspaceId=${encodeURIComponent(request.workspaceId)}&startStep=${request.startStep}&endStep=${request.endStep}`;
-    const result = await fetchControlApi<unknown>(path, config, playtestingControlApiOptions(options));
-    if (result.kind !== "ok") return result;
-    return parsePlaytestingResponse(
-        controlApiPlaytestingWindowResponseSchema,
-        result.data,
-        "Playtesting evidence window",
-        CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID,
-        (data) =>
-            data.workspaceId === request.workspaceId &&
-            data.episodeId === request.episodeId &&
-            data.artifactId === request.artifactId &&
-            data.startStep === request.startStep &&
-            data.endStep === request.endStep
-    );
+): Promise<ControlApiResult<PlaytestingReadWindowOutput>> {
+    return fetchPlaytestingWindowOperation(request, config, playtestingControlApiOptions(options));
 }
 
 /**
@@ -435,9 +413,11 @@ export async function fetchPlaytestingHumanValidation(
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId) || !PLAYTEST_ENTITY_ID_PATTERN.test(studyId) || !PLAYTEST_SHA_PATTERN.test(buildSha)) {
         return invalidResponse("Playtesting human validation", "a workspace, study, and build identity");
     }
-    const parameters = new URLSearchParams({ workspaceId, buildSha });
-    const path = `${CONTROL_API_PATHS.playtesting}/human-studies/${encodeURIComponent(studyId)}/validation?${parameters}`;
-    const result = await fetchControlApi<unknown>(path, config, playtestingControlApiOptions(options));
+    const result = await fetchPlaytestingHumanValidationSummaryOperation(
+        { workspaceId, studyId, buildSha },
+        config,
+        playtestingControlApiOptions(options)
+    );
     if (result.kind !== "ok") return result;
     return parsePlaytestingResponse(
         controlApiPlaytestingHumanValidationResponseSchema,

@@ -9,9 +9,9 @@ a new script, other arguments, another execution class or a wider host root --
 is pending approval and is never exposed. Editing the workspace can therefore
 only withdraw a script, never add or widen one.
 */
-import { hasControlCharacters } from "../shared/control-characters.ts";
 import { isRecord } from "../shared/object-guards.ts";
 import { compareStrings } from "../shared/sorting.ts";
+import { hasControlCharacters } from "../shared/text-guards.ts";
 
 export const WORKSPACE_COMMAND_SCRIPTS_APPROVAL_SCHEMA = "autodev-workspace-command-scripts-approval-v1" as const;
 

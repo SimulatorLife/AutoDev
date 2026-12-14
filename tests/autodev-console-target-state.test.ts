@@ -510,7 +510,7 @@ test("root quality scripts validate all code workspaces", () => {
             assert.ok(testScript.endsWith(` ${HOST_TEST_SKIP}`), `${workspace} must skip exactly its host tests`);
             assert.equal(
                 hostTests,
-                testScript.replace(HOST_TEST_SKIP, HOST_TEST_ONLY),
+                testScript.replace(HOST_TEST_SKIP, () => HOST_TEST_ONLY),
                 `${workspace} test:host must run exactly the tests its suite skips`
             );
         }
@@ -526,7 +526,7 @@ test("root quality scripts validate all code workspaces", () => {
         );
     }
     assert.ok(manifest.scripts["test:root"]?.includes(HOST_TEST_SKIP), "the root suite must skip its host tests");
-    assert.equal(manifest.scripts["test:root:host"], manifest.scripts["test:root"]?.replace(HOST_TEST_SKIP, HOST_TEST_ONLY));
+    assert.equal(manifest.scripts["test:root:host"], manifest.scripts["test:root"]?.replace(HOST_TEST_SKIP, () => HOST_TEST_ONLY));
     assert.match(manifest.scripts["test:host"] ?? "", /test:root:host.*--recursive.*--workspace-concurrency=1.*test:host/u);
 });
 
@@ -1271,7 +1271,7 @@ function statusBorderFailures(tokens: Record<string, string>): string[] {
     return borders.flatMap(({ color, opacity, source, className }) => {
         const border = tokens[color];
         return border === undefined
-            ? [`${source}: missing --color-${color} for ${className}`]
+            ? `${source}: missing --color-${color} for ${className}`
             : borderSurfaceContrastFailures(className, border, opacity, tokens, source);
     });
 }

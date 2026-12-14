@@ -19,12 +19,73 @@ import {
     SHARED_ROUTER_STATE_RPC_ACTIONS,
     type SharedRouterStateAction
 } from "../shared/router-ingress-client.ts";
-import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
+import { listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
 import { mergeQuotaPollPersistence, QuotaPoll } from "./quota-poll.ts";
 import { type DiscoveredProviderModel, loadRoutingConfig, NO_EXCLUDED_CANDIDATES, type RoutingConfig, RoutingPolicy } from "./routing.ts";
 import { SpecializedTurnRecovery, specializedTurnRecoveryDirectory } from "./specialized-turn-recovery.ts";
 
 const SUPPORTED_RPC_ACTION_SET: ReadonlySet<string> = new Set(SHARED_ROUTER_STATE_RPC_ACTIONS);
+const STANDALONE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(["reserve_specialized_turn", "authorize_specialized_turn", "release_managed_turn"]);
+type ManagedTurnTransport = "acp" | "opencli" | "smart-direct";
+const MANAGED_TURN_TRANSPORTS: ReadonlySet<unknown> = new Set<ManagedTurnTransport | undefined>([undefined, "opencli", "acp", "smart-direct"]);
+
+function isManagedTurnTransport(value: unknown): value is ManagedTurnTransport | undefined {
+    return MANAGED_TURN_TRANSPORTS.has(value);
+}
+
+interface ClientRegistration {
+    generationId: string | null;
+    isStandalone?: boolean;
+}
+
+function isBoundedRpcString(value: unknown, maxLength = 512): value is string {
+    return typeof value === "string" && value.length > 0 && value.length <= maxLength;
+}
+
+function isPositiveSafeInteger(value: unknown): value is number {
+    return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function validateHelloCapabilities(required: unknown, requiredCapabilities: unknown): void {
+    if (
+        required !== undefined &&
+        (typeof required !== "number" || !Number.isSafeInteger(required) || required < 1 || required > SHARED_ROUTER_STATE_CONTRACT_VERSION)
+    ) {
+        throw new Error(
+            `Incompatible Router shared-state contract: worker requires ${String(required)}, ingress provides ${SHARED_ROUTER_STATE_CONTRACT_VERSION}. Restart the ingress with a compatible Runtime.`
+        );
+    }
+    if (!Array.isArray(requiredCapabilities) || !requiredCapabilities.every((item): item is string => typeof item === "string")) {
+        throw new Error("Versioned shared-state capabilities are required.");
+    }
+    const capabilities = new Set(requiredCapabilities);
+    if (requiredCapabilities.some((capability) => !SUPPORTED_RPC_ACTION_SET.has(capability))) {
+        throw new Error("Incompatible Router shared-state capabilities. Restart the ingress with a compatible Runtime.");
+    }
+    const missing = SHARED_ROUTER_STATE_RPC_ACTIONS.filter((capability) => !capabilities.has(capability));
+    if (missing.length > 0) {
+        throw new Error(
+            `Incompatible Router shared-state capabilities: worker lacks ${missing.join(", ")}. Restart the worker with a compatible Runtime.`
+        );
+    }
+}
+
+function resolveHelloIdentity(payload: Record<string, unknown>, client: ClientRegistration | undefined): ClientRegistration {
+    const required = payload.minimumContractVersion;
+    validateHelloCapabilities(required, payload.requiredCapabilities);
+    const isStandalone = payload.clientKind === "standalone-allocation";
+    if (isStandalone && (typeof required !== "number" || required < 5)) {
+        throw new Error("Standalone allocation requires durable supervisor registration support.");
+    }
+    if (isStandalone && client?.generationId) {
+        throw new Error("Cannot change the identity of an admitted client.");
+    }
+    const generationId = isStandalone ? `standalone:${randomUUID()}` : typeof payload.generationId === "string" ? payload.generationId : null;
+    if (!isStandalone && generationId?.startsWith("standalone:")) {
+        throw new Error("Reserved standalone allocation identity.");
+    }
+    return { generationId, isStandalone };
+}
 
 export interface SharedConcurrencyState {
     storedLimit: number | null | undefined;
@@ -168,13 +229,32 @@ state sections through this server so limits never double and writes never race.
 */
 export class SharedRouterStateServer {
     private closeSocket: (() => Promise<void>) | null = null;
-    private readonly clients = new Map<
-        Socket,
-        {
-            generationId: string | null;
-            isStandalone?: boolean;
-        }
-    >();
+    private readonly clients = new Map<Socket, ClientRegistration>();
+    private readonly rpcHandlers: Readonly<
+        Record<
+            SharedRouterStateAction,
+            (socket: Socket, payload: Record<string, unknown>, client: ClientRegistration | undefined) => Promise<unknown> | unknown
+        >
+    > = {
+        hello: (socket, payload, client) => this.handleHello(socket, payload, client),
+        set_concurrency_limit: (_socket, payload) => this.handleSetConcurrencyLimit(payload),
+        record_concurrency_denial: (socket, payload) => this.handleRecordConcurrencyDenial(socket, payload),
+        reset_concurrency_telemetry: (socket) => this.handleResetConcurrencyTelemetry(socket),
+        reserve_managed_turn: (_socket, payload, client) => this.handleReserveManagedTurn(payload, client),
+        bind_managed_executor: (_socket, payload, client) => this.handleBindManagedExecutor(payload, client),
+        register_managed_executor: (_socket, payload, client) => this.handleRegisterManagedExecutor(payload, client),
+        has_eligible_role_capacity: (_socket, payload, client) => this.handleHasEligibleRoleCapacity(payload, client),
+        reserve_specialized_turn: (_socket, payload, client) => this.handleReserveSpecializedTurn(payload, client),
+        authorize_specialized_turn: (_socket, payload, client) => this.handleAuthorizeSpecializedTurn(payload, client),
+        release_managed_turn: (_socket, payload, client) => this.handleReleaseManagedTurn(payload, client),
+        try_acquire_subagent_slot: (_socket, payload) => this.handleTryAcquireSubagentSlot(payload),
+        set_generation_subagent_slots: (socket, payload) => this.handleSetGenerationSubagentSlots(socket, payload),
+        release_subagent_slot: (_socket, payload) => this.handleReleaseSubagentSlot(payload),
+        patch_routing_policy: (socket, payload) => this.handlePatchRoutingPolicy(socket, payload),
+        update_cooldown_delta: (socket, payload) => this.handleUpdateCooldownDelta(socket, payload),
+        update_active_provider_requests: (socket, payload) => this.handleUpdateActiveProviderRequests(socket, payload),
+        report_persisted_sections: (_socket, payload) => this.handleReportPersistedSections(payload)
+    };
     private readonly persistence: RouterPersistence;
     private version = 1;
 
@@ -371,442 +451,351 @@ export class SharedRouterStateServer {
         this.recovery().reconcile((owner) => this.clients.values().some((client) => client.generationId === owner));
     }
 
-    private async handleRpc(socket: Socket, action: string, payload: Record<string, unknown>): Promise<unknown> {
+    private handleRpc(socket: Socket, action: string, payload: Record<string, unknown>): Promise<unknown> | unknown {
         const client = this.clients.get(socket);
-        if (
-            action !== "reserve_specialized_turn" &&
-            action !== "authorize_specialized_turn" &&
-            action !== "release_managed_turn" &&
-            client?.isStandalone
-        ) {
+        if (client?.isStandalone && !STANDALONE_ALLOWED_ACTIONS.has(action)) {
             throw new Error("Standalone allocation client cannot mutate Router state.");
         }
-        switch (action) {
-            case "hello": {
-                const required = payload.minimumContractVersion;
-                if (
-                    required !== undefined &&
-                    (typeof required !== "number" ||
-                        !Number.isSafeInteger(required) ||
-                        required < 1 ||
-                        required > SHARED_ROUTER_STATE_CONTRACT_VERSION)
-                ) {
-                    throw new Error(
-                        `Incompatible Router shared-state contract: worker requires ${String(required)}, ingress provides ${SHARED_ROUTER_STATE_CONTRACT_VERSION}. Restart the ingress with a compatible Runtime.`
-                    );
-                }
-                const requiredCapabilities = payload.requiredCapabilities;
-                if (!Array.isArray(requiredCapabilities) || !requiredCapabilities.every((item): item is string => typeof item === "string")) {
-                    throw new Error("Versioned shared-state capabilities are required.");
-                }
-                const capabilities = new Set(requiredCapabilities);
-                const unsupported = requiredCapabilities.filter((capability) => !SUPPORTED_RPC_ACTION_SET.has(capability));
-                if (unsupported.length > 0) {
-                    throw new Error("Incompatible Router shared-state capabilities. Restart the ingress with a compatible Runtime.");
-                }
-                const missing = SHARED_ROUTER_STATE_RPC_ACTIONS.filter((capability) => !capabilities.has(capability));
-                if (missing.length > 0) {
-                    throw new Error(
-                        `Incompatible Router shared-state capabilities: worker lacks ${missing.join(", ")}. Restart the worker with a compatible Runtime.`
-                    );
-                }
-                const isStandalone = payload.clientKind === "standalone-allocation";
-                if (isStandalone && (typeof required !== "number" || required < 5)) {
-                    throw new Error("Standalone allocation requires durable supervisor registration support.");
-                }
-                if (isStandalone && client?.generationId) throw new Error("Cannot change the identity of an admitted client.");
-                const generationId = isStandalone
-                    ? `standalone:${randomUUID()}`
-                    : typeof payload.generationId === "string"
-                      ? payload.generationId
-                      : null;
-                if (!isStandalone && generationId?.startsWith("standalone:")) throw new Error("Reserved standalone allocation identity.");
-                this.clients.set(socket, { generationId, isStandalone });
-                return {
-                    ...this.snapshot(),
-                    sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
-                    sharedStateCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
-                };
-            }
+        const handler = Object.hasOwn(this.rpcHandlers, action) ? this.rpcHandlers[action as SharedRouterStateAction] : undefined;
+        if (!handler) throw new Error("Unknown shared-state RPC action.");
+        return handler(socket, payload, client);
+    }
 
-            case "set_concurrency_limit": {
-                const expectedRevision =
-                    typeof payload.expectedRevision === "number" && Number.isSafeInteger(payload.expectedRevision)
-                        ? payload.expectedRevision
-                        : undefined;
-                if (expectedRevision !== undefined && expectedRevision !== this.concurrency.revision) {
-                    return {
-                        ok: false,
-                        conflict: true,
-                        currentRevision: this.concurrency.revision
-                    };
-                }
-                const previousStoredLimit = this.concurrency.storedLimit;
-                const previousRevision = this.concurrency.revision;
-                const nextLimit = payload.resetToConfigFile === true ? undefined : (payload.storedLimit as number | null | undefined);
-                this.concurrency.storedLimit = nextLimit;
-                this.concurrency.revision += 1;
-                this.version += 1;
-                const persisted = await this.persistence.persistNow();
-                if (!persisted) {
-                    this.concurrency.storedLimit = previousStoredLimit;
-                    this.concurrency.revision = previousRevision;
-                    return { ok: false, persistenceFailed: true };
-                }
-                this.broadcast();
-                return {
-                    ok: true,
-                    revision: this.concurrency.revision,
-                    snapshot: this.snapshot()
-                };
-            }
+    private handleHello(socket: Socket, payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        this.clients.set(socket, resolveHelloIdentity(payload, client));
+        return {
+            ...this.snapshot(),
+            sharedStateContractVersion: SHARED_ROUTER_STATE_CONTRACT_VERSION,
+            sharedStateCapabilities: [...SHARED_ROUTER_STATE_RPC_ACTIONS]
+        };
+    }
 
-            case "record_concurrency_denial": {
-                const reason = typeof payload.reason === "string" && payload.reason ? payload.reason : "unknown";
-                this.concurrency.denials += 1;
-                this.concurrency.denialsByReason[reason] = (this.concurrency.denialsByReason[reason] ?? 0) + 1;
-                if (isRecord(payload.lastDenial)) {
-                    this.concurrency.lastDenial = payload.lastDenial as ConcurrencyDenialRecord;
-                }
-                this.version += 1;
-                this.persistence.schedulePersist();
-                this.broadcast(socket);
-                return { ok: true, snapshot: this.snapshot() };
-            }
+    private async handleSetConcurrencyLimit(payload: Record<string, unknown>): Promise<unknown> {
+        const expectedRevision =
+            typeof payload.expectedRevision === "number" && Number.isSafeInteger(payload.expectedRevision) ? payload.expectedRevision : undefined;
+        if (expectedRevision !== undefined && expectedRevision !== this.concurrency.revision) {
+            return {
+                ok: false,
+                conflict: true,
+                currentRevision: this.concurrency.revision
+            };
+        }
+        const previousStoredLimit = this.concurrency.storedLimit;
+        const previousRevision = this.concurrency.revision;
+        this.concurrency.storedLimit = payload.resetToConfigFile === true ? undefined : (payload.storedLimit as number | null | undefined);
+        this.concurrency.revision += 1;
+        this.version += 1;
+        const persisted = await this.persistence.persistNow();
+        if (!persisted) {
+            this.concurrency.storedLimit = previousStoredLimit;
+            this.concurrency.revision = previousRevision;
+            return { ok: false, persistenceFailed: true };
+        }
+        this.broadcast();
+        return {
+            ok: true,
+            revision: this.concurrency.revision,
+            snapshot: this.snapshot()
+        };
+    }
 
-            case "reset_concurrency_telemetry": {
-                this.subagentSlotsBySession.clear();
-                this.concurrency.denials = 0;
-                this.concurrency.denialsByReason = {};
-                this.concurrency.lastDenial = null;
-                this.cooldowns = emptyCooldownSyncSnapshot();
-                this.version += 1;
-                this.persistence.schedulePersist();
-                this.broadcast(socket);
-                return { ok: true, snapshot: this.snapshot() };
-            }
+    private handleRecordConcurrencyDenial(socket: Socket, payload: Record<string, unknown>): unknown {
+        const reason = typeof payload.reason === "string" && payload.reason ? payload.reason : "unknown";
+        this.concurrency.denials += 1;
+        this.concurrency.denialsByReason[reason] = (this.concurrency.denialsByReason[reason] ?? 0) + 1;
+        if (isRecord(payload.lastDenial)) {
+            this.concurrency.lastDenial = payload.lastDenial as ConcurrencyDenialRecord;
+        }
+        this.version += 1;
+        this.persistence.schedulePersist();
+        this.broadcast(socket);
+        return { ok: true, snapshot: this.snapshot() };
+    }
 
-            case "reserve_specialized_turn": {
-                const owner = client?.generationId;
-                const { role, subject, sessionId } = payload;
-                const isBounded = (value: unknown): boolean => typeof value === "string" && value.length > 0 && value.length <= 512;
-                if (!owner || role === "orchestrator" || !isBounded(role) || !isBounded(subject) || !isBounded(sessionId) || !client?.isStandalone) {
-                    throw new Error("Invalid specialized allocation request.");
-                }
-                this.reconcileSpecializedReservations();
-                // Resolve through the canonical policy using the authority's current
-                // assignments, quota evidence, and request-outcome cooldowns. No
-                // worker snapshot or client-selected model can race the reservation.
-                const policy = this.admissionPolicy();
-                if (policy.scopeForRole(role) === null) throw new Error("Unknown specialized allocation role.");
-                const candidate = policy.selectSessionCandidate(role as string, {
-                    pinned: null,
-                    excluded: NO_EXCLUDED_CANDIDATES,
-                    constraints: { capability: "specialized_executor" }
-                });
-                const admissionBlocker = policy.admissionBlocker(candidate);
-                if (admissionBlocker) throw new Error(`Specialized allocation denied: ${admissionBlocker}.`);
-                const id = randomUUID();
-                const reservation = {
-                    id,
-                    owner,
-                    provider: candidate.provider,
-                    model: candidate.model,
-                    subject: subject as string,
-                    sessionId: sessionId as string
-                };
-                const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
-                if (reason) throw new Error(`Specialized allocation denied: ${reason}`);
-                let receiptPath: string;
-                try {
-                    receiptPath = this.recovery().reserve(reservation);
-                } catch (error) {
-                    this.managedTurns.release(id, owner);
-                    throw error;
-                }
-                return {
-                    id,
-                    receiptPath,
-                    provider: candidate.provider,
-                    model: candidate.model,
-                    reasoningEffort: candidate.reasoningEffort ?? null
-                };
-            }
+    private handleResetConcurrencyTelemetry(socket: Socket): unknown {
+        this.subagentSlotsBySession.clear();
+        this.concurrency.denials = 0;
+        this.concurrency.denialsByReason = {};
+        this.concurrency.lastDenial = null;
+        this.cooldowns = emptyCooldownSyncSnapshot();
+        this.version += 1;
+        this.persistence.schedulePersist();
+        this.broadcast(socket);
+        return { ok: true, snapshot: this.snapshot() };
+    }
 
-            case "authorize_specialized_turn": {
-                const owner = client?.generationId;
-                const { id, pid } = payload;
-                if (!owner || typeof id !== "string" || typeof pid !== "number" || !client?.isStandalone || !Number.isSafeInteger(pid) || pid <= 0) {
-                    throw new Error("Invalid specialized supervisor registration.");
-                }
-                return { ok: this.recovery().authorize(id, owner, pid) };
-            }
+    private reserveWithRollback(
+        reservation: {
+            readonly id: string;
+            readonly owner: string;
+            readonly provider: string;
+            readonly model: string;
+            readonly subject: string;
+            readonly sessionId: string;
+        },
+        reserveReceipt: () => string
+    ): string {
+        try {
+            return reserveReceipt();
+        } catch (error) {
+            this.managedTurns.release(reservation.id, reservation.owner);
+            throw error;
+        }
+    }
 
-            case "has_eligible_role_capacity": {
-                this.reconcileSpecializedReservations();
-                const { role, sessionId } = payload;
-                if (
-                    typeof role !== "string" ||
-                    typeof sessionId !== "string" ||
-                    !client?.generationId ||
-                    role.length === 0 ||
-                    role.length > 80 ||
-                    sessionId.length === 0 ||
-                    sessionId.length > 512
-                ) {
-                    throw new Error("Invalid managed role readiness request.");
-                }
-                const policy = this.admissionPolicy();
-                return { ready: policy.hasLocalRoleCapacity(role, sessionId, this.managedTurns) };
-            }
+    private handleReserveSpecializedTurn(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const owner = client?.generationId;
+        const { role, subject, sessionId } = payload;
+        if (
+            !owner ||
+            role === "orchestrator" ||
+            !isBoundedRpcString(role) ||
+            !isBoundedRpcString(subject) ||
+            !isBoundedRpcString(sessionId) ||
+            !client?.isStandalone
+        ) {
+            throw new Error("Invalid specialized allocation request.");
+        }
+        this.reconcileSpecializedReservations();
+        // Resolve through the canonical policy using the authority's current
+        // assignments, quota evidence, and request-outcome cooldowns. No
+        // worker snapshot or client-selected model can race the reservation.
+        const policy = this.admissionPolicy();
+        if (policy.scopeForRole(role) === null) throw new Error("Unknown specialized allocation role.");
+        const candidate = policy.selectSessionCandidate(role, {
+            pinned: null,
+            excluded: NO_EXCLUDED_CANDIDATES,
+            constraints: { capability: "specialized_executor" }
+        });
+        const admissionBlocker = policy.admissionBlocker(candidate);
+        if (admissionBlocker) throw new Error(`Specialized allocation denied: ${admissionBlocker}.`);
+        const id = randomUUID();
+        const reservation = { id, owner, provider: candidate.provider, model: candidate.model, subject, sessionId };
+        const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
+        if (reason) throw new Error(`Specialized allocation denied: ${reason}`);
+        const receiptPath = this.reserveWithRollback(reservation, () => this.recovery().reserve(reservation));
+        return {
+            id,
+            receiptPath,
+            provider: candidate.provider,
+            model: candidate.model,
+            reasoningEffort: candidate.reasoningEffort ?? null
+        };
+    }
 
-            case "reserve_managed_turn": {
-                this.reconcileSpecializedReservations();
-                const owner = this.clients.get(socket)?.generationId;
-                const { id, provider, model, subject, sessionId, pid, transport } = payload;
-                const isBounded = (value: unknown): boolean => typeof value === "string" && value.length > 0 && value.length <= 512;
-                if (
-                    typeof pid !== "number" ||
-                    !owner ||
-                    !isBounded(id) ||
-                    !isBounded(provider) ||
-                    !isBounded(model) ||
-                    !isBounded(subject) ||
-                    !isBounded(sessionId) ||
-                    !Number.isSafeInteger(pid) ||
-                    pid <= 0 ||
-                    (transport !== undefined && transport !== "opencli" && transport !== "acp" && transport !== "smart-direct") ||
-                    (transport !== undefined && typeof provider === "string" && (transport === "opencli") !== isOpencliProvider(provider))
-                ) {
-                    throw new Error("Invalid managed turn reservation.");
-                }
-                const candidate = {
-                    provider: provider as string,
-                    model: model as string
-                };
-                // The same policy the specialized allocation admits with, asked the
-                // same positive question: would this policy select this candidate at
-                // all? A second set of key formats kept beside the policy cannot see
-                // a decision the policy made, so it grants a turn the policy would
-                // refuse.
-                const policy = this.admissionPolicy();
-                const admissionBlocker = policy.admissionBlocker(candidate);
-                if (admissionBlocker) return { reason: "candidate_unavailable" };
-                const blocker = policy.allocationBlocker(candidate);
-                if (blocker) return { reason: blocker.reason === "cooling_down" ? "candidate_unavailable" : blocker.reason };
-                const reservation = {
-                    id: id as string,
-                    owner,
-                    ...candidate,
-                    subject: subject as string,
-                    sessionId: sessionId as string
-                };
-                const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
-                if (reason) return { reason };
-                let receiptPath: string;
-                try {
-                    receiptPath = this.recovery().reserveManaged(
-                        reservation,
-                        pid,
-                        transport === "opencli" || transport === "acp" || transport === "smart-direct" ? transport : undefined
-                    );
-                } catch (error) {
-                    this.managedTurns.release(reservation.id, owner);
-                    throw error;
-                }
-                return { reason: null, receiptPath };
-            }
+    private handleAuthorizeSpecializedTurn(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const owner = client?.generationId;
+        const { id, pid } = payload;
+        if (!owner || typeof id !== "string" || !client?.isStandalone || !isPositiveSafeInteger(pid)) {
+            throw new Error("Invalid specialized supervisor registration.");
+        }
+        return { ok: this.recovery().authorize(id, owner, pid) };
+    }
 
-            case "bind_managed_executor": {
-                const owner = client?.generationId;
-                const { id, existingId } = payload;
-                if (typeof id !== "string" || !owner || client?.isStandalone || (existingId !== undefined && typeof existingId !== "string")) {
-                    throw new Error("Invalid managed executor binding request.");
-                }
-                return this.recovery().bindExecutor(id, owner, existingId);
-            }
-            case "register_managed_executor": {
-                const owner = client?.generationId;
-                const { id, pid } = payload;
-                if (typeof id !== "string" || !owner || typeof pid !== "number" || client?.isStandalone || !Number.isSafeInteger(pid) || pid <= 0) {
-                    throw new Error("Invalid managed executor registration request.");
-                }
-                return { ok: this.recovery().registerExecutor(id, owner, pid) };
-            }
-            case "release_managed_turn": {
-                const owner = this.clients.get(socket)?.generationId;
-                if (!owner || typeof payload.id !== "string") throw new Error("Invalid managed turn release.");
-                return { ok: this.recovery().release(payload.id, owner) };
-            }
+    private handleHasEligibleRoleCapacity(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        this.reconcileSpecializedReservations();
+        const { role, sessionId } = payload;
+        if (!client?.generationId || !isBoundedRpcString(role, 80) || !isBoundedRpcString(sessionId)) {
+            throw new Error("Invalid managed role readiness request.");
+        }
+        return { ready: this.admissionPolicy().hasLocalRoleCapacity(role, sessionId, this.managedTurns) };
+    }
 
-            case "try_acquire_subagent_slot": {
-                const generationId = String(payload.generationId ?? "");
-                const sessionKey = String(payload.sessionKey ?? "");
-                const perSessionLimit =
-                    typeof payload.perSessionLimit === "number" && Number.isFinite(payload.perSessionLimit) ? payload.perSessionLimit : null;
-                const currentTotal = this.totalSubagentSlotsForSession(sessionKey);
-                if (perSessionLimit !== null && currentTotal >= perSessionLimit) {
-                    return {
-                        ok: false,
-                        reason: "max_concurrent_threads_per_session"
-                    };
-                }
+    private handleReserveManagedTurn(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        this.reconcileSpecializedReservations();
+        const owner = client?.generationId;
+        const { id, provider, model, subject, sessionId, pid, transport } = payload;
+        const isOpencliTransport = transport === "opencli";
+        if (
+            !owner ||
+            !isManagedTurnTransport(transport) ||
+            !isPositiveSafeInteger(pid) ||
+            !isBoundedRpcString(id) ||
+            !isBoundedRpcString(provider) ||
+            !isBoundedRpcString(model) ||
+            !isBoundedRpcString(subject) ||
+            !isBoundedRpcString(sessionId) ||
+            (transport !== undefined && isOpencliTransport !== isOpencliProvider(provider))
+        ) {
+            throw new Error("Invalid managed turn reservation.");
+        }
+        const candidate = { provider, model };
+        // The same policy the specialized allocation admits with, asked the
+        // same positive question: would this policy select this candidate at
+        // all? A second set of key formats kept beside the policy cannot see
+        // a decision the policy made, so it grants a turn the policy would
+        // refuse.
+        const policy = this.admissionPolicy();
+        if (policy.admissionBlocker(candidate)) return { reason: "candidate_unavailable" };
+        const blocker = policy.allocationBlocker(candidate);
+        if (blocker) return { reason: blocker.reason === "cooling_down" ? "candidate_unavailable" : blocker.reason };
+        const reservation = { id, owner, provider, model, subject, sessionId };
+        const reason = this.managedTurns.acquire(reservation, policy.limitsFor(candidate.provider));
+        if (reason) return { reason };
+        const receiptPath = this.reserveWithRollback(reservation, () => this.recovery().reserveManaged(reservation, pid, transport));
+        return { reason: null, receiptPath };
+    }
+
+    private handleBindManagedExecutor(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const owner = client?.generationId;
+        const { id, existingId } = payload;
+        if (typeof id !== "string" || !owner || client?.isStandalone || (existingId !== undefined && typeof existingId !== "string")) {
+            throw new Error("Invalid managed executor binding request.");
+        }
+        return this.recovery().bindExecutor(id, owner, existingId);
+    }
+
+    private handleRegisterManagedExecutor(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const owner = client?.generationId;
+        const { id, pid } = payload;
+        if (typeof id !== "string" || !owner || client?.isStandalone || !isPositiveSafeInteger(pid)) {
+            throw new Error("Invalid managed executor registration request.");
+        }
+        return { ok: this.recovery().registerExecutor(id, owner, pid) };
+    }
+
+    private handleReleaseManagedTurn(payload: Record<string, unknown>, client: ClientRegistration | undefined): unknown {
+        const owner = client?.generationId;
+        if (!owner || typeof payload.id !== "string") throw new Error("Invalid managed turn release.");
+        return { ok: this.recovery().release(payload.id, owner) };
+    }
+
+    private handleTryAcquireSubagentSlot(payload: Record<string, unknown>): unknown {
+        const generationId = String(payload.generationId ?? "");
+        const sessionKey = String(payload.sessionKey ?? "");
+        const perSessionLimit =
+            typeof payload.perSessionLimit === "number" && Number.isFinite(payload.perSessionLimit) ? payload.perSessionLimit : null;
+        if (perSessionLimit !== null && this.totalSubagentSlotsForSession(sessionKey) >= perSessionLimit) {
+            return {
+                ok: false,
+                reason: "max_concurrent_threads_per_session"
+            };
+        }
+        this.subagentSlotSeq += 1;
+        const slotId = `${SUBAGENT_SLOT_KIND}:${sessionKey}:${generationId}:${this.subagentSlotSeq}`;
+        const list = this.subagentSlotsBySession.get(sessionKey) ?? [];
+        list.push({ slotId, generationId, sessionKey, acquiredAt: Date.now() });
+        this.subagentSlotsBySession.set(sessionKey, list);
+        this.version += 1;
+        this.broadcast();
+        return { ok: true, slotId, snapshot: this.snapshot() };
+    }
+
+    private handleSetGenerationSubagentSlots(socket: Socket, payload: Record<string, unknown>): unknown {
+        const generationId = String(payload.generationId ?? "");
+        const slotsBySession = isRecord(payload.slotsBySession) ? payload.slotsBySession : {};
+        for (const [sessionKey, existing] of this.subagentSlotsBySession) {
+            const retained = existing.filter((slot) => slot.generationId !== generationId);
+            if (retained.length === 0) this.subagentSlotsBySession.delete(sessionKey);
+            else this.subagentSlotsBySession.set(sessionKey, retained);
+        }
+        const now = Date.now();
+        for (const [sessionKey, rawCount] of Object.entries(slotsBySession)) {
+            const count = typeof rawCount === "number" && Number.isSafeInteger(rawCount) ? Math.max(0, rawCount) : 0;
+            if (count === 0) continue;
+            const list = this.subagentSlotsBySession.get(sessionKey) ?? [];
+            for (let index = 0; index < count; index += 1) {
                 this.subagentSlotSeq += 1;
-                const slotId = `${SUBAGENT_SLOT_KIND}:${sessionKey}:${generationId}:${this.subagentSlotSeq}`;
-                const list = this.subagentSlotsBySession.get(sessionKey) ?? [];
                 list.push({
-                    slotId,
+                    slotId: `${SUBAGENT_SLOT_KIND}:${sessionKey}:${generationId}:${this.subagentSlotSeq}`,
                     generationId,
                     sessionKey,
-                    acquiredAt: Date.now()
+                    acquiredAt: now
                 });
-                this.subagentSlotsBySession.set(sessionKey, list);
-                this.version += 1;
-                this.broadcast();
-                return { ok: true, slotId, snapshot: this.snapshot() };
             }
+            this.subagentSlotsBySession.set(sessionKey, list);
+        }
+        this.version += 1;
+        this.broadcast(socket);
+        return { ok: true };
+    }
 
-            case "set_generation_subagent_slots": {
-                const generationId = String(payload.generationId ?? "");
-                const slotsBySession = isRecord(payload.slotsBySession) ? payload.slotsBySession : {};
-                for (const [sessionKey, existing] of this.subagentSlotsBySession) {
-                    const retained = existing.filter((slot) => slot.generationId !== generationId);
-                    if (retained.length === 0) {
-                        this.subagentSlotsBySession.delete(sessionKey);
-                    } else {
-                        this.subagentSlotsBySession.set(sessionKey, retained);
-                    }
-                }
-                const now = Date.now();
-                for (const [sessionKey, rawCount] of Object.entries(slotsBySession)) {
-                    const count = typeof rawCount === "number" && Number.isSafeInteger(rawCount) ? Math.max(0, rawCount) : 0;
-                    if (count === 0) continue;
-                    const list = this.subagentSlotsBySession.get(sessionKey) ?? [];
-                    for (let index = 0; index < count; index += 1) {
-                        this.subagentSlotSeq += 1;
-                        list.push({
-                            slotId: `${SUBAGENT_SLOT_KIND}:${sessionKey}:${generationId}:${this.subagentSlotSeq}`,
-                            generationId,
-                            sessionKey,
-                            acquiredAt: now
-                        });
-                    }
-                    this.subagentSlotsBySession.set(sessionKey, list);
-                }
-                this.version += 1;
-                this.broadcast(socket);
-                return { ok: true };
-            }
+    private handleReleaseSubagentSlot(payload: Record<string, unknown>): unknown {
+        const generationId = String(payload.generationId ?? "");
+        const sessionKey = String(payload.sessionKey ?? "");
+        const slotId = typeof payload.slotId === "string" ? payload.slotId : undefined;
+        const list = this.subagentSlotsBySession.get(sessionKey);
+        if (!list || list.length === 0) return { ok: true };
+        const index = slotId ? list.findIndex((item) => item.slotId === slotId) : list.findLastIndex((item) => item.generationId === generationId);
+        if (index < 0) return { ok: true };
+        list.splice(index, 1);
+        if (list.length === 0) this.subagentSlotsBySession.delete(sessionKey);
+        this.version += 1;
+        this.broadcast();
+        return { ok: true };
+    }
 
-            case "release_subagent_slot": {
-                const generationId = String(payload.generationId ?? "");
-                const sessionKey = String(payload.sessionKey ?? "");
-                const slotId = typeof payload.slotId === "string" ? payload.slotId : undefined;
-                const list = this.subagentSlotsBySession.get(sessionKey);
-                if (list && list.length > 0) {
-                    let index = -1;
-                    if (slotId) {
-                        index = list.findIndex((item) => item.slotId === slotId);
-                    } else {
-                        for (let cursor = list.length - 1; cursor >= 0; cursor -= 1) {
-                            if (list[cursor]!.generationId === generationId) {
-                                index = cursor;
-                                break;
-                            }
-                        }
-                    }
-                    if (index >= 0) {
-                        list.splice(index, 1);
-                        if (list.length === 0) {
-                            this.subagentSlotsBySession.delete(sessionKey);
-                        }
-                        this.version += 1;
-                        this.broadcast();
-                    }
-                }
-                return { ok: true };
-            }
-
-            case "patch_routing_policy": {
-                if (!isRecord(payload.routingPolicy)) {
-                    throw new Error("routingPolicy object is required");
-                }
-                for (const key of ROUTING_POLICY_KEYS) {
-                    if (Object.hasOwn(payload.routingPolicy, key)) {
-                        this.persistedSections[key] = cloneRecord(payload.routingPolicy[key]);
-                    }
-                }
-                this.version += 1;
-                if (payload.persistNow === true) {
-                    const persisted = await this.persistence.persistNow();
-                    if (!persisted) return { ok: false, persistenceFailed: true };
-                } else {
-                    this.persistence.schedulePersist();
-                }
-                this.broadcast(socket);
-                return { ok: true, version: this.version };
-            }
-
-            case "update_cooldown_delta": {
-                this.cooldowns = applyCooldownDelta(this.cooldowns, payload.delta);
-                this.version += 1;
-                this.persistence.schedulePersist();
-                this.broadcast(socket);
-                return { ok: true, version: this.version };
-            }
-
-            case "update_active_provider_requests": {
-                const generationId = String(payload.generationId ?? "");
-                const counts = isRecord(payload.counts) ? payload.counts : {};
-                const nextMap = new Map<string, number>();
-                for (const [provider, count] of Object.entries(counts)) {
-                    if (typeof count === "number" && Number.isFinite(count) && count > 0) {
-                        nextMap.set(provider, count);
-                    }
-                }
-                if (nextMap.size === 0) {
-                    this.activeProviderRequestsByGeneration.delete(generationId);
-                } else {
-                    this.activeProviderRequestsByGeneration.set(generationId, nextMap);
-                }
-                this.version += 1;
-                this.broadcast(socket);
-                return { ok: true };
-            }
-
-            case "report_persisted_sections": {
-                let isQuotaChanged = false;
-                if (isRecord(payload.sections)) {
-                    for (const key of PASS_THROUGH_PERSISTED_KEYS) {
-                        if (!Object.hasOwn(payload.sections, key)) continue;
-                        if (key === "quotaPoll") {
-                            const merged = mergeQuotaPollPersistence(this.persistedSections[key], payload.sections[key]);
-                            if (merged && JSON.stringify(merged) !== JSON.stringify(this.persistedSections[key])) {
-                                this.persistedSections[key] = merged;
-                                this.quotaPoll.restore(merged);
-                                isQuotaChanged = true;
-                            }
-                        } else {
-                            this.persistedSections[key] = cloneRecord(payload.sections[key]);
-                        }
-                    }
-                }
-                if (isQuotaChanged) {
-                    this.version += 1;
-                    this.broadcast();
-                }
-                if (payload.persistNow === true) {
-                    const persisted = await this.persistence.persistNow();
-                    return { ok: persisted };
-                }
-                this.persistence.schedulePersist();
-                return { ok: true };
-            }
-
-            default: {
-                throw new Error("Unknown shared-state RPC action.");
+    private async handlePatchRoutingPolicy(socket: Socket, payload: Record<string, unknown>): Promise<unknown> {
+        if (!isRecord(payload.routingPolicy)) {
+            throw new Error("routingPolicy object is required");
+        }
+        for (const key of ROUTING_POLICY_KEYS) {
+            if (Object.hasOwn(payload.routingPolicy, key)) {
+                this.persistedSections[key] = cloneRecord(payload.routingPolicy[key]);
             }
         }
+        this.version += 1;
+        if (payload.persistNow === true) {
+            const persisted = await this.persistence.persistNow();
+            if (!persisted) return { ok: false, persistenceFailed: true };
+        } else {
+            this.persistence.schedulePersist();
+        }
+        this.broadcast(socket);
+        return { ok: true, version: this.version };
+    }
+
+    private handleUpdateCooldownDelta(socket: Socket, payload: Record<string, unknown>): unknown {
+        this.cooldowns = applyCooldownDelta(this.cooldowns, payload.delta);
+        this.version += 1;
+        this.persistence.schedulePersist();
+        this.broadcast(socket);
+        return { ok: true, version: this.version };
+    }
+
+    private handleUpdateActiveProviderRequests(socket: Socket, payload: Record<string, unknown>): unknown {
+        const generationId = String(payload.generationId ?? "");
+        const counts = isRecord(payload.counts) ? payload.counts : {};
+        const nextMap = new Map<string, number>();
+        for (const [provider, count] of Object.entries(counts)) {
+            if (typeof count === "number" && Number.isFinite(count) && count > 0) {
+                nextMap.set(provider, count);
+            }
+        }
+        if (nextMap.size === 0) this.activeProviderRequestsByGeneration.delete(generationId);
+        else this.activeProviderRequestsByGeneration.set(generationId, nextMap);
+        this.version += 1;
+        this.broadcast(socket);
+        return { ok: true };
+    }
+
+    private async handleReportPersistedSections(payload: Record<string, unknown>): Promise<unknown> {
+        let isQuotaChanged = false;
+        if (isRecord(payload.sections)) {
+            for (const key of PASS_THROUGH_PERSISTED_KEYS) {
+                if (!Object.hasOwn(payload.sections, key)) continue;
+                if (key === "quotaPoll") {
+                    const merged = mergeQuotaPollPersistence(this.persistedSections[key], payload.sections[key]);
+                    if (merged && JSON.stringify(merged) !== JSON.stringify(this.persistedSections[key])) {
+                        this.persistedSections[key] = merged;
+                        this.quotaPoll.restore(merged);
+                        isQuotaChanged = true;
+                    }
+                } else {
+                    this.persistedSections[key] = cloneRecord(payload.sections[key]);
+                }
+            }
+        }
+        if (isQuotaChanged) {
+            this.version += 1;
+            this.broadcast();
+        }
+        if (payload.persistNow === true) {
+            const persisted = await this.persistence.persistNow();
+            return { ok: persisted };
+        }
+        this.persistence.schedulePersist();
+        return { ok: true };
     }
 
     snapshot(): SharedRouterStateSnapshot {
@@ -889,8 +878,13 @@ export class SharedRouterStateServer {
                     } catch {
                         continue;
                     }
-                    void this.handleRpc(socket, String(message.action ?? ""), isRecord(message.payload) ? message.payload : {})
-                        .then((result) => {
+                    void (async () => {
+                        try {
+                            const result = await this.handleRpc(
+                                socket,
+                                String(message.action ?? ""),
+                                isRecord(message.payload) ? message.payload : {}
+                            );
                             if (socket.destroyed) return;
                             const response: RpcResponseMessage = {
                                 type: "rpc_result",
@@ -899,8 +893,7 @@ export class SharedRouterStateServer {
                                 result
                             };
                             socket.write(`${JSON.stringify(response)}\n`);
-                        })
-                        .catch((error: unknown) => {
+                        } catch (error) {
                             if (socket.destroyed) return;
                             const response: RpcResponseMessage = {
                                 type: "rpc_result",
@@ -909,7 +902,8 @@ export class SharedRouterStateServer {
                                 error: errorMessage(error)
                             };
                             socket.write(`${JSON.stringify(response)}\n`);
-                        });
+                        }
+                    })();
                 }
             });
             // A worker that dies mid-reply resets or closes its end; the close
@@ -929,7 +923,7 @@ export class SharedRouterStateServer {
                 }
             });
         });
-        this.closeSocket = await listenOnOwnedUnixSocket(server, this.socketPath);
+        this.closeSocket = await listenOnOwnedIpcEndpoint(server, this.socketPath);
         try {
             this.specializedRecovery ??= new SpecializedTurnRecovery(this.recoveryDirectory, this.managedTurns);
             this.reconcileSpecializedReservations();

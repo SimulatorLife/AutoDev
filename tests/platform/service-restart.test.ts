@@ -72,7 +72,7 @@ type FakeDependencies = ServiceRestartDependencies & {
     state: FakeState;
 };
 
-function dependencies(overrides: Partial<ServiceRestartDependencies> = {}, initial: Partial<FakeState> = {}): FakeDependencies {
+function dependencies(overrides: Partial<ServiceRestartDependencies>, initial: Partial<FakeState> = {}): FakeDependencies {
     const calls: string[] = [];
     const runs: FakeDependencies["runs"] = [];
     const probes: string[] = [];
@@ -170,7 +170,7 @@ async function captureStderr<T>(run: () => Promise<T>): Promise<[T, string]> {
 }
 
 test("a supervised restart reloads each service with bootstrap alone and runs no ensure hooks", async () => {
-    const fake = dependencies();
+    const fake = dependencies({});
     const [status, stderr] = await captureStderr(() => restartServices(options(), fake));
     assert.equal(status, 0);
     for (const label of MANAGED_SERVICE_LABELS) {
@@ -221,7 +221,7 @@ test("a crash-looping bridge is reported at once with its log, without holding u
 });
 
 test("the Console is not bootstrapped before the Model Router is serving", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const order: string[] = [];
     let readinessProbes = 0;
     let servingIndex = -1;
@@ -260,7 +260,7 @@ test("the Console is not bootstrapped before the Model Router is serving", async
 });
 
 test("the Usage stack is brought up before the Console is bootstrapped", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const order: string[] = [];
     const consolePlist = `bootstrap:/home/Library/LaunchAgents/${LABEL_AUTODEV_CONSOLE}.plist`;
     const [status] = await captureStderr(() =>
@@ -288,7 +288,7 @@ test("the Usage stack is brought up before the Console is bootstrapped", async (
 });
 
 test("a Usage stack that never serves leaves the Console unbootstrapped", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const bootstrapped: string[] = [];
     const [status, stderr] = await captureStderr(() =>
         restartServices(options({ readyAttempts: 3 }), {
@@ -313,7 +313,7 @@ test("a Usage stack that never serves leaves the Console unbootstrapped", async 
 });
 
 test("a Console that stopped because a backend did not answer is not a crash loop", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options({ readyAttempts: 3, readyDelayMs: 0 }), {
             ...base,
@@ -334,7 +334,7 @@ test("a Console that stopped because a backend did not answer is not a crash loo
 });
 
 test("a Model Router that never serves leaves the Console unbootstrapped", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const bootstrapped: string[] = [];
     const [status, stderr] = await captureStderr(() =>
         restartServices(options({ readyAttempts: 3 }), {
@@ -363,7 +363,7 @@ test("a Model Router that never serves leaves the Console unbootstrapped", async
 });
 
 test("an unready service reads its launchd job only every few attempts", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     let jobReads = 0;
     const [status] = await captureStderr(() =>
         restartServices(options({ readyAttempts: 24 }), {
@@ -385,7 +385,7 @@ test("an unready service reads its launchd job only every few attempts", async (
 });
 
 test("a router that never becomes ready fails the install", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
@@ -397,7 +397,7 @@ test("a router that never becomes ready fails the install", async () => {
 });
 
 test("a router port answered by a process other than the launchd job fails the install", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
@@ -409,7 +409,7 @@ test("a router port answered by a process other than the launchd job fails the i
 });
 
 test("the Console must become healthy on its managed port before install succeeds", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
@@ -439,7 +439,7 @@ test("the Console listener must belong to the freshly loaded LaunchAgent", async
 });
 
 test("an unowned Console listener prevents build publication and service restart", async () => {
-    const base = dependencies();
+    const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
@@ -702,7 +702,7 @@ test("a port held by a process this installer does not own is left alone and fal
 });
 
 test("a label launchd refuses to load is reported and falls back to the ensure hooks", async () => {
-    const fake = dependencies();
+    const fake = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...fake,
@@ -809,7 +809,7 @@ test("a missing launchctl refuses to report a Console restart as successful", as
 test("rebuilds missing Console BUILD_ID before bootstrapping the Console LaunchAgent", async () => {
     let hasBuildId = true;
     let buildCount = 0;
-    const base = dependencies();
+    const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
@@ -841,7 +841,7 @@ test("rebuilds missing Console BUILD_ID before bootstrapping the Console LaunchA
 
 test("refuses to bootstrap the Console when BUILD_ID remains missing after rebuild", async () => {
     let hasBuildId = true;
-    const base = dependencies();
+    const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {
             ...base,
@@ -870,7 +870,7 @@ test("failure log tailing is scoped to output written after reload instead of re
     const errorPath = `/home/.codex/run/${LABEL_AUTODEV_CONSOLE}.err.log`;
     let consoleErrorContent = "run-autodev-console: console/.next/BUILD_ID is missing\nstale earlier error line\n";
     const observedOffsets: Array<number | undefined> = [];
-    const base = dependencies();
+    const base = dependencies({});
     const [status, stderr] = await captureStderr(() =>
         restartServices(options({ readyAttempts: 2 }), {
             ...base,
@@ -932,7 +932,7 @@ test("a KeepAlive service that exits immediately with code 0 fails fast instead 
 });
 
 test("a bootstrapped Router reconciles the publication once its control socket answers", async () => {
-    const fake = dependencies();
+    const fake = dependencies({});
     let attempts = 0;
     const [status, stderr] = await captureStderr(() =>
         restartServices(options(), {

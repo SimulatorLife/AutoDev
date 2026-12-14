@@ -166,7 +166,8 @@ export interface RouterEventRecorderOptions {
 }
 
 export class RouterEventRecorder {
-    private readonly recentEvents: RouterEvent[] = [];
+    private readonly recentEvents: Array<RouterEvent | undefined> = [];
+    private readonly ring = { head: 0, count: 0 };
     // Router identity for each in-flight request. Event call sites know the
     // request id, while the entry point knows both the raw Codex thread and its
     // canonical activity subject. Bounded, oldest first.
@@ -195,15 +196,36 @@ export class RouterEventRecorder {
     }
 
     get length(): number {
-        return this.recentEvents.length;
+        return this.ring.count;
     }
 
     getRecentEvents(isReversed = false): RouterEvent[] {
-        return isReversed ? [...this.recentEvents].reverse() : [...this.recentEvents];
+        const result: RouterEvent[] = [];
+        if (this.ring.count === 0) return result;
+        const firstCount = Math.min(this.ring.count, this.maxRecentEvents - this.ring.head);
+        const secondCount = this.ring.count - firstCount;
+        if (isReversed) {
+            for (let index = secondCount - 1; index >= 0; index -= 1) {
+                result.push(this.recentEvents[index]!);
+            }
+            for (let index = this.ring.head + firstCount - 1; index >= this.ring.head; index -= 1) {
+                result.push(this.recentEvents[index]!);
+            }
+        } else {
+            for (let index = this.ring.head; index < this.ring.head + firstCount; index += 1) {
+                result.push(this.recentEvents[index]!);
+            }
+            for (let index = 0; index < secondCount; index += 1) {
+                result.push(this.recentEvents[index]!);
+            }
+        }
+        return result;
     }
 
     clear(): void {
         this.recentEvents.length = 0;
+        this.ring.head = 0;
+        this.ring.count = 0;
         this.requestIdentities.clear();
     }
 
@@ -218,7 +240,9 @@ export class RouterEventRecorder {
                 const { clientSurface: _discarded, ...rest } = event;
                 return rest as RouterEvent;
             });
-        this.recentEvents.push(...valid.slice(-this.maxRecentEvents));
+        const kept = valid.slice(-this.maxRecentEvents);
+        this.recentEvents.push(...kept);
+        this.ring.count = kept.length;
     }
 
     noteRequestIdentity(requestId: string, thread: string | null, activitySubject: string, clientSurface: ClientSurface | null = null): void {
@@ -289,10 +313,7 @@ export class RouterEventRecorder {
             droppedReasoningItems: input.droppedReasoningItems ?? 0
         };
 
-        this.recentEvents.push(event);
-        while (this.recentEvents.length > this.maxRecentEvents) {
-            this.recentEvents.shift();
-        }
+        pushRecentEvent(this.recentEvents, this.maxRecentEvents, event, this.ring);
 
         if (this.onEventListener) {
             try {
@@ -313,6 +334,23 @@ export class RouterEventRecorder {
         }
 
         return event;
+    }
+}
+
+function pushRecentEvent(
+    recentEvents: Array<RouterEvent | undefined>,
+    maxRecentEvents: number,
+    event: RouterEvent,
+    state: { head: number; count: number }
+): void {
+    if (state.count < maxRecentEvents) {
+        let slot = state.head + state.count;
+        if (slot >= maxRecentEvents) slot -= maxRecentEvents;
+        recentEvents[slot] = event;
+        state.count += 1;
+    } else {
+        recentEvents[state.head] = event;
+        state.head = state.head + 1 < maxRecentEvents ? state.head + 1 : 0;
     }
 }
 

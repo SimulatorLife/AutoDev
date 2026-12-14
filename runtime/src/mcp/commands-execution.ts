@@ -875,7 +875,7 @@ export async function runApprovedCommand(
         const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
         supervisorStderr = (supervisorStderr + text).slice(0, 1024);
     });
-    return new Promise<CommandResult>((resolve) => {
+    const result = await new Promise<CommandResult>((resolve) => {
         let isFinished = false;
         let isStartedCommand = false;
         let isRecordingFailed = false;
@@ -1035,4 +1035,5 @@ export async function runApprovedCommand(
             arm(SUPERVISOR_GRACE_MS);
         }
     });
+    return result;
 }

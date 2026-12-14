@@ -1,4 +1,7 @@
+import type { z } from "zod";
+
 import type { AgentRole } from "../agents/types.ts";
+import type { workspaceCatalogStatusSchema, workspaceConfigHealthSchema, workspaceRuntimeAvailabilitySchema } from "../control-api/workspaces.ts";
 
 export type WorkspaceKind = "github" | "local";
 export type WorkspaceVisibility = "public" | "private" | "local";
@@ -32,7 +35,7 @@ export function isGithubWorkspace(workspace: Pick<WorkspaceEntry, "kind">): bool
     return workspaceKind(workspace) === "github";
 }
 
-export type WorkspaceCatalogStatus = "valid" | "invalid" | "unavailable";
+export type WorkspaceCatalogStatus = z.infer<typeof workspaceCatalogStatusSchema>;
 
 /**
 Whether one workspace's canonical configuration entry is usable.
@@ -43,15 +46,7 @@ one meaning is judgeable -- a role scope that names a role AutoDev does not
 define. Such an entry parses, the catalog reports "valid", and the scope
 silently excludes every agent that could ever work in the workspace.
 */
-export type WorkspaceConfigHealth =
-    | { readonly status: "configured" }
-    | {
-          readonly status: "invalid-role-scope";
-          /**
-      The scope names that no configured role answers to.
-      */
-          readonly unknownRoles: readonly string[];
-      };
+export type WorkspaceConfigHealth = z.infer<typeof workspaceConfigHealthSchema>;
 
 /**
 What the runtime currently reports for one workspace.
@@ -64,7 +59,7 @@ distinction the Agents and Providers surfaces make, and it is the only
 honest one: an idle workspace and an unobserved workspace are different
 facts.
 */
-export type WorkspaceRuntimeAvailability = { readonly status: "not-observed" } | { readonly status: "observed"; readonly liveAgents: number };
+export type WorkspaceRuntimeAvailability = z.infer<typeof workspaceRuntimeAvailabilitySchema>;
 
 export interface WorkspaceAttribution {
     readonly workspace: string;

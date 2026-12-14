@@ -14,7 +14,6 @@ export * from "./artifacts.ts";
 export * from "./batch-run.ts";
 export * from "./benchmark.ts";
 export * from "./branching.ts";
-export * from "./build-identity.ts";
 export * from "./cadence.ts";
 export * from "./canonical-json.ts";
 export * from "./cohort-standardization.ts";

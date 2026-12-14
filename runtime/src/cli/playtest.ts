@@ -20,6 +20,7 @@ import {
     assertPlaytestObservationContract,
     expandPlaytestRegistry,
     isGenericPlaytestAdapter,
+    isRecord,
     type PlaytestAdapterBinding,
     type PlaytestJsonSchema,
     type PlaytestObservationContract,
@@ -126,10 +127,6 @@ function writeErrorLine(message: string): void {
     process.stderr.write(`${message}\n`);
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function sectionName(subsection: PlaytestSubsection): string {
     return `${PLAYTESTS_WORKSPACE_SECTION}.${subsection}`;
 }
@@ -153,7 +150,7 @@ function readPlaytestDocument(checkoutRoot: string): PlaytestDocument {
     }
     const playtest = document.value[PLAYTESTS_WORKSPACE_SECTION];
     if (playtest === undefined) return { ok: true, playtest: null };
-    if (!isPlainRecord(playtest)) {
+    if (!isRecord(playtest)) {
         return {
             ok: false,
             problem: {
@@ -238,9 +235,9 @@ function checkGameConfig(value: unknown, problems: PlaytestCheckProblem[]): void
             message: `${section} is not a valid playtest configuration: ${errorMessage(error)}`
         });
     }
-    const config = isPlainRecord(value) ? value : {};
+    const config = isRecord(value) ? value : {};
     const adapter = config.adapter;
-    const command = isPlainRecord(adapter) && Array.isArray(adapter.command) ? (adapter.command as unknown[]) : null;
+    const command = isRecord(adapter) && Array.isArray(adapter.command) ? (adapter.command as unknown[]) : null;
     if (command !== null && command.every((entry) => typeof entry === "string") && !isGenericPlaytestAdapter(command as string[])) {
         problems.push({
             severity: "error",
@@ -332,7 +329,7 @@ function checkObservationContract(
 function checkMetricRegistry(value: unknown, problems: PlaytestCheckProblem[]): void {
     if (value === undefined) return;
     const section = sectionName("rubric");
-    if (!isPlainRecord(value) || value.schemaVersion !== 2 || !Array.isArray(value.metricDefinitions)) {
+    if (!isRecord(value) || value.schemaVersion !== 2 || !Array.isArray(value.metricDefinitions)) {
         problems.push({
             severity: "error",
             code: "invalid-rubric",
@@ -363,7 +360,7 @@ function checkMetricRegistry(value: unknown, problems: PlaytestCheckProblem[]): 
 }
 
 function checkConformanceFixture(value: unknown, problems: PlaytestCheckProblem[]): void {
-    if (value === undefined || value === null || isPlainRecord(value)) return;
+    if (value === undefined || value === null || isRecord(value)) return;
     const section = sectionName("conformance");
     problems.push({ severity: "error", code: "invalid-conformance", section, message: `${section} must be an object or null.` });
 }
@@ -406,7 +403,7 @@ function checkBenchmarkDigests(
 ): void {
     const benchmark = playtest.benchmark;
     const digests = derivedDigests(playtest, binding);
-    if (digests === null || !isPlainRecord(benchmark)) return;
+    if (digests === null || !isRecord(benchmark)) return;
     const section = sectionName("benchmark");
     const expected = Object.entries(derivedBenchmarkDigests(digests));
     for (const [field, value] of expected) {
@@ -461,7 +458,7 @@ export function writePlaytestHashes(checkoutRoot: string): PlaytestCheckReport {
     }
 
     const digests = derivedDigests(playtest, binding);
-    if (digests !== null && isPlainRecord(playtest.benchmark)) {
+    if (digests !== null && isRecord(playtest.benchmark)) {
         const { contentHash: _previous, ...content } = playtest.benchmark;
         const derived = derivedBenchmarkDigests(digests);
         const contentHash = playtestBenchmarkContentHash({ ...content, ...derived } as never);

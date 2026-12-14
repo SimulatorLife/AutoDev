@@ -38,12 +38,12 @@ async function readOperationRequest(input: RequestInfo | URL, init?: RequestInit
     };
 }
 
-function launchRequest(assignments: readonly unknown[], requestId = "console-run-request-1"): Record<string, unknown> {
+function launchRequest(assignments: readonly unknown[]): Record<string, unknown> {
     return {
         schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,
         mode: "adapter-accelerated",
         workspaceId: WORKSPACE_ID,
-        requestId,
+        requestId: "console-run-request-1",
         capabilityRevision: "a".repeat(64),
         operation: { kind: "batch", assignments }
     };

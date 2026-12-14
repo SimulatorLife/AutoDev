@@ -19,7 +19,7 @@ function envelope(): Record<string, unknown> {
         actorVerified: true,
         actorRole: "operator",
         action: "patch_provider_role",
-        resource: "/control/providers/claude/roles/orchestrator",
+        resource: "provider/claude/roles/orchestrator",
         outcome: "ok",
         changes: { enabled: false, previous: true },
         desiredGeneration: "orchestrator:enabled=false",

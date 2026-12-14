@@ -2,9 +2,23 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 
-import { resolveXacpxOrchestrationSocketPath, resolveXacpxPublicSocketPath } from "../src/shared/xacpx-socket-path.ts";
+import {
+    isWindowsNamedPipePath,
+    resolveXacpxOrchestrationSocketPath,
+    resolveXacpxPublicSocketPath,
+    resolveXacpxWorkerSocketPath
+} from "../src/shared/xacpx-socket-path.ts";
 
 const CANONICAL_SOCKET = path.join("/codex-home", "run", "xacpx-orchestration.sock");
+function assertDefaultEndpoint(endpoint: string): void {
+    if (process.platform === "win32") {
+        assert.equal(isWindowsNamedPipePath(endpoint), false);
+        assert.ok(endpoint.endsWith("xacpx-orchestration.sock"));
+    } else {
+        assert.equal(isWindowsNamedPipePath(endpoint), false);
+        assert.equal(endpoint, CANONICAL_SOCKET);
+    }
+}
 
 test("a generation worker reaches the orchestration over its own private socket", () => {
     const workerSocket = path.join("/codex-home", "run", "router-ingress", "xacpx-src-abc.sock");
@@ -20,9 +34,32 @@ test("a generation worker reaches the orchestration over its own private socket"
 
 test("the ownership sentinel is never returned as a socket path", () => {
     const environment = { CODEX_HOME: "/codex-home", HOME: "/home/user", AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none" };
-    assert.notEqual(resolveXacpxOrchestrationSocketPath(undefined, environment), "none");
-    assert.notEqual(resolveXacpxPublicSocketPath(undefined, environment), "none");
-    assert.equal(resolveXacpxOrchestrationSocketPath(undefined, environment), CANONICAL_SOCKET);
+    const orchestrationEndpoint = resolveXacpxOrchestrationSocketPath(undefined, environment);
+    const publicEndpoint = resolveXacpxPublicSocketPath(undefined, environment);
+    assert.notEqual(orchestrationEndpoint, "none");
+    assert.notEqual(publicEndpoint, "none");
+    assert.equal(orchestrationEndpoint, publicEndpoint);
+    assertDefaultEndpoint(orchestrationEndpoint);
+});
+
+test("the Windows default stays off named pipes until a secure ACL API is available", () => {
+    const codexHome = process.platform === "win32" ? "C:\\Users\\runner\\.codex" : "/codex-home";
+    const environment = { CODEX_HOME: codexHome, HOME: "/home/user" };
+    const endpoint = resolveXacpxOrchestrationSocketPath(undefined, environment);
+
+    if (process.platform === "win32") {
+        assert.equal(isWindowsNamedPipePath(endpoint), false);
+        assert.ok(endpoint.endsWith("xacpx-orchestration.sock"));
+        assert.equal(resolveXacpxOrchestrationSocketPath(undefined, environment), endpoint);
+        assert.equal(resolveXacpxPublicSocketPath(undefined, environment), endpoint);
+        assert.notEqual(
+            resolveXacpxOrchestrationSocketPath(undefined, {
+                ...environment,
+                CODEX_HOME: path.join(codexHome, "another-home")
+            }),
+            endpoint
+        );
+    }
 });
 
 test("the public endpoint is the canonical socket even inside a generation worker", () => {
@@ -32,7 +69,22 @@ test("the public endpoint is the canonical socket even inside a generation worke
         AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
         AUTODEV_WORKER_XACPX_SOCKET: path.join("/codex-home", "run", "router-ingress", "xacpx-src-abc.sock")
     };
-    assert.equal(resolveXacpxPublicSocketPath(undefined, environment), CANONICAL_SOCKET);
+    const endpoint = resolveXacpxPublicSocketPath(undefined, environment);
+    assert.notEqual(endpoint, environment.AUTODEV_WORKER_XACPX_SOCKET);
+    assertDefaultEndpoint(endpoint);
+});
+
+test("generation workers retain Unix sockets while Windows supervisor paths remain filesystem based", () => {
+    const unixControlSocket = path.join("/codex-home", "run", "control.sock");
+    const unixWorkerSocket = resolveXacpxWorkerSocketPath(unixControlSocket, "generation-a", "darwin");
+    assert.equal(unixWorkerSocket, path.join(path.dirname(unixControlSocket), "xacpx-generation-a.sock"));
+
+    const windowsControlSocket = "C:\\codex-home\\run\\control.sock";
+    const windowsWorkerSocket = resolveXacpxWorkerSocketPath(windowsControlSocket, "generation-a", "win32");
+    assert.equal(windowsWorkerSocket, path.win32.join(path.win32.dirname(windowsControlSocket), "xacpx-generation-a.sock"));
+    assert.equal(isWindowsNamedPipePath(windowsWorkerSocket, "win32"), false);
+    assert.equal(isWindowsNamedPipePath("\\\\?\\pipe\\autodev-xacpx-test", "win32"), true);
+    assert.equal(isWindowsNamedPipePath("\\\\.\\PIPE\\autodev-xacpx-test", "win32"), true);
 });
 
 test("an explicitly configured endpoint wins over the worker private socket", () => {
@@ -53,5 +105,5 @@ test("an empty worker socket leaves the canonical endpoint in place", () => {
         AUTODEV_XACPX_ORCHESTRATION_SOCKET: "none",
         AUTODEV_WORKER_XACPX_SOCKET: ""
     };
-    assert.equal(resolveXacpxOrchestrationSocketPath(undefined, environment), CANONICAL_SOCKET);
+    assertDefaultEndpoint(resolveXacpxOrchestrationSocketPath(undefined, environment));
 });

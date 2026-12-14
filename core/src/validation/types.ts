@@ -1,3 +1,7 @@
+import type { z } from "zod";
+
+import type { ruleSyncValidationIssueSchema } from "../control-api/shared.ts";
+
 /**
 One reason a canonical source cannot be applied.
 
@@ -15,7 +19,4 @@ It sat in the MCP module while only that module produced one; the hook
 loader produces one too, and borrowing the MCP module's copy for it would
 make the hooks depend on the MCPs for a type that is about neither.
 */
-export interface RuleSyncValidationIssue {
-    readonly location: string;
-    readonly message: string;
-}
+export type RuleSyncValidationIssue = z.infer<typeof ruleSyncValidationIssueSchema>;

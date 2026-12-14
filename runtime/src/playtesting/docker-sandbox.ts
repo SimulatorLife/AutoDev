@@ -792,18 +792,44 @@ export function scanAndValidateStagingDirectory(
     return artifacts;
 }
 
-function appendTailLines(tail: string[], chunk: Buffer | string): void {
-    const string_ = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-    const lines = string_.split(LINE_SPLIT_PATTERN);
-    for (const line of lines) {
-        if (line.length === 0) {
-            continue;
-        }
+class LineTailBuffer {
+    private readonly slots: Array<string | undefined> = [];
+    private head = 0;
+    private count = 0;
 
-        tail.push(line.slice(0, MAX_TAIL_CHARS_PER_LINE));
-        if (tail.length > MAX_TAIL_LINES) {
-            tail.shift();
+    append(chunk: Buffer | string): void {
+        const string_ = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        const lines = string_.split(LINE_SPLIT_PATTERN);
+        for (const line of lines) {
+            if (line.length === 0) {
+                continue;
+            }
+
+            const bounded = line.slice(0, MAX_TAIL_CHARS_PER_LINE);
+            if (this.count < MAX_TAIL_LINES) {
+                let slot = this.head + this.count;
+                if (slot >= MAX_TAIL_LINES) slot -= MAX_TAIL_LINES;
+                this.slots[slot] = bounded;
+                this.count += 1;
+            } else {
+                this.slots[this.head] = bounded;
+                this.head = this.head + 1 < MAX_TAIL_LINES ? this.head + 1 : 0;
+            }
         }
+    }
+
+    toArray(): string[] {
+        if (this.count === 0) return [];
+        const firstCount = Math.min(this.count, MAX_TAIL_LINES - this.head);
+        const secondCount = this.count - firstCount;
+        const result: string[] = [];
+        for (let index = this.head; index < this.head + firstCount; index += 1) {
+            result.push(this.slots[index]!);
+        }
+        for (let index = 0; index < secondCount; index += 1) {
+            result.push(this.slots[index]!);
+        }
+        return result;
     }
 }
 
@@ -1085,8 +1111,8 @@ export async function launchPlaytestSandbox(
     let stagingDirectory: string | null = null;
     let stagedArtifacts: readonly StagedPlaytestArtifact[] = [];
 
-    const stdoutTail: string[] = [];
-    const stderrTail: string[] = [];
+    const stdoutTail = new LineTailBuffer();
+    const stderrTail = new LineTailBuffer();
     let totalStdoutBytes = 0;
     let totalStderrBytes = 0;
     const maxOutputBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
@@ -1147,7 +1173,7 @@ export async function launchPlaytestSandbox(
     if (child.stdout) {
         child.stdout.on("data", (chunk: Buffer) => {
             totalStdoutBytes += chunk.length;
-            appendTailLines(stdoutTail, chunk);
+            stdoutTail.append(chunk);
             if (totalStdoutBytes + totalStderrBytes > maxOutputBytes) {
                 isOutputLimitExceeded = true;
                 stdoutStream.destroy();
@@ -1167,7 +1193,7 @@ export async function launchPlaytestSandbox(
     if (child.stderr) {
         child.stderr.on("data", (chunk: Buffer) => {
             totalStderrBytes += chunk.length;
-            appendTailLines(stderrTail, chunk);
+            stderrTail.append(chunk);
             if (totalStdoutBytes + totalStderrBytes > maxOutputBytes) {
                 isOutputLimitExceeded = true;
                 stderrStream.destroy();
@@ -1211,7 +1237,7 @@ export async function launchPlaytestSandbox(
         exitCause = {
             code,
             signal,
-            stderrTail: [...stderrTail]
+            stderrTail: stderrTail.toArray()
         };
         for (const listener of exitListeners) {
             try {
@@ -1231,8 +1257,8 @@ export async function launchPlaytestSandbox(
             signal,
             wallTimeMs,
             maxOutputBytes,
-            stdoutTail: [...stdoutTail],
-            stderrTail: [...stderrTail],
+            stdoutTail: stdoutTail.toArray(),
+            stderrTail: stderrTail.toArray(),
             stagedArtifacts
         });
 
@@ -1249,8 +1275,8 @@ export async function launchPlaytestSandbox(
             timedOut: false,
             cancelled: false,
             durationMs: Math.max(0, nowFunction() - startTime),
-            stdoutTail: [...stdoutTail],
-            stderrTail: [...stderrTail],
+            stdoutTail: stdoutTail.toArray(),
+            stderrTail: stderrTail.toArray(),
             stagingDirectory,
             artifacts: stagedArtifacts
         });

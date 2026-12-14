@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CallToolResultSchema, type ContentBlock } from "@modelcontextprotocol/sdk/types.js";
+import { CONTROL_API_RUNTIME_SCHEMA_ID, controlApiRuntimeResponseSchema } from "@simulatorlife/autodev-core";
 
 import {
     chatgptPoolServerKey,
@@ -30,10 +32,16 @@ import { resolveSupergateway } from "../src/platform/mcp-gateway-service.ts";
 import { materializeRuntimeDependencyClosure } from "../src/platform/runtime-dependency-closure.ts";
 import { runtimeTarget } from "../src/platform/runtime-files.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
-import { MCP_SERVER_AUTODEV, MCP_SERVER_FILESYSTEM } from "../src/shared/tool-names.ts";
+import { MCP_SERVER_AUTODEV, MCP_SERVER_CONTEXT7 } from "../src/shared/tool-names.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RUNTIME_ROOT = fileURLToPath(new URL("..", import.meta.url));
+/**
+The canonical read-only operation the production AutoDev MCP exposes. It is
+source-backed, so executing it proves the entrypoint runs its real operation
+handlers rather than only advertising an inventory.
+*/
+const CANONICAL_RUNTIME_STATUS_OPERATION = "get-runtime-status";
 
 function temporaryFixtureRoot(prefix: string): string {
     const directory = mkdtempSync(path.join(tmpdir(), prefix));
@@ -104,19 +112,50 @@ async function verifyStagedAutoDevelopmentInventory(
     transport.stderr?.on("data", (chunk: Buffer | string) => {
         stderr = (stderr + String(chunk)).slice(-MCP_STARTUP_STDERR_LIMIT);
     });
+    let listedTools: string[] = [];
     try {
-        await client.connect(transport, { timeout: 20_000 });
-        const listed = await client.listTools();
-        assert.deepEqual(
-            listed.tools.map((tool) => tool.name).filter((name) => expectedTools.includes(name)),
-            expectedTools,
-            "the staged AutoDev MCP entrypoint must list its complete approved inventory"
+        try {
+            await client.connect(transport, { timeout: 20_000 });
+            const listed = await client.listTools();
+            listedTools = listed.tools.map((tool) => tool.name);
+            assert.deepEqual(
+                listedTools.filter((name) => expectedTools.includes(name)),
+                expectedTools,
+                "the staged AutoDev MCP entrypoint must list its complete approved inventory"
+            );
+        } catch (error) {
+            const name = error instanceof Error ? error.name : "UnknownError";
+            const diagnostic = classifyMcpBackendStartupFailure(stderr);
+            // Do not attach raw child or transport error messages to startup diagnostics.
+            assert.fail(`The staged AutoDev MCP entrypoint failed its stdio inventory check (${name}): ${diagnostic}`);
+        }
+        assert.ok(
+            listedTools.includes(CANONICAL_RUNTIME_STATUS_OPERATION),
+            `the staged AutoDev MCP entrypoint must expose the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read`
         );
-    } catch (error) {
-        const name = error instanceof Error ? error.name : "UnknownError";
-        const diagnostic = classifyMcpBackendStartupFailure(stderr);
-        // Do not attach raw child or transport error messages to startup diagnostics.
-        assert.fail(`The staged AutoDev MCP entrypoint failed its stdio inventory check (${name}): ${diagnostic}`);
+        const canonicalRead = CallToolResultSchema.parse(
+            await client.callTool({
+                name: CANONICAL_RUNTIME_STATUS_OPERATION,
+                arguments: {}
+            })
+        );
+        assert.notEqual(
+            canonicalRead.isError,
+            true,
+            `the staged AutoDev MCP entrypoint must execute the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read`
+        );
+        const canonicalData = canonicalRead.structuredContent;
+        assert.ok(canonicalData, `the canonical ${CANONICAL_RUNTIME_STATUS_OPERATION} read must return structured operation data`);
+        const canonicalStatus = controlApiRuntimeResponseSchema.parse(canonicalData);
+        assert.equal(canonicalStatus.schema, CONTROL_API_RUNTIME_SCHEMA_ID, "the canonical read must return the canonical Runtime status envelope");
+        assert.deepEqual(canonicalData, canonicalStatus, "the canonical read must return exactly the canonical Runtime status data");
+        const canonicalText = canonicalRead.content.find((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text");
+        assert.ok(canonicalText, "the canonical read must return a text block");
+        assert.deepEqual(
+            JSON.parse(canonicalText.text),
+            canonicalData,
+            "the canonical text envelope and the structured content must carry the same data"
+        );
     } finally {
         await Promise.allSettled([client.close(), transport.close()]);
     }
@@ -137,15 +176,15 @@ createInterface({input: process.stdin}).on("line", (line) => {
     if (request.id === undefined) return;
     const result = request.method === "initialize"
         ? { protocolVersion: request.params.protocolVersion, capabilities: {tools:{}}, serverInfo: {name:"fixture", version:"1"} }
-        : { tools: [{ name:"read_text_file", inputSchema:{type:"object"} }] };
+        : { tools: [{ name:"search_docs", inputSchema:{type:"object"} }] };
     process.stdout.write(JSON.stringify({jsonrpc:"2.0", id:request.id, result}) + "\n");
 });
 `
     );
-    const grants = { [MCP_SERVER_AUTODEV]: ["list-model-providers"], [MCP_SERVER_FILESYSTEM]: ["read_text_file"] };
+    const grants = { [MCP_SERVER_AUTODEV]: ["list-model-providers"], [MCP_SERVER_CONTEXT7]: ["search_docs"] };
     const catalogue = {
         [MCP_SERVER_AUTODEV]: { command: process.execPath, args: [failedScript] },
-        [MCP_SERVER_FILESYSTEM]: { command: process.execPath, args: [healthyScript] }
+        [MCP_SERVER_CONTEXT7]: { command: process.execPath, args: [healthyScript] }
     };
     const role = "orchestrator";
     const configPath = path.join(root, "supergateway.json");

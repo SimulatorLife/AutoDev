@@ -52,6 +52,7 @@ import {
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
+    CONTROL_API_WORKSPACES_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
@@ -2373,7 +2374,7 @@ export function createAutoDevelopmentCli({
         });
 
     operationsTaskEvidence
-        .command("list-workspace-catalog", {
+        .command(CONTROL_API_WORKSPACES_OPERATION_NAME, {
             description: "Read the canonical workspace catalog with configuration health, runtime observations and reconciliation history.",
             options: z.object({}).strict(),
             output: controlApiWorkspacesResponseSchema,

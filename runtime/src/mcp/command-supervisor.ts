@@ -73,6 +73,7 @@ class BoundedOutputCollector {
     private headChunks: Buffer[] = [];
     private headBytes = 0;
     private tailChunks: Buffer[] = [];
+    private tailHead = 0;
     private tailBytes = 0;
     private totalBytesCount = 0;
     private lastWriteMs: number | null = null;
@@ -87,22 +88,26 @@ class BoundedOutputCollector {
     private pushTail(chunk: Buffer): void {
         if (chunk.length >= OUTPUT_TAIL_BYTES) {
             this.tailChunks = [Buffer.from(chunk.subarray(chunk.length - OUTPUT_TAIL_BYTES))];
+            this.tailHead = 0;
             this.tailBytes = OUTPUT_TAIL_BYTES;
             return;
         }
         this.tailChunks.push(chunk);
         this.tailBytes += chunk.length;
-        while (this.tailBytes > OUTPUT_TAIL_BYTES && this.tailChunks.length > 0) {
+        while (this.tailBytes > OUTPUT_TAIL_BYTES && this.tailHead < this.tailChunks.length) {
             const excess = this.tailBytes - OUTPUT_TAIL_BYTES;
-            const first = this.tailChunks[0]!;
+            const first = this.tailChunks[this.tailHead]!;
             if (first.length <= excess) {
-                this.tailChunks.shift();
+                this.tailHead += 1;
                 this.tailBytes -= first.length;
             } else {
-                this.tailChunks[0] = first.subarray(excess);
+                this.tailChunks[this.tailHead] = first.subarray(excess);
                 this.tailBytes -= excess;
             }
         }
+        if (this.tailHead < 64 || this.tailHead * 2 < this.tailChunks.length) return;
+        this.tailChunks = this.tailChunks.slice(this.tailHead);
+        this.tailHead = 0;
     }
 
     get truncated(): boolean {
@@ -118,7 +123,7 @@ class BoundedOutputCollector {
     }
 
     tailPreview(maxBytes = PROGRESS_TAIL_PREVIEW_BYTES): string {
-        const source = this.overflowed ? this.tailChunks : this.headChunks;
+        const source = this.overflowed ? (this.tailHead === 0 ? this.tailChunks : this.tailChunks.slice(this.tailHead)) : this.headChunks;
         const sourceBytes = this.overflowed ? this.tailBytes : this.headBytes;
         if (sourceBytes === 0) return "";
         const combined = Buffer.concat(source, sourceBytes);

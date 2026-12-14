@@ -56,9 +56,24 @@ export interface LiveFeedRecordInput extends LiveFeedFields {
     timestamp?: string | null | undefined;
 }
 
+const RECORDED_TEXT_KEYS = [
+    "requestId",
+    "provider",
+    "model",
+    "role",
+    "workspace",
+    "name",
+    "server",
+    "source",
+    "tool",
+    "skill",
+    "hook",
+    "handlerType"
+] as const;
+
 const PRESERVED_SCALAR_KEYS = ["phase", "outcome", "status", "failureClass", "denialReason", "spawnFailureReason"] as const;
 
-const PRESERVED_TEXT_KEYS = ["agent", "name", "server", "source", "tool", "skill", "hook", "handlerType"] as const;
+const LIVE_FEED_CATEGORY_SET = new Set<string>(LIVE_FEED_CATEGORIES);
 
 function safeText(value: unknown, fallback: string): string {
     if (typeof value !== "string" || !value.trim()) return fallback;
@@ -88,50 +103,91 @@ producers can iterate without copying the literal list.
 */
 export const LIVE_FEED_NUMERIC_KEYS = ["durationMs", "durationSeconds"] as const;
 
+function cloneLiveFeedSlot(
+    events: Array<LiveFeedEvent | undefined>,
+    agents: Array<string | undefined>,
+    slot: number,
+    shouldIncludeAgentCorrelation: boolean
+): LiveFeedEvent {
+    const event = events[slot]!;
+    if (!shouldIncludeAgentCorrelation) return { ...event };
+    const agent = agents[slot];
+    return agent === undefined ? { ...event } : { ...event, agent };
+}
+
 export class LiveFeedRecorder {
-    private readonly events: LiveFeedEvent[] = [];
+    private readonly events: Array<LiveFeedEvent | undefined> = [];
+    private readonly agents: Array<string | undefined> = [];
     private readonly maxEvents: number;
+    private head = 0;
+    private count = 0;
 
     constructor(maxEvents = 500) {
         this.maxEvents = Number.isFinite(maxEvents) && maxEvents > 0 ? Math.floor(maxEvents) : 500;
     }
 
     record(input: LiveFeedRecordInput): LiveFeedEvent {
-        const event: LiveFeedEvent = {
+        const publicEvent: LiveFeedEvent = {
             timestamp: typeof input.timestamp === "string" && input.timestamp ? input.timestamp : new Date().toISOString(),
             category: input.category,
             type: safeText(input.type, "event"),
             summary: safeText(input.summary, "Live telemetry event")
         };
-        for (const key of ["requestId", "provider", "model", "role", "workspace"] as const) {
+        for (const key of RECORDED_TEXT_KEYS) {
             const value = optionalText(input[key]);
-            if (value !== null) event[key] = value;
-        }
-        for (const key of PRESERVED_TEXT_KEYS) {
-            const value = optionalText(input[key]);
-            if (value !== null) event[key] = value;
+            if (value !== null) publicEvent[key] = value;
         }
         for (const key of PRESERVED_SCALAR_KEYS) {
             const value = optionalScalar(input[key]);
-            if (value !== null) (event as Record<string, unknown>)[key] = value;
+            if (value !== null) (publicEvent as Record<string, unknown>)[key] = value;
         }
         for (const key of LIVE_FEED_NUMERIC_KEYS) {
             const value = optionalDuration(input[key]);
-            if (value !== null) event[key] = value;
+            if (value !== null) publicEvent[key] = value;
         }
-        this.events.push(event);
-        while (this.events.length > this.maxEvents) this.events.shift();
-        return event;
+        const agent = optionalText(input.agent) ?? undefined;
+        let slot: number;
+        if (this.count < this.maxEvents) {
+            slot = this.head + this.count;
+            if (slot >= this.maxEvents) slot -= this.maxEvents;
+            this.count += 1;
+        } else {
+            slot = this.head;
+            this.head = this.head + 1 < this.maxEvents ? this.head + 1 : 0;
+        }
+        this.events[slot] = publicEvent;
+        this.agents[slot] = agent;
+        return agent === undefined ? publicEvent : { ...publicEvent, agent };
     }
 
     getRecentEvents(isReversed = true, shouldIncludeAgentCorrelation = false): LiveFeedEvent[] {
-        const events = isReversed ? [...this.events].reverse() : [...this.events];
-        if (shouldIncludeAgentCorrelation) return events.map((event) => ({ ...event }));
-        return events.map(({ agent: _agent, ...event }) => event);
+        const result: LiveFeedEvent[] = [];
+        if (this.count === 0) return result;
+        const firstCount = Math.min(this.count, this.maxEvents - this.head);
+        const secondCount = this.count - firstCount;
+        if (isReversed) {
+            for (let index = secondCount - 1; index >= 0; index -= 1) {
+                result.push(cloneLiveFeedSlot(this.events, this.agents, index, shouldIncludeAgentCorrelation));
+            }
+            for (let index = this.head + firstCount - 1; index >= this.head; index -= 1) {
+                result.push(cloneLiveFeedSlot(this.events, this.agents, index, shouldIncludeAgentCorrelation));
+            }
+        } else {
+            for (let index = this.head; index < this.head + firstCount; index += 1) {
+                result.push(cloneLiveFeedSlot(this.events, this.agents, index, shouldIncludeAgentCorrelation));
+            }
+            for (let index = 0; index < secondCount; index += 1) {
+                result.push(cloneLiveFeedSlot(this.events, this.agents, index, shouldIncludeAgentCorrelation));
+            }
+        }
+        return result;
     }
 
     clear(): void {
         this.events.length = 0;
+        this.agents.length = 0;
+        this.head = 0;
+        this.count = 0;
     }
 
     restore(events: unknown[]): void {
@@ -140,7 +196,7 @@ export class LiveFeedRecorder {
         for (const value of events) {
             if (!value || typeof value !== "object") continue;
             const input = value as Record<string, unknown>;
-            if (!LIVE_FEED_CATEGORIES.includes(input.category as LiveFeedCategory)) continue;
+            if (!LIVE_FEED_CATEGORY_SET.has(input.category as string)) continue;
             this.record({
                 ...input,
                 category: input.category as LiveFeedCategory,

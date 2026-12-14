@@ -109,8 +109,34 @@ test("createKeyedSerialQueue reports a failed operation and continues that key",
     const failure = new Error("repository write failed");
 
     await assert.rejects(
-        serialize("finding", async () => { throw failure; }),
+        serialize("finding", async () => {
+            throw failure;
+        }),
         (error) => error === failure
     );
     assert.equal(await serialize("finding", async () => "next revision"), "next revision");
+});
+
+test("createSerialQueue and createKeyedSerialQueue handle synchronous returns and throws", async () => {
+    const serialize = createSerialQueue();
+    const keyed = createKeyedSerialQueue();
+    const boom = new Error("sync failure");
+
+    assert.equal(await serialize(() => "sync ok"), "sync ok");
+    await assert.rejects(
+        serialize(() => {
+            throw boom;
+        }),
+        (error) => error === boom
+    );
+    assert.equal(await serialize(() => "recovered"), "recovered");
+
+    assert.equal(await keyed("k", () => 123), 123);
+    await assert.rejects(
+        keyed("k", () => {
+            throw boom;
+        }),
+        (error) => error === boom
+    );
+    assert.equal(await keyed("k", () => 456), 456);
 });

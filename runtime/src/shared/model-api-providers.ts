@@ -16,6 +16,8 @@ launch support; adding a model-API provider is a `modelApi` block on its
 `config/providers.jsonc` entry.
 */
 
+import { isRecord } from "@simulatorlife/autodev-core";
+
 import type { AcpProviderId } from "./acp-executors.ts";
 
 /**
@@ -72,10 +74,6 @@ operator has not chosen one.
 export const MODEL_API_HOSTS: readonly ModelApiHost[] = Object.freeze([
     Object.freeze({ id: "mcode", label: "MiniMax Code", executor: "mcode", apis: Object.freeze(["openai-chat"] as const) })
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isPositiveTokenCount(value: unknown): value is number {
     return typeof value === "number" && Number.isSafeInteger(value) && value > 0;

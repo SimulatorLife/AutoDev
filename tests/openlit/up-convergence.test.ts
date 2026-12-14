@@ -111,7 +111,7 @@ case "\${1:-}" in
     fi
     # The Engine reports its platform when the caller asks for it, the way
     # the runner reads it before it builds the image.
-    if [[ "\$*" == *"--format"* ]]; then
+    if [[ "$*" == *"--format"* ]]; then
       printf '%s\\n' "linux/arm64"
     fi
     exit 0

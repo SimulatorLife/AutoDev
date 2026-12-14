@@ -587,6 +587,45 @@ export async function executeOpencliRoleTurn(
 }
 
 /**
+The failure a transport error raises when the role turn never reached the
+browser service.
+*/
+function opencliTransportFailure(
+    signal: AbortSignal | undefined,
+    deadline: AbortSignal,
+    executionId: string | undefined
+): OpencliCommandError {
+    const message = signal?.aborted
+        ? "OpenCLI turn cancelled."
+        : deadline.aborted
+          ? "OpenCLI browser service turn deadline exceeded."
+          : "OpenCLI browser service unavailable; reconcile the installed Runtime.";
+    return new OpencliCommandError(message, signal?.aborted ? "CANCELLED" : "COMMAND_EXEC", null, { settled: false, executionId });
+}
+
+/**
+Whether the browser service refused the turn before it started executing.
+
+The authenticated role endpoint emits these statuses only before executing
+the site command. A 502 or lost response may follow a submitted turn and must
+never be classified as non-start.
+*/
+function isRejectedBeforeStart(
+    response: Response,
+    settled: boolean | undefined,
+    settlementReason: string | null | undefined,
+    reportedExecutionId: string | undefined,
+    requestedExecutionId: string | undefined
+): boolean {
+    if ([400, 401, 403].includes(response.status)) return true;
+    return (
+        settled === true &&
+        settlementReason === "rejected_before_start" &&
+        (!requestedExecutionId || reportedExecutionId === requestedExecutionId)
+    );
+}
+
+/**
 Runtime-side client of the browser owner. No raw argv or arbitrary
 executable is accepted by the service, and no direct spawn fallback exists.
 */
@@ -672,18 +711,7 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
             signal: requestSignal
         });
     } catch {
-        return recoverFromAuthority(
-            new OpencliCommandError(
-                signal?.aborted
-                    ? "OpenCLI turn cancelled."
-                    : deadline.aborted
-                      ? "OpenCLI browser service turn deadline exceeded."
-                      : "OpenCLI browser service unavailable; reconcile the installed Runtime.",
-                signal?.aborted ? "CANCELLED" : "COMMAND_EXEC",
-                null,
-                { settled: false, executionId: body.executionId }
-            )
-        );
+        return recoverFromAuthority(opencliTransportFailure(signal, deadline, body.executionId));
     }
     const bodyResult: unknown = await readJsonOrNull(response);
     const parsed = responseSchema.safeParse(bodyResult);
@@ -698,14 +726,14 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
     if (!parsed.data.ok) {
         const error = parsed.data.error;
         const executionId = parsed.data.executionId ?? body.executionId;
-        // The authenticated role endpoint emits these statuses only before
-        // executing the site command. A 502 or lost response may follow a
-        // submitted turn and must never be classified as non-start.
         if (
-            [400, 401, 403].includes(response.status) ||
-            (parsed.data.settled === true &&
-                parsed.data.settlementReason === "rejected_before_start" &&
-                (!body.executionId || parsed.data.executionId === body.executionId))
+            isRejectedBeforeStart(
+                response,
+                parsed.data.settled,
+                parsed.data.settlementReason,
+                parsed.data.executionId,
+                body.executionId
+            )
         ) {
             throw new OpencliRoleTurnRejected(error.message, error.code, error.exitCode, {
                 settled: true,

@@ -39,7 +39,7 @@ test("the maintained patch series matches the patches on disk, exactly and in or
 });
 
 test("the series is numbered without gaps, so a patch cannot be dropped unnoticed", () => {
-    const ordinals = OPENLIT_PATCH_NAMES.map((name) => Number.parseInt(name.slice(0, 2), 10));
+    const ordinals = OPENLIT_PATCH_NAMES.map((name) => Math.trunc(Number(name.slice(0, 2))));
     assert.deepEqual(
         ordinals,
         Array.from({ length: OPENLIT_PATCH_NAMES.length }, (_, index) => index + 1),

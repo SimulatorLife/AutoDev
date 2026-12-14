@@ -194,6 +194,36 @@ The separators are the shell's own, read outside quotes and outside command
 substitutions: a `|` inside a quoted pattern is a character of the pattern,
 not a pipe between two commands.
 */
+/**
+Read one character inside a quoted string of a command segment.
+
+The quote state and the segment text are returned so the caller can continue
+the scan where the character left it.
+*/
+function readQuotedSegmentCharacter(
+    command: string,
+    index: number,
+    quote: string
+): { readonly character: string; readonly quote: string | null; readonly index: number } {
+    const character = command[index]!;
+    return { character, quote: character === quote ? null : quote, index: index + 1 };
+}
+
+/**
+Read one character of a command substitution.
+
+A substitution is data, not commands: its separators and words belong to the
+substituted text, so the scan continues inside it until it closes.
+*/
+function readCommandSubstitutionCharacter(
+    command: string,
+    index: number,
+    substitutionDepth: number
+): { readonly index: number; readonly substitutionDepth: number } {
+    const isClosing = command[index] === ")";
+    return { index: index + 1, substitutionDepth: isClosing ? substitutionDepth - 1 : substitutionDepth };
+}
+
 export function splitShellSegments(command: string): string[] {
     const masked = maskHeredocBodies(command);
     const segments: string[] = [];
@@ -224,9 +254,10 @@ export function splitShellSegments(command: string): string[] {
             continue;
         }
         if (quote) {
-            current += ch;
-            if (ch === quote) quote = null;
-            index += 1;
+            const step = readQuotedSegmentCharacter(masked, index, quote);
+            current += step.character;
+            quote = step.quote;
+            index = step.index;
             continue;
         }
         if (["'", '"', "`"].includes(ch)) {
@@ -242,9 +273,10 @@ export function splitShellSegments(command: string): string[] {
             continue;
         }
         if (substitutionDepth > 0) {
-            if (ch === ")") substitutionDepth -= 1;
+            const step = readCommandSubstitutionCharacter(masked, index, substitutionDepth);
             current += ch;
-            index += 1;
+            index = step.index;
+            substitutionDepth = step.substitutionDepth;
             continue;
         }
         if (SEGMENT_SEPARATORS.has(ch)) {

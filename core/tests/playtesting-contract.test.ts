@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { z } from "zod";
+
 import {
     CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
@@ -21,7 +23,6 @@ import {
     CONTROL_API_PLAYTESTING_RUN_STARTED_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_RUN_STATUS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
-    CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID,
     controlApiPlaytestingActiveRunsResponseSchema,
     controlApiPlaytestingAnalysesResponseSchema,
     controlApiPlaytestingAnalysisDispatchResponseSchema,
@@ -34,6 +35,7 @@ import {
     controlApiPlaytestingHumanImportResponseSchema,
     controlApiPlaytestingHumanQuarantinesResponseSchema,
     controlApiPlaytestingHumanStudyRegistrationResponseSchema,
+    type ControlApiPlaytestingHumanValidationResponse,
     controlApiPlaytestingHumanValidationResponseSchema,
     controlApiPlaytestingHumanWithdrawalResponseSchema,
     controlApiPlaytestingPageResponseSchema,
@@ -42,8 +44,7 @@ import {
     controlApiPlaytestingRunCancellationResponseSchema,
     controlApiPlaytestingRunRequestLookupResponseSchema,
     controlApiPlaytestingRunStartedResponseSchema,
-    controlApiPlaytestingRunStatusResponseSchema,
-    controlApiPlaytestingWindowResponseSchema
+    controlApiPlaytestingRunStatusResponseSchema
 } from "../src/control-api/playtesting.ts";
 import { playtestEpisodeSchema } from "../src/playtesting/episode-schema.ts";
 import { PLAYTEST_PLAYER_DEBRIEF_SCHEMA } from "../src/playtesting/player-debrief.ts";
@@ -571,21 +572,15 @@ test("playtesting capabilities, analysis, review, page, episode detail, and huma
         }).success,
         true
     );
+});
 
-    assert.equal(
-        controlApiPlaytestingWindowResponseSchema.safeParse({
-            schema: CONTROL_API_PLAYTESTING_WINDOW_SCHEMA_ID,
-            workspaceId: "owner/game",
-            episodeId: "ep-1",
-            artifactId: "trace-1",
-            sha256: "a".repeat(64),
-            mediaType: "application/x-ndjson",
-            startStep: 0,
-            endStep: 10,
-            sourceLineCount: 2,
-            omittedLineCount: 0,
-            entries: [{ step: 0 }]
-        }).success,
-        true
-    );
+type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
+
+const HUMAN_VALIDATION_PARITY: AreMutuallyAssignable<
+    ControlApiPlaytestingHumanValidationResponse,
+    z.infer<typeof controlApiPlaytestingHumanValidationResponseSchema>
+> = true;
+
+test("ControlApiPlaytestingHumanValidationResponse matches its canonical schema", () => {
+    assert.equal(HUMAN_VALIDATION_PARITY, true);
 });

@@ -1,10 +1,11 @@
 import { mkdirSync } from "node:fs";
-import { connect as connectUnixSocket, createServer, type Socket } from "node:net";
+import { connect as connectIpcEndpoint, createServer, type Socket } from "node:net";
 import path from "node:path";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 
-import { listenOnOwnedUnixSocket } from "../shared/unix-socket-ownership.ts";
+import { listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
+import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import {
     isReadOnlyXacpxRpc,
     orchestrationCoordinatorSession,
@@ -273,7 +274,7 @@ export class XacpxOrchestrationSocketRouter {
             return;
         }
 
-        const upstream = connectUnixSocket(workerSocket);
+        const upstream = connectIpcEndpoint(workerSocket);
         this.upstreamSockets.add(upstream);
         let hasSettled = false;
         let wasForwarded = false;
@@ -348,7 +349,7 @@ export class XacpxOrchestrationSocketRouter {
 
     async listen(): Promise<void> {
         if (this.closeSocket) return;
-        mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
+        if (!isWindowsNamedPipePath(this.socketPath)) mkdirSync(path.dirname(this.socketPath), { recursive: true, mode: 0o700 });
         const server = createServer((socket) => {
             // A peer that disconnects or resets while a reply or error is in flight
             // emits EPIPE/ECONNRESET on the accepted socket; absorb it so a dying
@@ -374,7 +375,7 @@ export class XacpxOrchestrationSocketRouter {
                 }
             });
         });
-        this.closeSocket = await listenOnOwnedUnixSocket(server, this.socketPath);
+        this.closeSocket = await listenOnOwnedIpcEndpoint(server, this.socketPath);
     }
 
     async close(): Promise<void> {

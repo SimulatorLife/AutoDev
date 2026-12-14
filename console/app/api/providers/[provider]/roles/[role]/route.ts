@@ -15,15 +15,10 @@ refreshed role value is authoritative.
 import { PROVIDER_ROLES, type ProviderRole, type ProviderRolePriority } from "@simulatorlife/autodev-core";
 import type { NextRequest, NextResponse } from "next/server.js";
 
-import { withControlFailure, withControlRefusal } from "../../../../../../src/lib/control-failure.ts";
 import { isProvidersReturnPath, providersPath } from "../../../../../../src/lib/routes.ts";
-import { readControlApiConfig, updateProviderRouting } from "../../../../../../src/lib/server/control-api.ts";
-import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../src/lib/server/form-mutation.ts";
-import { logMutationRejection, mutationFailure, redirectTo, runtimeRejection } from "../../../../../../src/lib/server/mutation-rejection.ts";
+import { updateProviderRouting } from "../../../../../../src/lib/server/control-api.ts";
+import { CONTROL_TARGET_SEGMENT_PATTERN, handleControlFormMutation } from "../../../../../../src/lib/server/form-mutation.ts";
 import { providerMutationRefusalFor } from "../../../../../../src/lib/server/provider-mutation-refusal.ts";
-
-const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-const MAX_FORM_BODY_BYTES = 4096;
 
 const ROUTE = "/api/providers/[provider]/roles/[role]";
 
@@ -58,50 +53,39 @@ function parseReasoningEffort(raw: string | null): string | null {
     return trimmed !== "default" && trimmed.length > 0 ? trimmed : null;
 }
 
-export async function POST(request: NextRequest, context: { params: Promise<{ provider: string; role: string }> }): Promise<NextResponse> {
-    const failed = mutationFailure(ROUTE, providersPath());
-    if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
-
-    const { provider, role } = await context.params;
-    const resource = `providers/${provider}/roles/${role}`;
-    if (!PROVIDER_ID_PATTERN.test(provider) || !isProviderRole(role)) {
-        return failed({ cause: "invalid_target" });
-    }
-
-    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-    if (!form) return failed({ cause: "invalid_body" });
-
-    const returnTo = form.get("returnTo");
-    if (!isProvidersReturnPath(returnTo)) return failed({ cause: "invalid_return_path" });
-    const priority = parsePriority(form.get("priority"));
-    const model = parseModel(form.get("model"));
-    const hasEffort = form.has("reasoningEffort");
-    // Switching model to Auto (null) clears any previously selected model's
-    // effort in the same form submission so the Runtime accepts the reset.
-    const reasoningEffort = hasEffort ? (model === null ? null : parseReasoningEffort(form.get("reasoningEffort"))) : undefined;
-    const validFieldCount = (form.size === 5 && !hasEffort) || (form.size === 6 && hasEffort);
-    if (priority === null || !validFieldCount || form.get("provider") !== provider || form.get("role") !== role) {
-        return failed({ cause: "invalid_fields", resource }, returnTo);
-    }
-
-    const config = readControlApiConfig();
-    if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
-
-    const result = await updateProviderRouting(
-        {
-            provider,
-            scope: role,
-            priority,
-            model,
-            ...(reasoningEffort !== undefined && { reasoningEffort })
+export function POST(request: NextRequest, context: { params: Promise<{ provider: string; role: string }> }): Promise<NextResponse> {
+    return handleControlFormMutation(request, context.params, {
+        route: ROUTE,
+        defaultReturnTo: providersPath(),
+        isReturnPath: isProvidersReturnPath,
+        resolveTarget: ({ provider, role }) =>
+            CONTROL_TARGET_SEGMENT_PATTERN.test(provider) && isProviderRole(role) ? `providers/${provider}/roles/${role}` : null,
+        parseForm: (form, { provider, role }) => {
+            const priority = parsePriority(form.get("priority"));
+            const model = parseModel(form.get("model"));
+            const hasEffort = form.has("reasoningEffort");
+            // Switching model to Auto (null) clears any previously selected model's
+            // effort in the same form submission so the Runtime accepts the reset.
+            const reasoningEffort = hasEffort ? (model === null ? null : parseReasoningEffort(form.get("reasoningEffort"))) : undefined;
+            const validFieldCount = (form.size === 5 && !hasEffort) || (form.size === 6 && hasEffort);
+            if (priority === null || !validFieldCount || form.get("provider") !== provider || form.get("role") !== role) {
+                return { ok: false };
+            }
+            return {
+                ok: true,
+                payload: {
+                    provider,
+                    scope: role as ProviderRole,
+                    priority,
+                    model,
+                    ...(reasoningEffort !== undefined && { reasoningEffort })
+                }
+            };
         },
-        config
-    );
-    if (result.kind === "ok") return redirectTo(returnTo);
-    // The Runtime's code says why it declined. Carrying the reason keeps the
-    // notice from claiming only "could not be confirmed" when the Runtime named
-    // the refusal, which is what left the operator with no next move.
-    logMutationRejection({ route: ROUTE, ...runtimeRejection(result), resource });
-    const refusal = providerMutationRefusalFor(result);
-    return redirectTo(refusal === undefined ? withControlFailure(returnTo) : withControlRefusal(returnTo, refusal));
+        execute: updateProviderRouting,
+        // The Runtime's code says why it declined. Carrying the reason keeps the
+        // notice from claiming only "could not be confirmed" when the Runtime named
+        // the refusal, which is what left the operator with no next move.
+        refusalFor: providerMutationRefusalFor
+    });
 }

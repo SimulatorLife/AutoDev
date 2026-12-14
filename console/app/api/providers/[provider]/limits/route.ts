@@ -22,13 +22,10 @@ refreshed provider state is authoritative.
 import type { NextRequest, NextResponse } from "next/server.js";
 
 import { isProvidersReturnPath, providersPath } from "../../../../../src/lib/routes.ts";
-import { readControlApiConfig, updateProviderLimits } from "../../../../../src/lib/server/control-api.ts";
-import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../src/lib/server/form-mutation.ts";
-import { mutationFailure, redirectTo, runtimeRejection } from "../../../../../src/lib/server/mutation-rejection.ts";
+import { updateProviderLimits } from "../../../../../src/lib/server/control-api.ts";
+import { CONTROL_TARGET_SEGMENT_PATTERN, handleControlFormMutation } from "../../../../../src/lib/server/form-mutation.ts";
 
-const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const AGENT_LIMIT_PATTERN = /^\d{1,3}$/u;
-const MAX_FORM_BODY_BYTES = 4096;
 const MAX_AGENT_LIMIT = 999;
 
 /**
@@ -101,40 +98,31 @@ function readOverride(form: URLSearchParams): SubmittedChange {
     return parsed.ok ? { ok: true, next: { [axis]: parsed.value } } : MALFORMED_CHANGE;
 }
 
-export async function POST(request: NextRequest, context: { params: Promise<{ provider: string }> }): Promise<NextResponse> {
-    const failed = mutationFailure(ROUTE, providersPath());
-    if (!isSameOriginMutation(request)) return failed({ cause: "cross_origin" });
-
-    const { provider } = await context.params;
-    if (!PROVIDER_ID_PATTERN.test(provider)) return failed({ cause: "invalid_target" });
-    const resource = `providers/${provider}/limits`;
-
-    const form = await readStrictUrlEncodedFormBody(request, MAX_FORM_BODY_BYTES);
-    if (!form) return failed({ cause: "invalid_body" });
-
-    const returnTo = form.get("returnTo");
-    if (!isProvidersReturnPath(returnTo)) return failed({ cause: "invalid_return_path" });
-    const perSession = parseAxis(form.get("perSession"));
-    const acrossSessions = parseAxis(form.get("acrossSessions"));
-    const override = readOverride(form);
-    if (!perSession.ok || !acrossSessions.ok || !override.ok || form.get("provider") !== provider) {
-        return failed({ cause: "invalid_fields", resource }, returnTo);
-    }
-
-    const config = readControlApiConfig();
-    if (!config) return failed({ cause: "control_api_unconfigured", resource }, returnTo);
-
-    // The unchanged axis travels with the submission so both are always sent, but
-    // the operator's change is the one that moves: an axis they did not touch
-    // keeps exactly the value the form carried.
-    const result = await updateProviderLimits(
-        {
-            provider,
-            perSession: override.next.perSession === undefined ? perSession.value : override.next.perSession,
-            acrossSessions: override.next.acrossSessions === undefined ? acrossSessions.value : override.next.acrossSessions
+export function POST(request: NextRequest, context: { params: Promise<{ provider: string }> }): Promise<NextResponse> {
+    return handleControlFormMutation(request, context.params, {
+        route: ROUTE,
+        defaultReturnTo: providersPath(),
+        isReturnPath: isProvidersReturnPath,
+        resolveTarget: ({ provider }) => (CONTROL_TARGET_SEGMENT_PATTERN.test(provider) ? `providers/${provider}/limits` : null),
+        parseForm: (form, { provider }) => {
+            const perSession = parseAxis(form.get("perSession"));
+            const acrossSessions = parseAxis(form.get("acrossSessions"));
+            const override = readOverride(form);
+            if (!perSession.ok || !acrossSessions.ok || !override.ok || form.get("provider") !== provider) {
+                return { ok: false };
+            }
+            // The unchanged axis travels with the submission so both are always sent, but
+            // the operator's change is the one that moves: an axis they did not touch
+            // keeps exactly the value the form carried.
+            return {
+                ok: true,
+                payload: {
+                    provider,
+                    perSession: override.next.perSession === undefined ? perSession.value : override.next.perSession,
+                    acrossSessions: override.next.acrossSessions === undefined ? acrossSessions.value : override.next.acrossSessions
+                }
+            };
         },
-        config
-    );
-    if (result.kind === "ok") return redirectTo(returnTo);
-    return failed({ ...runtimeRejection(result), resource }, returnTo);
+        execute: updateProviderLimits
+    });
 }

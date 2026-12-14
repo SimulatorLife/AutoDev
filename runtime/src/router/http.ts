@@ -1061,13 +1061,13 @@ export function hasWorkspaceClaim(payload: Record<string, unknown> | null | unde
     return Object.keys(workspaces).some((key) => typeof key === "string" && Boolean(key.trim()));
 }
 
-export function workspacePathLabel(value: unknown): string | null {
+function workspacePathLabel(value: unknown): string | null {
     if (typeof value !== "string" || !value.trim()) return null;
     const label = path.basename(value.trim());
     return label && label !== "." && label !== "/" ? label : null;
 }
 
-export function repositoryIdentity(remote: unknown): string | null {
+function repositoryIdentity(remote: unknown): string | null {
     if (typeof remote !== "string" || !remote.trim()) return null;
     const normalized = remote.trim().replace(GIT_REMOTE_PATTERN, "https://$1/");
     let pathname: string;
@@ -1190,7 +1190,7 @@ export function addWorkspaceIdToTurnMetadata(payload: Record<string, unknown> | 
     return JSON.stringify({ ...parsed, workspace_id: context.workspace_id });
 }
 
-export function sendRouterAuthFailure(response: ServerResponse): void {
+function sendRouterAuthFailure(response: ServerResponse): void {
     sendJson(
         response,
         401,

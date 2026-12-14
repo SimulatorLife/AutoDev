@@ -86,7 +86,7 @@ function fakeLaunchdClient(fake: FakeLaunchd): LaunchdClient {
         if (arguments_[0] === "kickstart" && fake.throwOnKickstart) return { stdout: "", stderr: "kickstart failed", status: 1 };
         if (arguments_[0] === "bootstrap" && fake.throwOnBootstrap) return { stdout: "", stderr: "bootstrap failed", status: 1 };
         if (arguments_[0] === "bootstrap") fake.loaded = true;
-        if (arguments_[0] === "kickstart") fake.loaded = true;
+        else if (arguments_[0] === "kickstart") fake.loaded = true;
         return { stdout: "", stderr: "", status: 0 };
     };
     return new LaunchdClient({ runner, uid: 501 });

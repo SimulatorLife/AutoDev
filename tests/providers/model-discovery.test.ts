@@ -20,8 +20,11 @@ test("OpenCLI discovery sends credentials only to the explicit operator refresh"
     }) as unknown as typeof fetch;
     const source = opencliModelSource("opencli-gemini", {});
     const expected = { models: [{ id: "opencli-gemini-3.1-pro", displayName: null }], observedAt: "2026-12-09T14:00:00.000Z" };
-    assert.deepEqual(await discoverBridgeModels(source, fetchImpl), expected);
-    assert.deepEqual(await discoverBridgeModels(source, fetchImpl, undefined, { baseUrl: "http://127.0.0.1:4004", token: "fixture" }), expected);
+    assert.deepEqual(await discoverBridgeModels(source, { fetchImpl }), expected);
+    assert.deepEqual(
+        await discoverBridgeModels(source, { fetchImpl, operatorEndpoint: { baseUrl: "http://127.0.0.1:4004", token: "fixture" } }),
+        expected
+    );
     assert.deepEqual(calls, [
         { url: "http://127.0.0.1:4004/v1/models?provider=opencli-gemini", method: "GET", authorization: null },
         { url: "http://127.0.0.1:4004/v1/models?provider=opencli-gemini", method: "POST", authorization: "Bearer fixture" }

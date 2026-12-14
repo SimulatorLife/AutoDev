@@ -95,7 +95,7 @@ test("permission update projects .rulesync/permissions.jsonc, preserves user gra
         );
         assert.deepEqual(
             config.permissions.allow.filter((entry) => entry.startsWith("mcp(codegraphcontext/")).sort(COLLATOR.compare),
-            baseline.allow.filter((entry) => entry.startsWith("mcp(codegraphcontext/")).sort((a, b) => a.localeCompare(b))
+            baseline.allow.filter((entry) => entry.startsWith("mcp(codegraphcontext/")).sort(COLLATOR.compare)
         );
         assert.equal(config.permissions.allow.filter((entry) => entry === `read_file(${directory})`).length, 1);
         for (const denial of baseline.deny) {

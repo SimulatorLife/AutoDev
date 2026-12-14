@@ -162,25 +162,9 @@ test("a passing check newer than the last failure counts as recovery", () => {
     );
 });
 
-test("an expired rate-limit failure does not keep a previously observed provider unavailable after its cooldown ends", () => {
-    assert.equal(
-        providerHealthReadiness(
-            health({
-                lastSuccessAt: "2026-11-09T11:00:00.000Z",
-                cooldown: null,
-                lastFailure: {
-                    at: "2026-11-09T11:05:00.000Z",
-                    failureClass: "throttled",
-                    status: 429
-                }
-            })
-        ),
-        "ready"
-    );
-});
-
-test("transient and rate_limit failure classes are treated as expired once cooldown clears and evidence exists", () => {
+test("transient, throttled, and rate_limit failure classes are treated as expired once cooldown clears and evidence exists", () => {
     for (const failureClass of [
+        "throttled",
         "rate_limit",
         "overloaded",
         "cooldown",
@@ -204,7 +188,8 @@ test("transient and rate_limit failure classes are treated as expired once coold
                     }
                 })
             ),
-            "ready"
+            "ready",
+            `${failureClass} should be treated as expired once cooldown clears and positive evidence exists`
         );
     }
 });

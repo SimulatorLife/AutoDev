@@ -400,8 +400,12 @@ function isRepositoryConsistent(root: string): boolean {
 
 const IS_MAIN = isEntryPoint(import.meta.url);
 
+function setExitCode(exitCode: number): void {
+    process.exitCode = exitCode;
+}
+
 if (IS_MAIN) {
     const root = resolveRuntimeSourceRoot(import.meta.dirname);
     if (process.argv.includes("--write")) write(root);
-    else if (!isRepositoryConsistent(root)) process.exit(1);
+    else if (!isRepositoryConsistent(root)) setExitCode(1);
 }

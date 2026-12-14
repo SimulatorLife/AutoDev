@@ -36,9 +36,9 @@ export default async function AgentDetailPage({
         return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("agent configuration"));
     }
 
-    // `/control/runtime` already publishes the validated `concurrency` projection
-    // alongside `lifecycle` and `liveAgents`, so fetching `/control/routing` as
-    // well was a redundant round-trip that let the two disagree if one failed.
+    // The generated Runtime status operation returns the validated
+    // `concurrency`, `lifecycle`, and `liveAgents` fields in one response, so
+    // this page uses one Runtime read for that evidence.
     const [detailResult, providersResult, runtimeResult] = await Promise.all([
         fetchAgentDetail(id, config),
         fetchProviders(config),

@@ -1870,7 +1870,7 @@ test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180
         const compose = readFileSync(join(directory, "docker-compose.yml"), "utf8");
         assert.doesNotMatch(
             compose,
-            /^\u{20}{2}(?:otel-collector|otelcol|autodev-collector):/mu,
+            /^ {2}(?:otel-collector|otelcol|autodev-collector):/mu,
             "patch 19 must not introduce a separate Collector service"
         );
     }

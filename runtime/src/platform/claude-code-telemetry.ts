@@ -30,6 +30,8 @@ import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 
+import { isRecord } from "../shared/core-contract.ts";
+
 /**
 The OpenLIT receiver's OTLP/HTTP base endpoint (see config/openlit/otlp-endpoints.md).
 */
@@ -59,9 +61,6 @@ const CONTENT_SWITCHES: readonly string[] = Object.freeze([
 
 const HEADERS_HELPER_KEY = "otelHeadersHelper";
 
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 const FALSY_SWITCH_VALUES = new Set(["", "0", "false", "no", "off"]);
 
 /**
@@ -93,9 +92,9 @@ Plan AutoDev's slice of a parsed `~/.claude/settings.json`. Pure: the
 caller decides whether to write the result.
 */
 export function planClaudeCodeTelemetry(existing: unknown, headersHelperCommand: string): ClaudeCodeTelemetryPlan {
-    if (existing !== undefined && !isJsonObject(existing)) throw new Error("Claude Code settings must be a JSON object");
+    if (existing !== undefined && !isRecord(existing)) throw new Error("Claude Code settings must be a JSON object");
     const settings: Record<string, unknown> = { ...existing };
-    if (settings.env !== undefined && !isJsonObject(settings.env)) throw new Error("Claude Code settings `env` must be a JSON object");
+    if (settings.env !== undefined && !isRecord(settings.env)) throw new Error("Claude Code settings `env` must be a JSON object");
     const environment: Record<string, unknown> = { ...settings.env };
     const conflicts: string[] = [];
     let isChanged = false;
@@ -152,8 +151,8 @@ export function claudeCodeTelemetryDrift(
 } {
     const existing = readSettings(settingsPath);
     const plan = planClaudeCodeTelemetry(existing, headersHelperCommand);
-    const current = isJsonObject(existing) ? existing : {};
-    const environment = isJsonObject(current.env) ? current.env : {};
+    const current = isRecord(existing) ? existing : {};
+    const environment = isRecord(current.env) ? current.env : {};
     const missing = [
         ...Object.keys(MANAGED_ENVIRONMENT)
             .filter((key) => environment[key] === undefined)

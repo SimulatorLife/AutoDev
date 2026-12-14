@@ -50,10 +50,10 @@ test("OpenLIT build rejects an applied but truncated TypeScript patch before Doc
             join(bin, "docker"),
             [
                 "#!/usr/bin/env bash",
-                'printf "%s\\n" "$1" >> "$OPENLIT_TEST_DOCKER_LOG"',
+                String.raw`printf "%s\n" "$1" >> "$OPENLIT_TEST_DOCKER_LOG"`,
                 'case "$1:$2" in',
                 "    build:* | images:*) exit 0 ;;",
-                `    "inspect:--format={{.Id}}") printf '%s\\n' '${dockerImageId}' ;;`,
+                String.raw`    "inspect:--format={{.Id}}") printf '%s\n' '${dockerImageId}' ;;`,
                 "    inspect:--format=*) exit 0 ;;",
                 "    *) exit 73 ;;",
                 "esac",

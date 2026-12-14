@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
@@ -6,12 +7,12 @@ import {
     buildPlaytestFindingIdentity,
     type ControlApiPlaytestingEpisodeDetailResponse,
     type ControlApiPlaytestingHumanValidationResponse,
-    type ControlApiPlaytestingWindowResponse,
     playtestAssignmentManifestHashInput,
     type PlaytestComparison,
     type PlaytestDiscoverySessionReview,
     type PlaytestEpisode,
     type PlaytestFinding,
+    type PlaytestJsonValue,
     playtestFindingIdentityHashInput,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_DISCOVERY_EVIDENCE_PACKET_MEDIA_TYPE,
@@ -30,6 +31,7 @@ import { parsePlaytestingScope } from "../src/features/playtesting/playtesting-u
 import { PlaytestingSessionsWorkspace } from "../src/features/playtesting/PlaytestingSessionsWorkspace.ts";
 import { PlaytestingSessionView } from "../src/features/playtesting/PlaytestingSessionView.ts";
 import { PlaytestingView } from "../src/features/playtesting/PlaytestingView.ts";
+import type { PlaytestingReadWindowOutput } from "../src/lib/server/control-api.ts";
 
 const WORKSPACE = "owner/game";
 const BUILD_SHA = "a".repeat(40);
@@ -145,38 +147,45 @@ function scope(input: Record<string, string | readonly string[] | undefined> = {
 }
 
 /**
-A fetched window whose lines record different subsets of the same fields.
+Builds a canonical operation response from recorded trace lines.
 */
-function traceWindow(): ControlApiPlaytestingWindowResponse {
-    return {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: "episode-17",
-        artifactId: "trace-window-1",
-        sha256: "b".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 2,
-        sourceLineCount: 2,
-        omittedLineCount: 0,
-        entries: [
-            {
-                type: "event",
-                event: {
-                    step: 1,
-                    eventId: "event-1",
-                    type: "choice-applied",
-                    tick: 7,
-                    severity: "info"
-                },
-                action: { actionId: "advance" },
-                phase: { phaseId: "tutorial" }
+function traceWindow(
+    entries: readonly PlaytestJsonValue[] = [
+        {
+            type: "event",
+            event: {
+                step: 1,
+                eventId: "event-1",
+                type: "choice-applied",
+                tick: 7,
+                severity: "info"
             },
-            {
-                type: "event",
-                event: { step: 2, eventId: "event-2", type: "legal-action-rejected" }
-            }
-        ]
+            action: { actionId: "advance" },
+            phase: { phaseId: "tutorial" }
+        },
+        {
+            type: "event",
+            event: { step: 2, eventId: "event-2", type: "legal-action-rejected" }
+        }
+    ],
+    options: {
+        readonly artifactId?: string;
+        readonly fromStep?: number;
+        readonly toStep?: number;
+        readonly sourceSha256?: string;
+    } = {}
+): PlaytestingReadWindowOutput {
+    const content = entries.map((entry) => JSON.stringify(entry)).join("\n");
+    const bytes = Buffer.from(content.length === 0 ? "" : content + "\n", "utf8");
+    return {
+        artifactId: options.artifactId ?? "trace-window-1",
+        sourceSha256: options.sourceSha256 ?? "b".repeat(64),
+        contentSha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.byteLength,
+        fromStep: options.fromStep ?? 1,
+        toStep: options.toStep ?? 2,
+        lineCount: entries.length,
+        bytesBase64: bytes.toString("base64")
     };
 }
 
@@ -706,24 +715,7 @@ test("inspector renders each review claim with its exact citations and legacy mi
 });
 
 test("inspector step window shows an exact recorded event and preserves episode source", () => {
-    const window: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: "episode-17",
-        artifactId: "trace-window-1",
-        sha256: "b".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 2,
-        sourceLineCount: 1,
-        omittedLineCount: 0,
-        entries: [
-            {
-                type: "event",
-                event: { step: 1, eventId: "event-1", type: "choice-applied" }
-            }
-        ]
-    };
+    const window = traceWindow([{ type: "event", event: { step: 1, eventId: "event-1", type: "choice-applied" } }], { fromStep: 1, toStep: 1 });
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
             detail: detail(),
@@ -907,11 +899,8 @@ test("step details open only for the addressed step and raw trace JSON stays col
 });
 
 test("RacingGame-shaped trace lines summarize recorded events and keep JSON closed by default", () => {
-    const racingWindow: ControlApiPlaytestingWindowResponse = {
-        ...traceWindow(),
-        startStep: 0,
-        endStep: 0,
-        entries: [
+    const racingWindow = traceWindow(
+        [
             {
                 step: 0,
                 selectedActionId: "select-ticket:ticket_bottom3_team_apex",
@@ -924,8 +913,9 @@ test("RacingGame-shaped trace lines summarize recorded events and keep JSON clos
                     }
                 ]
             }
-        ]
-    };
+        ],
+        { fromStep: 0, toStep: 0 }
+    );
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
             detail: detail(),
@@ -1162,18 +1152,8 @@ test("visualGameSpectatorStage renders live game screen, AI intentions, scrubber
         stepCount: 2
     };
 
-    const window: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: visualEpisode.episodeId,
-        artifactId: "trace-window-visual",
-        sha256: "e".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 1,
-        sourceLineCount: 2,
-        omittedLineCount: 0,
-        entries: [
+    const window = traceWindow(
+        [
             {
                 step: 0,
                 phase: "GreenFlag",
@@ -1190,9 +1170,11 @@ test("visualGameSpectatorStage renders live game screen, AI intentions, scrubber
                     progress: "Lap 1"
                 },
                 frameRefs: [{ id: "frame-step-0", kind: "frame" }]
-            }
-        ]
-    };
+            },
+            { step: 1 }
+        ],
+        { artifactId: "trace-window-visual", fromStep: 0, toStep: 1, sourceSha256: "e".repeat(64) }
+    );
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
@@ -1236,18 +1218,8 @@ test("a step that recorded no intention, prediction or action says so instead of
             derivedFrom: null
         }
     };
-    const window: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: visualEpisode.episodeId,
-        artifactId: "trace-window-visual",
-        sha256: "e".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 0,
-        sourceLineCount: 1,
-        omittedLineCount: 0,
-        entries: [
+    const window = traceWindow(
+        [
             {
                 step: 0,
                 // The step recorded the screen and nothing else: no intention, no
@@ -1260,8 +1232,9 @@ test("a step that recorded no intention, prediction or action says so instead of
                 },
                 frameRefs: [{ id: "frame-step-0", kind: "frame" }]
             }
-        ]
-    };
+        ],
+        { artifactId: "trace-window-visual", fromStep: 0, toStep: 0, sourceSha256: "e".repeat(64) }
+    );
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
@@ -1311,18 +1284,8 @@ test("the cockpit says how much of the screen the decision was made from", () =>
         stepCount: 1
     };
 
-    const window: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: visualEpisode.episodeId,
-        artifactId: "trace-window-visual",
-        sha256: "e".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 0,
-        sourceLineCount: 1,
-        omittedLineCount: 0,
-        entries: [
+    const window = traceWindow(
+        [
             {
                 step: 0,
                 visibleObservation: {
@@ -1342,8 +1305,9 @@ test("the cockpit says how much of the screen the decision was made from", () =>
                 },
                 frameRefs: [{ id: "frame-step-0", kind: "frame" }]
             }
-        ]
-    };
+        ],
+        { artifactId: "trace-window-visual", fromStep: 0, toStep: 0, sourceSha256: "e".repeat(64) }
+    );
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
@@ -1380,18 +1344,8 @@ test("the cockpit says nothing about the offer when the whole screen was offered
         stepCount: 1
     };
 
-    const window: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: visualEpisode.episodeId,
-        artifactId: "trace-window-visual",
-        sha256: "e".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 0,
-        sourceLineCount: 1,
-        omittedLineCount: 0,
-        entries: [
+    const window = traceWindow(
+        [
             {
                 step: 0,
                 visibleObservation: {
@@ -1409,8 +1363,9 @@ test("the cockpit says nothing about the offer when the whole screen was offered
                 },
                 frameRefs: [{ id: "frame-step-0", kind: "frame" }]
             }
-        ]
-    };
+        ],
+        { artifactId: "trace-window-visual", fromStep: 0, toStep: 0, sourceSha256: "e".repeat(64) }
+    );
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
@@ -1448,18 +1403,8 @@ test("a run the runtime ended says which failure it recorded, not only that it f
             derivedFrom: null
         }
     };
-    const window: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: failedEpisode.episodeId,
-        artifactId: "trace-window-failed",
-        sha256: "a".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 0,
-        sourceLineCount: 1,
-        omittedLineCount: 0,
-        entries: [
+    const window = traceWindow(
+        [
             {
                 step: 0,
                 visibleObservation: {
@@ -1475,8 +1420,9 @@ test("a run the runtime ended says which failure it recorded, not only that it f
                 },
                 frameRefs: [{ id: "frame-step-0", kind: "frame" }]
             }
-        ]
-    };
+        ],
+        { artifactId: "trace-window-failed", fromStep: 0, toStep: 0, sourceSha256: "a".repeat(64) }
+    );
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
@@ -1505,26 +1451,17 @@ test("a recorded failure the Console does not recognise is shown as it was recor
         missingReasons: ["infrastructure-failed"],
         outcome: "unknown"
     };
-    const window: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: failedEpisode.episodeId,
-        artifactId: "trace-window-failed-unknown",
-        sha256: "c".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 0,
-        sourceLineCount: 1,
-        omittedLineCount: 0,
-        entries: [
+    const window = traceWindow(
+        [
             {
                 step: 0,
                 authoritativeOutcome: {
                     runtimeFailureCode: "smart-direct:a-failure-nobody-has-named"
                 }
             }
-        ]
-    };
+        ],
+        { artifactId: "trace-window-failed-unknown", fromStep: 0, toStep: 0, sourceSha256: "c".repeat(64) }
+    );
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
@@ -1565,18 +1502,8 @@ test("the visible controls are listed one name per line and the overflow is coun
         controlId: `control-${String(index)}`,
         name: `Control ${String(index)} - Lap 4, 65% of the lap - Delta +7.6 seconds`
     }));
-    const window: ControlApiPlaytestingWindowResponse = {
-        schema: "autodev-control-playtesting-window-v1",
-        workspaceId: WORKSPACE,
-        episodeId: visualEpisode.episodeId,
-        artifactId: "trace-window-controls",
-        sha256: "f".repeat(64),
-        mediaType: "application/x-ndjson",
-        startStep: 0,
-        endStep: 0,
-        sourceLineCount: 1,
-        omittedLineCount: 0,
-        entries: [
+    const window = traceWindow(
+        [
             {
                 step: 0,
                 visibleObservation: {
@@ -1587,8 +1514,9 @@ test("the visible controls are listed one name per line and the overflow is coun
                 },
                 frameRefs: [{ id: "frame-step-0", kind: "frame" }]
             }
-        ]
-    };
+        ],
+        { artifactId: "trace-window-controls", fromStep: 0, toStep: 0, sourceSha256: "f".repeat(64) }
+    );
 
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
@@ -1879,9 +1807,8 @@ test("player debrief renders persisted self-report and exact stored frame/trace 
             summary: "Synthetic persisted report: I inspected the setup menu."
         }
     };
-    const window: ControlApiPlaytestingWindowResponse = {
-        ...traceWindow(),
-        entries: [
+    const window = traceWindow(
+        [
             {
                 step: 1,
                 preActionPrediction: {
@@ -1889,8 +1816,9 @@ test("player debrief renders persisted self-report and exact stored frame/trace 
                     predictedVisibleEffect: "TRACE PREDICTION MUST NOT BECOME REPORT"
                 }
             }
-        ]
-    };
+        ],
+        { fromStep: 1, toStep: 1 }
+    );
     const html = renderToStaticMarkup(
         React.createElement(PlaytestingSessionView, {
             detail: detail(visual),
