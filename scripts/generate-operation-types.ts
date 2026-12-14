@@ -5,7 +5,7 @@ import openapiTS, { astToString, type OpenAPI3, type SchemaObject } from "openap
 import { format, resolveConfig } from "prettier";
 import ts from "typescript";
 
-import { createAutoDevelopmentCli } from "../runtime/src/operations/autodev.ts";
+import { createAutoDevelopmentControlCli } from "../runtime/src/operations/control-api.ts";
 import { toMultilineBlockComments } from "./operation-types-formatting.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -33,7 +33,7 @@ function isRecursiveJsonValueSchema(schema: SchemaObject, path: string | undefin
     return hasScalar("null") && hasScalar("boolean") && hasScalar("number") && hasScalar("string") && hasRecursiveArray && hasRecursiveObject;
 }
 
-const cli = createAutoDevelopmentCli({ environment: {} });
+const cli = createAutoDevelopmentControlCli({ environment: {} });
 const response = await cli.fetch(new Request("http://autodev.local/openapi.json"));
 
 if (!response.ok) {

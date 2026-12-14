@@ -1,0 +1,503 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { CONTROL_API_OPERATIONS_PATH, LOCAL_CONTROL_API_ACTOR } from "@simulatorlife/autodev-core";
+import { Cli, Mcp, Openapi, Schema, z } from "incur";
+
+import { createAutoDevelopmentRootCli } from "../src/cli/root.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
+import { createHostAdminOperationsCli } from "../src/operations/host/index.ts";
+import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA } from "../src/operations/policy-metadata.ts";
+import { makeRequest, responseBody, responseRecorder, errorCode } from "./support/control-api-harness.ts";
+
+const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const SERVICE_TOKEN = "h".repeat(64);
+const HOST_ADMIN_ACTOR = "host-admin";
+const MCP_PROTOCOL_VERSION = "2026-07-28";
+const MCP_CLIENT_METADATA = {
+    "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+    "io.modelcontextprotocol/clientInfo": { name: "autodev-host-admin-tests", version: "1.0.0" },
+    "io.modelcontextprotocol/clientCapabilities": {}
+};
+const HTTP_METHODS = new Set(["delete", "get", "head", "options", "patch", "post", "put", "trace"]);
+
+type ActorAllowlist = {
+    readonly viewers?: string;
+    readonly operators?: string;
+    readonly hostAdmins?: string;
+};
+
+async function withControlApiActors<T>(run: () => Promise<T>, actors: ActorAllowlist = {}): Promise<T> {
+    const previous = {
+        token: process.env.AUTODEV_CONTROL_API_TOKEN,
+        viewers: process.env.AUTODEV_CONTROL_VIEWERS,
+        operators: process.env.AUTODEV_CONTROL_OPERATORS,
+        hostAdmins: process.env.AUTODEV_CONTROL_HOST_ADMINS
+    };
+    process.env.AUTODEV_CONTROL_API_TOKEN = SERVICE_TOKEN;
+    process.env.AUTODEV_CONTROL_VIEWERS = actors.viewers ?? "viewer";
+    process.env.AUTODEV_CONTROL_OPERATORS = actors.operators ?? "operator";
+    process.env.AUTODEV_CONTROL_HOST_ADMINS = actors.hostAdmins ?? "";
+    try {
+        return await run();
+    } finally {
+        if (previous.token === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
+        else process.env.AUTODEV_CONTROL_API_TOKEN = previous.token;
+        if (previous.viewers === undefined) delete process.env.AUTODEV_CONTROL_VIEWERS;
+        else process.env.AUTODEV_CONTROL_VIEWERS = previous.viewers;
+        if (previous.operators === undefined) delete process.env.AUTODEV_CONTROL_OPERATORS;
+        else process.env.AUTODEV_CONTROL_OPERATORS = previous.operators;
+        if (previous.hostAdmins === undefined) delete process.env.AUTODEV_CONTROL_HOST_ADMINS;
+        else process.env.AUTODEV_CONTROL_HOST_ADMINS = previous.hostAdmins;
+    }
+}
+
+function commandEntries(
+    commands: ReadonlyMap<string, unknown>,
+    prefix: string[] = []
+): Array<{ readonly path: string; readonly entry: Record<string, unknown> }> {
+    const entries: Array<{ readonly path: string; readonly entry: Record<string, unknown> }> = [];
+    for (const [name, value] of commands) {
+        if (!value || typeof value !== "object") continue;
+        const entry = value as Record<string, unknown>;
+        if ("_alias" in entry || "_fetch" in entry) continue;
+        const path = [...prefix, name].join(" ");
+        if (entry._group === true) {
+            if (entry.root && typeof entry.root === "object") entries.push({ path, entry: entry.root as Record<string, unknown> });
+            if (entry.commands instanceof Map) entries.push(...commandEntries(entry.commands as ReadonlyMap<string, unknown>, [...prefix, name]));
+        } else {
+            entries.push({ path, entry });
+        }
+    }
+    return entries;
+}
+
+function rootCommands(cli: Cli.Cli) {
+    const commands = Cli.toCommands.get(cli);
+    assert.ok(commands);
+    return commands;
+}
+
+function hostGroupCommands(cli: Cli.Cli): ReadonlyMap<string, unknown> {
+    const host = rootCommands(cli).get("host");
+    assert.ok(host && typeof host === "object");
+    const commands = (host as Record<string, unknown>).commands;
+    assert.ok(commands instanceof Map);
+    return commands as ReadonlyMap<string, unknown>;
+}
+
+function hostToolNames(cli: Cli.Cli): string[] {
+    const commands = rootCommands(cli);
+    const hostEntries = new Set(commandEntries(hostGroupCommands(cli)).map(({ entry }) => entry));
+    return Mcp.collectTools(commands, [])
+        .filter((tool) => hostEntries.has(tool.command as Record<string, unknown>))
+        .map((tool) => tool.name)
+        .toSorted();
+}
+
+function httpInventory(paths: Record<string, unknown>, prefix: string): string[] {
+    return Object.entries(paths)
+        .filter(([path]) => path.startsWith(prefix))
+        .flatMap(([path, value]) => {
+            assert.ok(typeof value === "object" && value !== null);
+            return Object.keys(value)
+                .filter((method) => HTTP_METHODS.has(method))
+                .map((method) => `${method.toUpperCase()} ${path}`);
+        })
+        .toSorted();
+}
+
+const SCHEMA_METADATA_KEYS = new Set(["$schema", "$defs", "definitions"]);
+
+function canonicalInputContract(entry: Record<string, unknown>): Record<string, unknown> {
+    const properties: Record<string, unknown> = {};
+    const required = new Set<string>();
+    let strict = false;
+    for (const input of [entry.args, entry.options]) {
+        if (input === undefined) continue;
+        const schema = Schema.toJsonSchema(input as z.ZodType, { io: "input" }) as Record<string, unknown>;
+        if (schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)) {
+            Object.assign(properties, schema.properties);
+        }
+        if (Array.isArray(schema.required)) {
+            for (const name of schema.required) if (typeof name === "string") required.add(name);
+        }
+        strict ||= schema.additionalProperties === false;
+    }
+    return {
+        type: "object",
+        properties,
+        ...(required.size > 0 && { required: [...required].sort() }),
+        ...(strict && { additionalProperties: false })
+    };
+}
+
+function comparableJsonSchema(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(comparableJsonSchema);
+    if (!value || typeof value !== "object") return value;
+    const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => !SCHEMA_METADATA_KEYS.has(key))
+        .sort(([left], [right]) => left.localeCompare(right));
+    return Object.fromEntries(
+        entries.map(([key, nested]) => [
+            key,
+            key === "required" && Array.isArray(nested)
+                ? [...nested].toSorted((left, right) => String(left).localeCompare(String(right)))
+                : comparableJsonSchema(nested)
+        ])
+    );
+}
+
+function assertMcpOutputSchemaParity(canonicalSchema: Record<string, unknown>, toolSchema: Record<string, unknown>, operationPath: string): void {
+    const canonical = comparableJsonSchema(canonicalSchema);
+    const actual = comparableJsonSchema(toolSchema);
+    assert.ok(canonical && typeof canonical === "object" && actual && typeof actual === "object");
+    const canonicalRecord = canonical as Record<string, unknown>;
+    const actualRecord = actual as Record<string, unknown>;
+    if (canonicalRecord.type === undefined && actualRecord.type === "object") {
+        const withoutRootType = { ...actualRecord };
+        delete withoutRootType.type;
+        assert.deepEqual(withoutRootType, canonicalRecord, `host operation ${operationPath} MCP output preserves its canonical composed schema`);
+        return;
+    }
+    assert.deepEqual(actualRecord, canonicalRecord, `host operation ${operationPath} MCP output schema matches its canonical Zod definition`);
+}
+
+function commandContract(paths: Record<string, unknown>, path: string): Array<Record<string, unknown>> {
+    const pathItem = paths[path];
+    assert.ok(typeof pathItem === "object" && pathItem !== null, `OpenAPI defines ${path}`);
+    return Object.entries(pathItem)
+        .filter(([method]) => HTTP_METHODS.has(method))
+        .map(([, operation]) => {
+            assert.ok(typeof operation === "object" && operation !== null);
+            const definition = operation as Record<string, unknown>;
+            return {
+                parameters: definition.parameters,
+                requestBody: definition.requestBody,
+                responses: definition.responses
+            };
+        });
+}
+
+function mcpRequest(method: "tools/list" | "tools/call", parameters: Record<string, unknown>, id: number): Record<string, unknown> {
+    return {
+        jsonrpc: "2.0",
+        id,
+        method,
+        params: { ...parameters, _meta: MCP_CLIENT_METADATA }
+    };
+}
+
+async function controlRequest(actor: string, method: string, url: string, body?: Record<string, unknown>) {
+    const request = makeRequest(method, url, body);
+    Object.assign(request.headers, {
+        authorization: `Bearer ${SERVICE_TOKEN}`,
+        "x-autodev-actor": actor,
+        accept: url.endsWith("/mcp") ? "application/json, text/event-stream" : "application/json",
+        "mcp-protocol-version": MCP_PROTOCOL_VERSION
+    });
+    const response = responseRecorder();
+    await didHandleControlApiRequest(request, response, url.split("?")[0]!, { repositoryRoot: REPOSITORY_ROOT });
+    return response;
+}
+
+async function runRootOperation(argv: readonly string[]): Promise<unknown> {
+    const cli = createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT);
+    let exitCode = 0;
+    let output = "";
+    await cli.serve([...argv, "--json"], {
+        exit: (code) => {
+            exitCode = code;
+        },
+        stdout: (chunk) => {
+            output += chunk;
+        }
+    });
+    assert.equal(exitCode, 0, output);
+    const envelope = JSON.parse(output) as { readonly ok?: boolean; readonly data?: unknown };
+    return envelope.ok === true ? envelope.data : envelope;
+}
+
+async function runRootCheck(): Promise<unknown> {
+    return runRootOperation(["check"]);
+}
+
+test("host workflows use one Incur contract across CLI, host-admin HTTP and host-admin MCP", async () => {
+    resetOperationHistoryForTests();
+    const hostCli = createHostAdminOperationsCli({ mcpVisible: true });
+    const hostCommands = Cli.toCommands.get(hostCli);
+    assert.ok(hostCommands);
+    const hostEntries = commandEntries(hostCommands);
+    assert.ok(hostEntries.length > 0);
+    const hostCliPaths = hostEntries.map(({ path }) => path).sort();
+    const hostCliPathSet = new Set(hostCliPaths);
+    const executableRootPaths = commandEntries(rootCommands(createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT)))
+        .map(({ path }) => path)
+        .filter((path) => hostCliPathSet.has(path))
+        .sort();
+    assert.deepEqual(executableRootPaths, hostCliPaths, "the executable CLI includes every canonical host operation exactly once");
+
+    for (const { path, entry } of hostEntries) {
+        const schema = entry.options ?? entry.args;
+        assert.ok(schema && typeof schema === "object", `host operation ${path} has one input schema`);
+        const policy = AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(schema as never);
+        assert.equal(policy?.requiredRole, "host-admin", `host operation ${path} carries the host-admin policy on its canonical input schema`);
+        assert.equal(policy?.maxRequestBodyBytes, 32_768, `host operation ${path} has a bounded request body`);
+        assert.equal(policy?.audit?.action, "host_admin_operation", `host operation ${path} carries its audit policy`);
+    }
+
+    const standalonePaths = (Openapi.fromCli(hostCli).paths ?? {}) as Record<string, unknown>;
+    const controlCli = createAutoDevelopmentControlCli({ environment: {} });
+    const controlPaths = (Openapi.fromCli(controlCli).paths ?? {}) as Record<string, unknown>;
+    const prefixedStandalonePaths = Object.keys(standalonePaths)
+        .map((path) => `/host${path === "/" ? "" : path}`)
+        .toSorted();
+    const mountedPaths = Object.keys(controlPaths)
+        .filter((path) => path.startsWith("/host/"))
+        .toSorted();
+    assert.deepEqual(mountedPaths, prefixedStandalonePaths, "the Control API mounts every canonical host operation once");
+    assert.deepEqual(
+        httpInventory(standalonePaths, "/"),
+        httpInventory(controlPaths, "/host/").map((entry) => entry.replace(" /host/", " /")),
+        "host operation methods are generated from the same definitions"
+    );
+
+    const visibleControlCli = createAutoDevelopmentControlCli({ environment: {}, hostAdminMcp: true });
+    const hiddenControlCli = createAutoDevelopmentControlCli({ environment: {}, hostAdminMcp: false });
+    const visibleHostTools = hostToolNames(visibleControlCli);
+    const hiddenHostTools = hostToolNames(hiddenControlCli);
+    const visibleHostEntries = commandEntries(hostGroupCommands(visibleControlCli));
+    const visibleToolsByCommand = new Map(Mcp.collectTools(rootCommands(visibleControlCli), []).map((tool) => [tool.command, tool]));
+    assert.equal(visibleHostTools.length, hostEntries.length, "every canonical host operation is a host-admin MCP tool");
+    assert.deepEqual(hiddenHostTools, [], "the ordinary Control API MCP inventory does not contain host workflows");
+    const workspaceTools = Mcp.collectTools(rootCommands(createAutoDevelopmentCli({ environment: {} })), []).map((tool) => tool.name);
+    assert.equal(
+        workspaceTools.some((name) => visibleHostTools.includes(name)),
+        false,
+        "the workspace-scoped MCP operation tree does not mount host workflows"
+    );
+
+    for (const path of Object.keys(standalonePaths)) {
+        const mountedPath = `/host${path === "/" ? "" : path}`;
+        assert.deepEqual(
+            commandContract(standalonePaths, path),
+            commandContract(controlPaths, mountedPath),
+            `HTTP input and output schemas for ${mountedPath} come from the canonical host command`
+        );
+    }
+
+    const checkPath = mountedPaths.find((path) => path.endsWith("/check"));
+    assert.ok(checkPath, "the host readiness check is exposed by OpenAPI");
+    const hostCheck = hostToolNames(visibleControlCli).find((name) => name.includes("check"));
+    assert.ok(hostCheck, "the host readiness check is exposed to the host-admin MCP actor");
+    const cliData = await runRootCheck();
+
+    await withControlApiActors(
+        async () => {
+            const operationUrl = `${CONTROL_API_OPERATIONS_PATH}${checkPath}`;
+            const deniedHttp = await controlRequest("operator", "GET", operationUrl);
+            assert.equal(deniedHttp.statusCode, 403);
+            assert.equal(errorCode(deniedHttp), "autodev_control_api_host_admin_required");
+            const deniedAudit = getOperationHistory().find(
+                (entry) =>
+                    entry.actor === "operator" &&
+                    entry.action === "host_admin_operation" &&
+                    entry.outcome === "denied" &&
+                    entry.reason === "host_admin_required"
+            );
+            assert.ok(deniedAudit, "host-admin authorization denials are audited");
+            assert.equal(deniedAudit.hostAdmin, false);
+
+            const hiddenList = await controlRequest("operator", "POST", `${CONTROL_API_OPERATIONS_PATH}/mcp`, mcpRequest("tools/list", {}, 1));
+            assert.equal(hiddenList.statusCode, 200, hiddenList.body);
+            const hiddenNames = ((responseBody(hiddenList)?.result as { readonly tools?: readonly { readonly name: string }[] })?.tools ?? []).map(
+                (tool) => tool.name
+            );
+            assert.equal(
+                hiddenNames.some((name) => visibleHostTools.includes(name)),
+                false
+            );
+        },
+        { viewers: "viewer", operators: "operator" }
+    );
+
+    await withControlApiActors(
+        async () => {
+            const operationUrl = `${CONTROL_API_OPERATIONS_PATH}${checkPath}`;
+            const localHostDenied = await controlRequest(LOCAL_CONTROL_API_ACTOR, "GET", operationUrl);
+            assert.equal(localHostDenied.statusCode, 403);
+            assert.equal(errorCode(localHostDenied), "autodev_control_api_host_admin_required");
+
+            const localOperatorInputDenied = await controlRequest(
+                LOCAL_CONTROL_API_ACTOR,
+                "PATCH",
+                `${CONTROL_API_OPERATIONS_PATH}/update-provider-routing`,
+                { unexpected: true }
+            );
+            assert.equal(localOperatorInputDenied.statusCode, 400, "the single-user fallback retains operator access");
+        },
+        { viewers: "", operators: "", hostAdmins: "" }
+    );
+
+    await withControlApiActors(
+        async () => {
+            const openApi = await controlRequest("host-admin", "GET", `${CONTROL_API_OPERATIONS_PATH}/openapi.json`);
+            assert.equal(openApi.statusCode, 200);
+            const document = responseBody(openApi) as { readonly paths?: Record<string, unknown> };
+            assert.ok(document.paths && Object.hasOwn(document.paths, checkPath), "the authenticated OpenAPI document includes host operations");
+
+            const operationUrl = `${CONTROL_API_OPERATIONS_PATH}${checkPath}`;
+            const httpResult = await controlRequest("host-admin", "GET", operationUrl);
+            assert.equal(httpResult.statusCode, 200, httpResult.body);
+            const httpData = responseBody(httpResult)?.data;
+
+            const mcpList = await controlRequest("host-admin", "POST", `${CONTROL_API_OPERATIONS_PATH}/mcp`, mcpRequest("tools/list", {}, 2));
+            assert.equal(mcpList.statusCode, 200, mcpList.body);
+            const mcpTools =
+                (
+                    responseBody(mcpList)?.result as {
+                        readonly tools?: readonly {
+                            readonly name: string;
+                            readonly inputSchema?: Record<string, unknown>;
+                            readonly outputSchema?: Record<string, unknown>;
+                        }[];
+                    }
+                )?.tools ?? [];
+            const mcpToolsByName = new Map(mcpTools.map((tool) => [tool.name, tool]));
+            assert.ok(mcpTools.some((tool) => tool.name === hostCheck));
+
+            for (const { path, entry } of visibleHostEntries) {
+                const toolName = visibleToolsByCommand.get(entry)?.name;
+                assert.ok(toolName, `host operation ${path} has one canonical MCP tool name`);
+                const tool = mcpToolsByName.get(toolName);
+                assert.ok(tool?.inputSchema, `host operation ${path} has a live MCP input schema`);
+                assert.deepEqual(
+                    comparableJsonSchema(tool.inputSchema),
+                    comparableJsonSchema(canonicalInputContract(entry)),
+                    `host operation ${path} MCP input schema matches its canonical Zod definition`
+                );
+                assert.ok(entry.output && typeof entry.output === "object", `host operation ${path} has a canonical output schema`);
+                const canonicalOutput = Schema.toJsonSchema(entry.output as z.ZodType, { io: "output" });
+                assert.ok(tool.outputSchema, `host operation ${path} has a live MCP output schema`);
+                assertMcpOutputSchemaParity(canonicalOutput, tool.outputSchema, path);
+            }
+
+            const mcpCall = await controlRequest(
+                "host-admin",
+                "POST",
+                `${CONTROL_API_OPERATIONS_PATH}/mcp`,
+                mcpRequest("tools/call", { name: hostCheck, arguments: {} }, 3)
+            );
+            assert.equal(mcpCall.statusCode, 200, mcpCall.body);
+            const result = responseBody(mcpCall)?.result as {
+                readonly isError?: boolean;
+                readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+            };
+            assert.notEqual(result.isError, true, mcpCall.body);
+            const toolText = result.content?.find((item) => item.type === "text")?.text;
+            assert.ok(toolText);
+            assert.deepEqual(JSON.parse(toolText), httpData, "host-admin MCP and HTTP execute the same canonical handler");
+            assert.deepEqual(httpData, cliData, "the executable CLI and authenticated HTTP execute the same canonical handler");
+
+            const invalidHttp = await controlRequest("host-admin", "GET", `${operationUrl}?unexpected=true`);
+            assert.equal(invalidHttp.statusCode, 400, "HTTP validates host input with the canonical strict Zod schema");
+
+            const invalidMcp = await controlRequest(
+                "host-admin",
+                "POST",
+                `${CONTROL_API_OPERATIONS_PATH}/mcp`,
+                mcpRequest("tools/call", { name: hostCheck, arguments: { unexpected: true } }, 4)
+            );
+            assert.equal(invalidMcp.statusCode, 200);
+            assert.equal((responseBody(invalidMcp)?.result as { readonly isError?: boolean })?.isError, true);
+
+            const installPath = mountedPaths.find((path) => path.endsWith("/install"));
+            assert.ok(installPath, "OpenAPI exposes the host installation operation");
+            const oversizedBody = await controlRequest("host-admin", "POST", `${CONTROL_API_OPERATIONS_PATH}${installPath}`, {
+                padding: "x".repeat(33_000)
+            });
+            assert.equal(oversizedBody.statusCode, 413, "host operations enforce their canonical request body limit");
+            assert.equal(errorCode(oversizedBody), "autodev_control_api_payload_too_large");
+            assert.ok(
+                getOperationHistory().some(
+                    (entry) =>
+                        entry.actor === HOST_ADMIN_ACTOR &&
+                        entry.action === "host_admin_operation" &&
+                        entry.reason === "autodev_control_api_payload_too_large" &&
+                        entry.outcome === "error"
+                ),
+                "host-admin request-bound failures are audited"
+            );
+
+            const deniedOperatorMutation = await controlRequest("host-admin", "PATCH", `${CONTROL_API_OPERATIONS_PATH}/update-provider-routing`, {
+                provider: "codex",
+                enabled: false
+            });
+            assert.equal(deniedOperatorMutation.statusCode, 403, "host-admin does not imply the operator role");
+
+            const deniedLocalFallback = await controlRequest(LOCAL_CONTROL_API_ACTOR, "GET", operationUrl);
+            assert.equal(deniedLocalFallback.statusCode, 403, "an explicit host-admin allowlist disables the single-user fallback");
+        },
+        { viewers: "", operators: "", hostAdmins: HOST_ADMIN_ACTOR }
+    );
+});
+
+test("host-admin path discovery executes one canonical handler through CLI, HTTP, and MCP", async () => {
+    const scanRoot = mkdtempSync(path.join(tmpdir(), "autodev-host-admin-discovery-"));
+    const checkoutRoot = path.join(scanRoot, "fixture-workspace");
+    mkdirSync(checkoutRoot);
+    writeFileSync(path.join(checkoutRoot, "package.json"), JSON.stringify({ name: "host-admin-parity-fixture" }));
+
+    try {
+        const cliData = await runRootOperation(["workspaces", "discover", "--root", scanRoot]);
+        const visibleControlCli = createAutoDevelopmentControlCli({ environment: {}, hostAdminMcp: true });
+        const discoverTool = hostToolNames(visibleControlCli).find((name) => name.endsWith("discover"));
+        assert.ok(discoverTool, "the host-admin MCP inventory contains workspace discovery");
+
+        await withControlApiActors(
+            async () => {
+                const discoverPath = "/host/workspaces/discover";
+                const discoverOperation = (Openapi.fromCli(visibleControlCli).paths ?? {})[discoverPath];
+                assert.ok(discoverOperation && typeof discoverOperation === "object");
+                const discoverMethod = Object.keys(discoverOperation).find((method) => HTTP_METHODS.has(method));
+                assert.ok(discoverMethod, "OpenAPI exposes a method for workspace discovery");
+                const operationUrl = `${CONTROL_API_OPERATIONS_PATH}${discoverPath}`;
+                const httpResult = await controlRequest(
+                    HOST_ADMIN_ACTOR,
+                    discoverMethod.toUpperCase(),
+                    operationUrl,
+                    discoverMethod === "get" ? undefined : { root: [scanRoot] }
+                );
+                assert.equal(httpResult.statusCode, 200, httpResult.body);
+                const httpData = responseBody(httpResult)?.data;
+
+                const mcpCall = await controlRequest(
+                    HOST_ADMIN_ACTOR,
+                    "POST",
+                    `${CONTROL_API_OPERATIONS_PATH}/mcp`,
+                    mcpRequest("tools/call", { name: discoverTool, arguments: { root: [scanRoot] } }, 5)
+                );
+                assert.equal(mcpCall.statusCode, 200, mcpCall.body);
+                const result = responseBody(mcpCall)?.result as {
+                    readonly isError?: boolean;
+                    readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+                };
+                assert.notEqual(result.isError, true, mcpCall.body);
+                const toolText = result.content?.find((item) => item.type === "text")?.text;
+                assert.ok(toolText);
+                assert.deepEqual(JSON.parse(toolText), httpData, "host-admin MCP and HTTP use the same path-taking handler");
+                assert.deepEqual(httpData, cliData, "the executable CLI and authenticated HTTP use the same path-taking handler");
+            },
+            { viewers: "", operators: "", hostAdmins: HOST_ADMIN_ACTOR }
+        );
+    } finally {
+        rmSync(scanRoot, { recursive: true, force: true });
+    }
+});

@@ -149,16 +149,16 @@ function renderComposeUserConfig(result: z.infer<typeof composeUserConfigResultS
     }
 }
 
-export function createConfigCli() {
+export function createConfigCli(mcpVisible = false) {
     return Cli.create("config", {
         description: "Read and update local consumer settings and workspace configuration.",
-        mcp: false
+        ...(mcpVisible ? {} : { mcp: false })
     })
         .command("show", {
             description: "Read the local consumer configuration and registered workspace catalog.",
             options: z.strictObject({}),
             output: configStatusOutputSchema,
-            mcp: false as const,
+            ...(mcpVisible ? {} : { mcp: false }),
             run: () => readConfigStatus(),
             render: renderConfigStatus
         })
@@ -173,7 +173,7 @@ export function createConfigCli() {
                     workspaceCreated: z.boolean()
                 })
                 .readonly(),
-            mcp: false as const,
+            ...(mcpVisible ? {} : { mcp: false }),
             run: ({ options }) =>
                 initializeConfig({
                     ...(options.automationRepo !== undefined && { automationRepository: options.automationRepo }),
@@ -194,7 +194,7 @@ export function createConfigCli() {
             description: "Update one supported local consumer setting.",
             args: configSetArgsSchema,
             output: z.strictObject({ key: z.string() }).readonly(),
-            mcp: false as const,
+            ...(mcpVisible ? {} : { mcp: false }),
             run: ({ args }) => updateConfigSetting(args.key, args.value),
             render: ({ key }) => `Updated ${key}`
         })
@@ -202,7 +202,7 @@ export function createConfigCli() {
             description: "Validate consumer settings, workspace entries, command profiles, and validation profiles.",
             options: z.strictObject({}),
             output: configValidationOutputSchema,
-            mcp: false as const,
+            ...(mcpVisible ? {} : { mcp: false }),
             run: ({ error }) => {
                 const result = validateConfig();
                 if (!result.ok) {
@@ -220,7 +220,7 @@ export function createConfigCli() {
             description: "Import a local consumer and workspace configuration bundle from a JSON file.",
             options: z.strictObject({ file: z.string().min(1) }),
             output: z.strictObject({ file: z.string() }).readonly(),
-            mcp: false as const,
+            ...(mcpVisible ? {} : { mcp: false }),
             run: ({ options }) => importConfigBundle(options.file),
             render: ({ file }) => `Imported consumer configuration from ${file}`
         })
@@ -228,7 +228,7 @@ export function createConfigCli() {
             description: "Compose the local Codex config from AutoDev's portable source and machine-local state.",
             options: configComposeOptionsSchema,
             output: composeUserConfigResultSchema,
-            mcp: false as const,
+            ...(mcpVisible ? {} : { mcp: false }),
             run: ({ options, error }) => {
                 const result = composeUserConfigToFile(
                     options.portableSource,
@@ -258,17 +258,17 @@ export function createConfigCli() {
 /**
 Create the Incur command group for local workspace discovery.
 */
-export function createWorkspacesCli() {
+export function createWorkspacesCli(mcpVisible = false) {
     return Cli.create("workspaces", {
         description: "Discover local workspace checkout candidates.",
-        mcp: false
+        ...(mcpVisible ? {} : { mcp: false })
     }).command("discover", {
         description: "Scan configured roots for local Git repositories and project directories.",
         options: z.strictObject({
             root: z.array(z.string()).default([])
         }),
         output: workspaceDiscoveryOutputSchema,
-        mcp: false as const,
+        ...(mcpVisible ? {} : { mcp: false }),
         run: ({ options }) => discoverWorkspaces(options.root),
         render: ({ workspaces }) =>
             [
@@ -283,10 +283,10 @@ export function createWorkspacesCli() {
 /**
 Create the Incur command group for repository bootstrap.
 */
-export function createRepositoryCli() {
+export function createRepositoryCli(mcpVisible = false) {
     return Cli.create("repo", {
         description: "Reconcile local repository tooling configuration.",
-        mcp: false
+        ...(mcpVisible ? {} : { mcp: false })
     }).command("bootstrap", {
         description: "Apply or check repository-local exclusions for development tools.",
         args: z.strictObject({
@@ -294,7 +294,7 @@ export function createRepositoryCli() {
         }),
         options: repositoryBootstrapOptionsSchema,
         output: z.strictObject({ exitCode: z.number().int() }).readonly(),
-        mcp: false as const,
+        ...(mcpVisible ? {} : { mcp: false }),
         run: ({ args, options, error }) => {
             const result = runRepositoryBootstrap({
                 check: options.check,
@@ -317,7 +317,7 @@ export function createRepositoryCli() {
 /**
 Create the Incur root command for the repository readiness check.
 */
-export function createCheckCli() {
+export function createCheckCli(mcpVisible = false) {
     return Cli.create("check", {
         description: "Check the local AutoDev checkout and supported Node runtime.",
         options: z.strictObject({}),
@@ -327,7 +327,7 @@ export function createCheckCli() {
                 checked: z.array(z.string()).readonly()
             })
             .readonly(),
-        mcp: false as const,
+        ...(mcpVisible ? {} : { mcp: false }),
         run: ({ error }) => {
             try {
                 requireSupportedNodeRuntime(repositoryRoot);
@@ -376,16 +376,16 @@ export function createCheckCli() {
 /**
 Create the Incur command group for generated repository configuration files.
 */
-export function createRenderCli() {
+export function createRenderCli(mcpVisible = false) {
     return Cli.create("render", {
         description: "Render generated repository contracts and MCP catalogues.",
-        mcp: false
+        ...(mcpVisible ? {} : { mcp: false })
     })
         .command("contract", {
             description: "Generate or verify the execution contract from canonical role and MCP configuration.",
             options: contractRenderOptionsSchema,
             output: renderOutputSchema,
-            mcp: false as const,
+            ...(mcpVisible ? {} : { mcp: false }),
             run: ({ options, error }) => {
                 const subagentsDirectory = options.subagentsDir ?? path.join(repositoryRoot, SUBAGENTS_SOURCE);
                 const rootConfig = options.rootConfig ?? path.join(repositoryRoot, ".rulesync/mcp.jsonc");
@@ -415,7 +415,7 @@ export function createRenderCli() {
             description: "Generate or verify the bridge MCP catalogue from its RuleSync declaration.",
             options: mcpRenderOptionsSchema,
             output: renderOutputSchema,
-            mcp: false as const,
+            ...(mcpVisible ? {} : { mcp: false }),
             run: ({ options, error }) => {
                 if (options.check) {
                     if (!isBridgeMcpCatalogueCurrent(options.mcpSource, options.output)) {

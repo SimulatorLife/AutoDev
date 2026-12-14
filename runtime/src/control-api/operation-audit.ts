@@ -11,6 +11,7 @@ export interface ControlApiMutationRecord {
     readonly actor: string | null;
     readonly actorVerified: boolean;
     readonly role: ControlApiRole | null;
+    readonly hostAdmin?: boolean;
     readonly action: string;
     readonly resource: string;
     readonly outcome: "ok" | "denied" | "error";
@@ -29,6 +30,7 @@ function recordMutationTelemetry(record: ControlApiMutationRecord): void {
         "autodev.control.actor_verified": record.actorVerified
     };
     if (record.role) attributes["autodev.control.actor_role"] = record.role;
+    if (record.hostAdmin === true) attributes["autodev.control.actor_host_admin"] = true;
     if (record.reason) attributes["error.type"] = record.reason;
     try {
         const span = routerTelemetryTracer().startSpan("autodev.control.mutation", { attributes });
@@ -77,6 +79,7 @@ export function auditMutation(record: ControlApiMutationRecord): void {
         actor: record.actor,
         actorVerified: record.actorVerified,
         actorRole: record.role,
+        hostAdmin: record.hostAdmin === true,
         action: record.action,
         resource: record.resource.slice(0, 200),
         outcome: record.outcome,

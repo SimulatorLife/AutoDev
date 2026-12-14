@@ -16,6 +16,7 @@ type AutoDevelopmentOperationsFetch = (request: Request) => Response | Promise<R
 export interface AutoDevelopmentOperationActor {
     readonly actor: string;
     readonly role: "viewer" | "operator";
+    readonly hostAdmin?: true;
 }
 
 export interface AutoDevelopmentOperationAudit {
@@ -104,7 +105,7 @@ function canonicalOperationCatalog(cli: IncurCli.Cli): CanonicalOperationCatalog
     const definitionsByRoute = new Map<string, CanonicalOperationDefinition>();
     const addCommand = (entry: IncurCommandEntry, segments: string[], names: string[]): void => {
         const route = commandRoute(segments);
-        const schema = entry.options;
+        const schema = entry.options ?? entry.args;
         const metadata =
             schema && typeof schema === "object" ? AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA.get(schema as IncurZod.ZodType) : undefined;
         const definition = { route, metadata };
@@ -376,7 +377,7 @@ async function parseMcpRequestBody(
     const parsed = await readControlApiJsonObject(request);
     if (parsed.ok) return { kind: "continue", body: parsed.body };
 
-    if (actor.role === "viewer") {
+    if (actor.role === "viewer" && actor.hostAdmin !== true) {
         audit?.({ actor, operation: "mcp", outcome: "denied" });
         sendOperationError(response, 403, "autodev_control_api_forbidden", "An operator role is required to run this operation.");
     } else {
@@ -433,8 +434,11 @@ function shouldRejectViewerMutation(
     policy: OperationPolicy,
     audit: AutoDevelopmentOperationsRouteOptions["audit"]
 ): boolean {
-    const isOperatorRequired = policy.requiredRole === "operator";
-    if (actor.role !== "viewer" || (!isOperatorRequired && !policy.mutation)) return false;
+    const hostAdminRequired = policy.requiredRole === "host-admin";
+    const operatorRequired = policy.requiredRole === "operator";
+    const missingRequiredRole = hostAdminRequired ? actor.hostAdmin !== true : operatorRequired && actor.role !== "operator";
+    const viewerMutationDenied = actor.role === "viewer" && policy.mutation && !(hostAdminRequired && actor.hostAdmin === true);
+    if (!missingRequiredRole && !viewerMutationDenied) return false;
     const auditPolicy = policy.audit;
     const resource = operationAuditResource(policy, undefined);
     const workspaceId = auditPolicy?.workspaceId?.(undefined);
@@ -448,9 +452,17 @@ function shouldRejectViewerMutation(
         ...(changes !== undefined && { changes }),
         ...(workspaceId !== undefined && { workspaceId }),
         ...(resource !== null && { resource }),
-        ...(isOperatorRequired && { reason: auditPolicy?.failureReason?.(403, "autodev_control_api_forbidden") ?? "operator_required" })
+        ...(missingRequiredRole && {
+            reason:
+                auditPolicy?.failureReason?.(403, hostAdminRequired ? "autodev_control_api_host_admin_required" : "autodev_control_api_forbidden") ??
+                (hostAdminRequired ? "host_admin_required" : "operator_required")
+        })
     });
-    sendOperationError(response, 403, "autodev_control_api_forbidden", "An operator role is required to run this operation.");
+    if (hostAdminRequired && actor.hostAdmin !== true) {
+        sendOperationError(response, 403, "autodev_control_api_host_admin_required", "A host-admin capability is required to run this operation.");
+    } else {
+        sendOperationError(response, 403, "autodev_control_api_forbidden", "An operator role is required to run this operation.");
+    }
     return true;
 }
 
@@ -463,7 +475,7 @@ function rejectOperationBodyError(
     code: string,
     message: string
 ): BodyHandlingResult {
-    if (admission.policy.mutation && admission.policy.requiredRole === "operator") {
+    if (admission.policy.mutation && (admission.policy.requiredRole === "operator" || admission.policy.requiredRole === "host-admin")) {
         auditMutation(options, actor, admission.policy, "error", code);
     }
     sendOperationError(response, status, code, message);
@@ -513,7 +525,8 @@ async function parseOperationRequestBody(
 function forwardedOperationHeaders(
     request: IncomingMessage,
     body: Record<string, unknown> | undefined,
-    shouldForwardTrustedPlaytestingSession: boolean
+    shouldForwardTrustedPlaytestingSession: boolean,
+    isMcpRoute: boolean
 ): Headers {
     const headers = new Headers();
     const forwardedHeaders = ["accept", "mcp-protocol-version", "mcp-session-id", "last-event-id"];
@@ -524,6 +537,11 @@ function forwardedOperationHeaders(
         else if (typeof value === "string") headers.set(name, value);
     }
     if (body !== undefined) headers.set("content-type", "application/json");
+    if (isMcpRoute && body !== undefined && typeof body.method === "string") {
+        headers.set("mcp-method", body.method);
+        const parameters = isRecord(body.params) ? body.params : undefined;
+        if (body.method === "tools/call" && typeof parameters?.name === "string") headers.set("mcp-name", parameters.name);
+    }
     return headers;
 }
 
@@ -538,7 +556,7 @@ function createForwardedOperationRequest(
     const requestUrl = new URL(request.url ?? routePath, "http://127.0.0.1");
     return new Request(new URL(routePath + requestUrl.search, "http://127.0.0.1"), {
         method,
-        headers: forwardedOperationHeaders(request, body, shouldForwardTrustedPlaytestingSession),
+        headers: forwardedOperationHeaders(request, body, shouldForwardTrustedPlaytestingSession, routePath === "/mcp"),
         signal,
         ...(body !== undefined && { body: JSON.stringify(body) })
     });
@@ -616,6 +634,7 @@ function startOperationSpan(actor: AutoDevelopmentOperationActor, policy: Operat
             attributes: {
                 "autodev.control.operation": policy.operation,
                 "autodev.control.actor_role": actor.role,
+                "autodev.control.actor_host_admin": actor.hostAdmin === true,
                 "autodev.control.transport": isMcpRoute ? "mcp" : "http"
             }
         });

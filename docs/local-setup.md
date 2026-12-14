@@ -1450,11 +1450,19 @@ The normal `pnpm run install:autodev` release materializes the Console LaunchAge
 The Console defaults to port 3300 (`AUTODEV_CONSOLE_PORT` overrides it). Set
 `AUTODEV_CONTROL_API_TOKEN` only in the Console server environment; the
 Control API base defaults to `http://127.0.0.1:4101` and can be configured with
-`AUTODEV_CONTROL_API_BASE_URL`. `pnpm run dev` validates the configured endpoint’s
-compatibility revision, Providers, provider-model discovery, and Playtesting contracts before starting
-Next.js. The production launcher runs the same Control API check and verifies
-the OpenLIT Usage v7 contract before `next start`; neither startup path starts
-with known-stale backend responses. The runner Playtesting MCP uses a **separate, Playtesting-only**
+`AUTODEV_CONTROL_API_BASE_URL`. In the Runtime environment,
+`AUTODEV_CONTROL_VIEWERS`, `AUTODEV_CONTROL_OPERATORS`, and
+`AUTODEV_CONTROL_HOST_ADMINS` are comma-separated lists of exact
+`X-AutoDev-Actor` IDs. Host-admin actors can invoke process-wide host
+workflows, including operations that accept checkout or destination paths, so
+include only trusted actors. Host-admin access does not grant operator rights.
+When all three lists are empty, the private local fallback actor is an operator
+but still has no host-admin access; setting any explicit list disables that
+fallback. `pnpm run dev` validates the configured endpoint’s compatibility
+revision, Providers, provider-model discovery, and Playtesting contracts before
+starting Next.js. The production launcher runs the same Control API check and
+verifies the OpenLIT Usage v7 contract before `next start`; neither startup
+path starts with known-stale backend responses. The runner Playtesting MCP uses a **separate, Playtesting-only**
 `AUTODEV_PLAYTEST_CONTROL_API_TOKEN` provisioned in the Runtime and MCP process,
 plus the trusted `AUTODEV_PLAYTEST_CONTROL_API_ACTOR` and exact
 `AUTODEV_PLAYTEST_CONTROL_API_ROLE` (`playtester`, `validator`, or another

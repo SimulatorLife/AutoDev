@@ -50,6 +50,7 @@ import { readControlApiProviderCatalogSnapshot } from "../src/control-api/provid
 import { createProviderRoutingRpcHandler } from "../src/control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { type AutoDevelopmentDiagnosticsQuery, createAutoDevelopmentCli } from "../src/operations/autodev.ts";
+import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
 import { WORKSPACE_GOAL_TOOL_NAMES, type WorkspaceGoalOperationsContext } from "../src/operations/workspace-goals.ts";
 import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { playtestMcpSessionProvider } from "../src/playtesting/mcp-main.ts";
@@ -3236,13 +3237,23 @@ test("every canonical operation has an execution parity fixture or an explicit c
     };
     const contextfulCli = createAutoDevelopmentCli({ ...operationContext, workspaceGoals });
     const contextlessNames = new Set(operationNamesForCli(contextlessCli));
-    const canonicalNames = new Set([...contextlessNames, ...WORKSPACE_GOAL_TOOL_NAMES]);
+    const controlApiCli = createAutoDevelopmentControlCli({ ...operationContext, hostAdminMcp: true });
+    const hostHttpMappings = canonicalHttpOperationMappings(controlApiCli).filter((mapping) => mapping.cliPath[0] === "host");
+    const hostMcpMappings = canonicalOperationMappings(controlApiCli).filter((mapping) => mapping.cliPath[0] === "host");
+    assert.deepEqual(
+        hostMcpMappings.map((mapping) => mapping.cliPath.join("/")).sort(TOOL_NAME_COLLATOR.compare),
+        hostHttpMappings.map((mapping) => mapping.cliPath.join("/")).sort(TOOL_NAME_COLLATOR.compare),
+        "host-admin parity coverage includes every canonical HTTP operation in the MCP inventory"
+    );
+    const hostSurfaceParityNames = hostMcpMappings.map((mapping) => mapping.mcpName);
+    const canonicalServiceNames = new Set([...contextlessNames, ...WORKSPACE_GOAL_TOOL_NAMES]);
     const contextfulNames = new Set(operationNamesForCli(contextfulCli));
     assert.deepEqual(
         [...contextfulNames].sort(TOOL_NAME_COLLATOR.compare),
-        [...canonicalNames].sort(TOOL_NAME_COLLATOR.compare),
+        [...canonicalServiceNames].sort(TOOL_NAME_COLLATOR.compare),
         "trusted conversation context adds exactly the five workspace goal operations"
     );
+    const canonicalNames = new Set([...canonicalServiceNames, ...hostSurfaceParityNames]);
 
     const explicitFixtureNames = Object.values(EXECUTION_PARITY_FIXTURE_GROUPS).flat();
     const globalSchema = Cli.toGlobals.get(contextlessCli)?.schema;
@@ -3255,15 +3266,11 @@ test("every canonical operation has an execution parity fixture or an explicit c
                 operationInputSchemas(mapping.command, mapping.mcpName, globalSchema).every((schema) => schema.safeParse({}).success)
         )
         .map((mapping) => mapping.mcpName);
-    const fixtureNames = new Set([...explicitFixtureNames, ...defaultableReadNames]);
-    const missingFixtures = [...canonicalNames].filter((name) => !fixtureNames.has(name)).sort(TOOL_NAME_COLLATOR.compare);
-    const staleFixtures = [...fixtureNames].filter((name) => !canonicalNames.has(name)).sort(TOOL_NAME_COLLATOR.compare);
-    assert.deepEqual(
-        missingFixtures,
-        [],
-        "every canonical first-party operation is covered by an execution fixture group or defaultable read parity"
-    );
-    assert.deepEqual(staleFixtures, [], "fixture groups only name operations still present in the canonical registry");
+    const coveredNames = new Set([...explicitFixtureNames, ...defaultableReadNames, ...hostSurfaceParityNames]);
+    const missingCoverage = [...canonicalNames].filter((name) => !coveredNames.has(name)).sort(TOOL_NAME_COLLATOR.compare);
+    const staleCoverage = [...coveredNames].filter((name) => !canonicalNames.has(name)).sort(TOOL_NAME_COLLATOR.compare);
+    assert.deepEqual(missingCoverage, [], "every canonical operation has execution parity coverage, including the host-admin transport inventory");
+    assert.deepEqual(staleCoverage, [], "parity coverage only names operations in the canonical registries");
 });
 
 test("all canonical operation schemas and safe validation failures match across CLI, MCP, and OpenAPI", async () => {

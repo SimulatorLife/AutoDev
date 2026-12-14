@@ -11,7 +11,7 @@ import {
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { createAutoDevelopmentCli } from "../operations/autodev.ts";
+import { createAutoDevelopmentControlCli } from "../operations/control-api.ts";
 import { createPlaytestingOperationOptions } from "../playtesting/mcp-main.ts";
 import { type PlaytestRunControl, PlaytestSessionContextError } from "../playtesting/run-control.ts";
 import { getDefaultPlaytestRunControl } from "../playtesting/run-control-service.ts";
@@ -60,12 +60,13 @@ export interface ControlApiRequestOptions {
   In-process seam for authenticated dispatcher tests; requests cannot provide
   or override this factory.
   */
-    readonly operationsCliFactory?: (environment: NodeJS.ProcessEnv, actor: ControlApiActor) => ReturnType<typeof createAutoDevelopmentCli>;
+    readonly operationsCliFactory?: (environment: NodeJS.ProcessEnv, actor: ControlApiActor) => ReturnType<typeof createAutoDevelopmentControlCli>;
 }
 
 export interface ControlApiActor {
     actor: string;
     role: ControlApiRole;
+    readonly hostAdmin?: true;
     /**
   Private Playtesting credential; its route and bound role are enforced.
   */
@@ -76,6 +77,7 @@ export interface ControlApiConfig {
     serviceToken: string;
     viewers: ReadonlySet<string>;
     operators: ReadonlySet<string>;
+    hostAdmins: ReadonlySet<string>;
 }
 export type ControlApiAvailability = { enabled: false; reason: string } | { enabled: true; config: ControlApiConfig };
 export type ControlApiAuthorization =
@@ -106,10 +108,14 @@ export function getControlApiAvailability(environment: NodeJS.ProcessEnv = proce
     }
     const viewers = actorSet(environment.AUTODEV_CONTROL_VIEWERS);
     const operators = actorSet(environment.AUTODEV_CONTROL_OPERATORS);
+    const hostAdmins = actorSet(environment.AUTODEV_CONTROL_HOST_ADMINS);
     // A private, service-authenticated request from the Console is the local
-    // single-user identity. Explicit actor allowlists replace this local mode.
-    if (viewers.size === 0 && operators.size === 0) operators.add(LOCAL_CONTROL_API_ACTOR);
-    return { enabled: true, config: { serviceToken, viewers, operators } };
+    // single-user operator identity. Host-wide workflows require the separate,
+    // explicit host-admin allowlist even in local mode.
+    if (viewers.size === 0 && operators.size === 0 && hostAdmins.size === 0) {
+        operators.add(LOCAL_CONTROL_API_ACTOR);
+    }
+    return { enabled: true, config: { serviceToken, viewers, operators, hostAdmins } };
 }
 
 function header(request: IncomingMessage, name: string): string | null {
@@ -159,8 +165,11 @@ function authorizeControlApiRequest(
             message: "Control API requires a verified AutoDev user identity."
         };
     }
-    if (availability.config.operators.has(actor)) return { authorized: true, actor, role: "operator" };
-    if (availability.config.viewers.has(actor)) return { authorized: true, actor, role: "viewer" };
+    const hostAdmin = availability.config.hostAdmins.has(actor);
+    if (availability.config.operators.has(actor))
+        return { authorized: true, actor, role: "operator", ...(hostAdmin && { hostAdmin: true as const }) };
+    if (availability.config.viewers.has(actor)) return { authorized: true, actor, role: "viewer", ...(hostAdmin && { hostAdmin: true as const }) };
+    if (hostAdmin) return { authorized: true, actor, role: "viewer", hostAdmin: true };
     return {
         authorized: false,
         status: 403,
@@ -270,7 +279,7 @@ function actorForControlRequest(request: IncomingMessage, response: ServerRespon
 
 type CachedAutoDevelopmentCli = {
     readonly configuration: string;
-    readonly cli: ReturnType<typeof createAutoDevelopmentCli>;
+    readonly cli: ReturnType<typeof createAutoDevelopmentControlCli>;
 };
 
 const autoDevelopmentCliByCoordinator = new Map<string, CachedAutoDevelopmentCli>();
@@ -279,7 +288,7 @@ function controlApiOperationsCli(
     environment: NodeJS.ProcessEnv,
     actor: ControlApiActor,
     requestOptions: ControlApiRequestOptions
-): ReturnType<typeof createAutoDevelopmentCli> {
+): ReturnType<typeof createAutoDevelopmentControlCli> {
     const coordinatorSession = environment.AUTODEV_XACPX_COORDINATOR_SESSION;
     const operatorActor = actor.role === "operator" ? actor.actor : null;
     const repositoryRoot = requestOptions.repositoryRoot ?? DEFAULT_REPO_ROOT;
@@ -338,9 +347,10 @@ function controlApiOperationsCli(
         environment,
         operatorActor,
         ...(requestOptions.evaluationRepository !== undefined && { evaluationRepository: requestOptions.evaluationRepository }),
-        playtestingOptions
+        playtestingOptions,
+        hostAdminMcp: actor.hostAdmin === true
     };
-    if (!coordinatorSession || requestOptions.evaluationRepository !== undefined) return createAutoDevelopmentCli(options);
+    if (!coordinatorSession || requestOptions.evaluationRepository !== undefined) return createAutoDevelopmentControlCli(options);
 
     const config = createHash("sha256")
         .update(
@@ -360,7 +370,7 @@ function controlApiOperationsCli(
     const cached = autoDevelopmentCliByCoordinator.get(coordinatorSession);
     if (cached?.configuration === config) return cached.cli;
 
-    const cli = createAutoDevelopmentCli(options);
+    const cli = createAutoDevelopmentControlCli(options);
     autoDevelopmentCliByCoordinator.set(coordinatorSession, { configuration: config, cli });
     return cli;
 }
@@ -377,7 +387,10 @@ export async function didHandleControlApiRequest(
     if (!actor) return true;
     if (pathname === CONTROL_API_OPERATIONS_PATH || pathname.startsWith(CONTROL_API_OPERATIONS_PATH + "/")) {
         const repositoryRoot = options.repositoryRoot ?? DEFAULT_REPO_ROOT;
-        const coordinatorSession = `control-api-${createHash("sha256").update(actor.actor).digest("hex").slice(0, 32)}`;
+        const coordinatorSession = `control-api-${createHash("sha256")
+            .update(`${actor.actor}:${actor.role}:${actor.hostAdmin === true ? "host-admin" : "standard"}`)
+            .digest("hex")
+            .slice(0, 32)}`;
         const environment: NodeJS.ProcessEnv = {
             ...process.env,
             ...(options.codexHome !== undefined && { CODEX_HOME: options.codexHome }),
@@ -398,6 +411,7 @@ export async function didHandleControlApiRequest(
                     actor: record.actor.actor,
                     actorVerified: true,
                     role: record.actor.role,
+                    hostAdmin: record.actor.hostAdmin === true,
                     action: record.action ?? "autodev_operation",
                     resource: record.resource ?? record.operation,
                     ...(record.workspaceId !== undefined && { workspaceId: record.workspaceId }),
