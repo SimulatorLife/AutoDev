@@ -33,7 +33,7 @@ import {
 } from "@simulatorlife/autodev-runtime/telemetry/provider-phases";
 import { z } from "zod";
 
-import { roleBindingPrompt } from "../shared/chatgpt-conversation-roles.ts";
+import { type ChatgptConversationRoleBinding, roleBindingPrompt } from "../shared/chatgpt-conversation-roles.ts";
 import {
     OPENCLI_EXECUTION_STATES,
     OPENCLI_SETTLEMENT_REASONS,
@@ -52,10 +52,35 @@ import {
     replyFromRow
 } from "./opencli-turn.ts";
 
+export { classifyOpencliFailure } from "./opencli-readiness.ts";
+
 /**
 The default number of seconds a role turn may run before it is abandoned.
 */
 export const DEFAULT_OPENCLI_TURN_TIMEOUT_SECONDS = 300;
+
+/**
+The number of seconds the role binding turn may run before it is abandoned.
+
+The binding turn presents one challenge and answers with one tool call, so it
+carries its own bounded budget: a slow handshake must not spend the budget
+the coding turn needs, and it must not hold the browser open indefinitely.
+*/
+export const OPENCLI_ROLE_BINDING_TIMEOUT_SECONDS = 120;
+
+/**
+The number of seconds a role turn may run before its transport gives up.
+
+A turn whose conversation still has to bind its role spends the bounded
+handshake before the coding turn starts, so both budgets belong to the turn's
+deadline: the browser service and the transport that waits for it agree.
+*/
+export function opencliRoleTurnBudgetSeconds(task: {
+    readonly timeoutSeconds: number;
+    readonly roleBinding: OpencliRoleBinding | null;
+}): number {
+    return task.timeoutSeconds + (task.roleBinding ? OPENCLI_ROLE_BINDING_TIMEOUT_SECONDS : 0);
+}
 
 /**
 The role whose site-native GitHub connection replaces an MCP `github`
@@ -87,6 +112,10 @@ export interface OpencliRoleTaskSpec {
     readonly reasoningEffort?: string | null;
     readonly sessionId: string;
     /**
+  The coordinator that owns the delegated work this turn runs for.
+  */
+    readonly coordinatorSession: string;
+    /**
   The site's own conversation identity, pinned after the first turn.
   */
     readonly conversationId: string | null;
@@ -112,10 +141,18 @@ export interface OpencliRoleBinding {
 }
 
 /**
-Reads back which conversation presented an issued role binding challenge.
+Reads back which conversation presented an issued role binding challenge, and
+which delegation the resulting binding authorizes.
 */
 export interface OpencliRoleBindings {
     presentedBy(challengeId: string): string | null;
+    bindingOf(challengeId: string): ChatgptConversationRoleBinding | null;
+    /**
+  Record the execution a challenge was admitted for. The browser service that
+  admitted the turn stamps it, so a binding can only ever authorize the one
+  execution that actually ran.
+  */
+    stampExecution(challengeId: string, executionId: string): boolean;
 }
 
 export interface OpencliRunResult {
@@ -182,6 +219,7 @@ export function buildOpencliRoleTaskSpec(options: {
     readonly model: string;
     readonly reasoningEffort?: string | null;
     readonly sessionId: string;
+    readonly coordinatorSession?: string;
     readonly conversationId?: string | null;
     readonly workspace: string;
     readonly repository?: string | null;
@@ -199,6 +237,7 @@ export function buildOpencliRoleTaskSpec(options: {
         model: options.model,
         reasoningEffort: options.reasoningEffort ?? null,
         sessionId: options.sessionId,
+        coordinatorSession: options.coordinatorSession ?? options.sessionId,
         conversationId: options.conversationId ?? null,
         workspace: options.workspace,
         repository: options.repository ?? null,
@@ -230,6 +269,9 @@ export const opencliRoleTurnSchema = z.strictObject({
     role: z.string().min(1).max(128),
     provider: z.enum(OPENCLI_PROVIDERS),
     model: z.string().min(1).max(128),
+    sessionId: z.string().min(1).max(512),
+    coordinatorSession: z.string().min(1).max(512),
+    workspace: z.string().min(1).max(4096),
     reasoningEffort: z.string().min(1).max(64).nullable().optional(),
     conversationId: z
         .string()
@@ -495,7 +537,7 @@ async function bindConversationRole(
             "--new",
             "true",
             "--timeout",
-            String(task.timeoutSeconds),
+            String(Math.min(task.timeoutSeconds, OPENCLI_ROLE_BINDING_TIMEOUT_SECONDS)),
             "-f",
             "json"
         ],
@@ -504,8 +546,24 @@ async function bindConversationRole(
     const row = rows[0];
     const conversationId = row ? replyFromRow(row).conversationId : null;
     if (!conversationId) return refuse("ChatGPT opened no verifiable conversation for the role binding.");
-    if (roleBindings.presentedBy(binding.id) === null) {
+    const bound = roleBindings.bindingOf(binding.id);
+    if (!bound) {
         return refuse(`ChatGPT did not bind conversation ${conversationId} to the ${task.role} role; the task was not sent.`);
+    }
+    // The binding must be the one this turn asked for: the same role, the
+    // same execution, the same worker, the same coordinator and the same
+    // workspace. A binding that belongs to another delegation authorizes
+    // nothing here, and the task is not sent.
+    const delegation = bound.delegation;
+    const isThisTurnBinding =
+        bound.role === task.role &&
+        delegation !== undefined &&
+        delegation.executionId === task.executionId &&
+        delegation.workerSession === task.sessionId &&
+        delegation.coordinatorSession === task.coordinatorSession &&
+        delegation.workspace === task.workspace;
+    if (!isThisTurnBinding) {
+        return refuse(`ChatGPT bound conversation ${conversationId} to a delegation other than this turn's; the task was not sent.`);
     }
     return conversationId;
 }
@@ -524,6 +582,11 @@ The site's answer to one role turn. The browser service that runs it measures
 the turn's phases around it.
 */
 export type OpencliSiteReply = Omit<OpencliRunResult, "phases">;
+
+/**
+The readiness a failed browser turn ran into. The turn's owner classifies the
+failure with it, so every consumer of a turn failure reads the same taxonomy.
+*/
 
 export async function executeOpencliRoleTurn(
     task: RoleTurn,
@@ -647,6 +710,9 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
         role: task.role,
         provider: task.provider,
         model: task.model,
+        sessionId: task.sessionId,
+        coordinatorSession: task.coordinatorSession,
+        workspace: task.workspace,
         reasoningEffort: task.reasoningEffort ?? null,
         conversationId: task.conversationId,
         mcpApp: task.mcpApp,
@@ -662,7 +728,7 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
         });
     }
     const body = parsedBody.data;
-    const deadline = AbortSignal.timeout(body.timeoutSeconds * 1000 + TURN_TRANSPORT_GRACE_MS);
+    const deadline = AbortSignal.timeout(opencliRoleTurnBudgetSeconds(body) * 1000 + TURN_TRANSPORT_GRACE_MS);
     const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
 
     const recoverFromAuthority = async (fallbackError: OpencliCommandError): Promise<OpencliRunResult> => {

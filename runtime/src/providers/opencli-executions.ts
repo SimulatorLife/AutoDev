@@ -29,6 +29,72 @@ export const OPENCLI_SETTLEMENT_REASONS = [
 ] as const;
 export type OpencliSettlementReason = (typeof OPENCLI_SETTLEMENT_REASONS)[number];
 
+/**
+The bounded set of phases a turn reports. A phase the service does not know
+is dropped rather than stored: the record is evidence an operator reads, and
+an unbounded vocabulary turns it into noise.
+*/
+export const OPENCLI_DIAGNOSTIC_PHASES = [
+    "browser_ready",
+    "tab_acquired",
+    "conversation_ready",
+    "model_selected",
+    "composer_ready",
+    "app_attached",
+    "tool_selected",
+    "submitted",
+    "response_captured",
+    "settled",
+    "rejected"
+] as const;
+export type OpencliDiagnosticPhase = (typeof OPENCLI_DIAGNOSTIC_PHASES)[number];
+
+/**
+The number of phases one execution keeps. A turn reports a handful; the bound
+is what keeps a long, noisy turn from growing the record without limit.
+*/
+export const MAX_EXECUTION_DIAGNOSTICS = 64;
+
+const opencliDiagnosticValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+const opencliExecutionDiagnosticSchema = z.strictObject({
+    at: z.iso.datetime(),
+    phase: z.enum(OPENCLI_DIAGNOSTIC_PHASES),
+    detail: z.record(z.string(), opencliDiagnosticValueSchema).optional()
+});
+export type OpencliExecutionDiagnostic = z.infer<typeof opencliExecutionDiagnosticSchema>;
+
+/**
+Keep a diagnostic bounded and free of anything that could carry a prompt, a
+credential or an unbounded payload into the durable record.
+*/
+export function sanitizeOpencliDiagnostic(phase: unknown, detail: unknown, now = new Date().toISOString()): OpencliExecutionDiagnostic | null {
+    if (typeof phase !== "string" || !(OPENCLI_DIAGNOSTIC_PHASES as readonly string[]).includes(phase)) return null;
+    const safeDetail: Record<string, string | number | boolean> = {};
+    if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+        for (const [key, value] of Object.entries(detail as Record<string, unknown>).slice(0, 8)) {
+            const bounded = boundedDiagnosticValue(value);
+            if (bounded !== null) safeDetail[key] = bounded;
+        }
+    }
+    const detailKeys = Object.keys(safeDetail);
+    return opencliExecutionDiagnosticSchema.parse({
+        at: now,
+        phase,
+        ...(detailKeys.length > 0 && { detail: safeDetail })
+    });
+}
+
+/**
+One diagnostic value that is safe to keep: a bounded string, a finite number
+or a boolean. Anything else is dropped.
+*/
+function boundedDiagnosticValue(value: unknown): string | number | boolean | null {
+    if (typeof value === "string") return value.slice(0, 200);
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    return null;
+}
+
 const opencliExecutionResultSchema = z.strictObject({
     outputText: z.string(),
     exitCode: z.literal(0),
@@ -54,6 +120,9 @@ export const opencliExecutionRecordSchema = z.strictObject({
     settlementReason: z.enum(OPENCLI_SETTLEMENT_REASONS).nullable(),
     result: opencliExecutionResultSchema.nullable(),
     error: opencliExecutionErrorSchema.nullable(),
+    // A browser service that predates the column answers without it: the
+    // record still parses, and the phases it never observed are simply absent.
+    diagnostics: z.array(opencliExecutionDiagnosticSchema).max(MAX_EXECUTION_DIAGNOSTICS).optional(),
     createdAt: z.string(),
     updatedAt: z.string(),
     settledAt: z.string().nullable()
@@ -106,6 +175,7 @@ interface RawRow {
     settlement_reason: OpencliSettlementReason | null;
     result_json: string | null;
     error_json: string | null;
+    diagnostics_json: string | null;
     child_pid: number | null;
     child_start: string | null;
     created_at: string;
@@ -125,6 +195,7 @@ function toRecord(row: RawRow): OpencliExecutionRecord {
         settlementReason: row.settlement_reason,
         result: row.result_json ? (JSON.parse(row.result_json) as OpencliExecutionResult) : null,
         error: row.error_json ? (JSON.parse(row.error_json) as OpencliExecutionError) : null,
+        diagnostics: row.diagnostics_json ? (JSON.parse(row.diagnostics_json) as OpencliExecutionDiagnostic[]) : [],
         createdAt: row.created_at,
         updatedAt: row.updated_at,
         settledAt: row.settled_at
@@ -138,6 +209,7 @@ export class OpencliExecutionStore {
     private readonly updateRunning: StatementSync;
     private readonly updateCancelling: StatementSync;
     private readonly updateTerminal: StatementSync;
+    private readonly updateDiagnostics: StatementSync;
     private readonly pruneSettled: StatementSync;
     readonly serviceInstanceId: string;
     readonly durable: boolean;
@@ -164,6 +236,7 @@ export class OpencliExecutionStore {
           settlement_reason TEXT,
           result_json TEXT,
           error_json TEXT,
+          diagnostics_json TEXT,
           child_pid INTEGER,
           child_start TEXT,
           created_at TEXT NOT NULL,
@@ -173,6 +246,11 @@ export class OpencliExecutionStore {
         CREATE INDEX IF NOT EXISTS idx_opencli_executions_updated
           ON opencli_executions (settled, updated_at);
       `);
+            // A store that already exists predates the diagnostics column.
+            const columns = this.database.prepare("PRAGMA table_info(opencli_executions)").all() as unknown as { name: string }[];
+            if (columns.every((column) => column.name !== "diagnostics_json")) {
+                this.database.exec("ALTER TABLE opencli_executions ADD COLUMN diagnostics_json TEXT");
+            }
             this.selectById = this.database.prepare("SELECT * FROM opencli_executions WHERE execution_id = ?");
             this.insertRow = this.database.prepare(`
         INSERT INTO opencli_executions (
@@ -206,6 +284,11 @@ export class OpencliExecutionStore {
             updated_at = ?,
             settled_at = CASE WHEN ? = 1 THEN COALESCE(settled_at, ?) ELSE settled_at END
         WHERE execution_id = ?
+      `);
+            this.updateDiagnostics = this.database.prepare(`
+        UPDATE opencli_executions
+        SET diagnostics_json = ?, updated_at = ?
+        WHERE execution_id = ? AND state IN ('admitted', 'running', 'cancelling')
       `);
             this.pruneSettled = this.database.prepare(`
         DELETE FROM opencli_executions
@@ -296,6 +379,17 @@ export class OpencliExecutionStore {
 
     markRunning(executionId: string, childPid: number | null = null, childStart: string | null = null): void {
         this.updateRunning.run(childPid, childStart, new Date().toISOString(), executionId);
+    }
+
+    /**
+  Record one phase of the turn. The record keeps the phases in the order
+  they happened, up to its bound; the oldest phase is dropped first.
+  */
+    recordDiagnostic(executionId: string, diagnostic: OpencliExecutionDiagnostic): void {
+        const existing = this.get(executionId);
+        if (!existing) return;
+        const diagnostics = [...(existing.diagnostics ?? []), diagnostic].slice(-MAX_EXECUTION_DIAGNOSTICS);
+        this.updateDiagnostics.run(JSON.stringify(diagnostics), new Date().toISOString(), executionId);
     }
 
     markCancelling(executionId: string): void {

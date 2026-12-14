@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { browserChecks } from "../src/qualification/checks/browser.ts";
 import { runQualification } from "../src/qualification/runner.ts";
 import { readQualificationRun } from "../src/qualification/store.ts";
 import { passed, type QualificationCheck, type QualificationOutcome } from "../src/qualification/types.ts";
@@ -28,6 +29,23 @@ async function runOneCheck(check: QualificationCheck, timeoutMs = 30_000) {
         rmSync(root, { recursive: true, force: true });
     }
 }
+
+test("the ChatGPT web provider is qualified against the canonical registry and contract", async () => {
+    const check = browserChecks.find((entry) => entry.id === "browser.chatgpt_web_provider");
+    assert.ok(check, "the ChatGPT web provider carries its own qualification check");
+    const outcome = await check.run({
+        codexHome: path.join(tmpdir(), "autodev-qualification-codex"),
+        home: tmpdir(),
+        stateHome: path.join(tmpdir(), "autodev-qualification-state"),
+        repositoryRoot: path.resolve(import.meta.dirname, "..", ".."),
+        environment: {},
+        platform: process.platform,
+        generation: "test",
+        now: () => new Date()
+    });
+    assert.equal(outcome.status, "passed");
+    assert.match(outcome.detail ?? "", /opencli-chatgpt/u);
+});
 
 test("a check that answers synchronously is recorded as the verdict it reached", async () => {
     const run = await runOneCheck({

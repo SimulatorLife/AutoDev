@@ -92,6 +92,7 @@ import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
 import {
     buildOpencliRoleTaskSpec,
     cancelOpencliRoleTurn,
+    classifyOpencliFailure,
     isOpencliProvider,
     type OpencliExecutionLookupResult,
     type OpencliRoleTaskSpec,
@@ -856,6 +857,18 @@ function parseQualifiedMcpTool(rawName: string): { server: string; tool: string 
 Validate that a delegated child role exists in the canonical execution contract
 and cannot escalate to an orchestrator role.
 */
+/**
+The project a delegated turn is authorized in.
+
+The gateway authorizes exactly one project directory, so the delegation names
+the project the coordinator was admitted to rather than the subdirectory the
+worker happens to run in.
+*/
+function delegatedWorkspaceRoot(request: PlanSessionRequest, cwd: string): string {
+    const root = request.authorizedWorkspaceRoot?.trim();
+    return root ? realpathSync(root) : cwd;
+}
+
 export function validateDelegatedRole(role: string): string {
     const normalized = role.trim().toLowerCase();
     if (!hasRoleContract(normalized)) {
@@ -1781,6 +1794,84 @@ export class XacpxSessionManager {
         }
     }
 
+    /**
+    Withdraw a role binding challenge no conversation presented.
+
+    A challenge is a single-use grant to bind one conversation to one role. A
+    turn that ends without a conversation presenting it leaves that grant
+    behind, where a later conversation could still present it. The store drops
+    it; a challenge that was presented keeps the binding it produced.
+    */
+    private withdrawUnpresentedRoleBinding(plan: SessionDispatchPlan, environment: NodeJS.ProcessEnv): void {
+        if (plan.kind !== "opencli") return;
+        const binding = plan.task.roleBinding;
+        if (!binding) return;
+        try {
+            const roles = createChatgptConversationRoleStore(operatorCodexHome(environment));
+            if (roles.presentedBy(binding.id) === null) roles.withdraw(binding.id);
+        } catch {
+            // A challenge that cannot be withdrawn expires on its own, and
+            // only a presentation can ever turn one into a binding.
+        }
+    }
+
+    /**
+    Report the phases the browser service observed while a turn runs.
+
+    The browser service owns the only evidence of what the site did, so the
+    task reads it from there while the turn is still in flight. Without this a
+    turn that never reaches the site looks exactly like one that is waiting for
+    it: the timeline showed "awaiting provider" for the whole of a turn that
+    had already been refused.
+    */
+    private watchOpencliProgress(sessionId: string, executionId: string | undefined, signal: AbortSignal): { stop(): void } {
+        if (!executionId) return { stop: () => {} };
+        const seen = new Set<string>();
+        const timer = setInterval(() => {
+            void this.readOpencliProgress(sessionId, executionId, seen).catch(() => undefined);
+        }, 2000);
+        timer.unref?.();
+        const stop = (): void => {
+            clearInterval(timer);
+            signal.removeEventListener("abort", stop);
+        };
+        signal.addEventListener("abort", stop, { once: true });
+        return { stop };
+    }
+
+    /**
+    Read the phases the browser service has recorded so far and report the
+    ones the task has not seen. A reading that cannot be taken is not a
+    failure: the next one reports the phases it missed.
+    */
+    private async readOpencliProgress(sessionId: string, executionId: string, seen: Set<string>): Promise<void> {
+        const lookup = await this.opencliReconciler(executionId);
+        if (lookup.status !== "found") return;
+        const diagnostics = lookup.execution.diagnostics ?? [];
+        for (const diagnostic of diagnostics) {
+            const key = `${diagnostic.phase}@${diagnostic.at}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            this.reportTurnProgress(sessionId, `OpenCLI ${diagnostic.phase.replaceAll("_", " ")}`);
+        }
+    }
+
+    /**
+    Name the provider attempt that failed, and what the operator can do about
+    it. A readiness refusal names the part of the browser path that refused
+    and the action that resolves it, so the timeline says what to do, not
+    only what went wrong.
+    */
+    private reportProviderFailure(sessionId: string, session: PinnedSessionRecord, error: unknown): void {
+        const failureCode = error instanceof OpencliCommandError ? error.code : "unknown";
+        const readiness = classifyOpencliFailure(error);
+        const remedy = readiness ? ` (${readiness.dimension}: ${readiness.remedy})` : "";
+        this.reportTurnProgress(
+            sessionId,
+            `Provider attempt ${session.provider}/${session.model} failed: ${failureCode} — ${errorMessage(error)}${remedy}`
+        );
+    }
+
     private reportTurnProgress(sessionId: string, summary: string, isProviderUpdate = false): void {
         const turn = this.activeTurns.get(sessionId);
         if (!turn) return;
@@ -1940,6 +2031,9 @@ export class XacpxSessionManager {
             recordLaunch("rejected");
             throw error;
         }
+        // Every provider attempt is named in the task's timeline: which
+        // provider served the turn, and which one refused it and why.
+        this.reportTurnProgress(request.sessionId, `Provider attempt: ${plan.session.provider}/${plan.session.model}`);
         let lease: ManagedTurnLease;
         try {
             lease = await this.policy.reserveManagedTurn(
@@ -1951,6 +2045,9 @@ export class XacpxSessionManager {
         } catch (error) {
             if (isProvisional) this.clearPinnedSession(request.sessionId);
             recordLaunch("rejected", plan.session);
+            // The turn never reached the site, so no conversation can present
+            // the challenge this plan issued.
+            this.withdrawUnpresentedRoleBinding(plan, environment);
             throw managedTurnAllocationFailure(plan.session, error, isProvisional);
         }
         let isSettled = true;
@@ -1964,6 +2061,11 @@ export class XacpxSessionManager {
             isSettled = !(error instanceof AcpSessionCleanupFailure) && !this.opencliSessions.get(request.sessionId)?.cleanupUncertain;
             throw error;
         } finally {
+            // A challenge no conversation presented is a grant nobody used: a
+            // turn that was refused, cancelled or served by another provider
+            // leaves it behind, and a later conversation could still present
+            // it. The turn that issued it withdraws it when it settles.
+            this.withdrawUnpresentedRoleBinding(plan, environment);
             // Unknown cleanup retains the reservation, including after
             // generation retirement. A lost release response is not a retry.
             try {
@@ -2032,7 +2134,12 @@ export class XacpxSessionManager {
                     this.reportTurnProgress(request.sessionId, "OpenCLI request submitted; awaiting provider");
                     isRunnerInvoked = true;
                     const taskWithExecutionId: OpencliRoleTaskSpec = { ...plan.task, executionId: lease.id };
-                    result = await this.opencliRunner(taskWithExecutionId, controller.signal);
+                    const progressWatch = this.watchOpencliProgress(request.sessionId, taskWithExecutionId.executionId, controller.signal);
+                    try {
+                        result = await this.opencliRunner(taskWithExecutionId, controller.signal);
+                    } finally {
+                        progressWatch.stop();
+                    }
                     // Once opencliRunner resolves, the subprocess has exited and settled.
                     // Validate the response after recording settlement so response-shape
                     // errors do not misclassify a settled execution as uncertain cleanup.
@@ -2054,6 +2161,7 @@ export class XacpxSessionManager {
                     this.pinLedger?.recordOpencliConversation(request.sessionId, result.conversationId);
                 } catch (error) {
                     isOpencliCancelled = controller.signal.aborted;
+                    this.reportProviderFailure(request.sessionId, plan.session, error);
                     if (isTicketSettled) {
                         // Subprocess settlement was already recorded durably, so executor
                         // cleanup is verified. Mark conversation outcome uncertain so
@@ -2592,6 +2700,7 @@ export class XacpxSessionManager {
             throw new Error(`Unknown agent role '${request.role}'.`);
         }
         const cwd = request.authorizedWorkspaceRoot ? validateDelegatedWorkspace(request.cwd, request.authorizedWorkspaceRoot) : request.cwd;
+        const authorizedWorkspace = delegatedWorkspaceRoot(request, cwd);
         const systemPrompt = request.systemPrompt.trim() || roleSystemPrompt(role);
         const existing = this.pins.get(request.sessionId);
         if (existing && (existing.cwd !== cwd || existing.parentSessionId !== (request.parentSessionId ?? null))) {
@@ -2638,9 +2747,19 @@ export class XacpxSessionManager {
             // under the coordinator that owns its delegated children.
             const mcpApp = providerContract(chosen.provider).mcpIngress === "gateway" ? resolveChatgptMcpApp(environment) : null;
             const conversationId = opencli?.conversationId ?? null;
+            // The challenge carries the delegation it was issued for: the
+            // worker session that runs the turn, the coordinator that owns it,
+            // and the workspace it was admitted to. The browser service stamps
+            // the execution id when it admits the turn, so the binding can
+            // only authorize this one delegated turn.
+            const coordinatorSession = session.parentSessionId ?? request.sessionId;
             const roleBinding =
                 mcpApp !== null && conversationId === null
-                    ? createChatgptConversationRoleStore(operatorCodexHome(environment)).issueChallenge(role)
+                    ? createChatgptConversationRoleStore(operatorCodexHome(environment)).issueChallenge(role, {
+                          workerSession: request.sessionId,
+                          coordinatorSession,
+                          workspace: authorizedWorkspace
+                      })
                     : null;
             return {
                 kind: "opencli",
@@ -2654,8 +2773,9 @@ export class XacpxSessionManager {
                     repository: opencli?.repository ?? request.repository ?? path.basename(cwd),
                     task: request.promptOrTask,
                     sessionId: request.sessionId,
+                    coordinatorSession,
                     conversationId,
-                    workspace: cwd,
+                    workspace: authorizedWorkspace,
                     mcpApp,
                     roleBinding: roleBinding && { id: roleBinding.id, challenge: roleBinding.challenge },
                     systemPrompt

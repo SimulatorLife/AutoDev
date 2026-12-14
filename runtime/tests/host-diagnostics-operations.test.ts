@@ -237,6 +237,15 @@ test("playtest definitions parse defaults and flags before calling the injected 
 
     await invoke(cli, ["conformance", "--checkout-root", "/tmp/game", "--json"]);
     assert.deepEqual(calls[2], ["conformance", "/tmp/game"]);
+
+    await invoke(cli, ["init", "--json"]);
+    assert.deepEqual(calls[3], ["init", ".", { factory: "createGame" }]);
+
+    await invoke(cli, ["check", "--json"]);
+    assert.deepEqual(calls[4], ["check", ".", false]);
+
+    await invoke(cli, ["conformance", "--json"]);
+    assert.deepEqual(calls[5], ["conformance", "."]);
 });
 
 test("playtest Zod validation prevents handlers from receiving invalid scaffold paths", async () => {

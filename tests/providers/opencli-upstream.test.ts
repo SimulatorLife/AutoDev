@@ -47,7 +47,7 @@ The patched ChatGPT adapter, as the installed package carries it.
 */
 async function chatgptAdapter(): Promise<{
     uploadChatGPTFiles: (page: unknown, filePaths: readonly string[]) => Promise<UploadResult>;
-    selectChatGPTModel: (page: unknown, model: string) => Promise<{ Status: string; Model: string }>;
+    selectChatGPTModel: (page: unknown, model: string, options?: { readonly navigateToNew?: boolean }) => Promise<{ Status: string; Model: string }>;
     selectChatGPTApp: (page: unknown, app: string) => Promise<{ Status: string; App: string }>;
 } | null> {
     let entry: string;
@@ -60,7 +60,11 @@ async function chatgptAdapter(): Promise<{
     const file = resolve(dirname(entry), "..", "..", "clis", "chatgpt", "utils.js");
     return (await import(pathToFileURL(file).href)) as {
         uploadChatGPTFiles: (page: unknown, filePaths: readonly string[]) => Promise<UploadResult>;
-        selectChatGPTModel: (page: unknown, model: string) => Promise<{ Status: string; Model: string }>;
+        selectChatGPTModel: (
+            page: unknown,
+            model: string,
+            options?: { readonly navigateToNew?: boolean }
+        ) => Promise<{ Status: string; Model: string }>;
         selectChatGPTApp: (page: unknown, app: string) => Promise<{ Status: string; App: string }>;
     };
 }
@@ -248,6 +252,98 @@ test("the model and the app are chosen on a page the browser keeps hidden, witho
 
         assert.equal(native.calls, 0, "no selection needed native input");
         assert.equal(await page.evaluate("document.visibilityState"), "hidden");
+    } finally {
+        await browser.close();
+    }
+});
+
+const CLOSED_MENU_CHATGPT_COMPOSER = `<!doctype html><html><body>
+<form data-chatgpt-composer>
+  <div id="prompt-textarea" contenteditable="true" role="textbox"></div>
+  <button id="plus" type="button" aria-label="Add files and more">+</button>
+</form>
+<!-- The home page names AutoDev in its suggestion cards. A lookup that reads
+     the whole document finds one of them, clicks it, attaches no app at all,
+     and then reports that the app "did not switch". -->
+<button id="lookalike" type="button">Create an AutoDev reliability tracker</button>
+<span id="plus-presses">0</span><span id="lookalike-clicks">0</span>
+<script>
+  const count = (id) => { const node = document.getElementById(id); node.textContent = String(Number(node.textContent) + 1); };
+  document.getElementById("plus").addEventListener("pointerdown", () => count("plus-presses"));
+  document.getElementById("lookalike").addEventListener("click", () => count("lookalike-clicks"));
+</script></body></html>`;
+
+test("the model is chosen in the conversation that runs the turn, not on a new one", async () => {
+    // A follow-up turn continues one conversation. The upstream selector
+    // starts a fresh chat for itself, which would send the turn's prompt to a
+    // conversation the worker never asked for.
+    const adapter = await chatgptAdapter();
+    if (adapter === null) return;
+    const browser = await headlessChromium();
+    if (browser === null) return;
+    try {
+        const page = await browser.newPage();
+        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: HIDDEN_CHATGPT_COMPOSER }));
+        await page.goto("https://chatgpt.com/c/abc123");
+        const navigations: string[] = [];
+        const adapterPage = {
+            async evaluate(script: string): Promise<unknown> {
+                if (script.includes("hasComposer")) return { hasComposer: true, isLoggedIn: true, hasLoginGate: false };
+                return page.evaluate(script);
+            },
+            async goto(url: string): Promise<void> {
+                navigations.push(url);
+            },
+            wait: () => page.waitForTimeout(50),
+            sleep: () => page.waitForTimeout(50),
+            nativeClick: async (): Promise<never> => {
+                throw new Error("Native input requires a visible browser page; input was not dispatched.");
+            },
+            nativeKeyPress: async (): Promise<never> => {
+                throw new Error("Native input requires a visible browser page; input was not dispatched.");
+            }
+        };
+
+        assert.deepEqual(await adapter.selectChatGPTModel(adapterPage, "balanced", { navigateToNew: false }), {
+            Status: "Success",
+            Model: "Balanced"
+        });
+        assert.deepEqual(navigations, [], "the conversation the turn runs in was left alone");
+        assert.equal(await page.getAttribute("#effort", "data-selected-reasoning-effort"), "medium");
+    } finally {
+        await browser.close();
+    }
+});
+
+test("a composer menu that does not open never attaches a look-alike control", async () => {
+    const adapter = await chatgptAdapter();
+    if (adapter === null) return;
+    const browser = await headlessChromium();
+    if (browser === null) return;
+    try {
+        const page = await browser.newPage();
+        await page.route("https://chatgpt.com/**", (route) => route.fulfill({ contentType: "text/html", body: CLOSED_MENU_CHATGPT_COMPOSER }));
+        await page.goto("https://chatgpt.com/new");
+        const adapterPage = {
+            async evaluate(script: string): Promise<unknown> {
+                if (script.includes("hasComposer")) return { hasComposer: true, isLoggedIn: true, hasLoginGate: false };
+                return page.evaluate(script);
+            },
+            async goto(): Promise<void> {},
+            wait: () => page.waitForTimeout(50),
+            sleep: () => page.waitForTimeout(50),
+            nativeClick: async (): Promise<never> => {
+                throw new Error("Native input requires a visible browser page; input was not dispatched.");
+            },
+            nativeKeyPress: async (): Promise<never> => {
+                throw new Error("Native input requires a visible browser page; input was not dispatched.");
+            }
+        };
+
+        await assert.rejects(() => adapter.selectChatGPTApp(adapterPage, "AutoDev"), /composer menu did not open/u);
+        assert.equal(await page.locator("#plus-presses").textContent(), "1", "the composer menu was pressed once");
+        assert.equal(await page.locator("#lookalike-clicks").textContent(), "0", "no unrelated control was pressed");
+        assert.equal(await page.locator("#prompt-textarea [app-mention-name]").count(), 0, "no app was attached");
     } finally {
         await browser.close();
     }

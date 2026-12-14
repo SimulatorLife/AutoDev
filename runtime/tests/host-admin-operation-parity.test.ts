@@ -236,13 +236,26 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
     assert.ok(hostCommands);
     const hostEntries = commandEntries(hostCommands);
     assert.ok(hostEntries.length > 0);
+    const playtestEntries = hostEntries.filter(({ path }) => path.startsWith("playtest "));
+    assert.equal(playtestEntries.length, 3, "each host Playtest operation shares the canonical checkout parameter");
+    for (const { path, entry } of playtestEntries) {
+        const inputContract = canonicalInputContract(entry);
+        const properties = inputContract.properties as Record<string, unknown>;
+        const checkoutRoot = properties.checkoutRoot as Record<string, unknown> | undefined;
+        assert.equal(checkoutRoot?.default, ".", `host operation ${path} has a portable current-directory default`);
+    }
     const hostCliPaths = hostEntries.map(({ path }) => path).sort();
-    const hostCliPathSet = new Set(hostCliPaths);
-    const executableRootPaths = commandEntries(rootCommands(createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT)))
+    const rootCliPaths = commandEntries(rootCommands(createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT)))
         .map(({ path }) => path)
-        .filter((path) => hostCliPathSet.has(path))
         .sort();
-    assert.deepEqual(executableRootPaths, hostCliPaths, "the executable CLI includes every canonical host operation exactly once");
+    const serviceCliPaths = commandEntries(rootCommands(createAutoDevelopmentCli({ environment: process.env })))
+        .map(({ path }) => `operations ${path}`)
+        .sort();
+    assert.deepEqual(
+        rootCliPaths,
+        [...hostCliPaths, ...serviceCliPaths].sort(),
+        "the executable CLI exposes the service and host Incur inventories exactly once"
+    );
 
     for (const { path, entry } of hostEntries) {
         const schema = entry.options ?? entry.args;
@@ -405,6 +418,32 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
             assert.ok(toolText);
             assert.deepEqual(JSON.parse(toolText), httpData, "host-admin MCP and HTTP execute the same canonical handler");
             assert.deepEqual(httpData, cliData, "the executable CLI and authenticated HTTP execute the same canonical handler");
+
+            const leaseListCliData = await runRootOperation(["lease", "list"]);
+            const leaseListPath = "/host/lease/list";
+            const leaseListHttp = await controlRequest("host-admin", "GET", `${CONTROL_API_OPERATIONS_PATH}${leaseListPath}`);
+            assert.equal(leaseListHttp.statusCode, 200, leaseListHttp.body);
+            const leaseListHttpData = responseBody(leaseListHttp)?.data;
+            const leaseListEntry = visibleHostEntries.find(({ path }) => path === "lease list");
+            assert.ok(leaseListEntry, "the host-admin MCP definition includes the lease listing");
+            const leaseListTool = visibleToolsByCommand.get(leaseListEntry.entry)?.name;
+            assert.ok(leaseListTool);
+            const leaseListMcp = await controlRequest(
+                "host-admin",
+                "POST",
+                `${CONTROL_API_OPERATIONS_PATH}/mcp`,
+                mcpRequest("tools/call", { name: leaseListTool, arguments: {} }, 6)
+            );
+            assert.equal(leaseListMcp.statusCode, 200, leaseListMcp.body);
+            const leaseListResult = responseBody(leaseListMcp)?.result as {
+                readonly isError?: boolean;
+                readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+            };
+            assert.notEqual(leaseListResult.isError, true, leaseListMcp.body);
+            const leaseListText = leaseListResult.content?.find((item) => item.type === "text")?.text;
+            assert.ok(leaseListText);
+            assert.deepEqual(JSON.parse(leaseListText), leaseListHttpData, "host-admin MCP and HTTP execute the same lease listing");
+            assert.deepEqual(leaseListHttpData, leaseListCliData, "the executable CLI and authenticated HTTP execute the same lease listing");
 
             const invalidHttp = await controlRequest("host-admin", "GET", `${operationUrl}?unexpected=true`);
             assert.equal(invalidHttp.statusCode, 400, "HTTP validates host input with the canonical strict Zod schema");

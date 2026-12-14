@@ -47,8 +47,10 @@ import {
     type OpencliExecutionRecord,
     OpencliExecutionStore,
     opencliRequestDigest,
-    type OpencliSettlementReason
+    type OpencliSettlementReason,
+    sanitizeOpencliDiagnostic
 } from "./opencli-executions.ts";
+import { classifyOpencliFailure } from "./opencli-readiness.ts";
 import {
     executeOpencliRoleTurn,
     OPENCLI_DEFAULT_PORT,
@@ -56,6 +58,7 @@ import {
     OPENCLI_ROLE_TURNS_PREFIX,
     OPENCLI_ROUTER_AUTH_VARIABLE,
     type OpencliRoleBindings,
+    opencliRoleTurnBudgetSeconds,
     opencliRoleTurnSchema
 } from "./opencli-role.ts";
 import { OPENCLI_SITE_SPECS, OpencliCommandError, opencliOperatorAction, parseOpencliOutput } from "./opencli-turn.ts";
@@ -806,6 +809,40 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             sendExistingExecution(response, executionId, admission.record);
             return;
         }
+        // The delegation a role binding authorizes names the execution that
+        // ran. This service admitted the execution, so it stamps the issued
+        // challenge with that id: a conversation can only ever be bound to the
+        // one turn it was issued for, and a challenge that cannot be stamped
+        // authorizes no delegated work at all.
+        if (task.roleBinding) {
+            const stamped = options.roleBindings?.stampExecution(task.roleBinding.id, executionId) ?? false;
+            if (!stamped) {
+                // The admitted execution settles with the refusal: a turn that
+                // never bound its conversation leaves no open execution behind.
+                const message = "OpenCLI role binding challenge is not admissible for this execution.";
+                const rejectedDiagnostic = sanitizeOpencliDiagnostic("rejected", { code: "EXECUTION_CONFLICT" });
+                if (rejectedDiagnostic) executionStore.recordDiagnostic(executionId, rejectedDiagnostic);
+                executionStore.markTerminal(executionId, {
+                    state: "failed",
+                    settled: true,
+                    settlementReason: "rejected_before_start",
+                    error: { message, code: "EXECUTION_CONFLICT", exitCode: null }
+                });
+                sendRoleTurnFailure(response, {
+                    status: 409,
+                    message,
+                    code: "EXECUTION_CONFLICT",
+                    exitCode: null,
+                    meta: {
+                        executionId,
+                        state: "failed",
+                        settled: true,
+                        settlementReason: "rejected_before_start"
+                    }
+                });
+                return;
+            }
+        }
         await runRoleTurn(response, task, executionId);
     }
 
@@ -894,6 +931,12 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
                     ...runRequest,
                     onProgress: (record) => {
                         if (record.phase === "submitted") submittedAt ??= Date.now();
+                        // The phases the site adapter reports are the only
+                        // evidence of what the browser did, so they are kept
+                        // with the execution and reported to the task.
+                        const { phase, ...detail } = record;
+                        const diagnostic = sanitizeOpencliDiagnostic(phase, detail);
+                        if (diagnostic) executionStore.recordDiagnostic(executionId, diagnostic);
                         runRequest.onProgress?.(record);
                     },
                     onSpawned: (pid, startIdentity) => {
@@ -914,9 +957,17 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
             }
         };
         try {
-            const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(task.timeoutSeconds * 1000)]);
+            // The turn's budget covers the coding turn and, when the
+            // conversation still has to bind its role first, the bounded
+            // handshake that precedes it.
+            const signal = AbortSignal.any([
+                disconnected.signal,
+                AbortSignal.timeout(opencliRoleTurnBudgetSeconds(task) * 1000)
+            ]);
             const result = await executeOpencliRoleTurn(task, trackedRun, signal, options.roleBindings);
             const phases = turnPhases();
+            const settledDiagnostic = sanitizeOpencliDiagnostic("settled", { conversationId: result.conversationId });
+            if (settledDiagnostic) executionStore.recordDiagnostic(executionId, settledDiagnostic);
             const terminal = executionStore.markTerminal(executionId, {
                 state: "completed",
                 settled: true,
@@ -944,6 +995,16 @@ export function createOpencliHealthServer(options: OpencliHealthServerOptions): 
                 error instanceof OpencliCommandError
                     ? commandErrorFailure(error, disconnected.signal.aborted, active.shuttingDown)
                     : unexpectedFailure(isChildSpawned, disconnected.signal.aborted, active.shuttingDown);
+            // A refusal that names a readiness dimension is kept with the
+            // execution: the bridge, the site's own session, the composer, the
+            // MCP app and the role's surface fail in different ways, and the
+            // operator's next action differs for each of them.
+            const readiness = classifyOpencliFailure(error);
+            const rejectedDiagnostic = sanitizeOpencliDiagnostic("rejected", {
+                code: failure.error.code,
+                ...(readiness && { dimension: readiness.dimension, readinessCode: readiness.code })
+            });
+            if (rejectedDiagnostic) executionStore.recordDiagnostic(executionId, rejectedDiagnostic);
             executionStore.markTerminal(executionId, {
                 state: failure.state,
                 settled: failure.settled,

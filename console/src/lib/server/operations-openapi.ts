@@ -32225,8 +32225,8 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description Workspace checkout to inspect.
-                     * @default /Users/henrykirk/AutoDev
+                     * @description Workspace checkout to inspect; defaults to the current working directory.
+                     * @default .
                      */
                     checkoutRoot?: string;
                     /**
@@ -32460,8 +32460,8 @@ export interface operations {
             content: {
                 "application/json": {
                     /**
-                     * @description Workspace checkout to inspect.
-                     * @default /Users/henrykirk/AutoDev
+                     * @description Workspace checkout to inspect; defaults to the current working directory.
+                     * @default .
                      */
                     checkoutRoot?: string;
                 };

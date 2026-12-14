@@ -182,7 +182,7 @@ Build the Playtest onboarding commands. The backend seam keeps filesystem and
 adapter execution deterministic in tests; the CLI schemas own every argument.
 */
 export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlaytestBackend, mcpVisible = false) {
-    const checkoutRootSchema = z.string().default(process.cwd()).describe("Workspace checkout to inspect.");
+    const checkoutRootSchema = z.string().default(".").describe("Workspace checkout to inspect; defaults to the current working directory.");
 
     return Cli.create("playtest", {
         description: "Initialize, validate, and run conformance checks for a workspace Playtest adapter.",

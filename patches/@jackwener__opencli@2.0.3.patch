@@ -189,10 +189,10 @@ index 976208dca661fbb87a02335cc87606f5c1a534bb..2b47941bfc22cb153a210f96eb997167
          const currentUrl = await currentChatGPTUrl(page);
          const conversationId = parseChatGPTConversationId(currentUrl) || '';
 diff --git a/clis/chatgpt/ask.js b/clis/chatgpt/ask.js
-index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..e4a05944fc369d6190114aae8f29f90758995036 100644
+index 7d615f3..dca55e9 100644
 --- a/clis/chatgpt/ask.js
 +++ b/clis/chatgpt/ask.js
-@@ -1,19 +1,20 @@
+@@ -1,19 +1,21 @@
  import { cli, Strategy } from '@jackwener/opencli/registry';
 -import { ArgumentError, CommandExecutionError } from '@jackwener/opencli/errors';
 +import { ArgumentError, CliError, CommandExecutionError } from '@jackwener/opencli/errors';
@@ -210,13 +210,14 @@ index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..e4a05944fc369d6190114aae8f29f907
      requireNonEmptyPrompt,
      requirePositiveInt,
      parseChatGPTConversationId,
++    reportChatGPTProgress,
      sendChatGPTMessage,
 +    selectChatGPTApp,
 +    selectChatGPTModel,
      selectChatGPTTool,
      isGenerating,
      startNewChat,
-@@ -54,8 +55,10 @@ export const askCommand = cli({
+@@ -54,8 +56,10 @@ export const askCommand = cli({
          { name: 'wait', type: 'boolean', default: true, help: 'Wait for the assistant response after sending' },
          { name: 'deep-research', type: 'boolean', default: false, help: 'Enable ChatGPT 深度研究 (Deep Research)' },
          { name: 'web-search', type: 'boolean', default: false, help: 'Enable ChatGPT 网页搜索 (Web Search)' },
@@ -228,7 +229,7 @@ index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..e4a05944fc369d6190114aae8f29f907
      func: async (page, kwargs) => {
          const prompt = requireNonEmptyPrompt(kwargs.prompt, 'chatgpt ask');
          const timeout = requirePositiveInt(
-@@ -86,44 +89,64 @@ export const askCommand = cli({
+@@ -86,44 +90,65 @@ export const askCommand = cli({
          }
          const tool = useDeepResearch ? 'deep-research' : (useWebSearch ? 'web-search' : null);
  
@@ -247,14 +248,6 @@ index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..e4a05944fc369d6190114aae8f29f907
 -        const selectedTool = tool ? await selectChatGPTTool(page, tool) : null;
 +        let selectedApp, selectedTool, baselinePromptId, startingUrl;
 +        try {
-+            if (kwargs.model) {
-+                await selectChatGPTModel(page, kwargs.model);
-+            }
- 
--        const settleStart = Date.now();
--        while (await isGenerating(page)) {
--            if (Date.now() - settleStart > timeout * 1000) {
--                throw new CommandExecutionError('ChatGPT conversation is still generating; wait for it to finish before sending another message.');
 +            if (kwargs.conversation) {
 +                await openChatGPTConversation(page, kwargs.conversation);
 +            } else if (kwargs.project) {
@@ -263,21 +256,35 @@ index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..e4a05944fc369d6190114aae8f29f907
 +                await startNewChat(page);
 +            } else {
 +                await ensureOnChatGPT(page);
-             }
--            await page.sleep(3);
++            }
 +            // startNewChat / ensureOnChatGPT now wait for the composer selector
 +            // after navigating, so the previous standalone 2 s settle is redundant.
 +            await ensureChatGPTComposer(page, 'ChatGPT ask requires a logged-in ChatGPT session with a visible composer.');
++            await reportChatGPTProgress('conversation_ready', { conversationUrl: await currentChatGPTUrl(page).catch(() => '') });
++            // The model is chosen in the conversation that runs the turn. The
++            // upstream selector navigates to /new by itself, so selecting the
++            // model before the turn's own navigation raced that second page
++            // load, dropped the chosen model, and abandoned an existing
++            // conversation.
++            if (kwargs.model) {
++                await selectChatGPTModel(page, kwargs.model, { navigateToNew: false });
++                await reportChatGPTProgress('model_selected', { model: kwargs.model });
++            }
 +            selectedApp = kwargs.app ? await selectChatGPTApp(page, kwargs.app) : null;
 +            selectedTool = tool ? await selectChatGPTTool(page, tool) : null;
-+
+ 
+-        const settleStart = Date.now();
+-        while (await isGenerating(page)) {
+-            if (Date.now() - settleStart > timeout * 1000) {
+-                throw new CommandExecutionError('ChatGPT conversation is still generating; wait for it to finish before sending another message.');
 +            const settleStart = Date.now();
 +            while (await isGenerating(page)) {
 +                if (Date.now() - settleStart > timeout * 1000) {
 +                    throw new CommandExecutionError('ChatGPT conversation is still generating; wait for it to finish before sending another message.');
 +                }
 +                await page.sleep(3);
-+            }
+             }
+-            await page.sleep(3);
 +
 +            baselinePromptId = shouldWait ? await getChatGPTStoredPromptId(page) : null;
 +            startingUrl = await currentChatGPTUrl(page);
@@ -297,13 +304,7 @@ index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..e4a05944fc369d6190114aae8f29f907
          }
  
          const { conversationId, conversationUrl } = await waitForConversationUrl(page);
-+        const progressFd = Number(process.env.OPENCLI_PROGRESS_FD);
-+        if (Number.isInteger(progressFd) && progressFd >= 3) {
-+            try {
-+                const { writeSync } = await import('node:fs');
-+                writeSync(progressFd, JSON.stringify({ phase: 'submitted', conversationId, conversationUrl }) + '\n');
-+            } catch {}
-+        }
++        await reportChatGPTProgress('submitted', { conversationId, conversationUrl });
          if (!shouldWait) {
 -            return [{ conversationId, conversationUrl, tool: selectedTool?.Tool ?? '', response: '' }];
 +            return [{ conversationId, conversationUrl, tool: selectedTool?.Tool ?? '', app: selectedApp?.App ?? '', response: '' }];
@@ -316,6 +317,7 @@ index 7d615f3b5993ddaac0ea895fc0e100d27f35d401..e4a05944fc369d6190114aae8f29f907
 +            baselinePromptId,
          });
 -        return [{ conversationId, conversationUrl, tool: selectedTool?.Tool ?? '', response }];
++        await reportChatGPTProgress('response_captured', { conversationId });
 +        return [{ conversationId, conversationUrl, tool: selectedTool?.Tool ?? '', app: selectedApp?.App ?? '', response }];
      },
  });
@@ -367,7 +369,7 @@ index 0000000000000000000000000000000000000000..6fd32ca4118d2a240e59aabdd6c06ea0
 +export declare function sendChatGPTMessage(page: IPage, text: string): Promise<boolean>;
 +export declare function parseChatGPTConversationId(value: string): string;
 diff --git a/clis/chatgpt/utils.js b/clis/chatgpt/utils.js
-index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f7c63612f 100644
+index 05a28f7..52e285e 100644
 --- a/clis/chatgpt/utils.js
 +++ b/clis/chatgpt/utils.js
 @@ -92,6 +92,7 @@ const COMPOSER_SELECTORS = [
@@ -476,7 +478,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      await page.wait(0.5);
      try {
          let focused = false;
-@@ -657,21 +720,18 @@ async function selectModernChatGPTIntelligence(page, target) {
+@@ -657,26 +720,43 @@ async function selectModernChatGPTIntelligence(page, target) {
              if (!requireBooleanEvaluateResult(unwrapEvaluateResult(await page.evaluate(FOCUS_REASONING_SLIDER_JS)), 'chatgpt reasoning slider focus')) {
                  throw new CommandExecutionError('ChatGPT reasoning slider lost its unique focus target.');
              }
@@ -491,7 +493,24 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      }
  }
  
- export async function selectChatGPTModel(page, model) {
+-export async function selectChatGPTModel(page, model) {
++/**
++ * Report one step of a turn to the process that owns it.
++ *
++ * The owner learns what the browser did from the same stream it reads the
++ * command's result from, so a failure names the step that failed instead of
++ * leaving the caller to guess where the turn stopped.
++ */
++export async function reportChatGPTProgress(phase, detail = {}) {
++    const progressFd = Number(process.env.OPENCLI_PROGRESS_FD);
++    if (!Number.isInteger(progressFd) || progressFd < 3) return;
++    try {
++        const { writeSync } = await import('node:fs');
++        writeSync(progressFd, JSON.stringify({ phase, ...detail }) + '\n');
++    } catch {}
++}
++
++export async function selectChatGPTModel(page, model, options = {}) {
      const target = requireKnownChatGPTModel(model);
      debugChatGPTModel(`target=${target.key}`);
 -    if (typeof page.nativeClick !== 'function') {
@@ -500,7 +519,17 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      await ensureOnChatGPT(page);
      debugChatGPTModel('ensured chatgpt');
      const currentUrl = await currentChatGPTUrl(page).catch(() => '');
-@@ -763,7 +823,7 @@ export async function selectChatGPTModel(page, model) {
+     debugChatGPTModel(`url=${currentUrl}`);
+-    if (!currentUrl.startsWith(`${CHATGPT_URL}/new`)) {
++    // The standalone `chatgpt model` command starts a fresh chat so it can
++    // set the model before anything is typed. A turn already navigates to the
++    // conversation it runs in, so it selects the model where it is: navigating
++    // again would abandon that conversation.
++    if (options.navigateToNew !== false && !currentUrl.startsWith(`${CHATGPT_URL}/new`)) {
+         await page.goto(`${CHATGPT_URL}/new`, { waitUntil: 'none' });
+         await page.wait(2);
+     }
+@@ -763,7 +843,7 @@ export async function selectChatGPTModel(page, model) {
      if (!menuButton.found) {
          throw new CommandExecutionError('Could not find the ChatGPT model selector in the composer.');
      }
@@ -509,7 +538,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      await page.wait(0.5);
  
      let optionCenter = null;
-@@ -841,12 +901,12 @@ export async function selectChatGPTModel(page, model) {
+@@ -841,12 +921,12 @@ export async function selectChatGPTModel(page, model) {
      if (!optionCenter?.found) {
          throw new CommandExecutionError(`Could not click the ChatGPT ${target.label} model option.`);
      }
@@ -524,7 +553,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
          await page.wait(0.5);
          const checked = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
              const isVisible = (el) => {
-@@ -868,10 +928,10 @@ export async function selectChatGPTModel(page, model) {
+@@ -868,10 +948,10 @@ export async function selectChatGPTModel(page, model) {
              };
          })()`)), 'chatgpt model checked intelligence option');
          if (checked.recognized && checked.checkedIndex === target.intelligenceOrder) {
@@ -537,7 +566,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
          throw new CommandExecutionError(`ChatGPT model did not switch to ${target.label}.`);
      }
      return { Status: 'Success', Model: target.label };
-@@ -935,9 +995,6 @@ export async function getCurrentChatGPTTool(page) {
+@@ -935,9 +1015,6 @@ export async function getCurrentChatGPTTool(page) {
  
  export async function selectChatGPTTool(page, tool) {
      const target = requireKnownChatGPTTool(tool);
@@ -547,7 +576,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      await ensureOnChatGPT(page);
      await ensureChatGPTComposer(page, 'ChatGPT tool selection requires a logged-in ChatGPT session with a visible composer.');
  
-@@ -946,6 +1003,29 @@ export async function selectChatGPTTool(page, tool) {
+@@ -946,6 +1023,29 @@ export async function selectChatGPTTool(page, tool) {
          return { Status: 'Already selected', Tool: target.label };
      }
  
@@ -577,7 +606,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      const menuButton = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
          const isVisible = (el) => {
              if (!(el instanceof HTMLElement)) return false;
-@@ -967,9 +1047,17 @@ export async function selectChatGPTTool(page, tool) {
+@@ -967,9 +1067,17 @@ export async function selectChatGPTTool(page, tool) {
      if (!menuButton.found) {
          throw new CommandExecutionError('Could not find the ChatGPT tools menu button in the composer.');
      }
@@ -596,7 +625,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      let optionCenter = null;
      for (let attempt = 0; attempt < 10; attempt += 1) {
          optionCenter = requireObjectEvaluateResult(unwrapEvaluateResult(await page.evaluate(`(() => {
-@@ -982,7 +1070,7 @@ export async function selectChatGPTTool(page, tool) {
+@@ -982,7 +1090,7 @@ export async function selectChatGPTTool(page, tool) {
              };
              const normalize = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
              const compact = (value) => normalize(value).toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '');
@@ -605,7 +634,22 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
              const optionSelector = '[role="menuitemradio"], [role="menuitem"], [role="option"], button, div[tabindex="0"]';
              const matchesLabel = (value) => {
                  const normalized = normalize(value).toLowerCase();
-@@ -1026,23 +1114,103 @@ export async function selectChatGPTTool(page, tool) {
+@@ -999,7 +1107,13 @@ export async function selectChatGPTTool(page, tool) {
+             const rootSelector = '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-radix-menu-content], [data-testid*="menu"], [data-testid*="popover"], [data-mention-list-scroll-area]';
+             const visibleRoots = Array.from(document.querySelectorAll(rootSelector))
+                 .filter((node) => node instanceof HTMLElement && isVisible(node) && !node.closest('nav, aside'));
+-            const searchRoots = visibleRoots.length ? visibleRoots : [document];
++            // The menu is the only place a tool or an app is offered. A
++            // document-wide search lets an unrelated control that merely names
++            // the app -- a home-page suggestion card, a conversation title --
++            // be chosen instead, which attaches nothing and then reports a
++            // misleading failure. With no open menu there is no option to find.
++            if (!visibleRoots.length) return { found: false, reason: 'menu_not_open' };
++            const searchRoots = visibleRoots;
+             const options = Array.from(new Set(searchRoots.flatMap((root) => {
+                 const matchesRoot = root instanceof HTMLElement && root.matches(optionSelector) ? [root] : [];
+                 return matchesRoot.concat(Array.from(root.querySelectorAll(optionSelector)));
+@@ -1026,23 +1140,117 @@ export async function selectChatGPTTool(page, tool) {
                  x: Math.round(rect.left + rect.width / 2),
                  y: Math.round(rect.top + rect.height / 2),
              };
@@ -651,21 +695,28 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
 +        const root = form || document.body;
 +        const composerSelector = '[contenteditable="true"][role="textbox"], #prompt-textarea[contenteditable="true"], [data-testid="prompt-textarea"][contenteditable="true"]';
 +        const nodes = Array.from(root.querySelectorAll('button, [role="button"], span, div'));
-+        const node = nodes.find((candidate) => {
++        const candidates = nodes.filter((candidate) => {
 +            if (!isVisible(candidate)) return false;
 +            const toolPill = candidate.closest('[contenteditable="false"]');
 +            if (!toolPill && (candidate.closest(composerSelector) || candidate.querySelector(composerSelector))) return false;
-+            // An attached app is either a composer pill or a button that names it.
++            // An attached app is either a composer pill or a control that names it.
 +            const isControl = candidate.tagName === 'BUTTON' || candidate.getAttribute('role') === 'button';
 +            if (!toolPill && !isControl) return false;
-+            const haystacks = [
-+                candidate.textContent,
-+                candidate.getAttribute('aria-label'),
-+                candidate.getAttribute('title'),
-+                candidate.getAttribute('data-testid'),
-+            ];
-+            return haystacks.some((value) => matchesLabel(value, labels));
++            return true;
 +        });
++        const haystacksOf = (candidate) => [
++            candidate.textContent,
++            candidate.getAttribute('aria-label'),
++            candidate.getAttribute('title'),
++            candidate.getAttribute('data-testid'),
++        ];
++        const namesExactly = (candidate) => haystacksOf(candidate).some((value) => labels.some((label) => normalize(value).toLowerCase() === normalize(label).toLowerCase()));
++        const namesLoosely = (candidate) => haystacksOf(candidate).some((value) => matchesLabel(value, labels));
++        // The composer shows an attached app as a pill labelled with the app's
++        // own name. A control that merely mentions the name is not proof that
++        // the app is attached to the conversation.
++        const node = candidates.find(namesExactly)
++            ?? candidates.find((candidate) => Boolean(candidate.closest('[contenteditable="false"]')) && namesLoosely(candidate));
 +        return {
 +            selected: Boolean(node),
 +            label: node ? normalize(node.getAttribute('aria-label') || node.textContent) : null,
@@ -688,6 +739,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
 +
 +    const before = await getCurrentChatGPTApp(page, target);
 +    if (before.selected) {
++        await reportChatGPTProgress('app_attached', { app: target.label, status: 'already_selected' });
 +        return { Status: 'Already selected', App: target.label };
 +    }
 +
@@ -696,7 +748,12 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
 +    const optionCenter = await findChatGPTMenuOption(page, target.labels);
      if (!optionCenter?.found) {
 -        throw new CommandExecutionError(`Could not find the ChatGPT ${target.label} tool option.`);
-+        throw new CommandExecutionError(`Could not find the ChatGPT "${target.label}" app in the composer menu.`);
++        // The menu either did not open or does not offer this app. Either way no
++        // app was attached, and the turn must not go on as if it had been.
++        const reason = optionCenter?.reason === 'menu_not_open'
++            ? 'the composer menu did not open'
++            : `the composer menu does not offer the "${target.label}" app`;
++        throw new CommandExecutionError(`ChatGPT could not attach the "${target.label}" app: ${reason}.`);
      }
      if (!optionCenter.checked) {
 -        await page.nativeClick(Number(optionCenter.x), Number(optionCenter.y));
@@ -712,11 +769,12 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
 +        throw new CommandExecutionError(`ChatGPT app did not switch to ${target.label}.`);
      }
 -    return { Status: optionCenter.checked ? 'Already selected' : 'Success', Tool: target.label };
++    await reportChatGPTProgress('app_attached', { app: target.label, status: optionCenter.checked ? 'already_selected' : 'attached' });
 +    return { Status: optionCenter.checked ? 'Already selected' : 'Success', App: target.label };
  }
  
  export async function clearChatGPTDraft(page) {
-@@ -1399,7 +1567,7 @@ export async function getChatGPTDetailRows(page, { wantMarkdown = false, stableS
+@@ -1399,7 +1607,7 @@ export async function getChatGPTDetailRows(page, { wantMarkdown = false, stableS
      };
  }
  
@@ -725,7 +783,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      const startTime = Date.now();
      let lastKey = '';
      let stableStartedAt = 0;
-@@ -2232,7 +2400,7 @@ export async function getChatGPTDeepResearchResult(page, { conversationId = '',
+@@ -2232,7 +2440,7 @@ export async function getChatGPTDeepResearchResult(page, { conversationId = '',
      };
  }
  
@@ -734,7 +792,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      const startTime = Date.now();
      let lastReport = '';
      let stableStartedAt = 0;
-@@ -2314,66 +2482,198 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
+@@ -2314,66 +2522,198 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
      return counts;
  }
  
@@ -979,7 +1037,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      throw new TimeoutError(
          'chatgpt ask',
          timeoutSeconds,
-@@ -2670,6 +2970,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
+@@ -2670,6 +3010,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
      };
  `;
  
@@ -1077,7 +1135,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
  /** Attach documents to the active composer and verify new, ready attachment chips. */
  export async function uploadChatGPTFiles(page, filePaths) {
      const path = await import('node:path');
-@@ -2677,30 +3068,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2677,30 +3108,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
      if (!prepared.ok) return prepared;
      const names = prepared.paths.map(file => path.default.basename(file));
      if (new Set(names).size !== names.length) return { ok: false, reason: 'Attachments must have distinct filenames' };
@@ -1109,7 +1167,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
      if (!target.ok) return target;
      let uploaded = false;
      if (typeof page.setFileInput === 'function') {
-@@ -2771,60 +3139,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2771,60 +3179,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
  /**
   * Check if ChatGPT is still generating a response.
   */
@@ -1376,7 +1434,7 @@ index 05a28f7e7ac12fef47fc9ee9926dc35a2d317aaf..ba0215affefd23313a4c4e666de2e04f
  }
  
  /**
-@@ -3697,3 +4228,43 @@ export async function getChatGPTImageAssets(page, urls) {
+@@ -3697,3 +4268,43 @@ export async function getChatGPTImageAssets(page, urls) {
          })(${urlsJson})
      `)), 'chatgpt image asset export');
  }

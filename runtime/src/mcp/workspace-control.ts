@@ -676,8 +676,26 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
             },
             run: ({ options: { challenge }, error, mcp }) =>
                 execute(error, mcp, (key) => {
-                    const binding = options.control.conversationRoles?.confirm(challenge, key);
+                    const roles = options.control.conversationRoles;
+                    const binding = roles?.confirm(challenge, key);
                     if (!binding) throw new Error("The role binding challenge is unknown, expired, or already used.");
+                    // A delegated binding names the workspace the turn was
+                    // admitted to. The gateway authorizes exactly that
+                    // workspace, so the worker never selects one and cannot
+                    // widen its own scope. A workspace the standing policy
+                    // refuses revokes the binding: it authorizes nothing.
+                    const delegatedWorkspace = binding.delegation?.workspace;
+                    if (delegatedWorkspace !== undefined) {
+                        try {
+                            options.control.select(key, binding.role, delegatedWorkspace, false);
+                        } catch (error_) {
+                            roles?.revokeBinding(key);
+                            throw new Error(
+                                `The delegated workspace could not be authorized: ${error_ instanceof Error ? error_.message : "workspace refused"}`,
+                                { cause: error_ }
+                            );
+                        }
+                    }
                     return { status: "bound" as const, role: binding.role };
                 })
         });
@@ -700,6 +718,14 @@ export function createWorkspaceControlOperations(options: WorkspaceControlOperat
             },
             run: ({ options: { workspace }, error, mcp }) =>
                 execute(error, mcp, async (key, meta) => {
+                    // A delegated conversation is bound to the workspace its
+                    // delegation names. It cannot select another one, so a
+                    // delegated worker cannot move its own tools out of the
+                    // scope the coordinator authorized.
+                    const delegatedWorkspace = options.control.conversationRoles?.bindingFor(key)?.delegation?.workspace;
+                    if (delegatedWorkspace !== undefined && options.control.resolve(workspace) !== delegatedWorkspace) {
+                        throw new Error("This conversation is bound to a delegated workspace and cannot select another one.");
+                    }
                     const binding = change
                         ? await options.changeWorkspace(key, options.role, workspace, meta)
                         : options.control.select(key, options.role, workspace, false);

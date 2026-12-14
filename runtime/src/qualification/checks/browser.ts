@@ -8,8 +8,18 @@ on demand, one that is not connected, and one that is incompatible with what
 AutoDev needs. Qualification keeps that distinction instead of collapsing it
 into a single boolean.
 */
+import { loadRoutingConfig } from "@simulatorlife/autodev-runtime/router/routing";
+import { providerContract } from "@simulatorlife/autodev-runtime/shared/execution-contract";
+import { resolveChatgptMcpApp } from "@simulatorlife/autodev-runtime/shared/opencli-mcp-app";
+
 import { checkChatgptBrowserBridgeReadiness } from "../../mcp/chatgpt-browser-turns.ts";
 import { blocked, failed, passed, type QualificationCheck, unsupported, untested } from "../types.ts";
+
+/**
+The provider that runs AutoDev's delegated work in the operator's own ChatGPT
+session.
+*/
+const CHATGPT_WEB_PROVIDER = "opencli-chatgpt";
 
 export const browserChecks: readonly QualificationCheck[] = [
     {
@@ -31,6 +41,30 @@ export const browserChecks: readonly QualificationCheck[] = [
                 return untested(readiness.detail);
             }
             return blocked(readiness.detail, "Open Chrome with the OpenCLI Browser Bridge extension enabled.");
+        }
+    },
+    {
+        id: "browser.chatgpt_web_provider",
+        area: "browser",
+        title: "The ChatGPT web provider is registered and reaches AutoDev's MCP surface",
+        run: (context) => {
+            // The provider has to be registered and has to reach AutoDev's
+            // tools through the gateway ingress: a ChatGPT conversation that
+            // cannot reach the gateway can bind a role but can do no work.
+            const loaded = loadRoutingConfig(context.environment);
+            const provider = loaded.config.providers[CHATGPT_WEB_PROVIDER];
+            if (!provider) {
+                return failed(`The provider registry does not register ${CHATGPT_WEB_PROVIDER}.`, "Register the provider, then qualify again.");
+            }
+            const contract = providerContract(CHATGPT_WEB_PROVIDER);
+            if (contract.mcpIngress !== "gateway") {
+                return failed(
+                    `The ${CHATGPT_WEB_PROVIDER} contract declares MCP ingress '${contract.mcpIngress ?? "none"}'; the ChatGPT web path needs the gateway ingress.`,
+                    "Restore the provider's gateway MCP ingress, then qualify again."
+                );
+            }
+            const app = resolveChatgptMcpApp(context.environment);
+            return passed(`The ${CHATGPT_WEB_PROVIDER} provider is registered and reaches AutoDev's MCP surface through the "${app}" app.`);
         }
     }
 ];

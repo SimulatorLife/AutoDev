@@ -3586,6 +3586,87 @@ test("real SDK clients use unbound workspace tools and two isolated lazily provi
     }
 });
 
+test("a delegated role binding authorizes exactly the workspace its delegation names", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-delegated-roles-"));
+    const f = fixture(root.path);
+    const admission = createGatewayAdmission({
+        repositoryRoot: f.projectA,
+        home: f.home,
+        codexHome: f.codexHome,
+        node: process.execPath,
+        catalogueWorkspace: f.projectA,
+        runtimeSource: path.resolve(import.meta.dirname, "../src")
+    });
+    const explorerTools = ["list_workspaces", "get_workspace", "bind_role"] as const;
+    const pool = await startChatgptBackendPool(
+        {
+            version: 1,
+            surface: {
+                primaryRole: ROLE,
+                servers: {
+                    workspace: { [ROLE]: "orchestrator.workspace", explorer: "explorer.workspace" }
+                }
+            },
+            servers: {
+                "orchestrator.workspace": { kind: "workspace-control", server: "workspace", role: ROLE, tools: [...WORKSPACE_CONTROL_TOOLS] },
+                "explorer.workspace": { kind: "workspace-control", server: "workspace", role: "explorer", tools: [...explorerTools] }
+            }
+        },
+        { gatewayEnv: { HOME: f.home, CODEX_HOME: f.codexHome }, admission }
+    );
+    const workspaceClient = new Client({ name: "delegated-workspace", version: "1.0.0" });
+    try {
+        const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace`), {
+            requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+        });
+        await workspaceClient.connect(transport);
+        const call = (conversation: string, name: string, arguments_: Record<string, unknown>) =>
+            workspaceClient.callTool({
+                name,
+                arguments: arguments_,
+                _meta: { "openai/session": conversation }
+            });
+        const text = (result: Awaited<ReturnType<typeof call>>) =>
+            (result.content as { type: string; text?: string }[]).map((part) => part.text ?? "").join("");
+
+        const roles = createChatgptConversationRoleStore(f.codexHome);
+        const delegation = {
+            workerSession: "worker-session",
+            coordinatorSession: "coordinator-session",
+            workspace: f.projectB
+        };
+        const issued = roles.issueChallenge("explorer", delegation);
+        // The browser service stamps the challenge with the execution it admitted.
+        assert.equal(roles.stampExecution(issued.id, "8f1f4d0c-9a6b-4d2e-8f3a-1b2c3d4e5f60"), true);
+        const bound = await call("delegated-conversation", "bind_role", { challenge: issued.challenge });
+        assert.notEqual(bound.isError, true, text(bound));
+        assert.equal(roles.bindingOf(issued.id)?.delegation?.workspace, f.projectB);
+        // The delegated workspace is authorized without the worker selecting one.
+        const workspace = await call("delegated-conversation", "get_workspace", {});
+        assert.notEqual(workspace.isError, true, text(workspace));
+        assert.match(text(workspace), /RacingGame/u);
+
+        // A delegation that names a workspace the standing policy refuses
+        // leaves no binding behind: it authorizes nothing.
+        const refused = roles.issueChallenge("explorer", { ...delegation, workspace: f.outside });
+        assert.equal(roles.stampExecution(refused.id, "3a2b1c0d-9e8f-4a7b-8c9d-0e1f2a3b4c5d"), true);
+        const refusedBound = await call("refused-conversation", "bind_role", { challenge: refused.challenge });
+        assert.equal(refusedBound.isError, true);
+        assert.equal(roles.bindingOf(refused.id), null, "a revoked binding authorizes nothing");
+
+        // A delegated conversation cannot move its own tools to another project.
+        const primary = roles.issueChallenge(ROLE, delegation);
+        assert.equal(roles.stampExecution(primary.id, "c4d5e6f7-8a9b-4c0d-9e1f-2a3b4c5d6e7f"), true);
+        const primaryBound = await call("delegated-primary-conversation", "bind_role", { challenge: primary.challenge });
+        assert.notEqual(primaryBound.isError, true, text(primaryBound));
+        const drift = await call("delegated-primary-conversation", "set_workspace", { workspace: "AutoDev" });
+        assert.equal(drift.isError, true);
+        assert.match(text(drift), /delegated workspace/u);
+    } finally {
+        await Promise.allSettled([workspaceClient.close(), pool.close()]);
+    }
+});
+
 test("the ChatGPT gateway exposes workspace and goal operations on their role-scoped MCP routes", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-conversation-roles-"));
     const f = fixture(root.path);
