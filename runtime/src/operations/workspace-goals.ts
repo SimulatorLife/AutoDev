@@ -109,9 +109,10 @@ function requestMetadata(
     mcp: { readonly _meta?: unknown } | undefined,
     request: Request | undefined
 ): unknown {
-    if (mcp?._meta !== undefined) return mcp._meta;
-    if (request && context.metadataForRequest) return context.metadataForRequest(request);
-    return undefined;
+    const requestScopedMetadata = (): unknown =>
+        request && context.metadataForRequest ? context.metadataForRequest(request) : undefined;
+    const transportMetadata = mcp?._meta;
+    return transportMetadata === undefined ? requestScopedMetadata() : transportMetadata;
 }
 
 function assertWorkspaceStable(context: WorkspaceGoalOperationsContext, key: string): void {
@@ -455,20 +456,27 @@ async function inspectGoalCompletion(
     );
     if (freshPasses.length === 0) return { hasActiveWork: false, workspaceRevisions: {} };
 
-    const exclusionSets = new Map(freshPasses.map((check) => [workspaceExclusionKey(check.workspaceExclusions), check.workspaceExclusions ?? []]));
+    const exclusionSets = new Map<string, readonly ExcludedInput[]>(
+        freshPasses.map((check) => [workspaceExclusionKey(check.workspaceExclusions), check.workspaceExclusions ?? []])
+    );
     const workspaceRevisions: Record<string, string | null> = {};
     let workspaceRevisionFailure: CommandInputObservationFailure | undefined;
-    for (const [key, exclusions] of exclusionSets) {
-        const observation = await observe(scope.workspace, signal, exclusions);
+    const didExhaustObservationCapacity = async (exclusions: Iterator<[string, readonly ExcludedInput[]]>): Promise<boolean> => {
+        const next = exclusions.next();
+        if (next.done) return false;
+        const [key, excludedInputs] = next.value;
+        const observation = await observe(scope.workspace, signal, excludedInputs);
         if (signal.aborted) throw new Error("Goal verification was cancelled.");
-        if (observation.failure === "observation_capacity") {
-            return {
-                hasActiveWork: true,
-                workspaceRevisionFailure: observation.failure
-            };
-        }
+        if (observation.failure === "observation_capacity") return true;
         workspaceRevisions[key] = observation.revision;
         workspaceRevisionFailure ??= observation.failure;
+        return didExhaustObservationCapacity(exclusions);
+    };
+    if (await didExhaustObservationCapacity(exclusionSets[Symbol.iterator]())) {
+        return {
+            hasActiveWork: true,
+            workspaceRevisionFailure: "observation_capacity"
+        };
     }
     const currentActivity = await inspectCurrentScopeActivity(context, scope, metadata);
     if (currentActivity?.busy !== false) {
@@ -486,20 +494,20 @@ async function inspectGoalCompletion(
     };
 }
 
-function callHandler<T>(
+async function callHandler<T>(
     error: (options: { readonly code: string; readonly message: string }) => never,
     operation: () => T | Promise<T>,
     signal?: AbortSignal
 ): Promise<T> {
-    return Promise.resolve()
-        .then(operation)
-        .catch((error_: unknown) => {
-            if (signal?.aborted) throw error_;
-            return error({
-                code: "autodev_goal_operation_failed",
-                message: error_ instanceof Error ? error_.message : "The workspace goal operation failed."
-            });
+    try {
+        return await operation();
+    } catch (error_: unknown) {
+        if (signal?.aborted) throw error_;
+        return error({
+            code: "autodev_goal_operation_failed",
+            message: error_ instanceof Error ? error_.message : "The workspace goal operation failed."
         });
+    }
 }
 
 /**
@@ -800,7 +808,7 @@ export function createWorkspaceGoalOperations(context?: WorkspaceGoalOperationsC
                     const current = shouldInspect ? active.control.goals.get(scope) : initial;
                     const permits = active.control.goals.continuationPermits;
                     const isPermitCapacityExhausted = mode === "user_confirmed" && isContinuationWidget && !permits.hasCapacity(scope);
-                    const transport = isPermitCapacityExhausted ? "unavailable" : isContinuationWidget ? "user_confirmed_only" : "unavailable";
+                    const transport = isContinuationWidget && !isPermitCapacityExhausted ? "user_confirmed_only" : "unavailable";
                     const attempt = current.goal?.inFlightDispatch;
                     const unclaimableDispatchId = findUnclaimableDispatchId(mode, isContinuationWidget, attempt, scope, permits);
                     const outcome = active.control.goals.beginContinuationDispatch(scope, {

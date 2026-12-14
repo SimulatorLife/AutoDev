@@ -52,7 +52,6 @@ import {
     CONTROL_API_TOOLS_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
-    CONTROL_API_WORKSPACES_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_GET_OPERATION_NAME,
     CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME,
@@ -61,6 +60,7 @@ import {
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
+    CONTROL_API_WORKSPACES_OPERATION_NAME,
     controlApiAgentDetailOptionsSchema,
     controlApiAgentDetailResponseSchema,
     controlApiAgentEnablementPatchResponseSchema,
@@ -278,7 +278,6 @@ import {
     resolveAutoDevelopmentCodexHome
 } from "./autodev-diagnostics.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
-import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "./workspace-goals.ts";
 import { readToolsCatalog } from "./tools-catalog.ts";
 import {
     applyWorkspaceCatalogRemoval,
@@ -297,6 +296,7 @@ import {
     workspaceCommandScriptsInputSchema,
     workspaceCommandScriptsOutputSchema
 } from "./workspace-command-scripts.ts";
+import { createWorkspaceGoalOperations, type WorkspaceGoalOperationsContext } from "./workspace-goals.ts";
 
 const ROLE_ENV = "AUTODEV_AGENT_ROLE";
 const WORKSPACE_ENV = "AUTODEV_MCP_WORKSPACE";

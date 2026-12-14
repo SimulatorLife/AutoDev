@@ -371,14 +371,13 @@ test("visual target approvals and revocations return the same results through CL
     ];
     const execute = async (
         surface: (typeof executionCases)[number]["surface"],
-        method: string,
         name: string,
         route: string,
         input: Record<string, unknown>
     ) => {
         if (surface === "cli") return runCliOperationWithConfig(cli, name, input);
         if (surface === "mcp") return callMcpOperation(cli, name, input);
-        const response = await call(root, repository, method, route, "workspace-operator", input);
+        const response = await call(root, repository, "POST", route, "workspace-operator", input);
         assert.equal(response.status, 200);
         return response.body;
     };
@@ -409,7 +408,6 @@ test("visual target approvals and revocations return the same results through CL
         for (const { surface, workspaceId } of executionCases) {
             const approved = await execute(
                 surface,
-                "POST",
                 CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME,
                 APPROVE_TARGET_PATH,
                 { workspaceId, ...approvalBody(null) }
@@ -428,7 +426,7 @@ test("visual target approvals and revocations return the same results through CL
         for (const { surface, workspaceId } of executionCases) {
             const saved = repository.list(workspaceId)[0];
             assert.ok(saved);
-            const revoked = await execute(surface, "POST", CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME, REVOKE_TARGET_PATH, {
+            const revoked = await execute(surface, CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME, REVOKE_TARGET_PATH, {
                 workspaceId,
                 targetId: saved.targetId,
                 expectedRevision: saved.revision,

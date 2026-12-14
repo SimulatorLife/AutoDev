@@ -5677,7 +5677,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                             "Findings require a confirmatory review of a completed, selected batch; visual discovery sessions cannot file findings."
                         );
                     }
-                    const dispatched = await dispatchVisualDiscoveryReview({
+                    return dispatchVisualDiscoveryReview({
                         workspaceId: authorizedWorkspaceId,
                         actor: session.actor,
                         episodeIds: uniqueEpisodeIds,
@@ -5691,7 +5691,6 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                         finalizeAnalystRun,
                         pruneAnalystReviewHistory
                     });
-                    return dispatched;
                 }
 
                 const prepared = await prepareCrossSessionReview({

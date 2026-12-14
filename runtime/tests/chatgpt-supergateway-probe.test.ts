@@ -428,10 +428,10 @@ test("installer inventory requires the reviewed continuation widget and app-only
         outputSchema: outputSchema(continuationBridgeOutputSchema),
         _meta: { ui: { visibility: ["app"] } }
     };
-    const verify = (toolsUnderTest: typeof tools, resources: { listChanged: true } | Record<string, never> = { listChanged: true }) =>
+    const verify = (toolsUnderTest: typeof tools, resources?: Record<string, never> | { listChanged: true }) =>
         verifyApprovedMcpInventory(
             fixture({
-                getServerCapabilities: () => ({ tools: {}, resources }),
+                getServerCapabilities: () => ({ tools: {}, resources: resources ?? { listChanged: true } }),
                 listTools: async () => ({ tools: [...tools, ...toolsUnderTest] })
             }),
             [...expectedTools, request.name, bridge.name],

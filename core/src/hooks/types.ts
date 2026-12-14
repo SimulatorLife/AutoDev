@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { hookActionSchema, hookDeclarationOriginSchema } from "../control-api/hooks.ts";
+import { type hookActionSchema, type hookDeclarationOriginSchema, hookEventSchema } from "../control-api/hooks.ts";
 import type { RuleSyncValidationIssue } from "../validation/types.ts";
 
 /**
@@ -17,19 +17,7 @@ events Codex runs, which is the set the Runtime can actually install.
 declares it for the `codexcli` target; a contract that left it out could
 not describe the hooks AutoDev installs.
 */
-export type HookEvent =
-    | "sessionStart"
-    | "sessionEnd"
-    | "preToolUse"
-    | "postToolUse"
-    | "beforeSubmitPrompt"
-    | "stop"
-    | "stopCancelled"
-    | "permissionRequest"
-    | "subagentStart"
-    | "subagentStop"
-    | "preCompact"
-    | "postCompact";
+export type HookEvent = z.infer<typeof hookEventSchema>;
 
 /**
 The same events, as a list.
@@ -40,20 +28,7 @@ the vocabulary. A guard that listed its own events would drift from the type
 it narrows, and the drift would be invisible until a declaration carried an
 event one of the two had never heard of.
 */
-export const HOOK_EVENTS: readonly HookEvent[] = [
-    "sessionStart",
-    "sessionEnd",
-    "preToolUse",
-    "postToolUse",
-    "beforeSubmitPrompt",
-    "stop",
-    "stopCancelled",
-    "permissionRequest",
-    "subagentStart",
-    "subagentStop",
-    "preCompact",
-    "postCompact"
-];
+export const HOOK_EVENTS: readonly HookEvent[] = hookEventSchema.options;
 
 /**
 Whether a name is a hook event the Runtime can install.

@@ -19,8 +19,8 @@ import {
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { responseBody, responseRecorder } from "./support/control-api-harness.ts";
-import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
+import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "i".repeat(64);

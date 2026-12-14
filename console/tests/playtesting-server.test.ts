@@ -480,11 +480,11 @@ test("Playtesting pages use generated Incur paths and preserve their typed filte
                     const body =
                         method === "GET"
                             ? null
-                            : inputRequest !== null
-                              ? await inputRequest.clone().json()
-                              : init?.body === undefined
+                            : inputRequest === null
+                              ? init?.body === undefined
                                 ? null
-                                : JSON.parse(String(init.body));
+                                : JSON.parse(String(init.body))
+                              : await inputRequest.clone().json();
                     bodies.push(body as Record<string, unknown> | null);
                     return response({
                         ok: true,
@@ -799,10 +799,12 @@ test("Playtesting window fetch uses the generated operation path and query contr
         toStep: String(requestArguments.toStep)
     });
     assert.equal(result.kind, "ok");
-    if (result.kind === "ok") {
-        assert.equal(result.data.artifactId, requestArguments.artifactId);
-        assert.equal(result.data.bytesBase64, bytesBase64);
+    if (result.kind !== "ok") {
+        return;
     }
+
+    assert.equal(result.data.artifactId, requestArguments.artifactId);
+    assert.equal(result.data.bytesBase64, bytesBase64);
 });
 
 test("human validation read accepts only scoped suppression-aware aggregates", async () => {

@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import {
     canonicalPlaytestJson,
     CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID,
-    controlApiPlaytestingCapabilitiesResponseSchema,
     type ControlApiPlaytestingCapabilitiesResponse,
+    controlApiPlaytestingCapabilitiesResponseSchema,
     type ControlApiPlaytestingCapabilityReason,
     type ControlApiPlaytestingModeReadiness,
     type ControlApiPlaytestingPolicyReadiness,

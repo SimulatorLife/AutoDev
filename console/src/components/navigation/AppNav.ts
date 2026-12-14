@@ -122,6 +122,8 @@ export function AppNav({ activeSection, counts }: AppNavProperties): React.JSX.E
             "a",
             {
                 href: releaseUrl,
+                target: "_blank",
+                rel: "noopener noreferrer",
                 "data-nav-release": "true",
                 className: expandedLabelClass + " " + MUTED_META_CLASS + " no-underline hover:text-fg"
             },

@@ -5,7 +5,6 @@ import path from "node:path";
 import { isRecord } from "@simulatorlife/autodev-core";
 
 import { listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
-import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import {
     isReadOnlyXacpxRpc,
     orchestrationCoordinatorSession,
@@ -13,6 +12,7 @@ import {
     stableXacpxCoordinatorSession,
     XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
+import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import { type GenerationRequestAdmission, SESSION_AFFINITY_UNAVAILABLE, SESSION_GENERATION_LOST, type SessionAffinityFailure } from "./ingress.ts";
 
 const MAX_RPC_LINE_BYTES = 1_048_576;

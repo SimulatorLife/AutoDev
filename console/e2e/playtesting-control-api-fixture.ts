@@ -2228,16 +2228,11 @@ async function didHandleSyntheticCancellationMutation(request: IncomingMessage, 
 }
 
 async function didHandleSyntheticRunOperations(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    if (
-        (await didHandleSyntheticComparisonMutation(request, response, url)) ||
+    return Boolean((await didHandleSyntheticComparisonMutation(request, response, url)) ||
         (await didHandleSyntheticLaunchMutation(request, response, url)) ||
         (await didHandleSyntheticCancellationMutation(request, response, url)) ||
         (await didRespondSyntheticRunLookupOperation(request, response, url)) ||
-        (await didRespondSyntheticRunWaitOperation(request, response, url))
-    ) {
-        return true;
-    }
-    return false;
+        (await didRespondSyntheticRunWaitOperation(request, response, url)));
 }
 
 function syntheticModeReadiness(isApproved: boolean, runnableAssignmentCount: number) {
@@ -2874,8 +2869,8 @@ function didRespondSyntheticReadWindowOperation(response: ServerResponse, url: U
     const fromStepValue = url.searchParams.get("fromStep");
     const toStepValue = url.searchParams.get("toStep");
     const maxBytesValue = url.searchParams.get("maxBytes");
-    const fromStep = fromStepValue === null ? Number.NaN : Number(fromStepValue);
-    const toStep = toStepValue === null ? Number.NaN : Number(toStepValue);
+    const fromStep = fromStepValue === null ? NaN : Number(fromStepValue);
+    const toStep = toStepValue === null ? NaN : Number(toStepValue);
     const maxBytes = maxBytesValue === null ? undefined : Number(maxBytesValue);
     if (
         !episodeId ||
@@ -5424,8 +5419,7 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         (await didRespondSyntheticActiveRunsOperation(request, response, url))
     )
         return;
-    if (await didRespondSyntheticInitializeDataOperation(request, response, url)) return;
-    if (await didRespondSyntheticFindingsOperation(request, response, url)) return;
+    if ((await didRespondSyntheticInitializeDataOperation(request, response, url)) || (await didRespondSyntheticFindingsOperation(request, response, url))) return;
     if (request.method !== "GET") {
         response.writeHead(405).end();
         return;

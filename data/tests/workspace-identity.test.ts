@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -38,7 +38,7 @@ test("a registered repository path resolves from the workspace catalog before it
             }
         });
 
-        assert.deepEqual(identity, { workspaceId: "registered/catalog", repositoryRoot: root });
+        assert.deepEqual(identity, { workspaceId: "registered/catalog", repositoryRoot: realpathSync(root) });
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
@@ -54,7 +54,7 @@ test("an unavailable catalog still resolves a repository's Git remote identity",
 
         assert.deepEqual(resolveWorkspaceIdentity(nested, { workspaceCatalog: unavailableCatalog }), {
             workspaceId: "acme/telemetry-fixture",
-            repositoryRoot: root
+            repositoryRoot: realpathSync(root)
         });
     } finally {
         rmSync(root, { recursive: true, force: true });

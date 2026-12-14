@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -28,13 +27,13 @@ import {
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     playtestAssignmentManifestHashInput,
-    playtestVisualEpisodeRecordId,
     type PlaytestBatch,
     PLAYTESTS_BATCH_SCHEMA,
     PLAYTESTS_COMPARISON_SCHEMA,
     PLAYTESTS_EPISODE_SCHEMA,
     PLAYTESTS_MEASUREMENT_VERSION,
     PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
+    playtestVisualEpisodeRecordId,
     recordPlaytestOwnerDecision,
     SESSION_EVENTS_PAGE_DEFAULT,
     SESSION_ITEMS_PAGE_DEFAULT
@@ -3713,12 +3712,12 @@ test("session investigation comparison executes its canonical handler through CL
     const methods = Object.keys(operation).filter((method) => ["delete", "get", "patch", "post"].includes(method));
     assert.equal(methods.length, 1);
     const method = methods[0]!;
-    const usesQuery = !isRecord(operation[method]) || !isRecord((operation[method] as Record<string, unknown>).requestBody);
+    const isUsesQuery = !isRecord(operation[method]) || !isRecord((operation[method] as Record<string, unknown>).requestBody);
     const query = new URLSearchParams(Object.fromEntries(Object.entries(input).map(([name, value]) => [name, String(value)]))).toString();
-    const requestUrl = route + (usesQuery && query.length > 0 ? "?" + query : "");
+    const requestUrl = route + (isUsesQuery && query.length > 0 ? "?" + query : "");
     let httpData: unknown;
     await withOperationParityGatewayAuthorization(async () => {
-        const incoming = makeRequest(method.toUpperCase(), requestUrl, usesQuery ? undefined : input);
+        const incoming = makeRequest(method.toUpperCase(), requestUrl, isUsesQuery ? undefined : input);
         Object.assign(incoming.headers, {
             authorization: "Bearer operation-parity-test-token",
             "x-autodev-actor": "operation-parity-viewer"

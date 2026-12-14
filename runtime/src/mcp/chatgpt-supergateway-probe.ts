@@ -13,6 +13,7 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "incur";
 
 import { localPoolServerKey, qualifiedToolNames, supergatewayConfigSchema } from "../config/render-chatgpt-supergateway.ts";
+import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
@@ -72,17 +73,16 @@ import { closeToolDiscoverySession, listPaginatedMcpTools } from "./tool-discove
 import {
     continuationBridgeInputSchema,
     continuationBridgeOutputSchema,
+    goalEnrollmentProofInputSchema,
+    goalEnrollmentProofOutputSchema,
     goalProbeStatusInputSchema,
     goalProbeStatusOutputSchema,
     probeBridgeInputSchema,
     probeBridgeOutputSchema,
     renderGoalProbeInputSchema,
     renderGoalProbeOutputSchema,
-    goalEnrollmentProofInputSchema,
-    goalEnrollmentProofOutputSchema,
     WORKSPACE_CONTROL_SERVER
 } from "./workspace-control.ts";
-import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/workspace-goals.ts";
 
 async function allocateLoopbackPort(): Promise<number> {
     const server = createServer();
@@ -351,14 +351,14 @@ async function verifyListedMcpInventory(
         throw new ApprovedMcpInventoryError("unreviewed_non_tool_capability", "Unreviewed non-tool MCP capability is exposed");
     }
     const resources = capabilities?.resources;
-    if (!approvedResource) {
-        if (resources !== undefined)
-            throw new ApprovedMcpInventoryError("unreviewed_resource_capability", "Unreviewed MCP resource capability is exposed");
-    } else {
+    if (approvedResource) {
         const expectedResourceCapabilities = workspaceGoalTools.length > 0 ? [{}, { listChanged: true }] : [{}];
-        if (!expectedResourceCapabilities.some((expected) => isDeepStrictEqual(resources, expected))) {
+        if (expectedResourceCapabilities.every((expected) => !isDeepStrictEqual(resources, expected))) {
             throw new ApprovedMcpInventoryError("resource_capability_shape_mismatch", "Approved goal resource capability is missing or invalid");
         }
+    } else {
+        if (resources !== undefined)
+            throw new ApprovedMcpInventoryError("unreviewed_resource_capability", "Unreviewed MCP resource capability is exposed");
     }
 
     if (isApprovedWorkspace) {

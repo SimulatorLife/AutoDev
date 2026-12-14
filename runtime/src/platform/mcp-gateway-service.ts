@@ -943,7 +943,9 @@ The installed generation's backend pool manifest.
 export function readInstalledMcpGatewayPool(codexHome: string, state: McpGatewayState): ChatgptBackendPoolConfig {
     const generation = generationPath(mcpGatewayDirectory(codexHome), state.generation);
     try {
-        return chatgptBackendPoolConfigSchema.parse(JSON.parse(privateRead(path.join(generation, BACKEND_POOL_CONFIG_FILE))));
+        const configPath = path.join(generation, BACKEND_POOL_CONFIG_FILE);
+        const rawConfig = privateRead(configPath);
+        return chatgptBackendPoolConfigSchema.parse(JSON.parse(rawConfig));
     } catch {
         throw new Error("The installed gateway backend pool is unavailable or invalid.");
     }

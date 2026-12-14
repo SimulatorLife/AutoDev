@@ -356,14 +356,13 @@ test("workspace Playtesting approval mutations return the same result through CL
     ];
     const execute = async (
         surface: (typeof executionCases)[number]["surface"],
-        method: string,
         name: string,
         route: string,
         input: Record<string, unknown>
     ) => {
         if (surface === "cli") return runCliOperationWithConfig(cli, name, input);
         if (surface === "mcp") return callMcpOperation(cli, name, input);
-        const response = await call(root, repository, method, route, "workspace-operator", input);
+        const response = await call(root, repository, "POST", route, "workspace-operator", input);
         assert.equal(response.status, 200);
         return response.body;
     };
@@ -392,7 +391,7 @@ test("workspace Playtesting approval mutations return the same result through CL
     try {
         const approvedResults: Record<string, unknown>[] = [];
         for (const { surface, workspaceId } of executionCases) {
-            const approved = await execute(surface, "POST", CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME, approveRoute, {
+            const approved = await execute(surface, CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME, approveRoute, {
                 workspaceId,
                 ...approvalBody(null)
             });
@@ -410,7 +409,7 @@ test("workspace Playtesting approval mutations return the same result through CL
         for (const { surface, workspaceId } of executionCases) {
             const saved = repository.read(workspaceId);
             assert.ok(saved);
-            const revoked = await execute(surface, "POST", CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME, revokeRoute, {
+            const revoked = await execute(surface, CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME, revokeRoute, {
                 workspaceId,
                 expectedRevision: saved.revision,
                 approvalId: saved.approvalId,

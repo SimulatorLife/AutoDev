@@ -29,7 +29,7 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
-import { z } from "zod";
+import type { z } from "zod";
 
 import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
@@ -322,7 +322,7 @@ async function callCanonicalOperation<T>(
     outputSchema: z.ZodType<T>
 ): Promise<T> {
     const url = new URL(`http://autodev.local/${operationName}`);
-    if ((method === "GET" || method === "DELETE") && typeof input === "object" && input !== null) {
+    if (typeof input === "object" && input !== null && (method === "GET" || method === "DELETE")) {
         for (const [key, value] of Object.entries(input)) {
             url.searchParams.set(key, String(value));
         }
@@ -336,7 +336,8 @@ async function callCanonicalOperation<T>(
             })
         })
     );
-    const payload: unknown = await response.json().catch(() => undefined);
+    const [payloadOutcome] = await Promise.allSettled([response.json()]);
+    const payload: unknown = payloadOutcome.status === "fulfilled" ? payloadOutcome.value : undefined;
     const envelope = typeof payload === "object" && payload !== null && !Array.isArray(payload) ? (payload as Record<string, unknown>) : undefined;
     if (!response.ok) {
         const operationError = envelope?.error;
@@ -367,9 +368,11 @@ async function importWorkspaceCatalog(entries: readonly unknown[]): Promise<void
 
     const parsedEntries = entries.map((entry) => workspaceCatalogUpsertInputSchema.parse({ expectedRevision: null, entry }).entry);
     let expectedRevision = catalog.revision;
-    for (const workspace of catalog.workspaces) {
-        if (expectedRevision === null) throw new ConfigError("The workspace catalog revision is unavailable.");
-        const input = workspaceCatalogRemoveInputSchema.parse({ workspaceId: workspace.id, expectedRevision });
+    const removeCatalogWorkspaces = async (index: number, revision: string | null): Promise<string | null> => {
+        if (index >= catalog.workspaces.length) return revision;
+        if (revision === null) throw new ConfigError("The workspace catalog revision is unavailable.");
+        const workspace = catalog.workspaces[index]!;
+        const input = workspaceCatalogRemoveInputSchema.parse({ workspaceId: workspace.id, expectedRevision: revision });
         const removed = await callCanonicalOperation(
             operations,
             CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
@@ -377,10 +380,13 @@ async function importWorkspaceCatalog(entries: readonly unknown[]): Promise<void
             input,
             controlApiWorkspaceCatalogRemoveResponseSchema
         );
-        expectedRevision = removed.revision;
-    }
-    for (const entry of parsedEntries) {
-        const input = workspaceCatalogUpsertInputSchema.parse({ expectedRevision, entry });
+        return removeCatalogWorkspaces(index + 1, removed.revision);
+    };
+    expectedRevision = await removeCatalogWorkspaces(0, expectedRevision);
+    const upsertCatalogEntries = async (index: number, revision: string | null): Promise<string | null> => {
+        if (index >= parsedEntries.length) return revision;
+        const entry = parsedEntries[index]!;
+        const input = workspaceCatalogUpsertInputSchema.parse({ expectedRevision: revision, entry });
         const upserted = await callCanonicalOperation(
             operations,
             CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
@@ -388,8 +394,9 @@ async function importWorkspaceCatalog(entries: readonly unknown[]): Promise<void
             input,
             controlApiWorkspaceCatalogUpsertResponseSchema
         );
-        expectedRevision = upserted.revision;
-    }
+        return upsertCatalogEntries(index + 1, upserted.revision);
+    };
+    await upsertCatalogEntries(0, expectedRevision);
 }
 
 async function importConfig(arguments_: readonly string[]): Promise<number> {
@@ -451,19 +458,20 @@ export function dispatchConfigCommand(subcommand: string, arguments_: readonly s
     }
 }
 
-function runCli(): void {
+function setExitCode(exitCode: number): void {
+    process.exitCode = exitCode;
+}
+
+async function runCli(): Promise<void> {
     const [subcommand = "", ...rest] = process.argv.slice(2);
-    void Promise.resolve()
-        .then(() => dispatchConfigCommand(subcommand, rest))
-        .then((exitCode) => {
-            process.exitCode = exitCode;
-        })
-        .catch((error: unknown) => {
-            writeErrorLine(`autodev config: ${errorMessage(error)}`);
-            process.exitCode = 2;
-        });
+    try {
+        setExitCode(await dispatchConfigCommand(subcommand, rest));
+    } catch (error: unknown) {
+        writeErrorLine(`autodev config: ${errorMessage(error)}`);
+        setExitCode(2);
+    }
 }
 
 if (isEntryPoint(import.meta.url)) {
-    runCli();
+    void runCli();
 }

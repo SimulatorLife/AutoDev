@@ -3015,11 +3015,11 @@ export function createChatgptGoalStore(
                     ) {
                         throw new Error("Continuation permit is no longer valid for the active goal revision.");
                     }
-                    const existingPermitIsCurrent = (record.continuationPermit?.expiresAt ?? 0) > now;
+                    const isExistingPermitIsCurrent = (record.continuationPermit?.expiresAt ?? 0) > now;
                     const activePermits = listRecords({ includeLegacy: false }).filter(
                         ({ record: candidate }) => candidate.version === 2 && (candidate.continuationPermit?.expiresAt ?? 0) > now
                     ).length;
-                    if (!existingPermitIsCurrent && activePermits >= MAX_CONTINUATION_PERMITS) {
+                    if (!isExistingPermitIsCurrent && activePermits >= MAX_CONTINUATION_PERMITS) {
                         throw new Error(GOAL_CONTINUATION_PERMIT_LIMIT);
                     }
                     const token = randomUUID();
@@ -3070,9 +3070,9 @@ export function createChatgptGoalStore(
                     const record = readRecordFile(conversation);
                     const permit = record?.version === 2 ? record.continuationPermit : undefined;
                     if (
+                        !permit ||
                         record?.version !== 2 ||
                         record.ownerScopeDigest !== scope ||
-                        !permit ||
                         !("dispatchId" in attempt ? permit.dispatchId === attempt.dispatchId : permit.revision === attempt.revision)
                     ) {
                         return;

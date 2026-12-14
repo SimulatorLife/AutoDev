@@ -112,29 +112,6 @@ function readRepository(overrides: Partial<PlaytestingControlRepository> = {}): 
     } as unknown as PlaytestingControlRepository;
 }
 
-async function call(
-    url: string,
-    options: Parameters<typeof didHandlePlaytestingControlApiRequest>[4] = {}
-): Promise<{
-    readonly status: number;
-    readonly headers: Record<string, string | number>;
-    readonly body: Record<string, unknown>;
-}> {
-    const response = responseRecorder();
-    await didHandlePlaytestingControlApiRequest(
-        request(url),
-        response as unknown as ServerResponse,
-        new URL(url, "http://127.0.0.1").pathname,
-        { actor: "console-viewer", role: "viewer" },
-        { readWorkspaceCatalog: catalog, repository: readRepository(), ...options }
-    );
-    return {
-        status: response.statusCode,
-        headers: response.headers,
-        body: JSON.parse(response.body ?? "{}") as Record<string, unknown>
-    };
-}
-
 function runRequest(url: string, body?: unknown): IncomingMessage {
     const chunks = body === undefined ? [] : [JSON.stringify(body)];
     return Object.assign(Readable.from(chunks), {

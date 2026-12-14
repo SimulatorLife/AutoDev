@@ -3,10 +3,12 @@ import test from "node:test";
 
 import type { z } from "zod";
 
-import type { AgentEnablementState, AgentKind } from "../src/agents/types.ts";
+import type { AgentEnablementState, AgentKind, AgentStatus } from "../src/agents/types.ts";
 import {
     type agentEnablementStateSchema,
     type agentKindSchema,
+    agentKnownStatusSchema,
+    agentStatusSchema,
     CONTROL_API_AGENT_DETAIL_SCHEMA_ID,
     CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
     CONTROL_API_AGENTS_SCHEMA_ID,
@@ -127,9 +129,14 @@ type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] exte
 
 const AGENT_TYPE_PARITY: [
     AreMutuallyAssignable<AgentKind, z.infer<typeof agentKindSchema>>,
+    AreMutuallyAssignable<AgentStatus, z.infer<typeof agentStatusSchema>>,
     AreMutuallyAssignable<AgentEnablementState, z.infer<typeof agentEnablementStateSchema>>
-] = [true, true];
+] = [true, true, true];
 
 test("agent domain types match their canonical Control API schemas", () => {
-    assert.deepEqual(AGENT_TYPE_PARITY, [true, true]);
+    assert.deepEqual(AGENT_TYPE_PARITY, [true, true, true]);
+    assert.deepEqual(agentKnownStatusSchema.options, ["configured", "valid", "invalid", "ready", "unavailable"]);
+    assert.equal(agentStatusSchema.safeParse("ready").success, true);
+    assert.equal(agentStatusSchema.safeParse("custom-future-state").success, true);
+    assert.equal(agentStatusSchema.safeParse(42).success, false);
 });

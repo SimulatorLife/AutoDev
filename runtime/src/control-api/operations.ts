@@ -1,14 +1,14 @@
-import { SpanKind, SpanStatusCode, type Span } from "@opentelemetry/api";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 
+import { type Span,SpanKind, SpanStatusCode } from "@opentelemetry/api";
 import { CONTROL_API_OPERATIONS_PATH, isRecord } from "@simulatorlife/autodev-core";
 import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, type z as IncurZod } from "incur";
 
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, type AutoDevelopmentOperationPolicyMetadata } from "../operations/policy-metadata.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
-import { readControlApiJsonObject } from "./json-request-body.ts";
 import { routerTelemetryTracer } from "../router/telemetry.ts";
+import { readControlApiJsonObject } from "./json-request-body.ts";
 import { PLAYTEST_PROCESS_SESSION_HEADER } from "./playtesting-session-context.ts";
 
 type AutoDevelopmentOperationsFetch = (request: Request) => Response | Promise<Response>;

@@ -112,7 +112,7 @@ async function harness(): Promise<{
             : createShortTemporaryDirectory("provider-reconcile-", DAEMON_SOCKET_RESERVED_BYTES);
     const socketPath =
         process.platform === "win32"
-            ? "\\\\.\\pipe\\autodev-provider-reconcile-" + process.pid + "-" + randomUUID()
+            ? String.raw`\\.\pipe\autodev-provider-reconcile-` + process.pid + "-" + randomUUID()
             : path.join(directory, "xacpx.sock");
     const environment: NodeJS.ProcessEnv = {
         ...process.env,

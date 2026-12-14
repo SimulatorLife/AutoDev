@@ -13,6 +13,7 @@ import {
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID,
     controlApiPlaytestingEpisodeDetailResponseSchema,
+    type HumanPlaytestStudy,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     type PlaytestAdapterAssignmentManifest,
     playtestAssignmentManifestHashInput,
@@ -31,11 +32,10 @@ import {
     PLAYTESTS_MEASUREMENT_VERSION,
     PLAYTESTS_VISUAL_ASSIGNMENT_MANIFEST_SCHEMA,
     playtestVisualEpisodeRecordId,
-    type HumanPlaytestStudy,
     type WorkspacePlaytestApproval
 } from "@simulatorlife/autodev-core";
-import { Cli, Mcp, Openapi } from "incur";
 import { PlaytestInvalidCursorError, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
+import { Cli, Mcp, Openapi } from "incur";
 
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
@@ -51,14 +51,14 @@ import {
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
+import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 import {
     commitFixtureCheckout,
     isolatedPlaytestPreparer,
     readFixturePlaytestSection,
     writeFixtureWorkspaceConfig
 } from "./support/playtest-checkout.ts";
-import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
-import { callIncurMcpTool } from "./support/incur-mcp-client.ts";
 import { createPlaytestMcpServer } from "./support/playtesting-mcp.ts";
 import { fixturePlaytestMetricRegistry } from "./support/playtesting-metric-registry.ts";
 

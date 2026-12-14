@@ -1119,7 +1119,7 @@ test("fetchProviders passes the quota-axi report through without reshaping it", 
 
     const result = await fetchProviders(
         { baseUrl: "http://control-api.test", serviceToken: "test-token" },
-        { fetchImpl: async () => Response.json(response) }
+        { fetchImpl: async () => Response.json({ ok: true, data: response }) }
     );
 
     assert.equal(result.kind, "ok");

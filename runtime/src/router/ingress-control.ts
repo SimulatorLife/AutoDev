@@ -35,8 +35,8 @@ import {
 import { createSerialQueue } from "../shared/serial-queue.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { isIpcEndpointListening, listenOnOwnedIpcEndpoint } from "../shared/unix-socket-ownership.ts";
-import { isWindowsNamedPipePath, resolveXacpxWorkerSocketPath } from "../shared/xacpx-socket-path.ts";
 import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
+import { isWindowsNamedPipePath, resolveXacpxWorkerSocketPath } from "../shared/xacpx-socket-path.ts";
 import {
     findCoordinatorForPeerRequest,
     hasXacpxCoordinatorJournal,

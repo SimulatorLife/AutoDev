@@ -53,7 +53,6 @@ import {
     providerRoutingUpdateRpcSchema
 } from "../shared/provider-routing-contract.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
-import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import {
     isReadOnlyXacpxRpc,
     isSameXacpxCoordinatorSession,
@@ -63,6 +62,7 @@ import {
     XACPX_WORKSPACE_RETIRE_METHOD
 } from "../shared/xacpx-coordinator-session.ts";
 import type { XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
+import { isWindowsNamedPipePath } from "../shared/xacpx-socket-path.ts";
 import {
     type ExecutorTicketMetadata,
     inspectCoordinatorCheckpoint,

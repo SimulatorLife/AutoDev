@@ -20,9 +20,9 @@ import { createPlaytestControlApiRunClient, playtestControlApiRunClientFromEnvir
 import {
     PlaytestMcpAuthorizationError,
     PlaytestMcpConflictError,
-    PlaytestMcpValidationError,
     type PlaytestMcpSession,
     PlaytestMcpUnavailableError,
+    PlaytestMcpValidationError,
     type PlaytestRunControl
 } from "../src/playtesting/run-control.ts";
 import { responseRecorder } from "./support/control-api-harness.ts";

@@ -93,10 +93,10 @@ function parseSessionReferences(sessions: unknown): readonly PlaytestSessionRefe
 }
 
 /**
- * Session references must cover their assignment IDs one-to-one, with distinct,
- * well-formed episode IDs, so the Console can link every assignment without
- * guessing or deduplicating.
- */
+Session references must cover their assignment IDs one-to-one, with distinct,
+well-formed episode IDs, so the Console can link every assignment without
+guessing or deduplicating.
+*/
 function areValidSessionReferences(sessions: unknown, assignmentIds: readonly string[]): sessions is readonly PlaytestSessionReference[] {
     const parsed = parseSessionReferences(sessions);
     if (!parsed || parsed.length !== assignmentIds.length) return false;

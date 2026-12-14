@@ -118,8 +118,8 @@ import {
     type ControlApiPlaytestingEpisodeDetailResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
     type ControlApiPlaytestingPageResponse,
-    type ControlApiPlaytestingResource,
     controlApiPlaytestingPageResponseSchema,
+    type ControlApiPlaytestingResource,
     type ControlApiPlaytestingReviewsResponse,
     controlApiPlaytestingReviewsResponseSchema,
     type ControlApiPromptDetailResponse,
@@ -696,8 +696,6 @@ type PlaytestingListBenchmarksOperation = AutoDevelopmentOperations["getPlaytest
 type PlaytestingListExperimentsOperation = AutoDevelopmentOperations["getPlaytestingListExperiments"];
 type PlaytestingFindingsOperation = AutoDevelopmentOperations["postPlaytestingFindings"];
 type PlaytestingReadEpisodeOperation = AutoDevelopmentOperations["getPlaytestingReadEpisode"];
-type PlaytestingCapabilitiesOperation = AutoDevelopmentOperations["postPlaytestingCapabilities"];
-type PlaytestingCapabilitiesOpenApiOutput = PlaytestingCapabilitiesOperation["responses"][200]["content"]["application/json"]["data"];
 type PlaytestingActiveRunsOperation = AutoDevelopmentOperations["postPlaytestingActiveRuns"];
 type PlaytestingListAnalystReviewRunsOperation = AutoDevelopmentOperations["getPlaytestingListAnalystReviewRuns"];
 type PlaytestingDispatchCrossSessionReviewOperation = AutoDevelopmentOperations["postPlaytestingDispatchCrossSessionReview"];
@@ -1039,13 +1037,13 @@ export async function fetchPlaytestingEpisodeDetail(
     return invalidResponse("Playtesting episode", CONTROL_API_PLAYTESTING_DETAIL_SCHEMA_ID, "autodev_control_playtesting_invalid_response");
 }
 
-export async function fetchPlaytestingDataReadinessOperation(
+export function fetchPlaytestingDataReadinessOperation(
     workspaceId: string,
     config: ControlApiConfig,
     options: FetchControlApiOptions & { readonly retry?: boolean } = {}
 ): Promise<ControlApiResult<unknown>> {
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
-        return invalidResponse("Playtesting readiness", CONTROL_API_PLAYTESTING_READINESS_SCHEMA);
+        return Promise.resolve(invalidResponse("Playtesting readiness", CONTROL_API_PLAYTESTING_READINESS_SCHEMA));
     }
 
     return fetchIncurOperation<unknown>(
@@ -1074,6 +1072,8 @@ export async function fetchPlaytestingCapabilities(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<PlaytestingCapabilitiesOutput>> {
+    type PlaytestingCapabilitiesOperation = AutoDevelopmentOperations["postPlaytestingCapabilities"];
+    type PlaytestingCapabilitiesOpenApiOutput = PlaytestingCapabilitiesOperation["responses"][200]["content"]["application/json"]["data"];
     if (!PLAYTEST_WORKSPACE_ID_PATTERN.test(workspaceId)) {
         return invalidResponse("Playtesting capabilities", CONTROL_API_PLAYTESTING_CAPABILITIES_SCHEMA_ID);
     }

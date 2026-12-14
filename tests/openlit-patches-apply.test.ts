@@ -2279,11 +2279,13 @@ test("openlit pin metadata matches the published digest and image tag", () => {
         /--platform "linux\/\$TARGET_ARCH"[\s\\]+--build-arg "TARGETARCH=\$TARGET_ARCH"/u,
         "the target architecture must be explicit for both the image and embedded OTLP binaries"
     );
-    assert.equal(
-        (buildScript.match(/^\s*"\$REPO_ROOT\/scripts\/openlit\/apply-patches\.sh"\s*$/gmu) ?? []).length,
-        1,
-        "build-local.sh is the single owner of patch application"
-    );
+    const applyPatchCalls = buildScript
+        .split(/\r?\n/u)
+        .map((line) => line.trim())
+        .filter(
+            (line) => line === '"$REPO_ROOT/scripts/openlit/apply-patches.sh"' || line === 'if ! "$REPO_ROOT/scripts/openlit/apply-patches.sh"; then'
+        );
+    assert.equal(applyPatchCalls.length, 1, "build-local.sh is the single owner of patch application");
 
     const upScript = readFileSync(join(repositoryRoot, "scripts/openlit/up.sh"), "utf8");
     assert.match(upScript, /mktemp -d|AUTODEV_OPENLIT_WORK_DIR/u, "up.sh must use a fresh temporary clone/work directory");

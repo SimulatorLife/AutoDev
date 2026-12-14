@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
+import { EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
 
 import * as route from "../app/api/mcp-gateway/external-workspaces/route.ts";
@@ -8,6 +9,12 @@ import * as route from "../app/api/mcp-gateway/external-workspaces/route.ts";
 const ROUTE_PATH = "/api/mcp-gateway/external-workspaces";
 const REVISION = "a".repeat(64);
 const CONVERSATION = "0123456789abcdef01234567";
+const ADMISSIONS_STATUS = {
+    schema: EXTERNAL_WORKSPACE_ADMISSION_SCHEMA_ID,
+    revision: REVISION,
+    bindings: [],
+    pending: []
+};
 
 function formRequest(
     fields: Array<[string, string]>,
@@ -83,7 +90,7 @@ async function withMockedControlApi<T>(
 
 test("external-workspaces Console route forwards valid admit, rebind, and revoke operations", async () => {
     const admitRun = await withMockedControlApi(
-        () => Response.json({ ok: true, data: {} }, { status: 200 }),
+        () => Response.json({ ok: true, data: ADMISSIONS_STATUS }, { status: 200 }),
         () =>
             route.POST(
                 formRequest([
@@ -108,7 +115,7 @@ test("external-workspaces Console route forwards valid admit, rebind, and revoke
     });
 
     const rebindRun = await withMockedControlApi(
-        () => Response.json({ ok: true, data: {} }, { status: 200 }),
+        () => Response.json({ ok: true, data: ADMISSIONS_STATUS }, { status: 200 }),
         () =>
             route.POST(
                 formRequest([
@@ -132,7 +139,7 @@ test("external-workspaces Console route forwards valid admit, rebind, and revoke
     });
 
     const revokeRun = await withMockedControlApi(
-        () => Response.json({ ok: true, data: {} }, { status: 200 }),
+        () => Response.json({ ok: true, data: ADMISSIONS_STATUS }, { status: 200 }),
         () =>
             route.POST(
                 formRequest([

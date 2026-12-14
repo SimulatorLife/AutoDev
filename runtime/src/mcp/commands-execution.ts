@@ -875,7 +875,7 @@ export async function runApprovedCommand(
         const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
         supervisorStderr = (supervisorStderr + text).slice(0, 1024);
     });
-    const result = await new Promise<CommandResult>((resolve) => {
+    const { result: commandResult } = await new Promise<{ result: CommandResult }>((resolve) => {
         let isFinished = false;
         let isStartedCommand = false;
         let isRecordingFailed = false;
@@ -898,7 +898,7 @@ export async function runApprovedCommand(
             // A process that may still run keeps its scratch.
             if (isVerified) removeExecutionScratch();
             else onCleanupUncertain?.();
-            resolve(result);
+            resolve({ result });
         };
         const disconnect = (): void => {
             if (supervisor.connected) {
@@ -1035,5 +1035,5 @@ export async function runApprovedCommand(
             arm(SUPERVISOR_GRACE_MS);
         }
     });
-    return result;
+    return commandResult;
 }

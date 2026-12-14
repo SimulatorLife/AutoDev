@@ -14,7 +14,6 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
-import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { applyGatewayOperatorGoalAction, listGatewayOperatorGoals } from "../src/mcp/chatgpt-goal-operator.ts";
@@ -24,8 +23,11 @@ import { commandWorkspaceKey } from "../src/mcp/commands-execution.ts";
 import { createWorkspaceLease } from "../src/mcp/commands-main.ts";
 import { admitExternalWorkspace } from "../src/mcp/external-workspace-admission.ts";
 import { ensureLocalAdmission, gatewayXacpxCoordinatorSession } from "../src/mcp/gateway-admission.ts";
+import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
+
+const GOAL_TITLE_COLLATOR = new Intl.Collator();
 
 async function operationData<T>(response: Response): Promise<T> {
     const envelope = (await response.json()) as { readonly ok?: boolean; readonly data?: T };
@@ -349,7 +351,7 @@ test("global ChatGPT goal operations execute the same fixture-backed CLI, MCP, a
         const argv = [
             name,
             ...Object.entries(input).flatMap(([key, value]) => [
-                `--${key.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`,
+                `--${key.replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)}`,
                 String(value)
             ]),
             "--json"
@@ -365,10 +367,10 @@ test("global ChatGPT goal operations execute the same fixture-backed CLI, MCP, a
             }
         });
         const text = chunks.join("");
-        const parsed = text.length ? (JSON.parse(text) as unknown) : undefined;
+        const parsed = text.length > 0 ? (JSON.parse(text) as unknown) : undefined;
         const data = unwrap(parsed);
         return {
-            ok: exitCode === null ? !(parsed !== null && typeof parsed === "object" && "ok" in parsed && parsed.ok === false) : exitCode === 0,
+            ok: exitCode === null ? parsed === null || typeof parsed !== "object" || !("ok" in parsed) || parsed.ok !== false : exitCode === 0,
             ...(data !== undefined && { data }),
             text,
             cliExitCode: exitCode
@@ -465,7 +467,7 @@ test("global ChatGPT goal operations execute the same fixture-backed CLI, MCP, a
             assert.ok(Array.isArray(status.goals), `${name} returns canonical goal status`);
             const projection = status.goals
                 .map(({ title, status: goalStatus, revision }) => ({ title, status: goalStatus, revision }))
-                .sort((left, right) => left.title.localeCompare(right.title));
+                .sort((left, right) => GOAL_TITLE_COLLATOR.compare(left.title, right.title));
             outcomes.push({ operation: name, result: projection });
             return projection;
         };

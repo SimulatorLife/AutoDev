@@ -197,7 +197,7 @@ function codexProjectedServer(server: McpServer): JsonObject {
     // `${VAR}` reference into Codex's native `env_http_headers` table, leaving
     // literal header values in `http_headers`.
     const headers = server.headers;
-    if (Object.hasOwn(server, "headers") && headers && typeof headers === "object" && !Array.isArray(headers)) {
+    if (headers && typeof headers === "object" && Object.hasOwn(server, "headers") && !Array.isArray(headers)) {
         const environmentHeaders: Record<string, string> = {};
         const httpHeaders: Record<string, string> = {};
         for (const [header, value] of Object.entries(headers as Record<string, string>)) {

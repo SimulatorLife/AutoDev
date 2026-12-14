@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { agentEnablementStateSchema, agentKindSchema } from "../control-api/agents.ts";
+import type { agentEnablementStateSchema, agentKindSchema, agentStatusSchema } from "../control-api/agents.ts";
 
 export type AgentRole =
     "orchestrator" | "worker" | "explorer" | "validator" | "smart" | "docs-researcher" | "browser-tester" | "default" | (string & {});
@@ -20,7 +20,7 @@ so that the badge can name it.
 The Runtime's own producer narrows this back to the states it can actually
 report, so an open union here does not make a typo in the Runtime compile.
 */
-export type AgentStatus = "configured" | "valid" | "invalid" | "ready" | "unavailable" | (string & {});
+export type AgentStatus = z.infer<typeof agentStatusSchema>;
 
 /**
 Whether the Runtime observed an agent's rollout converge.

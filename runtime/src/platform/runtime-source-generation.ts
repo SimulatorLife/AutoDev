@@ -178,7 +178,13 @@ function generationForTree(codexHome: string, contentName: string, tree: Runtime
     if (isRuntimeGenerationMatchingTree(target, tree)) return contentName;
 
     const current = currentRuntimeSourceGeneration(codexHome);
-    if (current !== null && current !== contentName && isRuntimeSourceGenerationNameMatchingTree(current, tree) && isRuntimeGenerationMatchingTree(path.join(codexHome, current), tree)) return current;
+    if (
+        current !== null &&
+        current !== contentName &&
+        isRuntimeSourceGenerationNameMatchingTree(current, tree) &&
+        isRuntimeGenerationMatchingTree(path.join(codexHome, current), tree)
+    )
+        return current;
     const incarnations = readdirSync(codexHome)
         .filter((name) => name !== current && name !== contentName && isRuntimeSourceGenerationNameMatchingTree(name, tree))
         .sort(compareStrings);

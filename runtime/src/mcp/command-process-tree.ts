@@ -13,6 +13,46 @@ import { fileURLToPath } from "node:url";
 import { isEntryPoint } from "../shared/entry-point.ts";
 import { commandFailureMessage, type CommandOptions, type CommandOutcome, runCheckedCommand, runCommandSync } from "../shared/subprocess.ts";
 
+/**
+The children of every observed process, keyed by their parent PID.
+*/
+function childIndex(processes: ReadonlyMap<number, ProcessRecord>): Map<number, number[]> {
+    const children = new Map<number, number[]>();
+    for (const [pid, record] of processes) {
+        const siblings = children.get(record.parent);
+        if (siblings) siblings.push(pid);
+        else children.set(record.parent, [pid]);
+    }
+    return children;
+}
+
+/**
+One observation of the host's processes, and the descendants it anchors.
+*/
+interface ProcessObservation {
+    readonly processes: ReadonlyMap<number, ProcessRecord>;
+    readonly children: ReadonlyMap<number, number[]>;
+    readonly brokerPid: number;
+    readonly isRootExited: boolean;
+    readonly rootPid: number | undefined;
+    readonly frontier: CommandProcessNode[];
+}
+
+/**
+The failures one termination pass collected.
+*/
+interface TerminationState {
+    permanentFailure: unknown;
+    transientSnapshotFailure: unknown;
+}
+
+/**
+Clear the transient snapshot failure after a successful observation.
+*/
+function clearTransientSnapshotFailure(state: TerminationState): void {
+    state.transientSnapshotFailure = undefined;
+}
+
 const PROCESS_LIST = "/bin/ps";
 const SNAPSHOT_TIMEOUT_MS = 4000;
 export const CLEANUP_BUDGET_MS = 15_000;
@@ -20,7 +60,7 @@ const FREEZE_ROUNDS = 8;
 const FREEZE_INTERVAL_MS = 25;
 export const PROCESS_OBSERVATION_INTERVAL_MS = 1000;
 const PROCESS_OBSERVATION_MAX_CONSECUTIVE_FAILURES = 5;
-const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S(?:.*\S)?)\s*$/u;
+const PROCESS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S.*)$/u;
 const PROCESS_ID_TOO_LARGE = /process id too large/iu;
 const EXECUTOR_GATE_ARGUMENT = "--executor-launch-gate";
 const EXECUTOR_GATE_MAX_BYTES = 1024 * 1024;
@@ -175,7 +215,7 @@ export function parseCommandProcessSnapshot(output: string, brokerPid: number): 
         const parent = Number(match[2]);
         const group = Number(match[3]);
         const state = match[4];
-        const started = match[5];
+        const started = match[5]?.trim() ?? "";
         if (!state || !started || !Number.isSafeInteger(pid) || !Number.isSafeInteger(parent) || !Number.isSafeInteger(group) || processes.has(pid))
             throw new Error("Invalid host process snapshot.");
         if (pid === 0) continue;
@@ -368,6 +408,84 @@ export class CommandProcessLedger {
     private rootGroup: number | undefined;
     private unverifiedGroupMembers = false;
 
+    /**
+    Forget the processes whose identity the host no longer reports: a reused
+    PID is a different process and must never be signalled.
+    */
+    private forgetReusedProcesses(processes: ReadonlyMap<number, ProcessRecord>): void {
+        for (const [pid, node] of this.tracked) {
+            if (processes.get(pid)?.started !== node.started) this.tracked.delete(pid);
+        }
+    }
+
+    /**
+    Track the command's root process while it is alive.
+    */
+    private trackRoot(processes: ReadonlyMap<number, ProcessRecord>, rootPid: number | undefined, brokerPid: number, isRootExited: boolean): void {
+        if (isRootExited) {
+            if (rootPid !== undefined) this.tracked.delete(rootPid);
+            return;
+        }
+        if (rootPid === undefined) return;
+        const root = processes.get(rootPid);
+        if (!root || root.parent !== brokerPid) return;
+        if (this.rootStarted !== undefined && this.rootStarted !== root.started) return;
+        this.rootStarted = root.started;
+        this.tracked.set(rootPid, { pid: rootPid, started: root.started, depth: 0 });
+        // Execa starts the command in an independent session/group. Only
+        // a directly observed root can establish that group's ownership.
+        if (root.group === rootPid) this.rootGroup = root.group;
+    }
+
+    /**
+    Track the members of the root's process group, and record an unanchored
+    group as unverifiable.
+    */
+    private trackGroupMembers(observation: ProcessObservation): void {
+        const rootGroup = this.rootGroup;
+        if (rootGroup === undefined) return;
+        const isAnchored = observation.frontier.some((node) => observation.processes.get(node.pid)?.group === rootGroup);
+        if (!isAnchored) {
+            // A group with surviving but unanchored members is ambiguous, not
+            // empty. They may be previously unseen descendants or a reused
+            // numeric group. Never signal them or certify settlement.
+            if (observation.processes.values().some((record) => record.group === rootGroup && !isZombie(record))) this.unverifiedGroupMembers = true;
+            this.rootGroup = undefined;
+            return;
+        }
+        const start = observation.frontier.length;
+        for (const [pid, record] of observation.processes) {
+            if (record.group === rootGroup) this.addTrackedNode(observation, pid, 1);
+        }
+        this.expandChildren(observation, start);
+    }
+
+    /**
+    Track one observed process as a descendant of the tracked tree.
+    */
+    private addTrackedNode(observation: ProcessObservation, pid: number, depth: number): void {
+        if (pid === observation.brokerPid) return;
+        if (observation.isRootExited && pid === observation.rootPid) return;
+        if (this.tracked.has(pid)) return;
+        const record = observation.processes.get(pid);
+        if (!record) return;
+        const node = { pid, started: record.started, depth };
+        this.tracked.set(pid, node);
+        observation.frontier.push(node);
+    }
+
+    /**
+    Track the children of every node added to the frontier from `start`.
+    */
+    private expandChildren(observation: ProcessObservation, start: number): void {
+        for (let index = start; index < observation.frontier.length; index++) {
+            const parent = observation.frontier[index];
+            if (!parent) continue;
+            const childPids = observation.children.get(parent.pid) ?? [];
+            for (const pid of childPids) this.addTrackedNode(observation, pid, parent.depth + 1);
+        }
+    }
+
     get hasUnverifiedGroupMembers(): boolean {
         return this.unverifiedGroupMembers;
     }
@@ -399,71 +517,23 @@ export class CommandProcessLedger {
         brokerPid: number,
         isRootExited: boolean
     ): CommandProcessNode[] {
-        for (const [pid, node] of this.tracked) {
-            if (processes.get(pid)?.started !== node.started) this.tracked.delete(pid);
-        }
-        if (isRootExited && rootPid !== undefined) this.tracked.delete(rootPid);
-        if (!isRootExited && rootPid !== undefined) {
-            const root = processes.get(rootPid);
-            if (root?.parent === brokerPid && (this.rootStarted === undefined || this.rootStarted === root.started)) {
-                this.rootStarted = root.started;
-                this.tracked.set(rootPid, {
-                    pid: rootPid,
-                    started: root.started,
-                    depth: 0
-                });
-                // Execa starts the command in an independent session/group. Only
-                // a directly observed root can establish that group's ownership.
-                if (root.group === rootPid) this.rootGroup = root.group;
-            }
-        }
-
-        const children = new Map<number, number[]>();
-        for (const [pid, record] of processes) {
-            const siblings = children.get(record.parent);
-            if (siblings) siblings.push(pid);
-            else children.set(record.parent, [pid]);
-        }
-        const frontier = this.tracked.values().toArray();
-        const add = (pid: number, depth: number): void => {
-            if (pid === brokerPid || (isRootExited && pid === rootPid) || this.tracked.has(pid)) return;
-            const record = processes.get(pid);
-            if (!record) return;
-            const node = { pid, started: record.started, depth };
-            this.tracked.set(pid, node);
-            frontier.push(node);
+        this.forgetReusedProcesses(processes);
+        this.trackRoot(processes, rootPid, brokerPid, isRootExited);
+        const observation: ProcessObservation = {
+            processes,
+            children: childIndex(processes),
+            brokerPid,
+            isRootExited,
+            rootPid,
+            frontier: this.tracked.values().toArray()
         };
-        const expandChildren = (start: number): void => {
-            for (let index = start; index < frontier.length; index++) {
-                const parent = frontier[index];
-                if (!parent) continue;
-                const childPids = children.get(parent.pid) ?? [];
-                for (const pid of childPids) add(pid, parent.depth + 1);
-            }
-        };
-        expandChildren(0);
-        const rootGroup = this.rootGroup;
-        if (rootGroup !== undefined) {
-            const isAnchored = frontier.some((node) => processes.get(node.pid)?.group === rootGroup);
-            if (isAnchored) {
-                const start = frontier.length;
-                for (const [pid, record] of processes) {
-                    if (record.group === rootGroup) add(pid, 1);
-                }
-                expandChildren(start);
-            } else {
-                // A group with surviving but unanchored members is ambiguous, not
-                // empty. They may be previously unseen descendants or a reused
-                // numeric group. Never signal them or certify settlement.
-                if (processes.values().some((record) => record.group === rootGroup && !isZombie(record))) this.unverifiedGroupMembers = true;
-                this.rootGroup = undefined;
-            }
-        }
+        this.expandChildren(observation, 0);
+        this.trackGroupMembers(observation);
         // Use zombies as ancestry anchors but never signal them. A root that
         // the ChildProcess exit event has reaped is not a signal target.
-        return frontier.filter((node) => {
-            const record = processes.get(node.pid);
-            return record && !isZombie(record) && (!isRootExited || node.pid !== rootPid);
+        return observation.frontier.filter((node) => {
+            const record = observation.processes.get(node.pid);
+            return record && !isZombie(record) && (!observation.isRootExited || node.pid !== observation.rootPid);
         });
     }
 }
@@ -498,6 +568,78 @@ export class CommandProcessTree {
     constructor(rootPid: number | undefined, host: CommandProcessTreeHost = defaultProcessTreeHost) {
         this.rootPid = rootPid;
         this.host = host;
+    }
+
+    /**
+    Freeze the observed live processes before killing deepest first.
+    */
+    private async freezeObservedProcesses(
+        inspect: () => Promise<CommandProcessNode[]>,
+        frozen: Map<number, string>,
+        state: TerminationState
+    ): Promise<void> {
+        const freezeRound = async (round: number): Promise<void> => {
+            if (round >= FREEZE_ROUNDS) return;
+            const observed = await inspect();
+            const fresh = observed.filter((node) => frozen.get(node.pid) !== node.started);
+            clearTransientSnapshotFailure(state);
+            if (fresh.length === 0) return;
+            const ordered = fresh.sort((left, right) => left.depth - right.depth);
+            for (const node of ordered) {
+                if (this.rootExited && node.pid === this.rootPid) continue;
+                try {
+                    this.host.signal(node.pid, "SIGSTOP");
+                    frozen.set(node.pid, node.started);
+                } catch (error) {
+                    state.permanentFailure ??= error;
+                }
+            }
+            await this.host.pause(FREEZE_INTERVAL_MS);
+            await freezeRound(round + 1);
+        };
+        try {
+            await freezeRound(0);
+        } catch (error) {
+            state.transientSnapshotFailure = error;
+        }
+    }
+
+    /**
+    Signal every observed process, deepest first.
+    */
+    private killObserved(live: CommandProcessNode[], state: TerminationState): void {
+        const ordered = live.sort((left, right) => right.depth - left.depth);
+        for (const node of ordered) {
+            if (this.rootExited && node.pid === this.rootPid) continue;
+            try {
+                this.host.signal(node.pid, "SIGKILL");
+            } catch (error) {
+                state.permanentFailure ??= error;
+            }
+        }
+    }
+
+    /**
+    The final sweep that kills what the ordinary budget left running, and the
+    failure that prevents certifying the tree.
+    */
+    private async finalSweep(observeCleanup: () => Promise<CommandProcessNode[]>, state: TerminationState): Promise<unknown> {
+        let failure: unknown = state.permanentFailure ?? state.transientSnapshotFailure;
+        try {
+            const live = await observeCleanup();
+            if (this.ledger.hasUnverifiedGroupMembers) {
+                failure ??= new Error("Unanchored executor group members prevent verified settlement.");
+            }
+            this.killObserved(live, state);
+            if (live.length > 0) {
+                await this.host.pause(FREEZE_INTERVAL_MS);
+                const remaining = await observeCleanup();
+                if (remaining.length > 0) throw new Error("Command descendants did not exit after termination.");
+            }
+        } catch (error) {
+            failure ??= error;
+        }
+        return failure;
     }
 
     markRootExited(): void {
@@ -559,12 +701,11 @@ export class CommandProcessTree {
     async terminate(): Promise<void> {
         if (this.rootPid === undefined) return;
         const deadline = this.host.now() + CLEANUP_BUDGET_MS;
-        let permanentFailure: unknown;
-        let transientSnapshotFailure: unknown;
+        const state: TerminationState = { permanentFailure: undefined, transientSnapshotFailure: undefined };
         const observeCleanup = async (): Promise<CommandProcessNode[]> => {
             const live = await this.observe();
             if (this.ledger.hasUnverifiedGroupMembers)
-                permanentFailure ??= new Error("Unanchored executor group members prevent verified settlement.");
+                state.permanentFailure ??= new Error("Unanchored executor group members prevent verified settlement.");
             return live;
         };
         const inspect = (): Promise<CommandProcessNode[]> => {
@@ -572,75 +713,32 @@ export class CommandProcessTree {
             return observeCleanup();
         };
         const frozen = new Map<number, string>();
-        const killObserved = (live: CommandProcessNode[]): void => {
-            const ordered = live.sort((left, right) => right.depth - left.depth);
-            for (const node of ordered) {
-                if (this.rootExited && node.pid === this.rootPid) continue;
-                try {
-                    this.host.signal(node.pid, "SIGKILL");
-                } catch (error) {
-                    permanentFailure ??= error;
-                }
-            }
-        };
-        try {
-            for (let round = 0; round < FREEZE_ROUNDS; round++) {
-                const fresh = (await inspect()).filter((node) => frozen.get(node.pid) !== node.started);
-                transientSnapshotFailure = undefined;
-                if (fresh.length === 0) break;
-                const ordered = fresh.sort((left, right) => left.depth - right.depth);
-                for (const node of ordered) {
-                    if (this.rootExited && node.pid === this.rootPid) continue;
-                    try {
-                        this.host.signal(node.pid, "SIGSTOP");
-                        frozen.set(node.pid, node.started);
-                    } catch (error) {
-                        permanentFailure ??= error;
-                    }
-                }
-                await this.host.pause(FREEZE_INTERVAL_MS);
-            }
-        } catch (error) {
-            transientSnapshotFailure = error;
-        }
+        await this.freezeObservedProcesses(inspect, frozen, state);
         // Freeze rounds are bounded separately. Verification must use the full
         // cleanup budget: a heavily loaded host can take more than eight short
         // polls to reap an already-signalled process, and an isolated transient
         // snapshot error within budget is retried before failing closed.
-        while (this.host.now() < deadline) {
+        const pollUntilSettled = async (): Promise<"settled" | "exhausted"> => {
+            if (this.host.now() >= deadline) return "exhausted";
             try {
                 const live = await inspect();
-                transientSnapshotFailure = undefined;
-                if (live.length === 0) {
-                    if (permanentFailure) break;
-                    return;
-                }
-                killObserved(live);
+                clearTransientSnapshotFailure(state);
+                if (live.length === 0) return state.permanentFailure ? "exhausted" : "settled";
+                this.killObserved(live, state);
             } catch (error) {
-                transientSnapshotFailure ??= error;
-                if (this.host.now() >= deadline) break;
+                state.transientSnapshotFailure ??= error;
+                if (this.host.now() >= deadline) return "exhausted";
             }
             await this.host.pause(FREEZE_INTERVAL_MS);
-        }
+            return pollUntilSettled();
+        };
+        if ((await pollUntilSettled()) === "settled") return;
 
         // Reserve a bounded final snapshot and verification outside the ordinary
         // observation budget. In particular, do not abandon processes we froze
         // merely because the freeze phase consumed the available time. Use
         // fresh ledger evidence, never signal a cached numeric PID.
-        let failure: unknown = permanentFailure ?? transientSnapshotFailure;
-        try {
-            const live = await observeCleanup();
-            if (this.ledger.hasUnverifiedGroupMembers) {
-                failure ??= new Error("Unanchored executor group members prevent verified settlement.");
-            }
-            killObserved(live);
-            if (live.length > 0) {
-                await this.host.pause(FREEZE_INTERVAL_MS);
-                if ((await observeCleanup()).length > 0) throw new Error("Command descendants did not exit after termination.");
-            }
-        } catch (error) {
-            failure ??= error;
-        }
+        const failure = await this.finalSweep(observeCleanup, state);
         // Even a successful emergency sweep cannot certify a process tree
         // whose budget expired or whose termination failed. Retain the recovery guard.
         if (failure) throw failure;

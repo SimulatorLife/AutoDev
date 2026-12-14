@@ -18,7 +18,6 @@ import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess
 import { requireSupportedNodeRuntime } from "../config/node-runtime.ts";
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
 import { unsupportedChoice } from "./command-choice.ts";
-import { createOperationsCliContext } from "./operation-context.ts";
 import { CONFIG_SUBCOMMANDS, dispatchConfigCommand } from "./config.ts";
 import {
     dispatchGatewayCommand,
@@ -29,6 +28,7 @@ import {
 } from "./gateway.ts";
 import { dispatchInstallCommand, type InstallCommandBackend } from "./install.ts";
 import { dispatchLeaseCommand, LEASE_SUBCOMMANDS, type LeaseCommandBackend } from "./lease.ts";
+import { createOperationsCliContext } from "./operation-context.ts";
 import { defaultPlaytestBackend, dispatchPlaytestCommand, type PlaytestCommandBackend, PLAYTESTS_SUBCOMMANDS } from "./playtest.ts";
 import { dispatchQualifyCommand, type QualifyCommandBackend } from "./qualify.ts";
 import { dispatchRepositoryCommand, REPO_SUBCOMMANDS, type RepositoryCommandBackend } from "./repository.ts";

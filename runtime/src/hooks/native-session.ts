@@ -89,20 +89,22 @@ Antigravity IDE's hook contract pairs its conversationId with an artifact path
 under its own app-data directory. Other clients use their declared marker or
 Claude Code's launch environment.
 */
+const ARTIFACT_PATH_SEGMENT_PATTERN = /[\\/]/u;
+
 function isAntigravityIdeHook(payload: Readonly<Record<string, unknown>>, event: NativeSessionObservation["event"]): boolean {
     const hookEventName = event === "start" ? "SessionStart" : event === "stop" ? "Stop" : null;
     const artifactDirectoryPath = payload.artifactDirectoryPath;
     const conversationId = payload.conversationId;
     if (
         hookEventName === null ||
-        payload.hookEventName !== hookEventName ||
         typeof conversationId !== "string" ||
-        conversationId.trim().length === 0 ||
-        typeof artifactDirectoryPath !== "string"
+        typeof artifactDirectoryPath !== "string" ||
+        payload.hookEventName !== hookEventName ||
+        conversationId.trim().length === 0
     ) {
         return false;
     }
-    const pathSegments = artifactDirectoryPath.split(/[\\/]/u);
+    const pathSegments = artifactDirectoryPath.split(ARTIFACT_PATH_SEGMENT_PATTERN);
     return pathSegments.some((segment, index) => segment === ".gemini" && pathSegments[index + 1] === "antigravity-ide");
 }
 

@@ -11,7 +11,7 @@ test(
         skip: process.platform !== "win32"
     },
     async () => {
-        const socketPath = "\\\\.\\pipe\\autodev-xacpx-fixture-" + randomUUID();
+        const socketPath = String.raw`\\.\pipe\autodev-xacpx-fixture-` + randomUUID();
         const server = createServer((socket) => socket.end());
         const close = await listenOnOwnedIpcEndpoint(server, socketPath);
 

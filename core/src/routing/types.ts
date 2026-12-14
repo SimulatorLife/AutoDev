@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { providerRoleAssignmentSchema, providerRolePrioritySchema } from "../control-api/providers.ts";
+import { type providerRoleAssignmentSchema, type providerRolePrioritySchema, providerRoleSchema } from "../control-api/providers.ts";
 
 /**
 The credential a provider's quota evidence must be attributed to.
@@ -26,9 +26,9 @@ open-ended capability set. `orchestrator` governs the root agent and
 (`explorer`, `smart`, ...) can narrow the subagent model further through
 `RoutingPolicyState.agentModels`.
 */
-export const PROVIDER_ROLES = ["orchestrator", "subagent"] as const;
+export const PROVIDER_ROLES = providerRoleSchema.options;
 
-export type ProviderRole = (typeof PROVIDER_ROLES)[number];
+export type ProviderRole = z.infer<typeof providerRoleSchema>;
 
 /**
 Priority a provider holds in a role. `auto` means unset/neutral (no explicit

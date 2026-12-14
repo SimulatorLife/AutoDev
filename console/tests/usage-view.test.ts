@@ -1020,7 +1020,7 @@ test("UsageView renders MCP servers with the durable per-server evidence beside 
     assert.match(markup, /data-mcp-tool-breakdown="observed"/u);
     assert.match(markup, /browser_snapshot/u);
     assert.match(markup, /data-mcp-inventory-status="observed"/u);
-    assert.match(markup, /Calls in the selected range come from the durable MCP telemetry/u);
+    assert.match(markup, /Calls in the selected range come from durable MCP telemetry/u);
     assert.match(markup, /3 configured · 2 exposed · 3 used · 0 no calls observed/u);
     assert.match(markup, /playwright/u);
     assert.match(markup, /data-mcp-usage-state="used-with-errors"/u);

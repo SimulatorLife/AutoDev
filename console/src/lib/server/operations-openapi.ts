@@ -9393,7 +9393,7 @@ export interface operations {
                                 readOnly: boolean;
                                 configured: boolean;
                                 valid: boolean | null;
-                                status: unknown;
+                                status: ("configured" | "valid" | "invalid" | "ready" | "unavailable") | string;
                                 /**
                                 @enum {string}
                                 */
@@ -9525,7 +9525,7 @@ export interface operations {
                             readOnly: boolean;
                             configured: boolean;
                             valid: boolean | null;
-                            status: unknown;
+                            status: ("configured" | "valid" | "invalid" | "ready" | "unavailable") | string;
                             /**
                             @enum {string}
                             */
@@ -12001,7 +12001,10 @@ export interface operations {
                             */
                                         schema: "autodev-control-provider-role-v3";
                                         provider: string;
-                                        role: unknown;
+                                        /**
+                            @enum {string}
+                            */
+                                        role: "orchestrator" | "subagent";
                                         priority: 1 | 2 | 3 | "auto" | "disabled";
                                         model: string | null;
                                         reasoningEffort?: string | null;

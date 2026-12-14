@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
@@ -31,6 +32,9 @@ import {
     repositoryRoot
 } from "@simulatorlife/autodev-runtime/cli/development";
 import { isPortListening } from "@simulatorlife/autodev-runtime/platform/usage-stack";
+import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "@simulatorlife/autodev-runtime/shared/short-temporary-directory";
+
+import { createScriptedAcpManager } from "../../runtime/tests/support/xacpx-ipc.ts";
 
 interface RecordedCommand {
     command: string;
@@ -185,40 +189,46 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
             }
         }),
         Response.json({
-            schema: "autodev-control-playtesting-capabilities-v3",
-            workspaceId: "autodev-dev-probe/not-configured",
-            modeReadiness: {
-                "adapter-accelerated": { status: "ready", reasons: [] },
-                "autonomous-visual": {
-                    status: "unavailable",
-                    reasons: [
-                        {
-                            code: "visual-driver-unavailable",
-                            label: "Visual driver unavailable",
-                            message: "Runtime does not yet have the isolated browser gameplay driver.",
-                            severity: "unavailable"
-                        }
-                    ],
-                    targetStore: "available",
-                    targets: []
-                },
-                "scripted-regression": {
-                    status: "unavailable",
-                    reasons: [
-                        {
-                            code: "scripted-regression-unavailable",
-                            label: "Scripted regression unavailable",
-                            message: "Runtime does not yet have the approved scripted-regression launch path.",
-                            severity: "unavailable"
-                        }
-                    ]
+            ok: true,
+            data: {
+                schema: "autodev-control-playtesting-capabilities-v3",
+                workspaceId: "autodev-dev-probe/not-configured",
+                modeReadiness: {
+                    "adapter-accelerated": { status: "ready", reasons: [] },
+                    "autonomous-visual": {
+                        status: "unavailable",
+                        reasons: [
+                            {
+                                code: "visual-driver-unavailable",
+                                label: "Visual driver unavailable",
+                                message: "Runtime does not yet have the isolated browser gameplay driver.",
+                                severity: "unavailable"
+                            }
+                        ],
+                        targetStore: "available",
+                        targets: []
+                    },
+                    "scripted-regression": {
+                        status: "unavailable",
+                        reasons: [
+                            {
+                                code: "scripted-regression-unavailable",
+                                label: "Scripted regression unavailable",
+                                message: "Runtime does not yet have the approved scripted-regression launch path.",
+                                severity: "unavailable"
+                            }
+                        ]
+                    }
                 }
             }
         }),
         Response.json({
-            schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
-            workspaceId: "autodev-dev-probe/not-configured",
-            status: "ready"
+            ok: true,
+            data: {
+                schema: CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
+                workspaceId: "autodev-dev-probe/not-configured",
+                status: "ready"
+            }
         }),
         Response.json({
             ok: true,
@@ -245,7 +255,8 @@ test("dev Control API probe accepts the current provider, model-discovery, and P
     assert.equal(requests[0]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`);
     assert.equal(requests[1]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDERS_OPERATION_NAME}`);
     assert.equal(requests[2]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_PROVIDER_MODELS_OPERATION_NAME}`);
-    assert.match(requests[3]?.url ?? "", /\/control\/playtesting\/capabilities\?/u);
+    assert.match(requests[3]?.url ?? "", /\/control\/operations\/playtesting\/capabilities$/u);
+    assert.match(requests[4]?.url ?? "", /\/control\/operations\/playtesting\/readDataReadiness\?/u);
     assert.equal(requests[5]?.url, `http://127.0.0.1:4101${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`);
     assert.equal(requests[0]?.headers.get("authorization"), "Bearer never-log-this");
     assert.equal(requests[0]?.headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
@@ -450,7 +461,7 @@ test("dev Control API probe rejects a Runtime that does not register Playtesting
 
     await assert.rejects(
         verifyControlApiCompatibility({ baseUrl: "http://127.0.0.1:4101", serviceToken: "probe-token" }, fetchImpl),
-        /workspace-scoped Playtesting routes are missing/u
+        /current Playtesting capabilities operation response is missing/u
     );
 });
 
@@ -459,7 +470,8 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
         token: process.env.AUTODEV_CONTROL_API_TOKEN,
         viewers: process.env.AUTODEV_CONTROL_VIEWERS,
         operators: process.env.AUTODEV_CONTROL_OPERATORS,
-        clickhouseUrl: process.env.CLICKHOUSE_URL
+        clickhouseUrl: process.env.CLICKHOUSE_URL,
+        xacpxSocket: process.env.XACPX_ORCHESTRATION_SOCKET
     };
     const serviceToken = "dev-control-api-integration-test-token-0123456789";
     process.env.AUTODEV_CONTROL_API_TOKEN = serviceToken;
@@ -473,16 +485,30 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
         response.writeHead(200, { "content-type": "application/json" });
         // ClickHouse answers a count with one row and a read with the rows
         // themselves; an empty table is one counted row and no evaluation rows.
-        response.end(request.url?.includes("COUNT(*)") ? '{"total":"0"}\n' : "");
+        const decodedUrl = decodeURIComponent(request.url ?? "");
+        response.end(decodedUrl.includes("COUNT(*)") ? '{"total":"0"}\n' : "");
     });
     telemetry.listen(0, "127.0.0.1");
     await once(telemetry, "listening");
     const telemetryAddress = telemetry.address();
     assert.ok(telemetryAddress && typeof telemetryAddress !== "string");
     process.env.CLICKHOUSE_URL = `http://127.0.0.1:${telemetryAddress.port}`;
+    const socketDirectory = createShortTemporaryDirectory("dev-ctrl-", DAEMON_SOCKET_RESERVED_BYTES);
+    const socketPath = join(socketDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
+    let orchestration: { close: () => Promise<void> } | undefined;
     let server: Server | undefined;
     try {
-        const { createControlApiServer } = await import("@simulatorlife/autodev-runtime/router/server");
+        const [{ createControlApiServer }, { startXacpxOrchestrationIpcServer }] = await Promise.all([
+            import("@simulatorlife/autodev-runtime/router/server"),
+            import("@simulatorlife/autodev-runtime/xacpx/orchestration-ipc")
+        ]);
+        orchestration = await startXacpxOrchestrationIpcServer({
+            socketPath,
+            repositoryRoot,
+            discoveryOnly: true,
+            manager: createScriptedAcpManager(async () => "unused")
+        });
+        process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
         server = createControlApiServer();
         server.listen(0, "127.0.0.1");
         await once(server, "listening");
@@ -501,6 +527,8 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
             server.close();
             await closed;
         }
+        if (orchestration) await orchestration.close();
+        rmSync(socketDirectory, { recursive: true, force: true });
         const telemetryClosed = once(telemetry, "close");
         telemetry.close();
         await telemetryClosed;
@@ -508,7 +536,8 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
             AUTODEV_CONTROL_API_TOKEN: previous.token,
             AUTODEV_CONTROL_VIEWERS: previous.viewers,
             AUTODEV_CONTROL_OPERATORS: previous.operators,
-            CLICKHOUSE_URL: previous.clickhouseUrl
+            CLICKHOUSE_URL: previous.clickhouseUrl,
+            XACPX_ORCHESTRATION_SOCKET: previous.xacpxSocket
         };
         for (const [name, value] of Object.entries(previousEnvironmentValues)) {
             if (value === undefined) delete process.env[name];

@@ -873,47 +873,50 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
         });
         assert.equal(viewerAttempt.status, 403);
 
-        const viewerAudit = getOperationHistory("/control/mcp-gateway/external-workspaces")[0];
-        assert.equal(viewerAudit?.action, "update_external_workspace_admissions");
-        assert.equal(viewerAudit?.actor, VIEWER_ACTOR);
-        assert.equal(viewerAudit?.actorRole, "viewer");
-        assert.equal(viewerAudit?.outcome, "denied");
-        assert.equal(viewerAudit?.reason, "operator_required");
-        assert.equal(viewerAudit?.changes, null);
+        const assertViewerAdmissionDenied = async () => {
+            const viewerAudit = getOperationHistory("/control/mcp-gateway/external-workspaces")[0];
+            assert.equal(viewerAudit?.action, "update_external_workspace_admissions");
+            assert.equal(viewerAudit?.actor, VIEWER_ACTOR);
+            assert.equal(viewerAudit?.actorRole, "viewer");
+            assert.equal(viewerAudit?.outcome, "denied");
+            assert.equal(viewerAudit?.reason, "operator_required");
+            assert.equal(viewerAudit?.changes, null);
 
-        const viewerTools = await callApi("mcp", "POST", VIEWER_ACTOR, {
-            jsonrpc: "2.0",
-            id: 3,
-            method: "tools/list"
-        });
-        assert.equal(viewerTools.status, 200);
-        const viewerToolNames =
-            (viewerTools.body?.result as { readonly tools?: readonly { readonly name?: string }[] } | undefined)?.tools?.map((tool) => tool.name) ??
-            [];
-        assert.ok(viewerToolNames.includes("list-external-workspace-admissions"));
-        assert.ok(!viewerToolNames.includes("admit-external-workspace"));
-        assert.ok(!viewerToolNames.includes("revoke-external-workspace"));
+            const viewerTools = await callApi("mcp", "POST", VIEWER_ACTOR, {
+                jsonrpc: "2.0",
+                id: 3,
+                method: "tools/list"
+            });
+            assert.equal(viewerTools.status, 200);
+            const viewerToolNames =
+                (viewerTools.body?.result as { readonly tools?: readonly { readonly name?: string }[] } | undefined)?.tools?.map((tool) => tool.name) ??
+                [];
+            assert.ok(viewerToolNames.includes("list-external-workspace-admissions"));
+            assert.ok(!viewerToolNames.includes("admit-external-workspace"));
+            assert.ok(!viewerToolNames.includes("revoke-external-workspace"));
 
-        const viewerMcpMutation = await callApi("mcp", "POST", VIEWER_ACTOR, {
-            jsonrpc: "2.0",
-            id: 4,
-            method: "tools/call",
-            params: {
-                name: "admit-external-workspace",
-                arguments: {
-                    expectedRevision: initialRevision,
-                    conversationKey: convDigest,
-                    role: "orchestrator",
-                    workspace: projectA
+            const viewerMcpMutation = await callApi("mcp", "POST", VIEWER_ACTOR, {
+                jsonrpc: "2.0",
+                id: 4,
+                method: "tools/call",
+                params: {
+                    name: "admit-external-workspace",
+                    arguments: {
+                        expectedRevision: initialRevision,
+                        conversationKey: convDigest,
+                        role: "orchestrator",
+                        workspace: projectA
+                    }
                 }
-            }
-        });
-        assert.equal(viewerMcpMutation.status, 403);
-        const viewerMcpAudit = getOperationHistory("/control/mcp-gateway/external-workspaces").find(
-            (entry) => entry.outcome === "denied" && entry.actor === VIEWER_ACTOR
-        );
-        assert.equal(viewerMcpAudit?.action, "update_external_workspace_admissions");
-        assert.equal(viewerMcpAudit?.reason, "operator_required");
+            });
+            assert.equal(viewerMcpMutation.status, 403);
+            const viewerMcpAudit = getOperationHistory("/control/mcp-gateway/external-workspaces").find(
+                (entry) => entry.outcome === "denied" && entry.actor === VIEWER_ACTOR
+            );
+            assert.equal(viewerMcpAudit?.action, "update_external_workspace_admissions");
+            assert.equal(viewerMcpAudit?.reason, "operator_required");
+        };
+        await assertViewerAdmissionDenied();
 
         const wrongMethod = await callApi("admit-external-workspace", "GET", OPERATOR_ACTOR);
         assert.equal(wrongMethod.status, 405);
@@ -1016,7 +1019,7 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
         const runCliOperation = async (operation: string, input: Record<string, string | boolean>): Promise<Record<string, unknown>> => {
             const arguments_ = [operation];
             for (const [key, value] of Object.entries(input)) {
-                const option = key.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
+                const option = key.replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
                 if (typeof value === "boolean") {
                     if (value) arguments_.push(`--${option}`);
                 } else {
@@ -1075,11 +1078,11 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
             return JSON.parse(text) as Record<string, unknown>;
         };
         const canonicalAdmissions = (value: Record<string, unknown>) => {
-            const bindings = value.bindings as readonly Record<string, unknown>[];
-            assert.ok(Array.isArray(bindings));
+            const admittedBindings = value.bindings as readonly Record<string, unknown>[];
+            assert.ok(Array.isArray(admittedBindings));
             return {
                 schema: value.schema,
-                bindings: bindings.map((binding) => ({
+                bindings: admittedBindings.map((binding) => ({
                     conversationKey: binding.conversationKey,
                     role: binding.role,
                     workspace: binding.workspace,
@@ -1109,13 +1112,13 @@ test("external workspace admissions share canonical CLI, MCP, and authenticated 
                 ...(index > 0 && { rebind: true })
             };
             const result = await surface(input);
-            const bindings = result.bindings as readonly Record<string, unknown>[];
-            assert.equal(bindings.length, 1);
-            assert.equal(bindings[0]?.conversationKey, parityConversationKey);
-            assert.equal(bindings[0]?.role, "orchestrator");
-            assert.equal(bindings[0]?.workspace, projectB);
-            assert.equal(bindings[0]?.admittedBy, OPERATOR_ACTOR);
-            assert.equal("grant" in (bindings[0] ?? {}), false);
+            const surfaceBindings = result.bindings as readonly Record<string, unknown>[];
+            assert.equal(surfaceBindings.length, 1);
+            assert.equal(surfaceBindings[0]?.conversationKey, parityConversationKey);
+            assert.equal(surfaceBindings[0]?.role, "orchestrator");
+            assert.equal(surfaceBindings[0]?.workspace, projectB);
+            assert.equal(surfaceBindings[0]?.admittedBy, OPERATOR_ACTOR);
+            assert.equal("grant" in (surfaceBindings[0] ?? {}), false);
             admissionResults.push(result);
         }
         assert.deepEqual(canonicalAdmissions(admissionResults[1]!), canonicalAdmissions(admissionResults[0]!));

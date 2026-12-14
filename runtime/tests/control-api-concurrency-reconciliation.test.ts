@@ -294,7 +294,9 @@ test("the canonical concurrency operation has matching CLI, MCP, and authenticat
             if (surface === "CLI") {
                 const chunks: string[] = [];
                 await cli.serve([CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, "--max-concurrent-threads-per-session", "12", "--json"], {
-                    stdout: (chunk) => chunks.push(chunk)
+                    stdout: (chunk) => {
+                        chunks.push(chunk);
+                    }
                 });
                 const envelope = JSON.parse(chunks.join("")) as { readonly data?: unknown };
                 observed = envelope.data ?? envelope;

@@ -10,7 +10,16 @@ const wholePageNavigationSource = readFileSync(new URL("../src/components/naviga
 test("resource navigation uses Next links instead of full-document anchors", () => {
     assert.match(appNavSource, /React\.createElement\(\s*NavigationLink,\s*brandLinkProperties/u);
     assert.match(appNavSource, /React\.createElement\(\s*NavigationLink,\s*labelProperties/u);
-    assert.doesNotMatch(appNavSource, /React\.createElement\(\s*["']a["']/u);
+    const appNavWithoutExternalRelease = appNavSource.replace(
+        /React\.createElement\(\s*["']a["'],\s*\{\s*href:\s*releaseUrl,\s*target:\s*["']_blank["'],\s*rel:\s*["']noopener noreferrer["'],\s*["']data-nav-release["']:/u,
+        ""
+    );
+    assert.notEqual(
+        appNavWithoutExternalRelease,
+        appNavSource,
+        "AppNav's external release anchor must target releaseUrl in a new tab with noopener noreferrer"
+    );
+    assert.doesNotMatch(appNavWithoutExternalRelease, /React\.createElement\(\s*["']a["']/u);
 });
 
 test("view tabs use Next links while retaining URL-addressable tab state", () => {

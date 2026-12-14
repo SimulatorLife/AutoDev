@@ -5,7 +5,7 @@ import { CONTROL_API_OPERATIONS_PATH, LOCAL_CONTROL_API_ACTOR } from "@simulator
 import {
     ConfigRepository,
     type EvaluationRepository,
-    WorkspacePlaytestApprovalRepository,
+    type WorkspacePlaytestApprovalRepository,
     type WorkspaceVisualPlaytestTargetRepository
 } from "@simulatorlife/autodev-data";
 import { readRuntimeSecret } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";

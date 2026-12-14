@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { type DelegatedTaskLookup,exactTaskId, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
+import { type DelegatedTaskLookup, exactTaskId, safeAutoDevelopmentSessionId } from "@simulatorlife/autodev-core";
 import {
     buildSessionDiagnosticsReport,
     hookDenialsResponse,
@@ -92,10 +92,7 @@ function diagnosticsThreadId(threadId: string | undefined): string | null {
     if (threadId === undefined) return null;
     const safeThreadId = safeAutoDevelopmentSessionId(threadId);
     if (!safeThreadId)
-        throw new AutoDevelopmentDiagnosticsError(
-            "autodev_control_api_invalid_thread_id",
-            "The thread id is not a valid AutoDev session identity."
-        );
+        throw new AutoDevelopmentDiagnosticsError("autodev_control_api_invalid_thread_id", "The thread id is not a valid AutoDev session identity.");
     return safeThreadId;
 }
 
@@ -110,7 +107,7 @@ function diagnosticsReport(
     root: string,
     routerLog: string,
     environment: NodeJS.ProcessEnv
-): Promise<unknown> {
+): Promise<{ report: unknown }> {
     switch (query.kind) {
         case "session": {
             const sessionId = safeAutoDevelopmentSessionId(query.sessionId);
@@ -122,8 +119,8 @@ function diagnosticsReport(
             const threadId = diagnosticsThreadId(query.threadId);
             const taskScope = taskReportScope(query.taskScope, sessionId, root);
             const routerStatus = autoDevelopmentDiagnosticsRouterStatusSource();
-            return Promise.resolve(
-                buildSessionDiagnosticsReport({
+            return Promise.resolve({
+                report: buildSessionDiagnosticsReport({
                     id: sessionId,
                     codexHome: root,
                     routerLog,
@@ -142,16 +139,16 @@ function diagnosticsReport(
                     ...(taskScope !== null && { taskScope }),
                     ...(routerStatus !== null && { routerStatus })
                 })
-            );
+            });
         }
         case "recent": {
-            return Promise.resolve(listRecentSessionsResponse(rolloutRoots(root), query.limit, routerLog, root));
+            return Promise.resolve({ report: listRecentSessionsResponse(rolloutRoots(root), query.limit, routerLog, root) });
         }
         case "scan": {
-            return Promise.resolve(scanRecentSessions({ codexHome: root, routerLog, limit: query.limit }));
+            return Promise.resolve({ report: scanRecentSessions({ codexHome: root, routerLog, limit: query.limit }) });
         }
         case "hooks": {
-            return Promise.resolve(hookDenialsResponse(root, query.sinceDays));
+            return Promise.resolve({ report: hookDenialsResponse(root, query.sinceDays) });
         }
         default: {
             return Promise.reject(new Error("Unsupported AutoDev diagnostics query."));
@@ -165,6 +162,6 @@ export async function readAutoDevelopmentDiagnostics(
 ): Promise<unknown> {
     const root = resolveAutoDevelopmentCodexHome(environment);
     const routerLog = diagnosticsRouterLog(root);
-    const report = await diagnosticsReport(query, root, routerLog, environment);
+    const { report } = await diagnosticsReport(query, root, routerLog, environment);
     return report;
 }

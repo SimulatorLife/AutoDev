@@ -590,11 +590,7 @@ export async function executeOpencliRoleTurn(
 The failure a transport error raises when the role turn never reached the
 browser service.
 */
-function opencliTransportFailure(
-    signal: AbortSignal | undefined,
-    deadline: AbortSignal,
-    executionId: string | undefined
-): OpencliCommandError {
+function opencliTransportFailure(signal: AbortSignal | undefined, deadline: AbortSignal, executionId: string | undefined): OpencliCommandError {
     const message = signal?.aborted
         ? "OpenCLI turn cancelled."
         : deadline.aborted
@@ -619,9 +615,7 @@ function isRejectedBeforeStart(
 ): boolean {
     if ([400, 401, 403].includes(response.status)) return true;
     return (
-        settled === true &&
-        settlementReason === "rejected_before_start" &&
-        (!requestedExecutionId || reportedExecutionId === requestedExecutionId)
+        settled === true && settlementReason === "rejected_before_start" && (!requestedExecutionId || reportedExecutionId === requestedExecutionId)
     );
 }
 
@@ -726,15 +720,7 @@ export async function runOpencliRoleTurn(task: OpencliRoleTaskSpec, signal?: Abo
     if (!parsed.data.ok) {
         const error = parsed.data.error;
         const executionId = parsed.data.executionId ?? body.executionId;
-        if (
-            isRejectedBeforeStart(
-                response,
-                parsed.data.settled,
-                parsed.data.settlementReason,
-                parsed.data.executionId,
-                body.executionId
-            )
-        ) {
+        if (isRejectedBeforeStart(response, parsed.data.settled, parsed.data.settlementReason, parsed.data.executionId, body.executionId)) {
             throw new OpencliRoleTurnRejected(error.message, error.code, error.exitCode, {
                 settled: true,
                 settlementReason: parsed.data.settlementReason ?? "rejected_before_start",

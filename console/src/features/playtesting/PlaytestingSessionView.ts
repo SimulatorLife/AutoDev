@@ -11,8 +11,6 @@ import type {
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
-import type { PlaytestingReadWindowOutput } from "../../lib/server/control-api.ts";
-
 import { Icon } from "../../components/icons/Icon.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { PageBody } from "../../components/layout/PageBody.ts";
@@ -32,6 +30,7 @@ import {
     SECTION_LABEL_CLASS
 } from "../../components/ui/text-classes.ts";
 import { VERBATIM_DATA_ATTRIBUTE, VERBATIM_DATA_VALUE } from "../../components/ui/verbatim.ts";
+import type { PlaytestingReadWindowOutput } from "../../lib/server/control-api.ts";
 import {
     defaultEpisodeInspectionStep,
     durationLabel,

@@ -96,6 +96,19 @@ interface RunningCommand {
 }
 
 /**
+The mutable state of one running execution: what the run observed, whether it
+started, and which recovery guard it holds.
+*/
+interface ExecutionState {
+    isCleanupVerified: boolean;
+    isDeadlineExpired: boolean;
+    isCommandStarted: boolean;
+    lease: CommandWorkspaceLease | null;
+    settleWorkspaceCommand: SettleWorkspaceCommand | undefined;
+    timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+/**
 What a gateway replacement drain reports: whether the scheduler has nothing
 left to settle, and the latest deadline (performance clock) of a running
 execution, after which its own timeout would already have ended it.
@@ -112,6 +125,16 @@ is being replaced. Nothing ran, so resubmitting it is safe.
 */
 export const REPLACEMENT_NOT_STARTED_MESSAGE =
     "Command not started: the MCP gateway is being replaced by an installation. Nothing ran; resubmit it once the gateway restarts.";
+
+/**
+The phase a running command reports.
+
+The assignment lives in its own function: a settlement that follows an await
+must not write a phase into an execution record it read before the await.
+*/
+function setExecutionPhase(execution: RunningCommand, phase: RunningCommand["phase"]): void {
+    execution.phase = phase;
+}
 
 const MAX_PENDING = 64;
 const MAX_RUNNING = 8;
@@ -257,19 +280,21 @@ export class CommandScheduler {
         this.drain();
     }
 
-    private joinCandidate(pending: PendingCommand): RunningCommand | undefined {
+    private joinCandidate(pending: PendingCommand): RunningCommand | null {
         const coalescingKey = pending.request.inputObservation?.coalescingKey;
-        if (coalescingKey === undefined) return undefined;
-        return [...this.running].find(
-            (execution) =>
-                execution.accepting &&
-                execution.revision !== null &&
-                execution.members.size < MAX_SUBSCRIBERS &&
-                execution.first.request.workspace === pending.request.workspace &&
-                execution.first.request.commandId === pending.request.commandId &&
-                execution.first.request.inputObservation?.coalescingKey === coalescingKey &&
-                execution.first.request.readOnly === pending.request.readOnly &&
-                pending.attemptedJoin !== execution
+        if (coalescingKey === undefined) return null;
+        return (
+            [...this.running].find(
+                (execution) =>
+                    execution.accepting &&
+                    execution.revision !== null &&
+                    execution.members.size < MAX_SUBSCRIBERS &&
+                    execution.first.request.workspace === pending.request.workspace &&
+                    execution.first.request.commandId === pending.request.commandId &&
+                    execution.first.request.inputObservation?.coalescingKey === coalescingKey &&
+                    execution.first.request.readOnly === pending.request.readOnly &&
+                    pending.attemptedJoin !== execution
+            ) ?? null
         );
     }
 
@@ -306,11 +331,30 @@ export class CommandScheduler {
         }
     }
 
+    /**
+    Whether another workspace's uncertain cleanup blocks this command.
+
+    A read-only command never conflicts. The block is released when the only
+    conflicting workspace reconciles its own settlement.
+    */
+    private hasUncertainCleanupConflict(request: ScheduledCommand): boolean {
+        if (request.readOnly) return false;
+        const conflicting = [...this.uncertain].filter((workspace) => arePathsOverlapping(workspace, request.workspace));
+        if (conflicting.length === 0) return false;
+        if (conflicting.length === 1 && conflicting[0] === request.workspace && request.reconcileSettled?.() === true) {
+            this.uncertain.delete(request.workspace);
+            return false;
+        }
+        return true;
+    }
+
     private drain(): void {
         if (this.draining || this.closing) return;
         this.draining = true;
         try {
-            for (const pending of [...this.queued]) {
+            // The queue is drained while it is walked, so the pass reads a snapshot.
+            const queued = [...this.queued];
+            for (const pending of queued) {
                 const index = this.queued.indexOf(pending);
                 if (index === -1 || pending.checking) continue;
                 const { request } = pending;
@@ -320,23 +364,18 @@ export class CommandScheduler {
                     continue;
                 }
                 if (pending.settled || pending.cancellation) continue;
-                if (!request.readOnly && [...this.uncertain].some((workspace) => arePathsOverlapping(workspace, request.workspace))) {
-                    const conflicting = [...this.uncertain].filter((workspace) => arePathsOverlapping(workspace, request.workspace));
-                    if (conflicting.length === 1 && conflicting[0] === request.workspace && request.reconcileSettled?.() === true) {
-                        this.uncertain.delete(request.workspace);
-                    } else {
-                        this.dequeue(pending);
-                        this.finish(
-                            pending,
-                            failure(
-                                request,
-                                "infrastructure_error",
-                                "Conflicting command cleanup is uncertain; operator reconciliation required.",
-                                pending.started
-                            )
-                        );
-                        continue;
-                    }
+                if (this.hasUncertainCleanupConflict(request)) {
+                    this.dequeue(pending);
+                    this.finish(
+                        pending,
+                        failure(
+                            request,
+                            "infrastructure_error",
+                            "Conflicting command cleanup is uncertain; operator reconciliation required.",
+                            pending.started
+                        )
+                    );
+                    continue;
                 }
                 if (this.queued.slice(0, index).some((item) => areConflicting(item.request, request))) continue;
                 const candidate = this.joinCandidate(pending);
@@ -369,202 +408,286 @@ export class CommandScheduler {
     }
 
     private async execute(execution: RunningCommand): Promise<void> {
-        const { first, controller } = execution;
+        const { first } = execution;
         const { request, started } = first;
-        let lease: CommandWorkspaceLease | null = null;
-        let isCleanupVerified = true;
+        const state: ExecutionState = {
+            isCleanupVerified: true,
+            isDeadlineExpired: false,
+            isCommandStarted: false,
+            lease: null,
+            settleWorkspaceCommand: undefined,
+            timer: undefined
+        };
         let outcome = failure(request, "infrastructure_error", "Command execution could not be verified.", started);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let isDeadlineExpired = false;
-        let isCommandStarted = false;
-        let settleWorkspaceCommand: SettleWorkspaceCommand | undefined;
         try {
-            request.authorize();
-            const remaining = request.timeoutMs - (performance.now() - started);
-            if (controller.signal.aborted || remaining <= 0) {
-                outcome = failure(request, controller.signal.aborted ? "cancelled" : "timed_out", "Command ended before launch.", started);
-            } else {
-                lease = request.readOnly ? inspectionGuard : request.acquire();
-                if (lease) {
-                    timer = setTimeout(() => {
-                        isDeadlineExpired = true;
-                        controller.abort();
-                    }, remaining);
-                    if (request.inputObservation) {
-                        execution.phase = "observing_inputs";
-                        observe(request, "observing_inputs", started);
-                    }
-                    const initialRevision = await readRevision(request, controller.signal);
-                    const initialDiagnostics = request.inputObservation?.diagnostics?.();
-                    setExecutionRevision(execution, initialRevision);
-                    const initialFailure = initialRevision === null ? request.inputObservation?.failure?.() : undefined;
-                    // Recheck the actual launching subscriber after asynchronous observation.
-                    request.authorize();
-                    if (controller.signal.aborted) {
-                        outcome = failure(request, isDeadlineExpired ? "timed_out" : "cancelled", "Command ended before launch.", started);
-                    } else {
-                        if (!request.readOnly) settleWorkspaceCommand = request.beginWorkspaceCommand?.(request.workspace);
-                        isCommandStarted = true;
-                        execution.phase = "executing";
-                        this.executionStarts++;
-                        observe(request, "execute", started);
-                        execution.accepting = initialRevision !== null;
-                        this.drain();
-                        let result = await request.run(
-                            controller.signal,
-                            lease,
-                            () => {
-                                isCleanupVerified = false;
-                                stopAcceptingMembers(execution);
-                            },
-                            (progress) => {
-                                execution.lastProgress = progress;
-                                for (const member of execution.members) {
-                                    try {
-                                        member.request.observeProgress?.(progress);
-                                    } catch {
-                                        // Progress reporting must never affect execution ownership.
-                                    }
-                                }
-                            }
-                        );
-                        execution.phase = "cleaning_up";
-                        stopAcceptingMembers(execution);
-                        if (request.inputObservation) {
-                            // A failed initial observation cannot be repaired by an end
-                            // observation. Avoid a second expensive scan in that case.
-                            // The original subscriber may have detached or been revoked
-                            // while an independently authorized subscriber kept the process
-                            // alive. Observe completion under a still-authorized member,
-                            // never under the former owner's grant.
-                            const observer =
-                                initialRevision === null || controller.signal.aborted
-                                    ? undefined
-                                    : [...execution.members].find((member) => isAuthorizedMember(execution, member));
-                            // Give post-run input verification its own abort scope tied to
-                            // subscriber cancellation/revocation and scheduler shutdown rather
-                            // than the command's execution deadline, so a command finishing
-                            // close to its deadline still gets trustworthy freshness proof.
-                            const observationSignal = observer
-                                ? AbortSignal.any([observer.observation.signal, ...(this.closing ? [AbortSignal.abort()] : [])])
-                                : controller.signal;
-                            const observed = observer && !observationSignal.aborted ? await readRevision(observer.request, observationSignal) : null;
-                            const finalDiagnostics = observer?.request.inputObservation?.diagnostics?.();
-                            const after = observer && isAuthorizedMember(execution, observer) && !observationSignal.aborted ? observed : null;
-                            const inputFreshness =
-                                after === null || initialRevision === null ? "unverified" : initialRevision === after ? "unchanged" : "changed";
-                            const inputObservationFailure =
-                                inputFreshness === "unverified"
-                                    ? initialRevision === null
-                                        ? (initialFailure ?? (controller.signal.aborted ? "observation_cancelled" : "observation_failed"))
-                                        : !observer || observationSignal.aborted
-                                          ? "observation_cancelled"
-                                          : (observer.request.inputObservation?.failure?.() ?? "observation_failed")
-                                    : undefined;
-                            const workspaceRevision = inputFreshness === "unchanged" && after ? workspaceDigestFromRevision(after) : undefined;
-                            result = {
-                                ...result,
-                                inputFreshness,
-                                ...(workspaceRevision && {
-                                    workspaceRevision,
-                                    workspaceExclusions: [...(request.inputObservation.excludedInputs ?? [])]
-                                }),
-                                ...(inputObservationFailure && { inputObservationFailure }),
-                                inputObservationDiagnostics: [initialDiagnostics, finalDiagnostics].filter(
-                                    (entry): entry is CommandInputObservationDiagnostics => entry !== undefined
-                                )
-                            };
-                        }
-                        outcome = {
-                            cleanupVerified: isCleanupVerified,
-                            result:
-                                isDeadlineExpired && isCleanupVerified && result.status === "cancelled" ? { ...result, status: "timed_out" } : result
-                        };
-                    }
-                } else {
-                    outcome = failure(request, "infrastructure_error", request.describeBlock?.() ?? "Command recovery guard unavailable.", started);
-                }
-            }
+            outcome = await this.runCommand(execution, state);
         } catch {
             // A runner exception after launch may conceal a subprocess. Retain
             // recovery protection until its owner can prove settlement.
-            if (isCommandStarted) isCleanupVerified = false;
+            if (state.isCommandStarted) state.isCleanupVerified = false;
             outcome = {
                 ...failure(request, "infrastructure_error", "Command execution could not be verified.", started),
-                cleanupVerified: isCleanupVerified
+                cleanupVerified: state.isCleanupVerified
             };
         } finally {
             stopAcceptingMembers(execution);
-            clearTimeout(timer);
-            try {
-                // Preserve the launch receipt until physical execution settles,
-                // independently of who reads the command result.
-                settleWorkspaceCommand?.({
-                    mayHaveChanged: !isCleanupVerified || isWorkspaceChangePossible(outcome.result, false),
-                    cleanupVerified: isCleanupVerified
-                });
-            } catch {
-                isCleanupVerified = false;
-                outcome = failure(request, "infrastructure_error", "Command workspace effects could not be recorded.", started);
+            clearTimeout(state.timer);
+            outcome = this.settleExecution(execution, request, state, started, outcome);
+        }
+        this.settleMembers(execution, state, outcome);
+        this.drain();
+    }
+
+    /**
+    Admit the command: acquire its recovery guard, observe its inputs and
+    hand it to the runner.
+    */
+    private async runCommand(execution: RunningCommand, state: ExecutionState): Promise<ScheduledCommandOutcome> {
+        const { first, controller } = execution;
+        const { request, started } = first;
+        request.authorize();
+        const remaining = request.timeoutMs - (performance.now() - started);
+        if (controller.signal.aborted || remaining <= 0) {
+            return failure(request, controller.signal.aborted ? "cancelled" : "timed_out", "Command ended before launch.", started);
+        }
+        state.lease = request.readOnly ? inspectionGuard : request.acquire();
+        if (!state.lease) {
+            return failure(request, "infrastructure_error", request.describeBlock?.() ?? "Command recovery guard unavailable.", started);
+        }
+        state.timer = setTimeout(() => {
+            state.isDeadlineExpired = true;
+            controller.abort();
+        }, remaining);
+        if (request.inputObservation) {
+            setExecutionPhase(execution, "observing_inputs");
+            observe(request, "observing_inputs", started);
+        }
+        const initialRevision = await readRevision(request, controller.signal);
+        const initialDiagnostics = request.inputObservation?.diagnostics?.();
+        setExecutionRevision(execution, initialRevision);
+        const initialFailure = initialRevision === null ? request.inputObservation?.failure?.() : undefined;
+        // Recheck the actual launching subscriber after asynchronous observation.
+        request.authorize();
+        if (controller.signal.aborted) {
+            return failure(request, state.isDeadlineExpired ? "timed_out" : "cancelled", "Command ended before launch.", started);
+        }
+        return this.runObservedCommand(execution, state, initialRevision, initialDiagnostics, initialFailure);
+    }
+
+    /**
+    Run the command whose inputs were observed, and report the outcome of the
+    run together with the freshness of the inputs it ran against.
+    */
+    private async runObservedCommand(
+        execution: RunningCommand,
+        state: ExecutionState,
+        initialRevision: string | null,
+        initialDiagnostics: CommandInputObservationDiagnostics | undefined,
+        initialFailure: CommandInputObservationFailure | undefined
+    ): Promise<ScheduledCommandOutcome> {
+        const { first, controller } = execution;
+        const { request, started } = first;
+        const lease = state.lease;
+        if (!lease) throw new Error("Command recovery guard is unavailable.");
+        if (!request.readOnly) state.settleWorkspaceCommand = request.beginWorkspaceCommand?.(request.workspace);
+        state.isCommandStarted = true;
+        setExecutionPhase(execution, "executing");
+        this.executionStarts++;
+        observe(request, "execute", started);
+        execution.accepting = initialRevision !== null;
+        this.drain();
+        let result = await request.run(
+            controller.signal,
+            lease,
+            () => {
+                state.isCleanupVerified = false;
+                stopAcceptingMembers(execution);
+            },
+            (progress) => {
+                execution.lastProgress = progress;
+                for (const member of execution.members) {
+                    try {
+                        member.request.observeProgress?.(progress);
+                    } catch {
+                        // Progress reporting must never affect execution ownership.
+                    }
+                }
             }
+        );
+        setExecutionPhase(execution, "cleaning_up");
+        stopAcceptingMembers(execution);
+        if (request.inputObservation) {
+            result = await this.observedInputResult(execution, result, initialRevision, initialDiagnostics, initialFailure);
+        }
+        return {
+            cleanupVerified: state.isCleanupVerified,
+            result: state.isDeadlineExpired && state.isCleanupVerified && result.status === "cancelled" ? { ...result, status: "timed_out" } : result
+        };
+    }
+
+    /**
+    The command result with the freshness of its inputs proved after the run.
+
+    A failed initial observation cannot be repaired by an end observation.
+    Avoid a second expensive scan in that case. The original subscriber may
+    have detached or been revoked while an independently authorized subscriber
+    kept the process alive. Observe completion under a still-authorized member,
+    never under the former owner's grant.
+    */
+    private async observedInputResult(
+        execution: RunningCommand,
+        result: CommandResult,
+        initialRevision: string | null,
+        initialDiagnostics: CommandInputObservationDiagnostics | undefined,
+        initialFailure: CommandInputObservationFailure | undefined
+    ): Promise<CommandResult> {
+        const { controller } = execution;
+        const { request } = execution.first;
+        const observer =
+            initialRevision === null || controller.signal.aborted
+                ? undefined
+                : [...execution.members].find((member) => isAuthorizedMember(execution, member));
+        // Give post-run input verification its own abort scope tied to
+        // subscriber cancellation/revocation and scheduler shutdown rather
+        // than the command's execution deadline, so a command finishing
+        // close to its deadline still gets trustworthy freshness proof.
+        const observationSignal = observer
+            ? AbortSignal.any([observer.observation.signal, ...(this.closing ? [AbortSignal.abort()] : [])])
+            : controller.signal;
+        const observed = observer && !observationSignal.aborted ? await readRevision(observer.request, observationSignal) : null;
+        const finalDiagnostics = observer?.request.inputObservation?.diagnostics?.();
+        const after = observer && isAuthorizedMember(execution, observer) && !observationSignal.aborted ? observed : null;
+        const inputFreshness = after === null || initialRevision === null ? "unverified" : initialRevision === after ? "unchanged" : "changed";
+        const inputObservationFailure = this.inputObservationFailure(
+            inputFreshness,
+            initialRevision,
+            initialFailure,
+            observer,
+            controller.signal,
+            observationSignal
+        );
+        const workspaceRevision = inputFreshness === "unchanged" && after ? workspaceDigestFromRevision(after) : undefined;
+        return {
+            ...result,
+            inputFreshness,
+            ...(workspaceRevision && {
+                workspaceRevision,
+                workspaceExclusions: [...(request.inputObservation?.excludedInputs ?? [])]
+            }),
+            ...(inputObservationFailure !== null && { inputObservationFailure }),
+            inputObservationDiagnostics: [initialDiagnostics, finalDiagnostics].filter(
+                (entry): entry is CommandInputObservationDiagnostics => entry !== undefined
+            )
+        };
+    }
+
+    /**
+    Why the end observation could not prove the inputs the command ran against.
+    */
+    private inputObservationFailure(
+        inputFreshness: string,
+        initialRevision: string | null,
+        initialFailure: CommandInputObservationFailure | undefined,
+        observer: PendingCommand | undefined,
+        commandSignal: AbortSignal,
+        observationSignal: AbortSignal
+    ): CommandInputObservationFailure | null {
+        if (inputFreshness !== "unverified") return null;
+        if (initialRevision === null) {
+            return initialFailure ?? (commandSignal.aborted ? "observation_cancelled" : "observation_failed");
+        }
+        if (!observer || observationSignal.aborted) return "observation_cancelled";
+        return observer.request.inputObservation?.failure?.() ?? "observation_failed";
+    }
+
+    /**
+    Release the recovery guard and record the effects the command may have
+    left behind.
+    */
+    private settleExecution(
+        execution: RunningCommand,
+        request: ScheduledCommand,
+        state: ExecutionState,
+        started: number,
+        outcome: ScheduledCommandOutcome
+    ): ScheduledCommandOutcome {
+        let settled = outcome;
+        try {
+            // Preserve the launch receipt until physical execution settles,
+            // independently of who reads the command result.
+            state.settleWorkspaceCommand?.({
+                mayHaveChanged: !state.isCleanupVerified || isWorkspaceChangePossible(settled.result, false),
+                cleanupVerified: state.isCleanupVerified
+            });
+        } catch {
+            state.isCleanupVerified = false;
+            settled = failure(request, "infrastructure_error", "Command workspace effects could not be recorded.", started);
+        }
+        try {
+            state.lease?.release(state.isCleanupVerified);
+        } catch {
+            state.isCleanupVerified = false;
+            settled = failure(request, "infrastructure_error", "Command recovery guard could not be settled.", started);
+        }
+        if (!state.isCleanupVerified && !request.readOnly) this.uncertain.add(request.workspace);
+        if (state.isCommandStarted) {
             try {
-                lease?.release(isCleanupVerified);
+                request.observeCleanup?.(state.isCleanupVerified);
             } catch {
-                isCleanupVerified = false;
-                outcome = failure(request, "infrastructure_error", "Command recovery guard could not be settled.", started);
-            }
-            if (!isCleanupVerified && !request.readOnly) this.uncertain.add(request.workspace);
-            if (isCommandStarted) {
-                try {
-                    request.observeCleanup?.(isCleanupVerified);
-                } catch {
-                    /*
+                /*
           telemetry is not authority
           */
-                }
             }
-            this.running.delete(execution);
         }
+        this.running.delete(execution);
+        return settled;
+    }
+
+    /**
+    Settle every subscriber of the execution with its own outcome.
+    */
+    private settleMembers(execution: RunningCommand, state: ExecutionState, outcome: ScheduledCommandOutcome): void {
         for (const pending of execution.members) {
-            let result: ScheduledCommandOutcome;
-            if (!canAuthorize(pending.request)) {
-                result = failure(pending.request, "infrastructure_error", "Command authorization is unavailable.", pending.started);
-            } else if (pending.cancellation) {
-                // Preserve real subprocess diagnostic output captured before timeout
-                // or cancellation rather than discarding it as a bare subscription notice.
-                const hasCapturedOutcome =
-                    isCommandStarted &&
-                    (outcome.result.stdout.length > 0 ||
-                        outcome.result.stderr.length > 0 ||
-                        outcome.result.status === "infrastructure_error" ||
-                        outcome.result.status === "output_limit" ||
-                        outcome.result.status === pending.cancellation);
-                if (hasCapturedOutcome) {
-                    const preservedStatus =
-                        outcome.result.status === "infrastructure_error" || outcome.result.status === "output_limit"
-                            ? outcome.result.status
-                            : pending.cancellation;
-                    result = {
-                        cleanupVerified: isCleanupVerified,
-                        result: {
-                            ...outcome.result,
-                            status: preservedStatus
-                        }
-                    };
-                } else {
-                    result = failure(
-                        pending.request,
-                        pending.cancellation,
-                        pending.cancellation === "timed_out" ? "Command timed out before completing." : "Command subscription ended.",
-                        pending.started
-                    );
-                }
-            } else {
-                result = outcome;
-            }
-            this.finish(pending, { ...result, cleanupVerified: isCleanupVerified });
+            this.finish(pending, { ...this.memberOutcome(pending, state, outcome), cleanupVerified: state.isCleanupVerified });
         }
-        this.drain();
+    }
+
+    /**
+    The outcome one subscriber of the execution receives.
+    */
+    private memberOutcome(pending: PendingCommand, state: ExecutionState, outcome: ScheduledCommandOutcome): ScheduledCommandOutcome {
+        if (!canAuthorize(pending.request)) {
+            return failure(pending.request, "infrastructure_error", "Command authorization is unavailable.", pending.started);
+        }
+        if (!pending.cancellation) return outcome;
+        // Preserve real subprocess diagnostic output captured before timeout
+        // or cancellation rather than discarding it as a bare subscription notice.
+        const hasCapturedOutcome =
+            state.isCommandStarted &&
+            (outcome.result.stdout.length > 0 ||
+                outcome.result.stderr.length > 0 ||
+                outcome.result.status === "infrastructure_error" ||
+                outcome.result.status === "output_limit" ||
+                outcome.result.status === pending.cancellation);
+        if (!hasCapturedOutcome) {
+            return failure(
+                pending.request,
+                pending.cancellation,
+                pending.cancellation === "timed_out" ? "Command timed out before completing." : "Command subscription ended.",
+                pending.started
+            );
+        }
+        const preservedStatus =
+            outcome.result.status === "infrastructure_error" || outcome.result.status === "output_limit"
+                ? outcome.result.status
+                : pending.cancellation;
+        return {
+            cleanupVerified: state.isCleanupVerified,
+            result: {
+                ...outcome.result,
+                status: preservedStatus
+            }
+        };
     }
 
     workspaceActivity(workspace: string): {
@@ -612,10 +735,13 @@ export class CommandScheduler {
     close(): Promise<void> {
         if (this.closing) return this.closing.promise;
         this.closing = Promise.withResolvers<void>();
-        for (const pending of [...this.queued]) this.cancel(pending, "cancelled");
+        // Cancellation removes entries while they are walked, so the pass reads a snapshot.
+        const queued = [...this.queued];
+        for (const pending of queued) this.cancel(pending, "cancelled");
         for (const execution of this.running) {
             execution.accepting = false;
-            for (const member of [...execution.members]) this.cancel(member, "cancelled");
+            const members = [...execution.members];
+            for (const member of members) this.cancel(member, "cancelled");
         }
         this.resolveClose();
         return this.closing.promise;

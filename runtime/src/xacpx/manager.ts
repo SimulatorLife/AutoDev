@@ -1217,7 +1217,7 @@ async function defaultAcpTransportFactory(
         isAlive: () => child.exitCode === null && child.signalCode === null && !isRetiring,
         close: () => {
             isRetiring = true;
-            return (closing ??= (async () => {
+            return closing ??= (async () => {
                 try {
                     // Keep IPC connected for the supervisor's fixed diagnostic. A lost
                     // IPC channel still closes its launch gate and starts cleanup.
@@ -1238,7 +1238,7 @@ async function defaultAcpTransportFactory(
                     closing = undefined;
                     throw error;
                 }
-            })());
+            })();
         }
     };
 }
@@ -1349,7 +1349,7 @@ async function confirmAcpSessionAllocation(
 
     let desiredModel = launch.model;
     let desiredEffort = launch.reasoningEffort;
-    if (launch.provider === "mcode" && (initialModelOption?.type === "select" || isRequireModelOption)) {
+    if (launch.provider === "mcode" && (isRequireModelOption || initialModelOption?.type === "select")) {
         const encodedModel = mcodeModelValue(initialModelOption, desiredModel, launch.routingProvider);
         if (encodedModel === undefined) {
             throw new AcpConfigRejected(
@@ -2137,7 +2137,7 @@ export class XacpxSessionManager {
             if (plan.kind !== "acp") throw new Error("Missing OpenCLI session state.");
 
             let handle = this.liveSessions.get(request.sessionId);
-            if (lease.bindExecutor && handle && !handle.executorId) throw new Error("Persistent ACP executor has no managed settlement identity.");
+            if (!handle?.executorId && lease.bindExecutor && handle) throw new Error("Persistent ACP executor has no managed settlement identity.");
             const binding = await lease.bindExecutor?.(handle?.executorId);
             if (!handle) {
                 this.reportTurnProgress(request.sessionId, "Starting ACP executor and negotiating session");
@@ -2761,11 +2761,11 @@ export class XacpxSessionManager {
     /**
   Request cancellation of the active ACP or OpenCLI turn for `sessionId`.
   */
-    async cancelSession(sessionId: string): Promise<boolean> {
+    cancelSession(sessionId: string): Promise<boolean> {
         const active = this.activeTurns.get(sessionId);
         if (active) {
             active.controller.abort();
-            return true;
+            return Promise.resolve(true);
         }
         return this.cancelTransport(sessionId);
     }

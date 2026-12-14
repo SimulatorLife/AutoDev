@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { quotaAxiReportSchema } from "../routing/quota-report-schema.ts";
-import type { ProviderRole } from "../routing/types.ts";
 import { canonicalTimestampSchema, providerModelDiscoverySchema } from "./provider-model-discovery.ts";
 import { reconciliationStatusSchema, reconciliationViewSchema } from "./shared.ts";
 
@@ -28,7 +27,7 @@ const providerOperationIdSchema = z.string().regex(/^[A-Za-z0-9._-]+$/u);
 
 const failureClassSchema = z.string().max(128).nullable();
 
-export const providerRoleSchema = z.custom<ProviderRole>((value) => value === "orchestrator" || value === "subagent");
+export const providerRoleSchema = z.enum(["orchestrator", "subagent"]);
 
 export const providerRolePrioritySchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal("auto"), z.literal("disabled")]);
 

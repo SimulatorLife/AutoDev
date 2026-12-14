@@ -12,9 +12,10 @@ import {
     controlApiProvidersResponseSchema,
     controlApiProviderVersionsResponseSchema,
     type providerRoleAssignmentSchema,
-    type providerRolePrioritySchema
+    type providerRolePrioritySchema,
+    providerRoleSchema
 } from "../src/control-api/providers.ts";
-import type { ProviderRoleAssignment, ProviderRolePriority } from "../src/routing/types.ts";
+import { PROVIDER_ROLES, type ProviderRole, type ProviderRoleAssignment, type ProviderRolePriority } from "../src/routing/types.ts";
 
 const TS = "2026-11-27T08:00:00.000Z";
 const RECONCILIATION = {
@@ -132,10 +133,15 @@ test("provider check and CLI versions contracts validate observed and unavailabl
 type AreMutuallyAssignable<Left, Right> = [Left] extends [Right] ? ([Right] extends [Left] ? true : false) : false;
 
 const PROVIDER_TYPE_PARITY: [
+    AreMutuallyAssignable<ProviderRole, z.infer<typeof providerRoleSchema>>,
     AreMutuallyAssignable<ProviderRolePriority, z.infer<typeof providerRolePrioritySchema>>,
     AreMutuallyAssignable<ProviderRoleAssignment, z.infer<typeof providerRoleAssignmentSchema>>
-] = [true, true];
+] = [true, true, true];
 
 test("routing provider role assignment types match their canonical Control API schemas", () => {
-    assert.deepEqual(PROVIDER_TYPE_PARITY, [true, true]);
+    assert.deepEqual(PROVIDER_TYPE_PARITY, [true, true, true]);
+    assert.deepEqual(PROVIDER_ROLES, providerRoleSchema.options);
+    assert.equal(providerRoleSchema.safeParse("orchestrator").success, true);
+    assert.equal(providerRoleSchema.safeParse("subagent").success, true);
+    assert.equal(providerRoleSchema.safeParse("worker").success, false);
 });

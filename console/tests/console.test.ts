@@ -17553,6 +17553,10 @@ test("AppNav shows the root package version and hides the release link in rail m
     const releaseTagEnd = markup.indexOf(">", releaseIndex);
     const releaseTag = markup.slice(releaseTagStart, releaseTagEnd + 1);
     assert.ok(releaseTag.includes('href="' + releaseUrl + '"'), "release link must target the matching GitHub release");
+    assert.ok(
+        releaseTag.includes('target="_blank"') && releaseTag.includes('rel="noopener noreferrer"'),
+        "release link must open safely in a new tab"
+    );
     assert.ok(releaseTag.includes('class="' + expandedOnlyClass(false) + " " + MUTED_META_CLASS), "release link must use the muted metadata class");
     assert.equal(expandedOnlyClass(true), "hidden", "release link visibility must switch off in rail mode");
 

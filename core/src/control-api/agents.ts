@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import type { AgentStatus } from "../agents/types.ts";
 import { controlApiRevisionSchema, convergenceStatusSchema, reconciliationViewSchema } from "./shared.ts";
 
 export const CONTROL_API_AGENTS_SCHEMA_ID = "autodev-control-agents-v2" as const;
@@ -12,11 +11,13 @@ export const CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID = "autodev-control-agent-ena
 
 export const agentKindSchema = z.enum(["orchestrator", "leaf"]);
 
+export const agentKnownStatusSchema = z.enum(["configured", "valid", "invalid", "ready", "unavailable"]);
+
 /**
 Agent runtime states remain open as a string at the boundary so newly introduced
 states render transparently instead of dropping the whole Agents surface.
 */
-export const agentStatusSchema = z.custom<AgentStatus>((value) => typeof value === "string");
+export const agentStatusSchema = z.union([agentKnownStatusSchema, z.string() as z.ZodType<string & {}>]);
 
 export const agentEnablementStateSchema = z.discriminatedUnion("kind", [
     z

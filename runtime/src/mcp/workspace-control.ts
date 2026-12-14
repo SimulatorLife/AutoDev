@@ -194,14 +194,14 @@ export const goalEnrollmentProofOutputSchema = z.strictObject({
         .optional()
 });
 
+const listWorkspaceEntrySchema = z.strictObject({
+    id: z.string().optional(),
+    name: z.string(),
+    workspace: z.string()
+});
+
 const listWorkspacesOutputSchema = z.strictObject({
-    workspaces: z.array(
-        z.strictObject({
-            id: z.string().optional(),
-            name: z.string(),
-            workspace: z.string()
-        })
-    )
+    workspaces: z.array(listWorkspaceEntrySchema)
 });
 
 const getWorkspaceOutputSchema = z.strictObject({
@@ -302,8 +302,9 @@ export function goalControlCorrelationId(
             if (!input.success || !ownsDispatch(input.data.dispatchId)) return null;
             return input.data.action === "settle" || input.data.expectedRevision === current.revision ? goal.id : null;
         }
-        default:
+        default: {
             return null;
+        }
     }
 }
 

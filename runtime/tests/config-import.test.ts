@@ -8,10 +8,11 @@ import { fileURLToPath } from "node:url";
 import { ConfigRepository, WORKSPACE_CATALOG_SCHEMA } from "@simulatorlife/autodev-data";
 import { ZodError } from "zod";
 
-import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 import { dispatchConfigCommand } from "../src/cli/config.ts";
+import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const AUDITED_MUTATION_COLLATOR = new Intl.Collator();
 const temporaryRoots: string[] = [];
 
 test.after(() => {
@@ -89,7 +90,7 @@ test("config import replaces workspace entries through canonical operations", as
     const auditedMutations = getOperationHistory("/control/workspaces/")
         .slice(0, 3)
         .map((entry) => `${String(entry.action)}:${String(entry.actor)}`)
-        .sort();
+        .sort(AUDITED_MUTATION_COLLATOR.compare);
     assert.deepEqual(auditedMutations, [
         "remove_workspace_catalog_entry:cli",
         "upsert_workspace_catalog_entry:cli",
@@ -114,7 +115,7 @@ test("config import validates all workspace entries before changing the catalog"
             }
         ]);
         const before = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog();
-        await assert.rejects(async () => await dispatchConfigCommand("import", ["--file", bundlePath]), ZodError);
+        await assert.rejects(async () => dispatchConfigCommand("import", ["--file", bundlePath]), ZodError);
         const after = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog();
         assert.equal(after.revision, before.revision);
         assert.deepEqual(after.workspaces, before.workspaces);

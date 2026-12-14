@@ -308,8 +308,8 @@ test("a restarted gateway retains probe receipts and recovers continuation settl
     let unclaimedContinuation: Record<string, unknown>;
     let claimedContinuation: Record<string, unknown>;
     let continuationSettlementToken: string;
-    const reserve = async (gateway: typeof first, conversation: string) => {
-        const response = await gateway.call(conversation, "request_goal_continuation", { expectedRevision: 1 });
+    const reserve = async (conversation: string) => {
+        const response = await first.call(conversation, "request_goal_continuation", { expectedRevision: 1 });
         assert.ok(isRecord(response.structuredContent));
         const { dispatchId, continuationPermit: permit } = response.structuredContent;
         assert.equal(response.structuredContent.continuationReady, true);
@@ -358,8 +358,8 @@ test("a restarted gateway retains probe receipts and recovers continuation settl
             });
             assert.notEqual(goal.isError, true);
         }
-        unclaimedContinuation = await reserve(first, "unclaimed-continuation");
-        claimedContinuation = await reserve(first, "claimed-continuation");
+        unclaimedContinuation = await reserve("unclaimed-continuation");
+        claimedContinuation = await reserve("claimed-continuation");
         const claim = await first.call("claimed-continuation", "goal_continuation_bridge", claimedContinuation);
         assert.ok(isRecord(claim.structuredContent) && claim.structuredContent.continuationAuthorized === true);
         assert.ok(typeof claim.structuredContent.settlementToken === "string");
@@ -3625,18 +3625,15 @@ test("the ChatGPT gateway exposes workspace and goal operations on their role-sc
     const goalClient = new Client({ name: "conversation-role-goals", version: "1.0.0" });
     const goalToolNames = new Set<string>(WORKSPACE_GOAL_TOOL_NAMES);
     try {
-        await Promise.all([
-            workspaceClient.connect(
-                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace`), {
-                    requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
-                })
-            ),
-            goalClient.connect(
-                new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace-goals`), {
-                    requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
-                })
-            )
-        ]);
+        const workspaceTransport = new StreamableHTTPClientTransport(
+            new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace`),
+            { requestInit: { headers: { Authorization: `Bearer ${pool.token}` } } }
+        );
+        const goalTransport = new StreamableHTTPClientTransport(
+            new URL(`http://127.0.0.1:${pool.port}/mcp/chatgpt.workspace-goals`),
+            { requestInit: { headers: { Authorization: `Bearer ${pool.token}` } } }
+        );
+        await Promise.all([workspaceClient.connect(workspaceTransport), goalClient.connect(goalTransport)]);
         const [workspaceTools, goalTools] = await Promise.all([workspaceClient.listTools(), goalClient.listTools()]);
         assert.ok(workspaceTools.tools.some((tool) => tool.name === "set_workspace"));
         assert.ok(goalTools.tools.some((tool) => tool.name === "set_goal"));
