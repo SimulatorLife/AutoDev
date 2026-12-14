@@ -17,9 +17,8 @@ import {
     writeKeychainSecret
 } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 
-import { ensurePrivateDirectory } from "../shared/private-service-files.ts";
+import { controlTokenFileForSocket, ensurePrivateDirectory, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";
 import { ingressControlSocketPath, ingressSocketDirectory, rotateIngressControlSecret } from "../shared/router-ingress-client.ts";
-import { controlTokenFileForSocket, readControlTokenFile, replaceControlTokenFile } from "../shared/router-ingress-secret.ts";
 import { checkRouterSocketInactive, tryLockRouterSocket } from "../shared/unix-socket-ownership.ts";
 
 /**

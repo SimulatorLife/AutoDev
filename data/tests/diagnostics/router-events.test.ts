@@ -3,7 +3,15 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { readRouterEvents, routerEventsForThread, routerLogFiles, summarizeRouter } from "../../src/diagnostics/router-events.ts";
+import type { AcpPinRecord } from "@simulatorlife/autodev-core";
+
+import {
+    readRouterEvents,
+    routerEventsForThread,
+    routerLogFiles,
+    summarizeRouter,
+    summarizeRouterForPin
+} from "../../src/diagnostics/router-events.ts";
 import { traceThread } from "../../src/diagnostics/thread-tracer.ts";
 import { CHILD, fixture, routerEvent } from "./fixture.ts";
 
@@ -244,6 +252,61 @@ test("an allocation the reader cannot understand is dropped, not guessed", async
                 detail: null
             }
         ]);
+    } finally {
+        cleanup();
+    }
+});
+
+test("summarizeRouter and summarizeRouterForPin handle ACP pin fallback and matched pin events consistently", () => {
+    const { home, routerLog, cleanup } = fixture();
+    const pin: AcpPinRecord = {
+        sessionId: "child-worker-pin-1",
+        parentSessionId: "parent-1",
+        acpSessionId: "acp-session-9",
+        role: "worker",
+        provider: "claude",
+        model: "claude-opus-5-5",
+        reasoningEffort: "medium",
+        transport: "acp",
+        cwd: "/tmp/AutoDev",
+        createdAt: "2026-09-18T21:00:00.000Z",
+        updatedAt: "2026-09-18T21:00:00.000Z",
+        closedAt: null
+    };
+    try {
+        const rows = readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
+        const emptyPin = summarizeRouterForPin(pin, rows, true);
+        assert.equal(emptyPin.matchedBy, "acp-pin");
+        assert.equal(emptyPin.pinSessionId, pin.sessionId);
+        assert.equal(emptyPin.pinRole, pin.role);
+        assert.equal(emptyPin.pinTransport, pin.transport);
+        assert.deepEqual(emptyPin.providerSequence, ["claude"]);
+        assert.deepEqual(emptyPin.modelSequence, ["claude-opus-5-5"]);
+        assert.deepEqual(emptyPin.events, []);
+
+        const threadPinFallback = summarizeRouter(childTrace(home), [], false, pin);
+        assert.equal(threadPinFallback.matchedBy, "acp-pin");
+        assert.equal(threadPinFallback.pinSessionId, pin.sessionId);
+        assert.deepEqual(threadPinFallback.providerSequence, ["claude"]);
+
+        writeFileSync(
+            routerLog,
+            routerEvent("2026-09-18T21:20:01.000Z", {
+                thread: "acp-session-9",
+                requestId: "req-pin-1",
+                phase: "retry",
+                provider: "claude",
+                requestedModel: "autodev/worker"
+            })
+        );
+        const pinRows = readRouterEvents(routerLog, "2026-09-18T00:00:00.000Z", "2026-09-19T00:00:00.000Z");
+        const matchedPin = summarizeRouterForPin(pin, pinRows, true);
+        assert.equal(matchedPin.matchedBy, "thread");
+        assert.equal(matchedPin.pinSessionId, pin.sessionId);
+        assert.equal(matchedPin.retries, 1);
+        assert.deepEqual(matchedPin.providerSequence, ["claude"]);
+        assert.deepEqual(matchedPin.modelSequence, ["claude-opus-5-5"]);
+        assert.equal(matchedPin.events?.length, 1);
     } finally {
         cleanup();
     }

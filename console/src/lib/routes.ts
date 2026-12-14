@@ -78,7 +78,7 @@ export function mcpToolPath(server: string, tool: string): string {
 /**
 Canonical MCP resource route and independent list pagination state.
 */
-export const MCPS_PATH = "/mcps";
+const MCPS_PATH = "/mcps";
 export const MCPS_LIST_PAGE_SIZE = 10;
 
 export interface McpsListOffsets {

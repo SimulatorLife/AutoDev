@@ -24,12 +24,16 @@ import {
 import { installedSkillMatch } from "@simulatorlife/autodev-runtime/platform";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 
-import { executionContractFile, getDefaultExecutionContract, isExecutionContractObserved } from "../shared/execution-contract.ts";
+import {
+    configuredRoleExposure,
+    executionContractFile,
+    getDefaultExecutionContract,
+    isExecutionContractObserved
+} from "../shared/execution-contract.ts";
 import { resolveRuntimeSourceRoot } from "../shared/runtime-source-root.ts";
 import { EXECUTION_CONTRACT_SOURCE } from "./agents-catalog.ts";
 import { findLatestAuditFor, historyForResource } from "./operation-audit.ts";
 import { reconciliationGeneration } from "./prompt-catalog.ts";
-import { configuredRoleExposure } from "./role-exposure.ts";
 
 const DEFAULT_REPO_ROOT = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
 const SKILL_CONTENT_RESOURCE_PATH = "/control/skills";

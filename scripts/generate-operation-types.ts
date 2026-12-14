@@ -62,6 +62,7 @@ const generatedComments = toMultilineBlockComments(astToString(generatedTypes)).
 const formattingConfig = (await resolveConfig(outputPath)) ?? {};
 const generated = await format(`// Generated from Incur's OpenAPI document. Do not edit directly.\n\n${generatedComments}`, {
     ...formattingConfig,
+    endOfLine: "lf",
     filepath: outputPath
 });
 

@@ -132,7 +132,7 @@ function catalogReasoningLevels(catalogPath: string): Map<string, ModelCatalogRe
 The catalog that owns a provider's models:
 `config/catalogs/<provider>-model-catalog.json`.
 */
-export function providerCatalogPath(provider: string, repositoryRoot: string = DEFAULT_REPO_ROOT): string {
+function providerCatalogPath(provider: string, repositoryRoot: string = DEFAULT_REPO_ROOT): string {
     return path.join(repositoryRoot, "config", "catalogs", `${provider}-model-catalog.json`);
 }
 

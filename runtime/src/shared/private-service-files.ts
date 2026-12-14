@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 
@@ -97,4 +98,21 @@ export function ensurePrivateSqliteFile(directory: string, fileName: string, lab
         if (stat) assertPrivateOwnedFile(sidecar, stat, label);
     }
     return file;
+}
+
+const INVALID_TOKEN_CHARACTER = /[^!-~]/u;
+
+export function controlTokenFileForSocket(socketPath: string): string {
+    return path.join(path.dirname(socketPath), "control-token");
+}
+
+export function readControlTokenFile(tokenFile: string): string | null {
+    const token = privateRead(tokenFile);
+    return token.length >= 32 && !INVALID_TOKEN_CHARACTER.test(token) ? token : null;
+}
+
+export function replaceControlTokenFile(tokenFile: string): string {
+    const token = randomBytes(32).toString("hex");
+    atomicWriteSync(tokenFile, `${token}\n`, { mode: 0o600 });
+    return token;
 }

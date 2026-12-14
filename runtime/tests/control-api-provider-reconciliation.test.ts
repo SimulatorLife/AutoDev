@@ -25,7 +25,7 @@ import { Parser, z } from "incur";
 
 import { historyForResource, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
 import { didHandleAutoDevelopmentOperationsRequest } from "../src/control-api/operations.ts";
-import { modelApiView } from "../src/control-api/provider-catalog.ts";
+import { modelApiView, readControlApiProviderCatalogSnapshot } from "../src/control-api/provider-catalog.ts";
 import {
     providerControlOperationAuditResource,
     ProviderRoutingMutationError,
@@ -124,7 +124,8 @@ async function harness(): Promise<{
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
         env: environment,
-        manager: new XacpxSessionManager()
+        manager: new XacpxSessionManager(),
+        readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot
     });
     const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
     process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;

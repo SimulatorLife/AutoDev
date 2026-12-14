@@ -1,4 +1,4 @@
-import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
+import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-ingress-client.ts";
 import { runCommandSync } from "../../shared/subprocess.ts";
 
 export interface CommandResult {

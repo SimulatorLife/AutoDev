@@ -200,8 +200,7 @@ import {
     updateGithubManagedJobPolicy,
     updateGithubWorkflowEnablement
 } from "../control-api/github.ts";
-import { hooksAppliedView } from "../control-api/hooks-applied.ts";
-import { readHooksCatalog } from "../control-api/hooks-catalog.ts";
+import { hooksAppliedView, readHooksCatalog } from "../control-api/hooks-applied.ts";
 import { mcpAppliedView } from "../control-api/mcp-applied.ts";
 import { readMcpCatalog } from "../control-api/mcp-catalog.ts";
 import {
@@ -300,7 +299,7 @@ const INTERNAL_REPOSITORY_ENV = "AUTODEV_INTERNAL_REPO_ROOT";
 const COORDINATOR_ENV = "AUTODEV_XACPX_COORDINATOR_SESSION";
 const CHATGPT_GOAL_RECORD_KEY_PATTERN = /^[0-9a-f]{64}$/u;
 
-export const CHATGPT_GOAL_OPERATOR_OPERATION_NAMES = {
+const CHATGPT_GOAL_OPERATOR_OPERATION_NAMES = {
     status: "get-chatgpt-goal-status",
     probes: "list-chatgpt-goal-probes",
     lastClear: "get-chatgpt-goal-receipt",
@@ -339,7 +338,7 @@ const CONCURRENCY_CONTROL_ERROR_STATUSES = {
 
 const GITHUB_CONTROL_ERROR_STATUSES = Object.fromEntries(GITHUB_CONTROL_ERROR_STATUS);
 
-export const GITHUB_CONTROL_OPERATION_NAMES = {
+const GITHUB_CONTROL_OPERATION_NAMES = {
     workflows: "get-github-workflows",
     workflowEnablement: "update-github-workflow-enablement",
     managedJobEnablement: "update-github-managed-job-enablement"
@@ -350,7 +349,7 @@ The audit identities of the GitHub mutations. They name the same actions the
 retired Control API routes recorded, so an operator's audit history keeps its
 meaning after the routes are gone.
 */
-export const GITHUB_CONTROL_AUDIT_ACTIONS = {
+const GITHUB_CONTROL_AUDIT_ACTIONS = {
     workflowEnablement: "patch_github_workflow_enablement",
     managedJobEnablement: "patch_github_managed_job_enablement"
 } as const;
@@ -414,7 +413,7 @@ const EXTERNAL_WORKSPACE_ERROR_STATUSES = {
     autodev_external_workspace_admissions_unavailable: 503
 } as const;
 
-export interface AutoDevelopmentMcpScope {
+interface AutoDevelopmentMcpScope {
     readonly workspace: string;
     readonly coordinatorSession: string;
 }
@@ -424,7 +423,7 @@ The gateway supplies the role, active workspace and AutoDev checkout root.
 This operation set has no authority when it is run outside that exact
 repository scope.
 */
-export function resolveAutoDevelopmentMcpScope(environment: NodeJS.ProcessEnv = process.env): AutoDevelopmentMcpScope {
+function resolveAutoDevelopmentMcpScope(environment: NodeJS.ProcessEnv = process.env): AutoDevelopmentMcpScope {
     const role = environment[ROLE_ENV]?.trim().toLowerCase();
     if (role !== "orchestrator") throw new Error("The AutoDev MCP is available only to the orchestrator role.");
     const workspace = environment[WORKSPACE_ENV]?.trim();

@@ -1,5 +1,10 @@
-import type { ControlRefusalReason } from "../control-failure.ts";
+import type { NextRequest, NextResponse } from "next/server.js";
+
+import { type ControlRefusalReason, withControlFailure, withControlRefusal } from "../control-failure.ts";
+import { WORKSPACES_PATH } from "../routes.ts";
+import { controlApiFailureStatus, doesAcceptJson, sendNoStoreJson } from "./api-response.ts";
 import type { ControlApiResult } from "./control-api.ts";
+import { redirectTo } from "./mutation-rejection.ts";
 
 /**
 The refusal an operator is told about, given what the Runtime's workspace
@@ -50,4 +55,53 @@ export function workspacePlaytestingRefusalFor(result: Exclude<ControlApiResult<
             return "runtime_refused";
         }
     }
+}
+
+/**
+Deliver a bounded pre-flight failure for workspace playtesting form routes.
+*/
+export function workspacePlaytestFailureResponse(
+    request: Pick<NextRequest, "headers">,
+    returnTo: string = WORKSPACES_PATH,
+    refusal: ControlRefusalReason = "request_invalid",
+    status = 400,
+    redirectMode: "failure" | "refusal" = "failure"
+): NextResponse {
+    if (doesAcceptJson(request)) return sendNoStoreJson({ kind: "refused", refusal }, status);
+    return redirectTo(redirectMode === "refusal" ? withControlRefusal(returnTo, refusal) : withControlFailure(returnTo));
+}
+
+/**
+Deliver the response for a workspace playtesting approval or visual-target mutation,
+re-reading the current server snapshot on conflict or forbidden JSON submissions.
+*/
+export async function respondToWorkspacePlaytestMutation<ResultData, CurrentData>(options: {
+    readonly request: Pick<NextRequest, "headers">;
+    readonly returnTo: string;
+    readonly result: ControlApiResult<ResultData>;
+    readonly currentKey: "currentApproval" | "currentTargets";
+    readonly fetchCurrent: () => Promise<ControlApiResult<CurrentData>>;
+    readonly redirectMode?: "failure" | "refusal";
+}): Promise<NextResponse> {
+    const { request, returnTo, result, currentKey, fetchCurrent, redirectMode = "refusal" } = options;
+    if (result.kind === "ok") {
+        return doesAcceptJson(request) ? sendNoStoreJson({ kind: "ok", data: result.data }) : redirectTo(returnTo);
+    }
+    const refusal = workspacePlaytestingRefusalFor(result);
+    if (!doesAcceptJson(request)) {
+        return redirectTo(redirectMode === "failure" ? withControlFailure(returnTo) : withControlRefusal(returnTo, refusal));
+    }
+    let currentValue: CurrentData | undefined;
+    if (refusal === "conflicted" || refusal === "forbidden") {
+        const current = await fetchCurrent();
+        if (current.kind === "ok") currentValue = current.data;
+    }
+    return sendNoStoreJson(
+        {
+            kind: "refused",
+            refusal,
+            ...(currentValue !== undefined && { [currentKey]: currentValue })
+        },
+        controlApiFailureStatus(result)
+    );
 }

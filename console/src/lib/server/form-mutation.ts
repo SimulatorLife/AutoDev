@@ -13,9 +13,9 @@ const FORM_CONTENT_TYPE = "application/x-www-form-urlencoded";
 const FORM_CHARSET = new TextDecoder().encoding;
 
 export const CONTROL_TARGET_SEGMENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
-export const DEFAULT_CONTROL_FORM_MAX_BYTES = 4096;
+const DEFAULT_CONTROL_FORM_MAX_BYTES = 4096;
 
-export type ControlFormParseResult<Payload> =
+type ControlFormParseResult<Payload> =
     { readonly ok: true; readonly payload: Payload } | { readonly ok: false; readonly refusal?: ControlRefusalReason | undefined };
 
 export interface ControlFormMutationSpec<Parameters_, Payload, ResultData> {

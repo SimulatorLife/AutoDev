@@ -10,7 +10,7 @@ import {
     ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS,
     ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
     ROUTER_WORKER_STARTUP_TIMEOUT_MS
-} from "../../runtime/src/shared/router-shutdown-budget.ts";
+} from "../../runtime/src/shared/router-ingress-client.ts";
 import { withTemporaryDirectory } from "../support/test-helpers.ts";
 
 test("launchagent rendering replaces placeholders without replacement-string interpolation", () =>

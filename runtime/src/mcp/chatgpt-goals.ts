@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -10,6 +10,7 @@ import {
     type ChatgptGoalProbeAmbiguity,
     chatgptGoalProbeAmbiguitySchema,
     type ChatgptGoalProbeEvidence,
+    compareStrings,
     isChatgptConversationDigest,
     isRecord
 } from "@simulatorlife/autodev-core";
@@ -18,6 +19,7 @@ import { z } from "zod";
 
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
+import { isSha256DigestMatch, sha256Hex } from "../shared/secure-digest.ts";
 import type { SettleWorkspaceCommand } from "./command-scheduler.ts";
 import {
     type CommandInputObservationFailure,
@@ -54,7 +56,6 @@ const SESSION_PATTERN = /^[A-Za-z0-9_.:-]{8,128}$/u;
 const CHECK_NAME_PATTERN = /^[a-zA-Z0-9_.:/-]{1,80}$/u;
 const RECORD_KEY_PATTERN = /^[0-9a-f]{64}$/u;
 const LEADING_WHITESPACE_PATTERN = /^\s/u;
-const SORT_KEY = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 /**
 Canonical prefix for app/gateway-generated continuation messages so they are
@@ -975,7 +976,7 @@ function migrateGoalData(goal: unknown): unknown {
     const progress = Array.isArray(validationProgressChecks)
         ? validationProgressChecks
               .filter((name): name is string => typeof name === "string")
-              .map((name) => (CHECK_DIGEST_PATTERN.test(name) ? name : digest(goalCheckKey({ source: "gateway_command", name })).slice(0, 16)))
+              .map((name) => (CHECK_DIGEST_PATTERN.test(name) ? name : sha256Hex(goalCheckKey({ source: "gateway_command", name })).slice(0, 16)))
         : validationProgressChecks;
     return {
         ...rest,
@@ -1302,14 +1303,10 @@ export interface ChatgptGoalStore {
     };
 }
 
-function digest(value: string): string {
-    return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
 function canSettleDispatch(status: ChatgptGoalDispatchStatus, settlementDigest: string | undefined, token: string | undefined): boolean {
     if (status !== "claimed") return token === undefined;
     if (!token || !settlementDigest) return false;
-    return timingSafeEqual(Buffer.from(digest(token), "hex"), Buffer.from(settlementDigest, "hex"));
+    return isSha256DigestMatch(settlementDigest, token);
 }
 
 function canonical(value: unknown): string {
@@ -1317,7 +1314,7 @@ function canonical(value: unknown): string {
     if (value !== null && typeof value === "object") {
         const record = value as Record<string, unknown>;
         return `{${Object.keys(record)
-            .sort(SORT_KEY)
+            .sort(compareStrings)
             .map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`)
             .join(",")}}`;
     }
@@ -1325,15 +1322,15 @@ function canonical(value: unknown): string {
 }
 
 function probeConversationDigest(conversationKey: string): string {
-    return digest(canonical(["goal-probe", conversationKey]));
+    return sha256Hex(canonical(["goal-probe", conversationKey]));
 }
 
-function probeReportDigest(scope: GoalProbeScope, receiptId: string, revision: number | null, token: string): string {
-    return digest(canonical(["goal-probe-report", scope.conversationKey, scope.role, scope.workspace, scope.session, receiptId, revision, token]));
+function probeReportPayload(scope: GoalProbeScope, receiptId: string, revision: number | null, token: string): string {
+    return canonical(["goal-probe-report", scope.conversationKey, scope.role, scope.workspace, scope.session, receiptId, revision, token]);
 }
 
 function goalConversationDigest(conversationKey: string): string {
-    return digest(canonical(["conversation", conversationKey]));
+    return sha256Hex(canonical(["conversation", conversationKey]));
 }
 
 export function goalBindingDigests(binding: ChatgptGoalScope): {
@@ -1346,7 +1343,7 @@ export function goalBindingDigests(binding: ChatgptGoalScope): {
     }
     return {
         conversation: goalConversationDigest(conversationKey),
-        scope: digest(canonical([conversationKey, role, path.resolve(workspace), session]))
+        scope: sha256Hex(canonical([conversationKey, role, path.resolve(workspace), session]))
     };
 }
 
@@ -1450,7 +1447,7 @@ export function formatCheckScope(
         ...(selection.workspaces?.length ? [`workspaces=${selection.workspaces.join(",")}`] : []),
         ...(selection.paths?.length ? [`paths=${selection.paths.join(",")}`] : []),
         ...Object.entries(selection.options ?? {})
-            .sort(([left], [right]) => SORT_KEY(left, right))
+            .sort(([left], [right]) => compareStrings(left, right))
             .map(([name, value]) => `${name}=${String(value)}`)
     ]);
 }
@@ -1460,7 +1457,7 @@ Joins scope parts into the bounded scope text; no parts means no scope.
 */
 function formatScopeParts(parts: readonly string[]): string | undefined {
     const text = parts.join(";").replaceAll("\0", "");
-    const bounded = text.length <= 300 ? text : `${text.slice(0, 280)}…#${digest(text).slice(0, 16)}`;
+    const bounded = text.length <= 300 ? text : `${text.slice(0, 280)}…#${sha256Hex(text).slice(0, 16)}`;
     return text.length > 0 ? bounded : undefined;
 }
 
@@ -1523,7 +1520,7 @@ function checkpointFingerprint(
         latestGoalChecks(goal.observedChecks),
         ([key, check]) => [key, { outcome: check.outcome, stale: isGoalCheckStale(check) }] as const
     );
-    return digest(
+    return sha256Hex(
         canonical({
             acceptanceCriteria: goal.acceptanceCriteria,
             remainingWork: goal.remainingWork,
@@ -2644,7 +2641,7 @@ export function createChatgptGoalStore(
         }> = [];
         const currentInvalidations = options.invalidations ?? readWorkspaceInvalidations();
         const { keys, includeLegacy } = options;
-        const filenames = keys && !includeLegacy ? Array.from(keys, (key) => `${key}.json`) : readdirSync(root).sort(SORT_KEY);
+        const filenames = keys && !includeLegacy ? Array.from(keys, (key) => `${key}.json`) : readdirSync(root).sort(compareStrings);
         for (const entry of filenames) {
             if (!GOAL_RECORD_NAME.test(entry)) continue;
             const key = entry.slice(0, -5);
@@ -2787,7 +2784,7 @@ export function createChatgptGoalStore(
                 const reportToken = randomUUID();
                 receipt.claimedAt = now;
                 receipt.widgetResourceUri = widgetResourceUri;
-                receipt.reportAuthorizationDigest = probeReportDigest(scope, receiptId, revision, reportToken);
+                receipt.reportAuthorizationDigest = sha256Hex(probeReportPayload(scope, receiptId, revision, reportToken));
                 privateWrite(probeHistoryFile, JSON.stringify({ version: 1, receipts }));
                 return reportToken;
             });
@@ -2807,8 +2804,7 @@ export function createChatgptGoalStore(
                     now >= receipt.claimedAt + GOAL_PROBE_BRIDGE_WINDOW_MS
                 )
                     return false;
-                const presented = probeReportDigest(scope, receipt.receiptId, revision, token);
-                if (!timingSafeEqual(Buffer.from(presented, "hex"), Buffer.from(receipt.reportAuthorizationDigest, "hex"))) {
+                if (!isSha256DigestMatch(receipt.reportAuthorizationDigest, probeReportPayload(scope, receipt.receiptId, revision, token))) {
                     return false;
                 }
                 if (receipt.bridgeReport) {
@@ -2896,8 +2892,8 @@ export function createChatgptGoalStore(
         nowOverride?: number
     ): MutationResponse {
         const { conversation, scope } = goalBindingDigests(binding);
-        const keyDigest = digest(input.idempotencyKey);
-        const requestDigest = digest(canonical({ operation, input }));
+        const keyDigest = sha256Hex(input.idempotencyKey);
+        const requestDigest = sha256Hex(canonical({ operation, input }));
         return withWriteLock(() => {
             const { v2, ownV1, hasOtherActiveV1 } = inspectStore(conversation, scope);
             const now = nowOverride ?? Date.now();
@@ -3028,7 +3024,7 @@ export function createChatgptGoalStore(
                         continuationPermit: {
                             dispatchId,
                             revision,
-                            tokenDigest: digest(token),
+                            tokenDigest: sha256Hex(token),
                             prompt,
                             expiresAt: now + CONTINUATION_PERMIT_TTL_MS
                         }
@@ -3056,9 +3052,7 @@ export function createChatgptGoalStore(
                     ) {
                         return null;
                     }
-                    const tokenDigest = Buffer.from(permit.tokenDigest, "hex");
-                    const suppliedDigest = Buffer.from(digest(token), "hex");
-                    if (!timingSafeEqual(tokenDigest, suppliedDigest)) return null;
+                    if (!isSha256DigestMatch(permit.tokenDigest, token)) return null;
                     write({ ...record, continuationPermit: undefined });
                     return { prompt: permit.prompt };
                 });
@@ -3400,7 +3394,7 @@ export function createChatgptGoalStore(
                 });
                 const priorChecks = sameRun ? v2.goal.observedChecks.filter((prior) => prior !== sameRun) : v2.goal.observedChecks;
                 const validationProgress = v2.goal.validationProgressChecks;
-                const progressKey = digest(goalCheckKey(entry)).slice(0, 16);
+                const progressKey = sha256Hex(goalCheckKey(entry)).slice(0, 16);
                 const isNewPass =
                     entry.source === "gateway_command" &&
                     check.expectedGoalId === v2.goal.id &&
@@ -3729,7 +3723,7 @@ export function createChatgptGoalStore(
             const { dispatchId, outcome, settlementToken, reason } = settlement;
             const receiptDigest =
                 settlementToken && outcome !== "claimed"
-                    ? digest(canonical([dispatchId, outcome, reason?.slice(0, 240) ?? null, settlementToken]))
+                    ? sha256Hex(canonical([dispatchId, outcome, reason?.slice(0, 240) ?? null, settlementToken]))
                     : undefined;
             return withWriteLock(() => {
                 const { v2 } = inspectStore(conversation, scope);
@@ -3830,7 +3824,7 @@ export function createChatgptGoalStore(
                     write({
                         ...v2,
                         goal: { ...recordProviderAllocationFailure(v2.goal, settlement.observedProviderBlocker, now), inFlightDispatch: claimed },
-                        settlementDigest: digest(claimToken)
+                        settlementDigest: sha256Hex(claimToken)
                     });
                     return { settled: true, status: "claimed", settlementToken: claimToken };
                 }

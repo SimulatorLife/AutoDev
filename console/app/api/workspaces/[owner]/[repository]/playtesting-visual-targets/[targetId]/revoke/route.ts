@@ -1,19 +1,19 @@
 /**
 Server-only revocation route for a Workspaces-owned visual target.
 */
-import { type NextRequest, NextResponse } from "next/server.js";
+import type { NextRequest, NextResponse } from "next/server.js";
 
-import { type ControlRefusalReason, withControlFailure, withControlRefusal } from "../../../../../../../../src/lib/control-failure.ts";
 import { isWorkspaceId, isWorkspacesReturnPath, WORKSPACES_PATH } from "../../../../../../../../src/lib/routes.ts";
 import {
     fetchWorkspaceVisualPlaytestTargets,
     postWorkspaceVisualPlaytestTargetRevocation,
-    readControlApiConfig,
-    type WorkspaceVisualPlaytestTargetsResponse
+    readControlApiConfig
 } from "../../../../../../../../src/lib/server/control-api.ts";
 import { isSameOriginMutation, readStrictUrlEncodedFormBody } from "../../../../../../../../src/lib/server/form-mutation.ts";
-import { redirectTo } from "../../../../../../../../src/lib/server/mutation-rejection.ts";
-import { workspacePlaytestingRefusalFor } from "../../../../../../../../src/lib/server/workspace-playtesting-refusal.ts";
+import {
+    respondToWorkspacePlaytestMutation,
+    workspacePlaytestFailureResponse
+} from "../../../../../../../../src/lib/server/workspace-playtesting-refusal.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -21,24 +21,6 @@ export const runtime = "nodejs";
 const MAX_BODY_BYTES = 4096;
 const REVISION_PATTERN = /^[1-9]\d*$/u;
 const TARGET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
-
-function doesAcceptJson(request: NextRequest): boolean {
-    return request.headers.get("accept")?.includes("application/json") === true;
-}
-
-function jsonResult(body: unknown, status = 200): NextResponse {
-    return NextResponse.json(body, {
-        status,
-        headers: { "cache-control": "no-store" }
-    });
-}
-
-function responseStatus(result: Exclude<Awaited<ReturnType<typeof postWorkspaceVisualPlaytestTargetRevocation>>, { readonly kind: "ok" }>): number {
-    if (result.kind === "http-error" || result.kind === "unauthorized") {
-        return result.status;
-    }
-    return result.kind === "unreachable" ? 503 : 502;
-}
 
 export async function POST(
     request: NextRequest,
@@ -50,15 +32,13 @@ export async function POST(
         }>;
     }
 ): Promise<NextResponse> {
-    const failed = (returnTo = WORKSPACES_PATH, refusal: ControlRefusalReason = "request_invalid", status = 400): NextResponse =>
-        doesAcceptJson(request) ? jsonResult({ kind: "refused", refusal }, status) : redirectTo(withControlFailure(returnTo));
     if (!isSameOriginMutation(request)) {
-        return failed(WORKSPACES_PATH, "forbidden", 403);
+        return workspacePlaytestFailureResponse(request, WORKSPACES_PATH, "forbidden", 403);
     }
     const { owner, repository, targetId } = await context.params;
     const workspaceId = `${owner}/${repository}`;
     if (!isWorkspaceId(workspaceId) || !TARGET_ID_PATTERN.test(targetId)) {
-        return failed();
+        return workspacePlaytestFailureResponse(request);
     }
     const form = await readStrictUrlEncodedFormBody(request, MAX_BODY_BYTES);
     if (
@@ -66,11 +46,11 @@ export async function POST(
         form.keys().some((key) => !["returnTo", "workspaceId", "expectedRevision", "approvalId", "reason"].includes(key)) ||
         new Set(form.keys()).values().some((key) => form.getAll(key).length !== 1)
     ) {
-        return failed();
+        return workspacePlaytestFailureResponse(request);
     }
     const returnTo = form.get("returnTo");
     if (!isWorkspacesReturnPath(returnTo) || form.get("workspaceId") !== workspaceId) {
-        return failed();
+        return workspacePlaytestFailureResponse(request);
     }
     const revisionRaw = form.get("expectedRevision");
     const approvalId = form.get("approvalId")?.trim() ?? "";
@@ -83,10 +63,10 @@ export async function POST(
         reason.length === 0 ||
         reason.length > 1024
     ) {
-        return failed(returnTo);
+        return workspacePlaytestFailureResponse(request, returnTo);
     }
     const config = readControlApiConfig();
-    if (!config) return failed(returnTo, "unavailable", 503);
+    if (!config) return workspacePlaytestFailureResponse(request, returnTo, "unavailable", 503);
     const result = await postWorkspaceVisualPlaytestTargetRevocation(
         workspaceId,
         {
@@ -97,24 +77,11 @@ export async function POST(
         },
         config
     );
-    if (result.kind === "ok") {
-        return doesAcceptJson(request) ? jsonResult({ kind: "ok", data: result.data }) : redirectTo(returnTo);
-    }
-    const refusal = workspacePlaytestingRefusalFor(result);
-    if (!doesAcceptJson(request)) {
-        return redirectTo(withControlRefusal(returnTo, refusal));
-    }
-    let currentTargets: WorkspaceVisualPlaytestTargetsResponse | undefined;
-    if (refusal === "conflicted" || refusal === "forbidden") {
-        const current = await fetchWorkspaceVisualPlaytestTargets(workspaceId, config);
-        if (current.kind === "ok") currentTargets = current.data;
-    }
-    return jsonResult(
-        {
-            kind: "refused",
-            refusal,
-            ...(currentTargets !== undefined && { currentTargets })
-        },
-        responseStatus(result)
-    );
+    return respondToWorkspacePlaytestMutation({
+        request,
+        returnTo,
+        result,
+        currentKey: "currentTargets",
+        fetchCurrent: () => fetchWorkspaceVisualPlaytestTargets(workspaceId, config)
+    });
 }

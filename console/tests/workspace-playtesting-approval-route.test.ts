@@ -5,6 +5,7 @@ import { NextRequest } from "next/server.js";
 
 import * as revokeRoute from "../app/api/workspaces/[owner]/[repository]/playtesting-approval/revoke/route.ts";
 import * as approvalRoute from "../app/api/workspaces/[owner]/[repository]/playtesting-approval/route.ts";
+import { controlApiFailureStatus, doesAcceptJson, sendNoStoreJson } from "../src/lib/server/api-response.ts";
 
 /**
 The Console-side form routes for the Workspaces-owned checkout
@@ -508,4 +509,19 @@ test("a cross-origin submission is refused before any request is made", async ()
     assert.equal(sent.length, 0, "a cross-origin submission must never reach the Runtime");
     assert.equal(result.status, 303);
     assert.equal(result.headers.get("location"), "/workspaces?control=failed");
+});
+
+test("shared HTTP response helpers normalize accept detection, cache headers, and Control API failure statuses", async () => {
+    assert.equal(doesAcceptJson(new NextRequest("https://console.test/api/test", { headers: { accept: "application/json" } })), true);
+    assert.equal(doesAcceptJson(new NextRequest("https://console.test/api/test", { headers: { accept: "text/html" } })), false);
+
+    const response = sendNoStoreJson({ kind: "ok" }, 201);
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), { kind: "ok" });
+
+    assert.equal(controlApiFailureStatus({ kind: "http-error", status: 409, code: "conflict", message: "conflict" }), 409);
+    assert.equal(controlApiFailureStatus({ kind: "unauthorized", status: 403, code: "forbidden", message: "forbidden" }), 403);
+    assert.equal(controlApiFailureStatus({ kind: "unreachable", message: "down" }), 503);
+    assert.equal(controlApiFailureStatus({ kind: "invalid-response", code: "bad", message: "invalid" }), 502);
 });

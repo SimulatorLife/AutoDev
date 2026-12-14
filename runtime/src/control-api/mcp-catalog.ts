@@ -22,7 +22,7 @@ import {
 } from "@simulatorlife/autodev-runtime/platform";
 import { MCP_SERVER_COMMANDS } from "@simulatorlife/autodev-runtime/shared/tool-names";
 
-import { configuredRoleExposure } from "./role-exposure.ts";
+import { configuredRoleExposure } from "../shared/execution-contract.ts";
 
 const MCP_CATALOG_COLLATOR = new Intl.Collator();
 

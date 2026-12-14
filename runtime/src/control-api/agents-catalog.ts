@@ -78,7 +78,7 @@ export function agentEnablementView(role: string): ControlApiAgentRecord["enable
     };
 }
 
-export function agentStatus(role: string, hasPrompt: boolean, allowedProviders: readonly string[]): ControlApiAgentRecord["status"] {
+function agentStatus(role: string, hasPrompt: boolean, allowedProviders: readonly string[]): ControlApiAgentRecord["status"] {
     if (!hasPrompt || allowedProviders.length === 0) {
         return "unavailable";
     }
@@ -102,7 +102,7 @@ export function agentStatus(role: string, hasPrompt: boolean, allowedProviders: 
     return "configured";
 }
 
-export function agentConvergence(role: string, hasPrompt: boolean): ControlApiAgentRecord["convergence"] {
+function agentConvergence(role: string, hasPrompt: boolean): ControlApiAgentRecord["convergence"] {
     const resource = agentAuditResource(role);
     const latest = findLatestAuditFor(resource);
     const alias = ROUTING_POLICY.agentModelAlias(role);

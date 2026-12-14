@@ -58,14 +58,14 @@ export const PLAYTESTS_SUBCOMMANDS = ["init", "check", "conformance"] as const;
 /**
 The `autodev.jsonc` section this command owns.
 */
-export const PLAYTESTS_WORKSPACE_SECTION = "playtest";
+const PLAYTESTS_WORKSPACE_SECTION = "playtest";
 /**
 The placeholder entry a plain `init` declares. It names no real file on
 purpose: `init` writes no adapter code, and `conformance` reports this entry
 until the game points it at its own module (or `init --scaffold <path>`
 generates one there).
 */
-export const PLAYTESTS_PLACEHOLDER_ENTRY = "replace-with-the-game-adapter-module.js";
+const PLAYTESTS_PLACEHOLDER_ENTRY = "replace-with-the-game-adapter-module.js";
 const SCAFFOLD_FACTORY_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 const SCAFFOLD_ADAPTER_SCHEMAS: PlaytestAdapterBinding["schemas"] = {
     observation: { type: "object", properties: {} },

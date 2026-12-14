@@ -50,7 +50,6 @@ import { createSourceSlot } from "../shared/source-slot.ts";
 import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
 import { auditMutation, historyForResource } from "./operation-audit.ts";
 import { CONTROL_API_PROVIDERS_PATH, modelApiView } from "./provider-catalog.ts";
-import { providerMutationReconciliation } from "./provider-reconciliation.ts";
 
 export { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";
 
@@ -141,6 +140,39 @@ interface ProviderRoutingAuditOptions {
         readonly desiredGeneration: string;
         readonly observedGeneration: string | null;
         readonly restartRequired: false;
+    };
+}
+
+function providerMutationReconciliation(
+    resource: string,
+    desiredGeneration: string,
+    isObserved: boolean
+): {
+    audit: {
+        readonly desiredGeneration: string;
+        readonly observedGeneration: string | null;
+        readonly restartRequired: false;
+    };
+    view: ReturnType<typeof buildReconciliationView>;
+} {
+    const evidence = {
+        desiredGeneration,
+        observedGeneration: isObserved ? desiredGeneration : null,
+        lastApplyAt: new Date().toISOString(),
+        lastObservationAt: isObserved ? new Date().toISOString() : null,
+        lastError: null
+    };
+    return {
+        audit: {
+            desiredGeneration,
+            observedGeneration: evidence.observedGeneration,
+            restartRequired: false
+        },
+        view: buildReconciliationView({
+            evidence,
+            history: historyForResource(resource),
+            hasObservation: isObserved
+        })
     };
 }
 

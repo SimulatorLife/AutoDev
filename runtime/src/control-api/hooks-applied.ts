@@ -5,10 +5,13 @@ import path from "node:path";
 import {
     buildReconciliationView,
     CONTROL_API_HOOKS_APPLIED_SCHEMA_ID,
+    CONTROL_API_HOOKS_SCHEMA_ID,
     type ControlApiHookDeclaration,
     type ControlApiHookEvent,
     type ControlApiHooksAppliedResponse,
     controlApiHooksAppliedResponseSchema,
+    type ControlApiHooksResponse,
+    controlApiHooksResponseSchema,
     type HookAction,
     type HookEvent,
     isRecord,
@@ -18,8 +21,12 @@ import {
 import { RuleSyncRepository } from "@simulatorlife/autodev-data";
 import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 
-import { HOOK_APPLIED_TARGET } from "./hooks-catalog.ts";
 import { UNKNOWN_READ_ERROR } from "./mcp-applied.ts";
+
+/**
+The target whose hook declaration the Runtime applies.
+*/
+const HOOK_APPLIED_TARGET = "codexcli";
 
 const CONTROL_API_COLLATOR = new Intl.Collator();
 
@@ -276,6 +283,25 @@ function hooksAppliedState(
             hasObservation: applied.available
         })
     };
+}
+
+/**
+Read the canonical hook declaration for a workspace.
+*/
+export function readHooksCatalog(repositoryRoot: string): ControlApiHooksResponse {
+    const repository = new RuleSyncRepository(repositoryRoot);
+    const state = repository.loadHooksState(HOOK_APPLIED_TARGET);
+    return controlApiHooksResponseSchema.parse({
+        schema: CONTROL_API_HOOKS_SCHEMA_ID,
+        source: state.source,
+        readOnly: true,
+        valid: state.valid,
+        issues: state.issues,
+        revision: state.revision,
+        sourceText: state.content,
+        target: state.target,
+        events: state.events
+    });
 }
 
 export function hooksAppliedView(repositoryRoot: string, codexHome: string): ControlApiHooksAppliedResponse {

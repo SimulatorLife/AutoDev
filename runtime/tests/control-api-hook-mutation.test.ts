@@ -7,8 +7,7 @@ import test from "node:test";
 import { CONTROL_API_HOOKS_APPLIED_OPERATION_NAME, CONTROL_API_HOOKS_OPERATION_NAME } from "@simulatorlife/autodev-core";
 import { CODEX_HOST_ARGUMENT } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";
 
-import { hooksAppliedView } from "../src/control-api/hooks-applied.ts";
-import { readHooksCatalog } from "../src/control-api/hooks-catalog.ts";
+import { hooksAppliedView, readHooksCatalog } from "../src/control-api/hooks-applied.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { makeRequest, responseRecorder } from "./support/control-api-harness.ts";
 import { sha256 } from "./support/hash.ts";

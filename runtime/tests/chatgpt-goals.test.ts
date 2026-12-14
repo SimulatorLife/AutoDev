@@ -148,6 +148,30 @@ test("durable continuation permits expire at their stored TTL", () => {
     );
 });
 
+test("continuation permit claims fail closed on malformed stored token digests", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-continuation-malformed-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, setInput);
+    const now = Date.now();
+    const attempt = store.beginContinuationDispatch(BINDING_A, {
+        expectedRevision: revision,
+        mode: "user_confirmed",
+        transportState: "user_confirmed_only",
+        now
+    });
+    assert.ok(attempt.dispatched);
+    const token = store.continuationPermits.issue(BINDING_A, attempt.dispatchId, revision, "Continue the goal.", now);
+    const { conversation } = goalBindingDigests(BINDING_A);
+    const goalFile = path.join(root.path, "goals", `${conversation}.json`);
+    const persisted = JSON.parse(readFileSync(goalFile, "utf8")) as {
+        continuationPermit?: { tokenDigest: string };
+    };
+    persisted.continuationPermit!.tokenDigest = "truncated";
+    writeFileSync(goalFile, JSON.stringify(persisted), "utf8");
+
+    assert.equal(createChatgptGoalStore(root.path).continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now), null);
+});
+
 test("a required delegated role waits durably for authoritative readiness without charging continuation iterations", () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-provider-wait-"));
     const store = createChatgptGoalStore(root.path);

@@ -394,31 +394,24 @@ Historical router events preserve pre-ACP provider-hop evidence (matching by
 `thread` or legacy `model-window`). When a thread has no router events and an
 authoritative ACP session pin owns it, attribution comes directly from that pin.
 */
-export function summarizeRouter(
-    thread: SessionThreadTrace,
-    rows: readonly SessionRouterEventRow[],
-    shouldIncludeEvents: boolean,
-    acpPin?: AcpPinRecord | null
-): SessionRouterSummary {
-    const mine = routerEventsForThread(thread, rows);
-    if (acpPin && mine.length === 0) {
-        return {
-            thread: thread.id,
-            model: thread.model,
-            matchedBy: "acp-pin",
-            pinSessionId: acpPin.sessionId,
-            pinRole: acpPin.role,
-            pinTransport: acpPin.transport,
-            requests: 0,
-            byProvider: {},
-            failures: [],
-            providerSequence: [acpPin.provider],
-            modelSequence: [acpPin.model],
-            ...(shouldIncludeEvents && { events: [] })
-        };
-    }
-    const isGuessed = mine.some((row) => row.thread === null);
-    const accumulator: RouterSummaryAccumulator = {
+interface RouterSummaryTarget {
+    readonly thread: string;
+    readonly model: string | null;
+    readonly matchedBy: SessionRouterSummary["matchedBy"];
+    readonly pin?: AcpPinRecord;
+    readonly emptyPinFallback?: AcpPinRecord | null;
+}
+
+function pinSummaryMetadata(pin: AcpPinRecord) {
+    return {
+        pinSessionId: pin.sessionId,
+        pinRole: pin.role,
+        pinTransport: pin.transport
+    };
+}
+
+function createRouterSummaryAccumulator(): RouterSummaryAccumulator {
+    return {
         requests: new Set<string>(),
         providerSequence: [],
         modelSequence: [],
@@ -430,16 +423,42 @@ export function summarizeRouter(
         exhaustionWaitMs: 0,
         transportErrors: 0
     };
+}
+
+function summarizeMatchedEvents(
+    target: RouterSummaryTarget,
+    mine: readonly SessionRouterEventRow[],
+    shouldIncludeEvents: boolean
+): SessionRouterSummary {
+    const { thread, model, matchedBy, pin, emptyPinFallback } = target;
+    if (emptyPinFallback && mine.length === 0) {
+        return {
+            thread,
+            model,
+            matchedBy: "acp-pin",
+            ...pinSummaryMetadata(emptyPinFallback),
+            requests: 0,
+            byProvider: {},
+            failures: [],
+            providerSequence: [emptyPinFallback.provider],
+            modelSequence: [emptyPinFallback.model],
+            ...(shouldIncludeEvents && { events: [] })
+        };
+    }
+
+    const accumulator = createRouterSummaryAccumulator();
     for (const row of mine) recordRouterEvent(row, accumulator);
+
     return {
-        thread: thread.id,
-        model: thread.model,
-        matchedBy: isGuessed ? "model-window" : "thread",
+        thread,
+        model,
+        matchedBy,
+        ...(pin && pinSummaryMetadata(pin)),
         requests: accumulator.requests.size,
         byProvider: accumulator.byProvider,
         failures: accumulator.failures,
-        providerSequence: accumulator.providerSequence,
-        modelSequence: accumulator.modelSequence,
+        providerSequence: pin && accumulator.providerSequence.length === 0 ? [pin.provider] : accumulator.providerSequence,
+        modelSequence: pin && accumulator.modelSequence.length === 0 ? [pin.model] : accumulator.modelSequence,
         ...(accumulator.skipped.length > 0 && { skipped: accumulator.skipped }),
         ...(accumulator.retries > 0 && { retries: accumulator.retries }),
         ...(accumulator.exhaustionWaitCount > 0 && {
@@ -453,6 +472,26 @@ export function summarizeRouter(
         }),
         ...(shouldIncludeEvents && { events: mine })
     };
+}
+
+export function summarizeRouter(
+    thread: SessionThreadTrace,
+    rows: readonly SessionRouterEventRow[],
+    shouldIncludeEvents: boolean,
+    acpPin?: AcpPinRecord | null
+): SessionRouterSummary {
+    const mine = routerEventsForThread(thread, rows);
+    const isGuessed = mine.some((row) => row.thread === null);
+    return summarizeMatchedEvents(
+        {
+            thread: thread.id,
+            model: thread.model,
+            matchedBy: isGuessed ? "model-window" : "thread",
+            emptyPinFallback: acpPin ?? null
+        },
+        mine,
+        shouldIncludeEvents
+    );
 }
 
 /**
@@ -470,58 +509,15 @@ Summarize exact router events recorded for an ACP session pin without a rollout.
 */
 export function summarizeRouterForPin(pin: AcpPinRecord, rows: readonly SessionRouterEventRow[], shouldIncludeEvents: boolean): SessionRouterSummary {
     const mine = routerEventsForPin(pin, rows);
-    if (mine.length === 0) {
-        return {
+    return summarizeMatchedEvents(
+        {
             thread: pin.sessionId,
             model: pin.model,
-            matchedBy: "acp-pin",
-            pinSessionId: pin.sessionId,
-            pinRole: pin.role,
-            pinTransport: pin.transport,
-            requests: 0,
-            byProvider: {},
-            failures: [],
-            providerSequence: [pin.provider],
-            modelSequence: [pin.model],
-            ...(shouldIncludeEvents && { events: [] })
-        };
-    }
-    const accumulator: RouterSummaryAccumulator = {
-        requests: new Set<string>(),
-        providerSequence: [],
-        modelSequence: [],
-        byProvider: {},
-        failures: [],
-        skipped: [],
-        retries: 0,
-        exhaustionWaitCount: 0,
-        exhaustionWaitMs: 0,
-        transportErrors: 0
-    };
-    for (const row of mine) recordRouterEvent(row, accumulator);
-    return {
-        thread: pin.sessionId,
-        model: pin.model,
-        matchedBy: "thread",
-        pinSessionId: pin.sessionId,
-        pinRole: pin.role,
-        pinTransport: pin.transport,
-        requests: accumulator.requests.size,
-        byProvider: accumulator.byProvider,
-        failures: accumulator.failures,
-        providerSequence: accumulator.providerSequence.length > 0 ? accumulator.providerSequence : [pin.provider],
-        modelSequence: accumulator.modelSequence.length > 0 ? accumulator.modelSequence : [pin.model],
-        ...(accumulator.skipped.length > 0 && { skipped: accumulator.skipped }),
-        ...(accumulator.retries > 0 && { retries: accumulator.retries }),
-        ...(accumulator.exhaustionWaitCount > 0 && {
-            exhaustionWaits: {
-                count: accumulator.exhaustionWaitCount,
-                totalMs: accumulator.exhaustionWaitMs
-            }
-        }),
-        ...(accumulator.transportErrors > 0 && {
-            transportErrors: accumulator.transportErrors
-        }),
-        ...(shouldIncludeEvents && { events: mine })
-    };
+            matchedBy: "thread",
+            pin,
+            emptyPinFallback: pin
+        },
+        mine,
+        shouldIncludeEvents
+    );
 }

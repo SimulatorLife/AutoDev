@@ -11,19 +11,16 @@ import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } fro
 
 import { errorMessage } from "../shared/error-message.ts";
 import { writeErrorLine } from "../shared/output.ts";
-import { privateRead } from "../shared/private-service-files.ts";
+import { controlTokenFileForSocket, privateRead, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";
 import {
     ROUTER_INGRESS_CONTRACT_VERSION,
+    ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
+    ROUTER_WORKER_STARTUP_CLEANUP_TIMEOUT_MS,
+    ROUTER_WORKER_STARTUP_TIMEOUT_MS,
     routerSharedStateSocketPath,
     SHARED_ROUTER_STATE_CONTRACT_VERSION,
     SHARED_ROUTER_STATE_RPC_ACTIONS
 } from "../shared/router-ingress-client.ts";
-import { controlTokenFileForSocket, readControlTokenFile, replaceControlTokenFile } from "../shared/router-ingress-secret.ts";
-import {
-    ROUTER_WORKER_SHUTDOWN_TIMEOUT_MS,
-    ROUTER_WORKER_STARTUP_CLEANUP_TIMEOUT_MS,
-    ROUTER_WORKER_STARTUP_TIMEOUT_MS
-} from "../shared/router-shutdown-budget.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import {
     isRuntimeSourceGenerationName,

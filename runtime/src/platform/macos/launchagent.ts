@@ -7,7 +7,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { findCodexBinary, resolveAgyBinary } from "@simulatorlife/autodev-runtime/shared/executables";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
-import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-shutdown-budget.ts";
+import { ROUTER_LAUNCHD_EXIT_TIMEOUT_SECONDS } from "../../shared/router-ingress-client.ts";
 import { resolveConsolePort } from "../console-ensure.ts";
 import { resolveServiceNode } from "../host-arch.ts";
 
