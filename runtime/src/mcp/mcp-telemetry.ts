@@ -89,7 +89,13 @@ import {
     type UpDownCounter
 } from "@opentelemetry/api";
 import { AggregationTemporalityPreference, OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
-import { detectResources, envDetector, type Resource, resourceFromAttributes } from "@opentelemetry/resources";
+import {
+    detectResources,
+    type Resource,
+    resourceAttributesEnvDetector,
+    resourceFromAttributes,
+    serviceNameEnvDetector
+} from "@opentelemetry/resources";
 import { MeterProvider, type MetricReader, PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
 import type { ReadableSpan, SpanExporter, TracerProvider } from "@opentelemetry/sdk-trace";
 // Stable attributes come from the versioned package. MCP/GenAI names below
@@ -337,17 +343,17 @@ context is validated through `safeAutoDevelopmentWorkspaceKey` /
 `safeAutoDevelopmentAgentRole` before it can become telemetry; missing or
 unsafe values are dropped.
 
-The function is intentionally synchronous against the env detector
-(which is itself sync); no other async detector is enabled. This
-keeps `ensureOtelInitialized` synchronous and guarantees the SDK
-registration happens before any tool call.
+The function is intentionally synchronous against the env detectors
+(`resourceAttributesEnvDetector` and `serviceNameEnvDetector`); no other
+async detector is enabled. This keeps `ensureOtelInitialized` synchronous
+and guarantees the SDK registration happens before any tool call.
 */
 function buildResource(producer: McpTelemetryProducer): Resource {
     // Start with the env-detected attributes so an inherited
     // OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME reach the producer's
     // spans. Non-AutoDev attributes pass through verbatim; AutoDev
     // context is validated below.
-    const environmentResource = detectResources({ detectors: [envDetector] });
+    const environmentResource = detectResources({ detectors: [resourceAttributesEnvDetector, serviceNameEnvDetector] });
     const merged: Record<string, string> = {};
     for (const [key, value] of Object.entries(environmentResource.attributes)) {
         if (typeof value === "string" && value.length > 0) merged[key] = value;

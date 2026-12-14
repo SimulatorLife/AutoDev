@@ -10,7 +10,7 @@ import type {
     PlaytestCrossSessionMetricPacketReference,
     PlaytestEvidencePacket
 } from "./artifacts.ts";
-import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "./batch-run.ts";
+import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "./batch-identifiers.ts";
 import { canonicalPlaytestJson } from "./canonical-json.ts";
 import { assertPlaytestEvidencePacket } from "./evidence-packet.ts";
 import { assertPlaytestNumericResults } from "./metric-evaluation.ts";

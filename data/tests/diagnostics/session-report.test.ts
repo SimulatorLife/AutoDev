@@ -5,6 +5,7 @@ import test from "node:test";
 
 import { ACP_PIN_LEDGER_SCHEMA, isSessionDiagnosticsReport } from "@simulatorlife/autodev-core";
 
+import { hasOpenTurn } from "../../src/diagnostics/live-context.ts";
 import { buildSessionDiagnosticsReport } from "../../src/diagnostics/session-report.ts";
 import { CHILD, fixture, rolloutLine, ROOT } from "./fixture.ts";
 
@@ -132,6 +133,7 @@ test("the rollout items are a bounded page that names the thread they came from"
         assert.ok(result.itemsPage.total > 0);
         assert.equal(result.itemsPage.items.length, 2);
         assert.ok(result.itemsPage.items.every((item) => item.threadId.length > 0));
+        assert.ok(result.threads.every((thread) => thread.items === undefined));
     } finally {
         cleanup();
     }
@@ -369,6 +371,42 @@ test("ACP pin ledger attributes threads without router events, discovers child A
         symlinkSync(realPins, symlinkPins);
         const symlinkedReport = await report(home, emptyRouterLog, { id: ROOT });
         assert.equal(symlinkedReport.acpPins, undefined);
+    } finally {
+        cleanup();
+    }
+});
+
+test("hasOpenTurn scans backwards across chunk boundaries without whole-file string reads", () => {
+    const { home, cleanup } = fixture();
+    try {
+        const emptyFile = path.join(home, "empty.jsonl");
+        writeFileSync(emptyFile, "");
+        assert.equal(hasOpenTurn(emptyFile), false);
+
+        const filler = "x".repeat(300 * 1024);
+
+        const noMarkersFile = path.join(home, "no-markers.jsonl");
+        writeFileSync(noMarkersFile, filler);
+        assert.equal(hasOpenTurn(noMarkersFile), false);
+
+        const openFarBackFile = path.join(home, "open-far-back.jsonl");
+        writeFileSync(openFarBackFile, '{"type":"task_started"}\n' + filler);
+        assert.equal(hasOpenTurn(openFarBackFile), true);
+
+        const closedFarBackFile = path.join(home, "closed-far-back.jsonl");
+        writeFileSync(closedFarBackFile, '{"type":"task_started"}\n{"type":"task_complete"}\n' + filler);
+        assert.equal(hasOpenTurn(closedFarBackFile), false);
+
+        const abortedFarBackFile = path.join(home, "aborted-far-back.jsonl");
+        writeFileSync(abortedFarBackFile, '{"type":"task_started"}\n{"type":"turn_aborted"}\n' + filler);
+        assert.equal(hasOpenTurn(abortedFarBackFile), false);
+
+        // Place the marker so it straddles the 256 KiB boundary from EOF.
+        const marker = '"type":"task_started"';
+        const boundaryTail = "y".repeat(256 * 1024 - 10);
+        const boundaryFile = path.join(home, "boundary.jsonl");
+        writeFileSync(boundaryFile, "z".repeat(4096) + marker + boundaryTail);
+        assert.equal(hasOpenTurn(boundaryFile), true);
     } finally {
         cleanup();
     }

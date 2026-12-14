@@ -291,3 +291,36 @@ test("MCP and Commands metrics record bounded counts, duration, active work, den
         setTestExporter(exporter);
     }
 });
+
+test("producer resource preserves safe env attributes while keeping producer identity and dropping unsafe env context", async () => {
+    const previousResourceAttributes = process.env.OTEL_RESOURCE_ATTRIBUTES;
+    const previousServiceName = process.env.OTEL_SERVICE_NAME;
+    const resourceExporter = new InMemorySpanExporter();
+    process.env.OTEL_RESOURCE_ATTRIBUTES =
+        "deployment.environment=staging,custom.label=one%2Ctwo,autodev.workspace=/Users/private/repo,autodev.agent.role=unknown";
+    process.env.OTEL_SERVICE_NAME = "autodev-router";
+    await shutdownTelemetryForTest();
+    setTestExporter(resourceExporter);
+    declareGatewayProducer();
+    try {
+        await recordToolCallSpan("read_text_file", async () => ({ status: "ok" }), undefined, {
+            server: "filesystem",
+            toolName: "read_text_file"
+        });
+        const [span] = resourceExporter.getFinishedSpans();
+        assert.ok(span);
+        assert.equal(span.resource.attributes["service.name"], "autodev-chatgpt-mcp");
+        assert.equal(span.resource.attributes["deployment.environment"], "staging");
+        assert.equal(span.resource.attributes["custom.label"], "one,two");
+        assert.equal(Object.hasOwn(span.resource.attributes, "autodev.workspace"), false);
+        assert.equal(Object.hasOwn(span.resource.attributes, "autodev.agent.role"), false);
+    } finally {
+        if (previousResourceAttributes === undefined) delete process.env.OTEL_RESOURCE_ATTRIBUTES;
+        else process.env.OTEL_RESOURCE_ATTRIBUTES = previousResourceAttributes;
+        if (previousServiceName === undefined) delete process.env.OTEL_SERVICE_NAME;
+        else process.env.OTEL_SERVICE_NAME = previousServiceName;
+        await shutdownTelemetryForTest();
+        setTestExporter(exporter);
+        declareGatewayProducer();
+    }
+});

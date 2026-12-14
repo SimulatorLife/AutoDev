@@ -29,6 +29,8 @@ A journal directory is named after the SHA-256 of its coordinator session.
 */
 const JOURNAL_DIRECTORY_NAME_PATTERN = /^[a-f0-9]{64}$/u;
 const COORDINATOR_SESSION_COLLATOR = new Intl.Collator();
+const QUERY_WHITESPACE_PATTERN = /\s+/u;
+const executorTicketUuidSchema = z.uuid();
 
 const ticketMetadataSchema = z
     .object({
@@ -425,7 +427,7 @@ function decode(raw: string, session: string, workspace: string): XacpxCoordinat
 }
 
 function ticketPathInDirectory(journalDirectory: string, id: string): string {
-    if (!z.string().uuid().safeParse(id).success) throw new Error("Invalid executor ticket.");
+    if (!executorTicketUuidSchema.safeParse(id).success) throw new Error("Invalid executor ticket.");
     return path.join(journalDirectory, `executor-${id}.receipt`);
 }
 
@@ -745,7 +747,7 @@ function workspaceLabel(workspace: string): string | null {
     return label.length > 0 && label.length <= 128 ? label : null;
 }
 
-function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][number], sharedWorker: boolean): DelegatedTaskEvidence {
+function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][number], isSharedWorker: boolean): DelegatedTaskEvidence {
     const end = taskEnd(task);
     const events = task.events
         .map((event) => lifecycleEventOf(event))
@@ -766,7 +768,7 @@ function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][numbe
         updatedAt: new Date(task.updatedAt).toISOString(),
         endedAt: end.endedAt,
         durationMs: end.durationMs,
-        sharedWorker,
+        sharedWorker: isSharedWorker,
         events
     };
 }
@@ -826,7 +828,7 @@ No prompts, output, or worker handles are exposed.
 */
 export function searchCoordinatorTasks(root: string, query: string, limit: number): readonly DelegatedTaskEvidence[] {
     const { tasks, workerTaskCounts } = scanCoordinatorTaskRecords(root);
-    const words = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+    const words = query.trim().toLowerCase().split(QUERY_WHITESPACE_PATTERN).filter(Boolean);
     const matched = tasks.filter((task) => {
         if (words.length === 0) return true;
         const label = workspaceLabel(task.workspace) ?? "";

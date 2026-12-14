@@ -15,6 +15,7 @@ import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
 import { createHostAdminOperationsCli } from "../src/operations/host/index.ts";
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA } from "../src/operations/policy-metadata.ts";
+import { coordinatorJournalDirectory } from "../src/router/xacpx-journal.ts";
 import { makeRequest, responseBody, responseRecorder, errorCode } from "./support/control-api-harness.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -247,7 +248,7 @@ function assertOpenApiInputParity(
             );
             for (const parameter of pathParameters) {
                 const name = parameter.name;
-                assert.equal(typeof name, "string");
+                assert.ok(typeof name === "string", `host command ${path} exposes a named path parameter`);
                 assert.ok(Object.hasOwn(argsProperties, name), `host command ${path} defines path argument ${name}`);
                 assert.equal(parameter.required, true, `host command ${path} marks path argument ${name} required`);
                 assert.deepEqual(
@@ -361,7 +362,7 @@ async function runRootOperation(argv: readonly string[]): Promise<unknown> {
     });
     assert.equal(exitCode, 0, output);
     const envelope = JSON.parse(output) as { readonly ok?: boolean; readonly data?: unknown };
-    return envelope.ok === true ? envelope.data : envelope;
+    return envelope.ok === true && Object.hasOwn(envelope, "data") ? envelope.data : envelope;
 }
 
 async function runRootCheck(): Promise<unknown> {
@@ -445,6 +446,11 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
         false,
         "the workspace-scoped MCP operation tree does not mount host workflows"
     );
+    assert.deepEqual(
+        workspaceTools.filter((name) => name.startsWith("host_")),
+        [],
+        "the workspace-scoped MCP operation tree does not expose the host-admin namespace"
+    );
 
     for (const path of Object.keys(standalonePaths)) {
         const mountedPath = `/host${path === "/" ? "" : path}`;
@@ -485,6 +491,11 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
             assert.equal(
                 hiddenNames.some((name) => visibleHostTools.includes(name)),
                 false
+            );
+            assert.deepEqual(
+                hiddenNames.filter((name) => name.startsWith("host_")),
+                [],
+                "the ordinary Control API MCP inventory hides the complete host-admin namespace"
             );
         },
         { viewers: "viewer", operators: "operator" }
@@ -545,6 +556,11 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
                     }
                 )?.tools ?? [];
             const mcpToolsByName = new Map(mcpTools.map((tool) => [tool.name, tool]));
+            assert.deepEqual(
+                mcpTools.map((tool) => tool.name).filter((name) => name.startsWith("host_")).toSorted(),
+                expectedHostToolNames,
+                "the host-admin MCP transport exposes the complete canonical host operation inventory exactly once"
+            );
             assert.ok(mcpTools.some((tool) => tool.name === hostCheck));
 
             for (const { path, entry } of visibleHostEntries) {
@@ -647,6 +663,67 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
         },
         { viewers: "", operators: "", hostAdmins: HOST_ADMIN_ACTOR }
     );
+});
+
+test("default host reads execute through CLI, host-admin HTTP, and MCP in an isolated Codex home", async () => {
+    const isolatedCodexHome = mkdtempSync(path.join(tmpdir(), "autodev-host-admin-read-parity-"));
+    const previousCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = isolatedCodexHome;
+
+    try {
+        mkdirSync(coordinatorJournalDirectory(isolatedCodexHome), { recursive: true });
+        const controlCli = createAutoDevelopmentControlCli({ environment: {}, hostAdminMcp: true });
+        const hostEntries = commandEntries(hostGroupCommands(controlCli));
+        const toolsByCommand = new Map(Mcp.collectTools(rootCommands(controlCli), []).map((tool) => [tool.command, tool]));
+        const paths = (Openapi.fromCli(controlCli).paths ?? {}) as Record<string, unknown>;
+
+        const assertReadParity = async (commandPath: string, argv: readonly string[], id: number): Promise<void> => {
+            const hostEntry = hostEntries.find(({ path }) => path === commandPath);
+            assert.ok(hostEntry, `the host-admin Incur tree defines ${commandPath}`);
+            const tool = toolsByCommand.get(hostEntry.entry);
+            assert.ok(tool, `the host-admin MCP inventory defines ${commandPath}`);
+
+            const httpPath = `/host/${commandPath.split(/\s+/).map(encodeURIComponent).join("/")}`;
+            const pathItem = paths[httpPath];
+            assert.ok(pathItem && typeof pathItem === "object", `OpenAPI defines ${httpPath}`);
+            const method = Object.keys(pathItem).find((candidate) => HTTP_METHODS.has(candidate));
+            assert.equal(method, "get", `host read ${commandPath} is exposed as HTTP GET`);
+
+            const cliData = await runRootOperation(argv);
+            const httpResult = await controlRequest(HOST_ADMIN_ACTOR, method.toUpperCase(), `${CONTROL_API_OPERATIONS_PATH}${httpPath}`);
+            assert.equal(httpResult.statusCode, 200, httpResult.body);
+            const httpData = responseBody(httpResult)?.data;
+
+            const mcpResult = await controlRequest(
+                HOST_ADMIN_ACTOR,
+                "POST",
+                `${CONTROL_API_OPERATIONS_PATH}/mcp`,
+                mcpRequest("tools/call", { name: tool.name, arguments: {} }, id)
+            );
+            assert.equal(mcpResult.statusCode, 200, mcpResult.body);
+            const result = responseBody(mcpResult)?.result as {
+                readonly isError?: boolean;
+                readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+            };
+            assert.notEqual(result.isError, true, mcpResult.body);
+            const resultText = result.content?.find((item) => item.type === "text")?.text;
+            assert.ok(resultText);
+            assert.deepEqual(JSON.parse(resultText), httpData, `${commandPath} MCP and HTTP execute the same defaulted handler`);
+            assert.deepEqual(httpData, cliData, `${commandPath} CLI and authenticated HTTP execute the same defaulted handler`);
+        };
+
+        await withControlApiActors(
+            async () => {
+                await assertReadParity("xacpx list", ["xacpx", "list"], 10);
+                await assertReadParity("gateway goal-tabs list", ["gateway", "goal-tabs", "list"], 11);
+            },
+            { viewers: "", operators: "", hostAdmins: HOST_ADMIN_ACTOR }
+        );
+    } finally {
+        if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+        else process.env.CODEX_HOME = previousCodexHome;
+        rmSync(isolatedCodexHome, { recursive: true, force: true });
+    }
 });
 
 test("host-admin path discovery executes one canonical handler through CLI, HTTP, and MCP", async () => {

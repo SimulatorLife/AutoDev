@@ -345,6 +345,12 @@ not fence navigation between bridge calls. Ordinary interactive tabs must
 not use the adapter's native click/type path, which requires visibility.
 */
 const EXTENSION_ID = /^[a-p]{32}$/u;
+const boundPageIdSchema = z.string().min(1).max(128);
+const boundConversationDataSchema = z.object({
+    url: z.url(),
+    conversationId: z.uuid(),
+    extensionId: z.string().regex(EXTENSION_ID)
+});
 const PROOF_DIGEST = /^[a-f0-9]{64}$/u;
 
 export function conversationScopedBrowserEvaluation(code: string, expectedConversationId: string): string {
@@ -551,16 +557,10 @@ export function createOpenCliChatgptTabDriver(): ChatgptBrowserTabDriver {
             ...("url" in request ? { url: request.url } : { proofDigest: request.proofDigest })
         };
         const bound = await daemon.sendCommandFull("bind-conversation", parameters);
-        const pageId = z.string().min(1).max(128).parse(bound.page);
+        const pageId = boundPageIdSchema.parse(bound.page);
         const target = { openCliSession, contextId, pageId };
         try {
-            const parsed = z
-                .object({
-                    url: z.string().url(),
-                    conversationId: z.string().uuid(),
-                    extensionId: z.string().regex(EXTENSION_ID)
-                })
-                .parse(bound.data);
+            const parsed = boundConversationDataSchema.parse(bound.data);
             const expectedId = "expectedId" in request ? request.expectedId : parsed.conversationId;
             if (parsed.extensionId !== capability.extensionId || parsed.conversationId !== expectedId) {
                 await unbindQuietly(target);

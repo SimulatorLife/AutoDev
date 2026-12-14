@@ -56,14 +56,43 @@ export function linkedAcpPinsForSession(seedIds: ReadonlySet<string>, pins: read
     return linked.values().toArray();
 }
 
+interface AcpPinIndex {
+    readonly pinsLength: number;
+    readonly byIdentifier: Map<string, AcpPinRecord>;
+}
+
+const acpPinIndexCache = new WeakMap<readonly AcpPinRecord[], AcpPinIndex>();
+
+function getAcpPinIndex(pins: readonly AcpPinRecord[]): AcpPinIndex {
+    const existing = acpPinIndexCache.get(pins);
+    if (existing && existing.pinsLength === pins.length) return existing;
+
+    // First-match semantics mirror `pins.find(pin => pin.acpSessionId === id || pin.sessionId === id)`:
+    // store only the earliest pin claiming each identifier.
+    const byIdentifier = new Map<string, AcpPinRecord>();
+    for (const pin of pins) {
+        if (pin.acpSessionId !== null && !byIdentifier.has(pin.acpSessionId)) {
+            byIdentifier.set(pin.acpSessionId, pin);
+        }
+        if (!byIdentifier.has(pin.sessionId)) {
+            byIdentifier.set(pin.sessionId, pin);
+        }
+    }
+    const built: AcpPinIndex = { pinsLength: pins.length, byIdentifier };
+    acpPinIndexCache.set(pins, built);
+    return built;
+}
+
 /**
 Attribute a traced thread to its owning ACP pin using only source-confirmed
 thread/session identities. Exact thread ID matches take priority over
 session-level matches; returns null when no pin owns the thread.
 */
 export function matchThreadAcpPin(thread: Pick<SessionThreadTrace, "id" | "sessionId">, pins: readonly AcpPinRecord[]): AcpPinRecord | null {
-    const exactThread = pins.find((pin) => pin.acpSessionId === thread.id || pin.sessionId === thread.id);
+    if (pins.length === 0) return null;
+    const { byIdentifier } = getAcpPinIndex(pins);
+    const exactThread = byIdentifier.get(thread.id);
     if (exactThread) return exactThread;
     if (thread.sessionId === null) return null;
-    return pins.find((pin) => pin.acpSessionId === thread.sessionId || pin.sessionId === thread.sessionId) ?? null;
+    return byIdentifier.get(thread.sessionId) ?? null;
 }

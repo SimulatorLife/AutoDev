@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { TaskCancelledError } from "cockatiel";
+
 import { browserChecks } from "../src/qualification/checks/browser.ts";
 import { runQualification } from "../src/qualification/runner.ts";
 import { readQualificationRun } from "../src/qualification/store.ts";
@@ -93,6 +95,21 @@ test("a check that never answers is blocked by the timeout", async () => {
     assert.ok(evidence);
     assert.equal(evidence.status, "blocked");
     assert.match(evidence.detail ?? "", /did not answer within 5ms/u);
+});
+
+test("an internal TaskCancelledError thrown before timeout is recorded as failed, not blocked", async () => {
+    const run = await runOneCheck({
+        id: "test.inner-cancellation",
+        area: "config",
+        title: "A check that surfaces an inner cancellation",
+        run: () => {
+            throw new TaskCancelledError("inner transport cancelled");
+        }
+    });
+    const [evidence] = run.checks;
+    assert.ok(evidence);
+    assert.equal(evidence.status, "failed");
+    assert.match(evidence.detail ?? "", /inner transport cancelled/u);
 });
 
 test("a generation change during a check aborts qualification without publishing mixed evidence", async () => {

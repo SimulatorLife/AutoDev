@@ -18,7 +18,7 @@ filesystem.
 */
 
 import { compareStrings } from "../shared/sorting.ts";
-import type { WorkspaceVisualPlaytestProgressPolicy } from "../workspaces/visual-playtesting.ts";
+import type { WorkspaceVisualPlaytestProgressPolicy } from "../workspaces/visual-playtesting-contract.ts";
 import type { PlaytestVisualObservation } from "./visual-control.ts";
 
 /**

@@ -1,8 +1,9 @@
 "use client";
 
 import {
+    assertWorkspacePlaytestApproval,
+    CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
     type ControlApiWorkspacePlaytestApprovalResponse,
-    controlApiWorkspacePlaytestApprovalResponseSchema,
     type ControlApiWorkspaceRecord,
     isRecord,
     type ReconciliationView,
@@ -186,8 +187,23 @@ function ApprovalUnavailableNotice({ unavailable }: { readonly unavailable: Work
 }
 
 function approvalStateFromResponse(value: unknown, workspaceId: string): ControlApiWorkspacePlaytestApprovalResponse | null {
-    const parsed = controlApiWorkspacePlaytestApprovalResponseSchema.safeParse(value);
-    return parsed.success && parsed.data.workspaceId === workspaceId ? parsed.data : null;
+    if (
+        !isRecord(value) ||
+        value.schema !== CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID ||
+        value.workspaceId !== workspaceId ||
+        typeof value.workspaceEnabled !== "boolean"
+    ) {
+        return null;
+    }
+    if (value.approval !== null) {
+        try {
+            assertWorkspacePlaytestApproval(value.approval);
+        } catch {
+            return null;
+        }
+        if (value.approval.workspaceId !== workspaceId) return null;
+    }
+    return value as unknown as ControlApiWorkspacePlaytestApprovalResponse;
 }
 
 function approvalMutationResult(

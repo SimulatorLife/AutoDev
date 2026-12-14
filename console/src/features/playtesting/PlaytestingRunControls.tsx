@@ -6,10 +6,10 @@ import {
     type ControlApiPlaytestingRunStartedResponse,
     isControlApiPlaytestingRunState,
     isRecord,
+    isWorkspaceVisualPlaytestLimits,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
     type PlaytestLaunchRequest,
-    type PlaytestSessionReference,
-    workspaceVisualPlaytestLimitsSchema
+    type PlaytestSessionReference
 } from "@simulatorlife/autodev-core";
 import { useRouter } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
@@ -718,9 +718,8 @@ function restorePendingLaunch(serialized: string, workspaceId: string): Recovera
     ) {
         return null;
     }
-    const parsedLimits = workspaceVisualPlaytestLimitsSchema.safeParse(value.limits);
-    if (!parsedLimits.success) return null;
-    return { ...value, limits: parsedLimits.data } as unknown as AutonomousVisualPlaytestLaunchRequest;
+    if (!isWorkspaceVisualPlaytestLimits(value.limits)) return null;
+    return value as unknown as AutonomousVisualPlaytestLaunchRequest;
 }
 
 function isRunRequestLookup(value: unknown, workspaceId: string, requestId: string): value is ControlApiPlaytestingRunRequestLookupResponse {

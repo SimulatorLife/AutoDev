@@ -22,6 +22,7 @@ import {
     type QualificationRun,
     qualificationVerdict
 } from "@simulatorlife/autodev-core";
+import { TaskCancelledError, timeout, TimeoutStrategy } from "cockatiel";
 
 import { defaultQualificationChecks } from "./checks/index.ts";
 import { qualificationGeneration } from "./generation.ts";
@@ -208,11 +209,17 @@ async function observeCheck(
     now: () => Date
 ): Promise<QualificationEvidence> {
     const observedAt = now().toISOString();
+    // Keep cockatiel's timer referenced so the process stays alive until the blocked verdict is persisted.
+    const checkTimeout = timeout(timeoutMs, TimeoutStrategy.Aggressive);
+    let isTimedOut = false;
+    checkTimeout.onTimeout(() => {
+        isTimedOut = true;
+    });
     let outcome: QualificationOutcome;
     try {
-        outcome = await withTimeout(check.run(context), timeoutMs);
+        outcome = await checkTimeout.execute(() => check.run(context));
     } catch (error) {
-        if (error instanceof QualificationTimeout) {
+        if (isTimedOut && error instanceof TaskCancelledError) {
             outcome = {
                 status: "blocked",
                 detail: `The check did not answer within ${String(timeoutMs)}ms.`,
@@ -235,37 +242,6 @@ async function observeCheck(
         ...(outcome.detail !== undefined && { detail: outcome.detail }),
         ...(outcome.remediation !== undefined && { remediation: outcome.remediation })
     };
-}
-
-/**
-A check that did not answer in time.
-*/
-class QualificationTimeout extends Error {
-    constructor() {
-        super("The qualification check timed out.");
-        this.name = "QualificationTimeout";
-    }
-}
-
-/**
-Wait for a check, without waiting forever.
-
-A check that already answered synchronously is adopted as the answer it is, so
-the timeout only governs the checks that are still working.
-*/
-async function withTimeout<T>(work: T | Promise<T>, timeoutMs: number): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-        return await Promise.race([
-            Promise.resolve(work),
-            new Promise<never>((_resolve, reject) => {
-                timer = setTimeout(() => reject(new QualificationTimeout()), timeoutMs);
-                // Keep the process alive until the blocked verdict can be persisted.
-            })
-        ]);
-    } finally {
-        if (timer) clearTimeout(timer);
-    }
 }
 
 /**

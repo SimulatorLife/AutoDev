@@ -1,4 +1,4 @@
-import type { WorkspaceVisualPlaytestLimits } from "../workspaces/visual-playtesting.ts";
+import type { WorkspaceVisualPlaytestLimits } from "../workspaces/visual-playtesting-contract.ts";
 import type { PlaytestVisualPolicyId } from "./visual-decision.ts";
 
 /**

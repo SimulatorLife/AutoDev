@@ -390,12 +390,14 @@ type OpencliRoleTurnLookupOptions = {
 
 type OpencliRoleTurnLookupAction = "status" | "cancel";
 
+const executionIdUuidSchema = z.uuid();
+
 async function lookupOpencliRoleTurn(
     executionId: string,
     action: OpencliRoleTurnLookupAction,
     options: OpencliRoleTurnLookupOptions
 ): Promise<OpencliExecutionLookupResult> {
-    if (!z.string().uuid().safeParse(executionId).success) {
+    if (!executionIdUuidSchema.safeParse(executionId).success) {
         return { status: "unavailable", message: "Invalid OpenCLI execution id." };
     }
     let endpoint: { readonly baseUrl: string; readonly token: string };

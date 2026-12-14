@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 /**
 The one owner of "this single-line text carries a control character" and
 bounded single-line text validation.
@@ -22,15 +20,10 @@ export function hasControlCharacters(value: string): boolean {
     return false;
 }
 
-const boundedTextSchema = (max: number) =>
-    z.string().refine((value) => value.trim().length > 0 && value.length <= max && !hasControlCharacters(value));
-
 /**
-The one owner of bounded, non-empty text validation. Zod handles the runtime
-string check; refinements preserve Core's UTF-16 length and control-character
-rules. The explicit length check matters because Zod's `.max()` counts code
-points instead of JavaScript string code units.
+The one owner of bounded, non-empty text validation, checking UTF-16 length
+and control-character rules without pulling Zod into browser client bundles.
 */
 export function isBoundedText(value: unknown, max = 256): value is string {
-    return boundedTextSchema(max).safeParse(value).success;
+    return typeof value === "string" && value.trim().length > 0 && value.length <= max && !hasControlCharacters(value);
 }

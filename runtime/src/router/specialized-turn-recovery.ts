@@ -19,6 +19,7 @@ import { ACP_EXECUTOR_SETTLED } from "../xacpx/executor-supervisor.ts";
 
 const MAX_RESERVATIONS = 1024;
 const MAX_RECORD_BYTES = 2 * 1024 * 1024;
+const uuidSchema = z.uuid();
 const boundedIdentity = z.string().min(1).max(512);
 const receiptIdentity = z.object({ dev: z.number(), ino: z.number() }).strict();
 const SMART_DIRECT_TRANSPORT = "smart-direct" as const;
@@ -117,7 +118,7 @@ function executorRecordPath(directory: string, id: string): string {
 }
 
 function readExecutorRecord(directory: string, id: string): ExecutorRecoveryRecord | null {
-    if (!z.string().uuid().safeParse(id).success) return null;
+    if (!uuidSchema.safeParse(id).success) return null;
     try {
         assertPrivateDirectory(executorDirectory(directory));
         const raw = privateRead(executorRecordPath(directory, id), 4096);
@@ -268,7 +269,7 @@ export class SpecializedTurnRecovery {
         for (const entry of readdirSync(this.directory)) {
             if (!entry.endsWith(".receipt")) continue;
             const id = entry.slice(0, -".receipt".length);
-            if (z.string().uuid().safeParse(id).success && !this.records.has(id)) {
+            if (uuidSchema.safeParse(id).success && !this.records.has(id)) {
                 rmSync(this.receiptPath(id), { force: true });
             }
         }
@@ -397,7 +398,7 @@ export class SpecializedTurnRecovery {
         if (this.records.size >= MAX_RESERVATIONS || this.records.has(reservation.id)) {
             throw new Error("Specialized turn recovery capacity exceeded.");
         }
-        if (!z.string().uuid().safeParse(reservation.id).success) throw new Error("Invalid specialized turn identity.");
+        if (!uuidSchema.safeParse(reservation.id).success) throw new Error("Invalid specialized turn identity.");
         const file = this.receiptPath(reservation.id);
         const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
         try {
@@ -441,7 +442,7 @@ export class SpecializedTurnRecovery {
         )
             throw new Error("Invalid managed executor binding.");
         const executorId = existingId ?? id;
-        if (!z.string().uuid().safeParse(executorId).success) throw new Error("Invalid managed executor identity.");
+        if (!uuidSchema.safeParse(executorId).success) throw new Error("Invalid managed executor identity.");
         const file = executorReceiptPath(this.directory, executorId);
         if (existingId) {
             if (turn.worker.transport !== "acp") throw new Error("One-shot executor cannot be reused.");

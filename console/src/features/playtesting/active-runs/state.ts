@@ -5,10 +5,9 @@ response; nothing infers batch state, and nothing treats a failed read as
 an up-to-date one.
 */
 import {
-    controlApiPlaytestingActiveRunsOperationOutputSchema,
     type ControlApiPlaytestingRunRecord,
-    controlApiPlaytestingRunRecordSchema,
     isRecord,
+    PLAYTEST_RUN_ID_PATTERN,
     type PlaytestCompletionCounts,
     playtestEpisodeRecordId,
     type PlaytestJsonValue,
@@ -18,6 +17,8 @@ import {
     type PlaytestSessionReference,
     playtestVisualEpisodeRecordId
 } from "@simulatorlife/autodev-core";
+
+import { isNonEmptyString, isPlaytestRunRecord } from "../playtesting-client-guards.ts";
 
 /**
 Terminal states are read once, then that batch stops being polled.
@@ -88,22 +89,33 @@ one authorized workspace; a malformed entry fails the whole read so the view
 can never show a subset that looks complete.
 */
 export function readActiveRuns(value: unknown): readonly PlaytestingActiveRun[] | null {
-    if (!isRecord(value) || value.kind !== "ok") return null;
-    const response = controlApiPlaytestingActiveRunsOperationOutputSchema.safeParse(value.data);
-    if (!response.success) {
-        return null;
-    }
+    if (!isRecord(value) || value.kind !== "ok" || !isRecord(value.data) || !Array.isArray(value.data.runs)) return null;
     const parsed: PlaytestingActiveRun[] = [];
-    for (const entry of response.data.runs.slice(0, MAX_TRACKED_RUNS)) {
+    for (const entry of value.data.runs) {
+        if (
+            !isRecord(entry) ||
+            typeof entry.batchId !== "string" ||
+            !PLAYTEST_RUN_ID_PATTERN.test(entry.batchId) ||
+            typeof entry.assignmentCount !== "number" ||
+            !Number.isSafeInteger(entry.assignmentCount) ||
+            entry.assignmentCount <= 0 ||
+            !isNonEmptyString(entry.createdAt) ||
+            !isPlaytestRunRecord(entry.status) ||
+            entry.status.batchId !== entry.batchId
+        ) {
+            return null;
+        }
         const sessions = parseSessionReferences(entry.sessions, entry.batchId, entry.assignmentCount);
         if (sessions === null) return null;
-        parsed.push({
-            batchId: entry.batchId,
-            assignmentCount: entry.assignmentCount,
-            createdAt: entry.createdAt,
-            sessions,
-            record: entry.status
-        });
+        if (parsed.length < MAX_TRACKED_RUNS) {
+            parsed.push({
+                batchId: entry.batchId,
+                assignmentCount: entry.assignmentCount,
+                createdAt: entry.createdAt,
+                sessions,
+                record: entry.status
+            });
+        }
     }
     return parsed;
 }
@@ -147,9 +159,8 @@ to one authorized workspace; the active-runs read lists only nonterminal
 batches, so a batch that finished between polls is resolved here rather than dropped.
 */
 export function readRunStatus(value: unknown, batchId: string): ControlApiPlaytestingRunRecord | null {
-    if (!isRecord(value) || value.kind !== "ok") return null;
-    const parsed = controlApiPlaytestingRunRecordSchema.safeParse(value.data);
-    return parsed.success && parsed.data.batchId === batchId ? parsed.data : null;
+    if (!isRecord(value) || value.kind !== "ok" || !isPlaytestRunRecord(value.data)) return null;
+    return value.data.batchId === batchId ? value.data : null;
 }
 
 /**

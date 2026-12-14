@@ -15,7 +15,7 @@ its own files and is consumed through `./index.ts`.
 */
 
 import type { AgentRole } from "../agents/types.ts";
-import type { WorkspaceVisualPlaytestLimits } from "../workspaces/visual-playtesting.ts";
+import type { WorkspaceVisualPlaytestLimits } from "../workspaces/visual-playtesting-contract.ts";
 import type { PlaytestFindingIdentity } from "./finding-identity.ts";
 import type { PlaytestEvidenceLocator } from "./protocol.ts";
 import type { PlaytestArtifactReference, PlaytestCheckpointDigest } from "./protocol-types.ts";

@@ -659,3 +659,18 @@ test("installer inventory rejects modified resource content or CSP", async () =>
         );
     }
 });
+
+test("preflightFailureKind summarizes allowlisted Zod issue paths and source locations", () => {
+    class SyntheticZodError extends Error {
+        readonly issues = [
+            { code: "invalid_type", path: ["servers", "secretServerName", "tools", 0] },
+            { code: "unrecognized_code", path: ["unknownField"] }
+        ];
+        override name = "ZodError";
+        override stack = "ZodError: Validation failed\n    at parse (/repo/runtime/src/mcp/chatgpt-supergateway-probe.ts:553:12)";
+    }
+    assert.equal(
+        preflightFailureKind(new SyntheticZodError("Validation failed")),
+        "ZodError invalid_type@servers.<key>.tools[0],validation@<key> at chatgpt-supergateway-probe.ts:553"
+    );
+});

@@ -14,7 +14,7 @@ a separate process, reads `GET http://127.0.0.1:4100/status`.
 */
 
 import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { isRecord, type SessionEfficiencySummary, type SessionLiveReport, type SessionLogFileSummary } from "@simulatorlife/autodev-core";
@@ -117,36 +117,53 @@ function services(): SessionLiveReport["services"] {
         });
 }
 
-function readTailText(file: string, maxBytes: number): { text: string; full: boolean } {
-    const size = statSync(file).size;
-    const length = Math.min(size, maxBytes);
-    if (length === 0) return { text: "", full: true };
-    const fd = openSync(file, "r");
-    try {
-        const buffer = Buffer.alloc(length);
-        readSync(fd, buffer, 0, length, size - length);
-        return { text: buffer.toString("utf8"), full: length === size };
-    } finally {
-        closeSync(fd);
+const TASK_STARTED_MARKER = Buffer.from('"type":"task_started"', "ascii");
+const TASK_COMPLETE_MARKER = Buffer.from('"type":"task_complete"', "ascii");
+const TURN_ABORTED_MARKER = Buffer.from('"type":"turn_aborted"', "ascii");
+const TURN_MARKER_OVERLAP = Math.max(TASK_STARTED_MARKER.length, TASK_COMPLETE_MARKER.length, TURN_ABORTED_MARKER.length) - 1;
+const TURN_SCAN_CHUNK_BYTES = 256 * 1024;
+
+function readChunkInto(fd: number, buffer: Buffer, position: number, length: number): number {
+    let filled = 0;
+    while (filled < length) {
+        const read = readSync(fd, buffer, filled, length - filled, position + filled);
+        if (read === 0) break;
+        filled += read;
     }
+    return filled;
 }
 
-function turnMarkers(source: string): { started: number; ended: number } {
+function turnMarkers(source: Buffer): { started: number; ended: number } {
     return {
-        started: source.lastIndexOf('"type":"task_started"'),
-        ended: Math.max(source.lastIndexOf('"type":"task_complete"'), source.lastIndexOf('"type":"turn_aborted"'))
+        started: source.lastIndexOf(TASK_STARTED_MARKER),
+        ended: Math.max(source.lastIndexOf(TASK_COMPLETE_MARKER), source.lastIndexOf(TURN_ABORTED_MARKER))
     };
 }
 
 /**
 Whether the rollout's latest turn has started and not yet ended.
+
+Scans backwards from the tail in bounded byte chunks so large rollouts never
+materialize a full-file UTF-8 string.
 */
 export function hasOpenTurn(file: string): boolean {
-    const { text, full } = readTailText(file, 256 * 1024);
-    // A long turn's start can lie far before the tail; read the whole file then.
-    let { started, ended } = turnMarkers(text);
-    if (!full && started < 0 && ended < 0) ({ started, ended } = turnMarkers(readFileSync(file, "utf8")));
-    return started > ended;
+    const fd = openSync(file, "r");
+    try {
+        const size = fstatSync(fd).size;
+        if (size === 0) return false;
+        const buffer = Buffer.allocUnsafe(Math.min(size, TURN_SCAN_CHUNK_BYTES + TURN_MARKER_OVERLAP));
+        for (let end = size; end > 0;) {
+            const start = Math.max(0, end - TURN_SCAN_CHUNK_BYTES);
+            const readEnd = Math.min(size, end + TURN_MARKER_OVERLAP);
+            const filled = readChunkInto(fd, buffer, start, readEnd - start);
+            const { started, ended } = turnMarkers(buffer.subarray(0, filled));
+            if (started >= 0 || ended >= 0) return started > ended;
+            end = start;
+        }
+        return false;
+    } finally {
+        closeSync(fd);
+    }
 }
 
 function checkoutRuntimeSourceRoot(repositoryRoot: string): string | null {

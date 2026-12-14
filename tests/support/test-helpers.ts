@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +28,26 @@ export function freePort(): Promise<number> {
     });
 }
 
+function makeDirectoryTreeWritable(directory: string): void {
+    const info = lstatSync(directory, { throwIfNoEntry: false });
+    if (!info?.isDirectory() || info.isSymbolicLink()) return;
+    chmodSync(directory, (info.mode & 0o777) | 0o700);
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
+        if (entry.isDirectory()) makeDirectoryTreeWritable(join(directory, entry.name));
+    }
+}
+
+/**
+Remove a temporary directory tree cleanly, restoring owner write permissions on
+read-only directories (such as materialized runtime generations) without
+traversing symlinks.
+*/
+export function removeDirectoryTree(directory: string): void {
+    makeDirectoryTreeWritable(directory);
+    rmSync(directory, { recursive: true, force: true });
+}
+
 /**
 Run `callback` with a fresh temporary directory and remove it when `callback` returns or throws.
 */
@@ -36,7 +56,7 @@ export function withTemporaryDirectory<T>(callback: (directory: string) => T, pr
     try {
         return callback(directory);
     } finally {
-        rmSync(directory, { recursive: true, force: true });
+        removeDirectoryTree(directory);
     }
 }
 

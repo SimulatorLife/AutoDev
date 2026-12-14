@@ -1,8 +1,9 @@
 "use client";
 
 import {
+    assertWorkspaceVisualPlaytestTargetApproval,
+    CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
     type ControlApiWorkspaceVisualPlaytestTargetsResponse,
-    controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     isRecord,
     playtestVisualProgressPolicy,
     type WorkspaceVisualPlaytestTargetApproval
@@ -41,8 +42,24 @@ const DEFAULT_LIMITS = {
 } as const;
 
 function workspaceTargetsFromResponse(value: unknown, workspaceId: string): ControlApiWorkspaceVisualPlaytestTargetsResponse | null {
-    const parsed = controlApiWorkspaceVisualPlaytestTargetsResponseSchema.safeParse(value);
-    return parsed.success && parsed.data.workspaceId === workspaceId ? parsed.data : null;
+    if (
+        !isRecord(value) ||
+        value.schema !== CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID ||
+        value.workspaceId !== workspaceId ||
+        typeof value.workspaceEnabled !== "boolean" ||
+        !Array.isArray(value.targets)
+    ) {
+        return null;
+    }
+    for (const target of value.targets) {
+        try {
+            assertWorkspaceVisualPlaytestTargetApproval(target);
+        } catch {
+            return null;
+        }
+        if (target.workspaceId !== workspaceId) return null;
+    }
+    return value as unknown as ControlApiWorkspaceVisualPlaytestTargetsResponse;
 }
 
 function targetsFromMutationResponse(payload: unknown, workspaceId: string): ControlApiWorkspaceVisualPlaytestTargetsResponse | null {

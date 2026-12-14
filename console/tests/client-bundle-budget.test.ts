@@ -154,7 +154,7 @@ test("the core package lets the bundler drop the modules a page does not use", (
     assert.equal(corePackage.sideEffects, false);
 });
 
-test("the shell every page renders reaches no schema library", () => {
+test("no Console page or shell pulls a schema library into its client bundle", () => {
     assert.ok(shell.modules.size > 0, "the walk must find the shell's client modules");
     assert.ok(
         [...shell.modules].some((file) => file.endsWith(join("navigation", "CommandPalette.ts"))),
@@ -162,6 +162,18 @@ test("the shell every page renders reaches no schema library", () => {
     );
     const zodImporter = shell.packages.get("zod");
     assert.equal(zodImporter, undefined, `zod is reachable from every page through ${zodImporter ?? ""}`);
+
+    const appDirectory = join(consoleRoot, "app");
+    const pathCollator = new Intl.Collator();
+    const pages = (readdirSync(appDirectory, { recursive: true }) as string[])
+        .filter((file) => /(?:^|[\\/])page\.tsx?$/u.test(file))
+        .sort((left, right) => pathCollator.compare(left, right));
+    assert.ok(pages.length > 0, "the walk must inspect Console pages");
+    for (const page of pages) {
+        const graph = clientGraph(join(appDirectory, page));
+        const pageZodImporter = graph.packages.get("zod");
+        assert.equal(pageZodImporter, undefined, `zod is reachable from /${page} through ${pageZodImporter ?? ""}`);
+    }
 });
 
 test("the command palette's dialog is loaded when it is wanted, not with every page", () => {

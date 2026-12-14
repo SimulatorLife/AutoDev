@@ -43,7 +43,7 @@ import {
 } from "./chatgpt-bindings.ts";
 import { buildEfficiencySummary, collectLiveDiagnostics, readLogSummaries } from "./live-context.ts";
 import { type ObservedNativeSession, readNativeSessionEvidence } from "./native-session-evidence.ts";
-import { findSessionRollouts, rolloutRoots } from "./rollout-discovery.ts";
+import { findSessionRollouts, readHeadMeta, rolloutRoots } from "./rollout-discovery.ts";
 import { readRouterEvents, routerEventsForPin, routerEventsForThread, shift, summarizeRouter, summarizeRouterForPin } from "./router-events.ts";
 import { traceThread } from "./thread-tracer.ts";
 import { readLinkedChatgptGoals, readObservedChatgptTurns, readSessionXacpxEvidence, type SessionXacpxEvidence } from "./xacpx-evidence.ts";
@@ -694,7 +694,13 @@ function resolveSessionThreads(input: {
     ]);
     const window = input.taskScope === undefined ? undefined : { start: input.taskScope.startedAt, end: input.taskScope.endedAt };
     const threads = rollouts
-        .map((file) => traceThread(file, { items: input.options.includeItems, window }))
+        .map((file) => {
+            const headId = input.options.includeItems && input.options.threadId !== undefined ? readHeadMeta(file)?.id : undefined;
+            const shouldIncludeItems =
+                input.options.includeItems &&
+                (input.options.threadId === undefined || typeof headId !== "string" || headId === input.options.threadId);
+            return traceThread(file, { items: shouldIncludeItems, window });
+        })
         .filter((thread) => window === undefined || hasThreadActivity(thread));
     const seedIds = new Set<string>(input.initialSeeds);
     for (const thread of threads) {
@@ -900,6 +906,13 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
     const events = options.threadId ? allEvents.filter((event) => event.thread === options.threadId) : allEvents;
     const allItems: SessionThreadItem[] = threads.flatMap((thread) => (thread.items ?? []).map((item) => ({ ...item, threadId: thread.id })));
     const items = options.threadId ? allItems.filter((item) => item.threadId === options.threadId) : allItems;
+    // Items are published solely through the bounded `itemsPage` slice; omit
+    // the full per-thread item arrays so large sessions stay bounded on the wire.
+    const reportThreads = threads.map((thread) => {
+        if (thread.items === undefined) return thread;
+        const { items: _omitted, ...summary } = thread;
+        return summary;
+    });
 
     const { directSessionIds, delegatedSessionIds, delegatedTaskIds } = resolveScopeSessionIds({
         rootSessionId,
@@ -941,7 +954,7 @@ export async function buildSessionDiagnosticsReport(options: SessionDiagnosticsO
         ...(linkedGoals.length > 0 && { linkedGoals }),
         ...(linkedGoalsStatus && { linkedGoalsStatus }),
         changeAttribution,
-        threads,
+        threads: reportThreads,
         router,
         logs: taskScope === undefined ? readLogSummaries(options.codexHome) : [],
         live: liveResult.live,

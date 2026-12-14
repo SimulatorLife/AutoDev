@@ -332,8 +332,8 @@ test("a session id in the top bar scopes the whole page to that session", async 
         );
 
         assert.ok(
-            requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId })),
-            "the session's diagnostics are read from the Control API"
+            requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId, includeItems: "false" })),
+            "the session's diagnostics are read from the Control API without unrequested rollout items"
         );
         assert.ok(requests.includes("http://openlit.test/api/autodev/usage/session"), "the session's spans are read from the telemetry store");
         assert.equal(
@@ -353,6 +353,40 @@ test("a session id in the top bar scopes the whole page to that session", async 
         );
         assert.match(markup, /claude/);
         assert.doesNotMatch(markup, /local_model_router/);
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
+test("the threads tab requests rollout items only when a thread is selected", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const requests: string[] = [];
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = requestUrl(input);
+            requests.push(url);
+            if (isControlOperationRequest(url, "get-session-diagnostics")) {
+                return incurSuccessResponse(diagnosticsReport);
+            }
+            if (url === "http://openlit.test/api/autodev/usage/session") {
+                const body = JSON.parse(String(init?.body)) as { limit: number };
+                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            }
+            throw new Error(`Unexpected Usage request: ${url}`);
+        });
+
+        await UsagePage({
+            searchParams: Promise.resolve({ range: "24H", sessionId, tab: "threads", threadId: sessionId })
+        });
+
+        assert.ok(
+            requests.some((url) =>
+                isControlOperationRequest(url, "get-session-diagnostics", { sessionId, threadId: sessionId, includeItems: "true" })
+            ),
+            "selecting a thread on the threads tab requests paginated rollout items for that thread"
+        );
     } finally {
         restoreControl();
         restore();

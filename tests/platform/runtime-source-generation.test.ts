@@ -41,7 +41,7 @@ import {
     runtimeSourceGenerationName,
     type RuntimeSourceTree
 } from "../../runtime/src/shared/runtime-source-release.ts";
-import { createRouterIngressTemporaryDirectory } from "../support/test-helpers.ts";
+import { createRouterIngressTemporaryDirectory, removeDirectoryTree } from "../support/test-helpers.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,17 +49,8 @@ function codexHome(): string {
     return createRouterIngressTemporaryDirectory("gen-");
 }
 
-function makeCodexHomeWritable(directory: string): void {
-    const entries = readdirSync(directory, { withFileTypes: true });
-    for (const entry of entries) {
-        if (entry.isDirectory()) makeCodexHomeWritable(path.join(directory, entry.name));
-    }
-    chmodSync(directory, 0o755);
-}
-
 function removeCodexHome(home: string): void {
-    makeCodexHomeWritable(home);
-    rmSync(home, { recursive: true, force: true });
+    removeDirectoryTree(home);
 }
 
 function tree(files: Record<string, string>, nodeModules = "/nonexistent/node_modules"): RuntimeSourceTree {

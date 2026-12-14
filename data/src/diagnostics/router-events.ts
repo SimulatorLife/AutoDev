@@ -31,6 +31,7 @@ import type { MutableProviderStats } from "./mutable-session-types.ts";
 
 const COLLATOR = new Intl.Collator();
 const TIMESTAMP_REGEX = /"timestamp":"([^"]+)"/u;
+const MAX_ISO_SENTINEL = "\u{FFFF}";
 const UNKNOWN_LABEL = "unknown";
 /**
 The router-event fields this module projects into the per-thread summary.
@@ -367,6 +368,99 @@ export function shift(iso: string, seconds: number): string {
     return new Date(Date.parse(iso) + seconds * 1000).toISOString();
 }
 
+interface RouterEventIndex {
+    readonly rowsLength: number;
+    readonly byThread: Map<string, SessionRouterEventRow[]>;
+    readonly unthreaded: readonly { readonly row: SessionRouterEventRow; readonly order: number }[];
+    readonly namedOrders: WeakMap<SessionRouterEventRow, number>;
+}
+
+const routerEventIndexCache = new WeakMap<readonly SessionRouterEventRow[], RouterEventIndex>();
+
+function compareAtOrder(leftAt: string, leftOrder: number, rightAt: string, rightOrder: number): number {
+    if (leftAt !== rightAt) return leftAt < rightAt ? -1 : 1;
+    return leftOrder - rightOrder;
+}
+
+function getRouterEventIndex(rows: readonly SessionRouterEventRow[]): RouterEventIndex {
+    const existing = routerEventIndexCache.get(rows);
+    if (existing && existing.rowsLength === rows.length) return existing;
+
+    const byThread = new Map<string, SessionRouterEventRow[]>();
+    const unthreaded: { readonly row: SessionRouterEventRow; readonly order: number }[] = [];
+    const namedOrders = new WeakMap<SessionRouterEventRow, number>();
+    let isUnthreadedSorted = true;
+    let previousUnthreadedAt = "";
+
+    for (const [index, row] of rows.entries()) {
+        if (row.thread === null) {
+            if (row.requestId.length > 0) {
+                if (unthreaded.length > 0 && row.at < previousUnthreadedAt) {
+                    isUnthreadedSorted = false;
+                }
+                previousUnthreadedAt = row.at;
+                unthreaded.push({ row, order: index });
+            }
+            continue;
+        }
+        namedOrders.set(row, index);
+        const list = byThread.get(row.thread);
+        if (list) list.push(row);
+        else byThread.set(row.thread, [row]);
+    }
+
+    if (!isUnthreadedSorted) {
+        unthreaded.sort((left, right) => compareAtOrder(left.row.at, left.order, right.row.at, right.order));
+    }
+
+    const built: RouterEventIndex = { rowsLength: rows.length, byThread, unthreaded, namedOrders };
+    routerEventIndexCache.set(rows, built);
+    return built;
+}
+
+function lowerBoundByAt(entries: readonly { readonly row: SessionRouterEventRow; readonly order: number }[], start: string): number {
+    let low = 0;
+    let high = entries.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (entries[mid]!.row.at < start) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
+function mergeOrderedRows(
+    named: readonly SessionRouterEventRow[],
+    unthreaded: readonly { readonly row: SessionRouterEventRow; readonly order: number }[],
+    namedOrders: WeakMap<SessionRouterEventRow, number>
+): SessionRouterEventRow[] {
+    if (unthreaded.length === 0) return [...named];
+    if (named.length === 0) return unthreaded.map((entry) => entry.row);
+    const merged: SessionRouterEventRow[] = [];
+    let namedIndex = 0;
+    let unthreadedIndex = 0;
+    while (namedIndex < named.length && unthreadedIndex < unthreaded.length) {
+        const namedRow = named[namedIndex]!;
+        const unthreadedEntry = unthreaded[unthreadedIndex]!;
+        if ((namedOrders.get(namedRow) ?? 0) < unthreadedEntry.order) {
+            merged.push(namedRow);
+            namedIndex += 1;
+        } else {
+            merged.push(unthreadedEntry.row);
+            unthreadedIndex += 1;
+        }
+    }
+    while (namedIndex < named.length) {
+        merged.push(named[namedIndex]!);
+        namedIndex += 1;
+    }
+    while (unthreadedIndex < unthreaded.length) {
+        merged.push(unthreaded[unthreadedIndex]!.row);
+        unthreadedIndex += 1;
+    }
+    return merged;
+}
+
 /**
 The router events that belong to one thread.
 
@@ -374,17 +468,26 @@ Events that name the thread match exactly; older ones that predate the
 thread field fall back to the model and the time window.
 */
 export function routerEventsForThread(thread: SessionThreadTrace, rows: readonly SessionRouterEventRow[]): SessionRouterEventRow[] {
+    const index = getRouterEventIndex(rows);
+    const named = index.byThread.get(thread.id) ?? [];
+    if (index.unthreaded.length === 0) {
+        return [...named];
+    }
     const start = thread.start ? shift(thread.start, -5) : "";
-    const end = thread.end ? shift(thread.end, 60) : "￿";
+    const end = thread.end ? shift(thread.end, 60) : MAX_ISO_SENTINEL; /* "￿"*/
+    const matchedUnthreaded: { readonly row: SessionRouterEventRow; readonly order: number }[] = [];
+    for (let position = lowerBoundByAt(index.unthreaded, start); position < index.unthreaded.length; position += 1) {
+        const entry = index.unthreaded[position]!;
+        if (entry.row.at > end) break;
+        if (!thread.model || !entry.row.requestedModel || entry.row.requestedModel === thread.model) {
+            matchedUnthreaded.push(entry);
+        }
+    }
+    if (matchedUnthreaded.length > 1) {
+        matchedUnthreaded.sort((left, right) => left.order - right.order);
+    }
     // Decided per event: a log spanning a router upgrade holds both kinds.
-    return rows.filter((row) =>
-        row.thread === null
-            ? row.requestId.length > 0 &&
-              row.at >= start &&
-              row.at <= end &&
-              (!thread.model || !row.requestedModel || row.requestedModel === thread.model)
-            : row.thread === thread.id
-    );
+    return mergeOrderedRows(named, matchedUnthreaded, index.namedOrders);
 }
 
 /**
@@ -499,9 +602,17 @@ Exact router events for a delegated ACP session pin that has no Codex rollout
 file (for example Antigravity, Claude, Copilot, or MiniMax ACP workers).
 */
 export function routerEventsForPin(pin: AcpPinRecord, rows: readonly SessionRouterEventRow[]): SessionRouterEventRow[] {
-    return rows.filter(
-        (row) => row.thread !== null && (row.thread === pin.sessionId || (pin.acpSessionId !== null && row.thread === pin.acpSessionId))
-    );
+    const index = getRouterEventIndex(rows);
+    const sessionRows = index.byThread.get(pin.sessionId) ?? [];
+    if (pin.acpSessionId === null || pin.acpSessionId === pin.sessionId) {
+        return [...sessionRows];
+    }
+    const acpRows = index.byThread.get(pin.acpSessionId) ?? [];
+    if (sessionRows.length === 0) return [...acpRows];
+    if (acpRows.length === 0) return [...sessionRows];
+    const combined = [...sessionRows, ...acpRows];
+    combined.sort((left, right) => (index.namedOrders.get(left) ?? 0) - (index.namedOrders.get(right) ?? 0));
+    return combined;
 }
 
 /**

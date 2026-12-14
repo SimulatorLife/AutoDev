@@ -46,7 +46,7 @@ import {
     scorePlaytestDimensionAnchor,
     verifyPlaytestClaim
 } from "../src/playtesting/index.ts";
-import { assertWorkspacePlaytestApproval } from "../src/workspaces/playtesting.ts";
+import { assertWorkspacePlaytestApproval } from "../src/workspaces/playtesting-contract.ts";
 
 const WORKSPACE_ID = "fixture-game";
 const MEASUREMENT_VERSION = "fixture-v1";

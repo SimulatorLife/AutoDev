@@ -3,10 +3,12 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import type { AcpPinRecord } from "@simulatorlife/autodev-core";
+import type { AcpPinRecord, SessionRouterEventRow } from "@simulatorlife/autodev-core";
 
+import { matchThreadAcpPin } from "../../src/diagnostics/acp-pins.ts";
 import {
     readRouterEvents,
+    routerEventsForPin,
     routerEventsForThread,
     routerLogFiles,
     summarizeRouter,
@@ -307,6 +309,69 @@ test("summarizeRouter and summarizeRouterForPin handle ACP pin fallback and matc
         assert.deepEqual(matchedPin.providerSequence, ["claude"]);
         assert.deepEqual(matchedPin.modelSequence, ["claude-opus-5-5"]);
         assert.equal(matchedPin.events?.length, 1);
+    } finally {
+        cleanup();
+    }
+});
+
+test("indexed router event and ACP pin lookups preserve order, priority, and cache invalidation on growth", () => {
+    const { home, cleanup } = fixture();
+    try {
+        const trace = { ...childTrace(home), id: "thread-a", sessionId: "session-a", model: "gpt-5" };
+        const baseRow: Omit<SessionRouterEventRow, "at" | "thread" | "requestId"> = {
+            phase: "selected",
+            role: null,
+            provider: "codex",
+            model: "gpt-5",
+            requestedModel: "gpt-5",
+            outcome: "success",
+            status: 200,
+            failureClass: null,
+            denialReason: null,
+            reason: null,
+            spawnFailureReason: null,
+            elapsedMs: 10,
+            toolCalls: 0,
+            selection: null
+        };
+        const rows: SessionRouterEventRow[] = [
+            { ...baseRow, at: "2026-09-18T21:20:03.000Z", thread: null, requestId: "req-unthreaded-later" },
+            { ...baseRow, at: "2026-09-18T21:20:01.000Z", thread: "thread-a", requestId: "req-named-1" },
+            { ...baseRow, at: "2026-09-18T21:20:00.000Z", thread: null, requestId: "req-unthreaded-earlier" },
+            { ...baseRow, at: "2026-09-18T21:20:02.000Z", thread: null, requestId: "req-wrong-model", requestedModel: "other" }
+        ];
+        assert.deepEqual(
+            routerEventsForThread(trace, rows).map((entry) => entry.requestId),
+            ["req-unthreaded-later", "req-named-1", "req-unthreaded-earlier"]
+        );
+        rows.push({ ...baseRow, at: "2026-09-18T21:20:04.000Z", thread: "thread-a", requestId: "req-named-appended" });
+        assert.deepEqual(
+            routerEventsForThread(trace, rows).map((entry) => entry.requestId),
+            ["req-unthreaded-later", "req-named-1", "req-unthreaded-earlier", "req-named-appended"]
+        );
+
+        const pinBase: Omit<AcpPinRecord, "sessionId" | "acpSessionId"> = {
+            parentSessionId: null,
+            role: "worker",
+            provider: "codex",
+            model: "gpt-5",
+            reasoningEffort: "medium",
+            transport: "acp",
+            cwd: "/tmp/AutoDev",
+            createdAt: "2026-09-18T21:00:00.000Z",
+            updatedAt: "2026-09-18T21:00:00.000Z",
+            closedAt: null
+        };
+        const sessionPin: AcpPinRecord = { ...pinBase, sessionId: "session-a", acpSessionId: "acp-other" };
+        const threadPin: AcpPinRecord = { ...pinBase, sessionId: "session-other", acpSessionId: "thread-a" };
+        const pins: AcpPinRecord[] = [sessionPin];
+        assert.equal(matchThreadAcpPin({ id: "thread-a", sessionId: "session-a" }, pins), sessionPin);
+        pins.push(threadPin);
+        assert.equal(matchThreadAcpPin({ id: "thread-a", sessionId: "session-a" }, pins), threadPin);
+        assert.deepEqual(
+            routerEventsForPin({ ...pinBase, sessionId: "thread-a", acpSessionId: null }, rows).map((entry) => entry.requestId),
+            ["req-named-1", "req-named-appended"]
+        );
     } finally {
         cleanup();
     }

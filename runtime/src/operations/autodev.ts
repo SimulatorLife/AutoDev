@@ -1075,6 +1075,126 @@ function visualTargetFailureReason(_status: number, errorCode: string | undefine
     return "visual_target_operation_failed";
 }
 
+function registerWorkspaceCatalogMutationPolicy<Schema extends z.ZodType>(
+    schema: Schema,
+    spec: {
+        readonly action: string;
+        readonly readWorkspaceId: (input: unknown) => string | undefined;
+        readonly invalidReason: string;
+        readonly fallbackReason: string;
+        readonly httpErrorStatuses: Readonly<Record<string, number>>;
+    }
+): Schema {
+    return registerAutoDevelopmentOperationPolicy(schema, {
+        requiredRole: "operator",
+        audit: {
+            action: spec.action,
+            resource: (input) => {
+                const workspaceId = spec.readWorkspaceId(input);
+                return workspaceId === undefined ? WORKSPACE_CATALOG_AUDIT_RESOURCE : workspaceCatalogEntryAuditResource(workspaceId);
+            },
+            workspaceId: spec.readWorkspaceId,
+            changes: null,
+            recordsOutcome: (status) => status < 400,
+            failureReason: (_status, errorCode) => {
+                if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                if (errorCode === "autodev_control_workspace_revision_conflict") return "revision_conflict";
+                if (errorCode === "autodev_control_workspace_unknown") return "unknown_workspace";
+                if (errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR") {
+                    return spec.invalidReason;
+                }
+                return spec.fallbackReason;
+            },
+            transportFailureReason: spec.fallbackReason
+        },
+        httpErrorStatuses: spec.httpErrorStatuses
+    });
+}
+
+function registerWorkspacePlaytestMutationPolicy<Schema extends z.ZodType>(
+    schema: Schema,
+    spec: {
+        readonly action: string;
+        readonly resource: (input: unknown) => string;
+        readonly maxRequestBodyBytes: number;
+        readonly failureReason: (status: number, errorCode: string | undefined) => string | null;
+        readonly transportFailureReason: string;
+    }
+): Schema {
+    return registerAutoDevelopmentOperationPolicy(schema, {
+        requiredRole: "operator",
+        maxRequestBodyBytes: spec.maxRequestBodyBytes,
+        audit: {
+            action: spec.action,
+            resource: spec.resource,
+            workspaceId: (input) => operationInputString(input, "workspaceId"),
+            changes: null,
+            recordsOutcome: (status) => status < 400,
+            failureReason: spec.failureReason,
+            transportFailureReason: spec.transportFailureReason
+        },
+        httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
+    });
+}
+
+function registerWorkspaceApprovalPolicy<Schema extends z.ZodType>(
+    schema: Schema,
+    action: "approve_workspace_playtest" | "revoke_workspace_playtest",
+    maxRequestBodyBytes: number
+): Schema {
+    return registerWorkspacePlaytestMutationPolicy(schema, {
+        action,
+        resource: (input) => {
+            const workspaceId = operationInputString(input, "workspaceId");
+            return workspaceId === undefined ? "workspace-playtest-approval" : workspacePlaytestApprovalAuditResource(workspaceId);
+        },
+        maxRequestBodyBytes,
+        failureReason: workspaceApprovalFailureReason,
+        transportFailureReason: "workspace_playtesting_approval_failed"
+    });
+}
+
+function registerVisualTargetPolicy<Schema extends z.ZodType>(
+    schema: Schema,
+    action: "approve_visual_playtest_target" | "revoke_visual_playtest_target",
+    maxRequestBodyBytes: number
+): Schema {
+    return registerWorkspacePlaytestMutationPolicy(schema, {
+        action,
+        resource: (input) => {
+            const workspaceId = operationInputString(input, "workspaceId");
+            const targetId = operationInputString(input, "targetId");
+            return workspaceId === undefined
+                ? "workspace-visual-playtest-targets"
+                : workspaceVisualPlaytestTargetAuditResource(workspaceId, targetId);
+        },
+        maxRequestBodyBytes,
+        failureReason: visualTargetFailureReason,
+        transportFailureReason: "workspace_visual_target_approval_failed"
+    });
+}
+
+function registerExternalWorkspacePolicy<Schema extends z.ZodType>(schema: Schema): Schema {
+    return registerAutoDevelopmentOperationPolicy(schema, {
+        requiredRole: "operator",
+        maxRequestBodyBytes: 32_768,
+        audit: {
+            action: "update_external_workspace_admissions",
+            resource: () => "/control/mcp-gateway/external-workspaces",
+            changes: null,
+            failureReason: (status, errorCode) => {
+                if (errorCode === "autodev_control_api_forbidden") return "operator_required";
+                if (errorCode?.startsWith("autodev_external_workspace_")) {
+                    return errorCode.slice("autodev_external_workspace_".length);
+                }
+                return status === 400 ? "invalid_body" : "admission_apply_failed";
+            },
+            transportFailureReason: "admission_apply_failed"
+        },
+        httpErrorStatuses: EXTERNAL_WORKSPACE_ERROR_STATUSES
+    });
+}
+
 async function runProviderControlOperation<T>(
     environment: NodeJS.ProcessEnv,
     operatorActor: string | null | undefined,
@@ -2410,27 +2530,11 @@ export function createAutoDevelopmentCli({
         })
         .command(CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME, {
             description: "Create or replace one workspace catalog entry using the revision returned by the catalog. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspaceCatalogUpsertInputSchema, {
-                requiredRole: "operator",
-                audit: {
-                    action: "upsert_workspace_catalog_entry",
-                    resource: (input) => {
-                        const workspaceId = operationInputEntryId(input);
-                        return workspaceId === undefined ? WORKSPACE_CATALOG_AUDIT_RESOURCE : workspaceCatalogEntryAuditResource(workspaceId);
-                    },
-                    workspaceId: (input) => operationInputEntryId(input),
-                    changes: null,
-                    recordsOutcome: (status) => status < 400,
-                    failureReason: (status, errorCode) => {
-                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
-                        if (errorCode === "autodev_control_workspace_revision_conflict") return "revision_conflict";
-                        if (errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR") {
-                            return "invalid_entry";
-                        }
-                        return "workspace_upsert_failed";
-                    },
-                    transportFailureReason: "workspace_upsert_failed"
-                },
+            options: registerWorkspaceCatalogMutationPolicy(workspaceCatalogUpsertInputSchema, {
+                action: "upsert_workspace_catalog_entry",
+                readWorkspaceId: operationInputEntryId,
+                invalidReason: "invalid_entry",
+                fallbackReason: "workspace_upsert_failed",
                 httpErrorStatuses: {
                     autodev_control_workspace_revision_conflict: 409,
                     autodev_control_workspace_invalid_update: 400
@@ -2476,28 +2580,11 @@ export function createAutoDevelopmentCli({
         })
         .command(CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME, {
             description: "Remove one workspace from the canonical catalog using the revision returned by the catalog. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspaceCatalogRemoveInputSchema, {
-                requiredRole: "operator",
-                audit: {
-                    action: "remove_workspace_catalog_entry",
-                    resource: (input) => {
-                        const workspaceId = operationInputString(input, "workspaceId");
-                        return workspaceId === undefined ? WORKSPACE_CATALOG_AUDIT_RESOURCE : workspaceCatalogEntryAuditResource(workspaceId);
-                    },
-                    workspaceId: (input) => operationInputString(input, "workspaceId"),
-                    changes: null,
-                    recordsOutcome: (status) => status < 400,
-                    failureReason: (status, errorCode) => {
-                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
-                        if (errorCode === "autodev_control_workspace_revision_conflict") return "revision_conflict";
-                        if (errorCode === "autodev_control_workspace_unknown") return "unknown_workspace";
-                        if (errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR") {
-                            return "invalid_workspace_id";
-                        }
-                        return "workspace_remove_failed";
-                    },
-                    transportFailureReason: "workspace_remove_failed"
-                },
+            options: registerWorkspaceCatalogMutationPolicy(workspaceCatalogRemoveInputSchema, {
+                action: "remove_workspace_catalog_entry",
+                readWorkspaceId: (input) => operationInputString(input, "workspaceId"),
+                invalidReason: "invalid_workspace_id",
+                fallbackReason: "workspace_remove_failed",
                 httpErrorStatuses: {
                     autodev_control_workspace_revision_conflict: 409,
                     autodev_control_workspace_unknown: 404,
@@ -2551,28 +2638,11 @@ export function createAutoDevelopmentCli({
         })
         .command("update-workspace-catalog-entry", {
             description: "Update one workspace's canonical configuration using the revision returned by the workspace catalog. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspaceCatalogUpdateInputSchema, {
-                requiredRole: "operator",
-                audit: {
-                    action: "update_workspace_catalog_entry",
-                    resource: (input) => {
-                        const workspaceId = operationInputString(input, "workspaceId");
-                        return workspaceId === undefined ? WORKSPACE_CATALOG_AUDIT_RESOURCE : workspaceCatalogEntryAuditResource(workspaceId);
-                    },
-                    workspaceId: (input) => operationInputString(input, "workspaceId"),
-                    changes: null,
-                    recordsOutcome: (status) => status < 400,
-                    failureReason: (status, errorCode) => {
-                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
-                        if (errorCode === "autodev_control_workspace_revision_conflict") return "revision_conflict";
-                        if (errorCode === "autodev_control_workspace_unknown") return "unknown_workspace";
-                        if (errorCode === "autodev_control_workspace_invalid_update" || errorCode === "VALIDATION_ERROR") {
-                            return "invalid_update";
-                        }
-                        return "workspace_update_failed";
-                    },
-                    transportFailureReason: "workspace_update_failed"
-                },
+            options: registerWorkspaceCatalogMutationPolicy(workspaceCatalogUpdateInputSchema, {
+                action: "update_workspace_catalog_entry",
+                readWorkspaceId: (input) => operationInputString(input, "workspaceId"),
+                invalidReason: "invalid_update",
+                fallbackReason: "workspace_update_failed",
                 httpErrorStatuses: {
                     autodev_control_workspace_revision_conflict: 409,
                     autodev_control_workspace_unknown: 404,
@@ -2654,23 +2724,7 @@ export function createAutoDevelopmentCli({
         })
         .command(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_APPROVE_OPERATION_NAME, {
             description: "Create or replace one workspace's Playtesting approval using the current approval revision. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspacePlaytestApprovalApproveInputSchema, {
-                requiredRole: "operator",
-                maxRequestBodyBytes: 32_768,
-                audit: {
-                    action: "approve_workspace_playtest",
-                    resource: (input) => {
-                        const workspaceId = operationInputString(input, "workspaceId");
-                        return workspaceId === undefined ? "workspace-playtest-approval" : workspacePlaytestApprovalAuditResource(workspaceId);
-                    },
-                    workspaceId: (input) => operationInputString(input, "workspaceId"),
-                    changes: null,
-                    recordsOutcome: (status) => status < 400,
-                    failureReason: workspaceApprovalFailureReason,
-                    transportFailureReason: "workspace_playtesting_approval_failed"
-                },
-                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
-            }),
+            options: registerWorkspaceApprovalPolicy(workspacePlaytestApprovalApproveInputSchema, "approve_workspace_playtest", 32_768),
             output: controlApiWorkspacePlaytestApprovalResponseSchema,
             mcp: operatorActor
                 ? {
@@ -2738,23 +2792,7 @@ export function createAutoDevelopmentCli({
         })
         .command(CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_REVOKE_OPERATION_NAME, {
             description: "Revoke the current workspace Playtesting approval with a revision-fenced reason. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspacePlaytestApprovalRevokeInputSchema, {
-                requiredRole: "operator",
-                maxRequestBodyBytes: 4096,
-                audit: {
-                    action: "revoke_workspace_playtest",
-                    resource: (input) => {
-                        const workspaceId = operationInputString(input, "workspaceId");
-                        return workspaceId === undefined ? "workspace-playtest-approval" : workspacePlaytestApprovalAuditResource(workspaceId);
-                    },
-                    workspaceId: (input) => operationInputString(input, "workspaceId"),
-                    changes: null,
-                    recordsOutcome: (status) => status < 400,
-                    failureReason: workspaceApprovalFailureReason,
-                    transportFailureReason: "workspace_playtesting_approval_failed"
-                },
-                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
-            }),
+            options: registerWorkspaceApprovalPolicy(workspacePlaytestApprovalRevokeInputSchema, "revoke_workspace_playtest", 4096),
             output: controlApiWorkspacePlaytestApprovalResponseSchema,
             mcp: operatorActor
                 ? {
@@ -2830,26 +2868,7 @@ export function createAutoDevelopmentCli({
         })
         .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_APPROVE_OPERATION_NAME, {
             description: "Create or replace one visual Playtesting target using its current target revision. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspaceVisualPlaytestTargetApproveInputSchema, {
-                requiredRole: "operator",
-                maxRequestBodyBytes: 32_768,
-                audit: {
-                    action: "approve_visual_playtest_target",
-                    resource: (input) => {
-                        const workspaceId = operationInputString(input, "workspaceId");
-                        const targetId = operationInputString(input, "targetId");
-                        return workspaceId === undefined
-                            ? "workspace-visual-playtest-targets"
-                            : workspaceVisualPlaytestTargetAuditResource(workspaceId, targetId);
-                    },
-                    workspaceId: (input) => operationInputString(input, "workspaceId"),
-                    changes: null,
-                    recordsOutcome: (status) => status < 400,
-                    failureReason: visualTargetFailureReason,
-                    transportFailureReason: "workspace_visual_target_approval_failed"
-                },
-                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
-            }),
+            options: registerVisualTargetPolicy(workspaceVisualPlaytestTargetApproveInputSchema, "approve_visual_playtest_target", 32_768),
             output: controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
             mcp: operatorActor
                 ? {
@@ -2931,26 +2950,7 @@ export function createAutoDevelopmentCli({
         })
         .command(CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME, {
             description: "Revoke one visual Playtesting target with a revision-fenced reason. Requires an operator.",
-            options: registerAutoDevelopmentOperationPolicy(workspaceVisualPlaytestTargetRevokeInputSchema, {
-                requiredRole: "operator",
-                maxRequestBodyBytes: 4096,
-                audit: {
-                    action: "revoke_visual_playtest_target",
-                    resource: (input) => {
-                        const workspaceId = operationInputString(input, "workspaceId");
-                        const targetId = operationInputString(input, "targetId");
-                        return workspaceId === undefined
-                            ? "workspace-visual-playtest-targets"
-                            : workspaceVisualPlaytestTargetAuditResource(workspaceId, targetId);
-                    },
-                    workspaceId: (input) => operationInputString(input, "workspaceId"),
-                    changes: null,
-                    recordsOutcome: (status) => status < 400,
-                    failureReason: visualTargetFailureReason,
-                    transportFailureReason: "workspace_visual_target_approval_failed"
-                },
-                httpErrorStatuses: WORKSPACE_PLAYTESTING_OPERATION_ERROR_STATUSES
-            }),
+            options: registerVisualTargetPolicy(workspaceVisualPlaytestTargetRevokeInputSchema, "revoke_visual_playtest_target", 4096),
             output: controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
             mcp: operatorActor
                 ? {
@@ -3389,24 +3389,7 @@ export function createAutoDevelopmentCli({
         .command("admit-external-workspace", {
             description:
                 "Admit a verified external conversation digest to an authorized workspace. Requires an operator and the current admission revision.",
-            options: registerAutoDevelopmentOperationPolicy(externalWorkspaceAdmissionInputSchema, {
-                requiredRole: "operator",
-                maxRequestBodyBytes: 32_768,
-                audit: {
-                    action: "update_external_workspace_admissions",
-                    resource: () => "/control/mcp-gateway/external-workspaces",
-                    changes: null,
-                    failureReason: (status, errorCode) => {
-                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
-                        if (errorCode?.startsWith("autodev_external_workspace_")) {
-                            return errorCode.slice("autodev_external_workspace_".length);
-                        }
-                        return status === 400 ? "invalid_body" : "admission_apply_failed";
-                    },
-                    transportFailureReason: "admission_apply_failed"
-                },
-                httpErrorStatuses: EXTERNAL_WORKSPACE_ERROR_STATUSES
-            }),
+            options: registerExternalWorkspacePolicy(externalWorkspaceAdmissionInputSchema),
             output: externalWorkspaceAdmissionsStatusSchema,
             mcp: operatorActor
                 ? {
@@ -3434,24 +3417,7 @@ export function createAutoDevelopmentCli({
         })
         .command("revoke-external-workspace", {
             description: "Revoke an external conversation workspace binding. Requires an operator and the current admission revision.",
-            options: registerAutoDevelopmentOperationPolicy(externalWorkspaceRevocationInputSchema, {
-                requiredRole: "operator",
-                maxRequestBodyBytes: 32_768,
-                audit: {
-                    action: "update_external_workspace_admissions",
-                    resource: () => "/control/mcp-gateway/external-workspaces",
-                    changes: null,
-                    failureReason: (status, errorCode) => {
-                        if (errorCode === "autodev_control_api_forbidden") return "operator_required";
-                        if (errorCode?.startsWith("autodev_external_workspace_")) {
-                            return errorCode.slice("autodev_external_workspace_".length);
-                        }
-                        return status === 400 ? "invalid_body" : "admission_apply_failed";
-                    },
-                    transportFailureReason: "admission_apply_failed"
-                },
-                httpErrorStatuses: EXTERNAL_WORKSPACE_ERROR_STATUSES
-            }),
+            options: registerExternalWorkspacePolicy(externalWorkspaceRevocationInputSchema),
             output: externalWorkspaceAdmissionsStatusSchema,
             mcp: operatorActor
                 ? {

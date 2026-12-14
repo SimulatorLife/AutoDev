@@ -263,11 +263,11 @@ function protectRuntimeGeneration(directory: string): void {
 function makeRuntimeGenerationWritable(directory: string): void {
     const info = lstatSync(directory, { throwIfNoEntry: false });
     if (!info?.isDirectory() || info.isSymbolicLink()) return;
+    chmodSync(directory, (info.mode & 0o777) | 0o700);
     const entries = readdirSync(directory, { withFileTypes: true });
     for (const entry of entries) {
         if (entry.isDirectory()) makeRuntimeGenerationWritable(path.join(directory, entry.name));
     }
-    chmodSync(directory, 0o755);
 }
 
 function removeRuntimeGeneration(directory: string): void {

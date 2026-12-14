@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { workspaceVisualPlaytestLimitsSchema } from "../src/workspaces/visual-playtesting.ts";
 import {
     assertWorkspaceVisualPlaytestTargetApproval,
     WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
-    workspaceVisualPlaytestLimitsSchema,
     type WorkspaceVisualPlaytestTargetApproval
-} from "../src/workspaces/visual-playtesting.ts";
+} from "../src/workspaces/visual-playtesting-contract.ts";
 
 function target(overrides: Partial<WorkspaceVisualPlaytestTargetApproval> = {}): WorkspaceVisualPlaytestTargetApproval {
     return {

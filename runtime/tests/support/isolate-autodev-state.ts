@@ -14,7 +14,7 @@ The state this module creates belongs to the process that created it, so it
 is removed when that process ends. A test run leaves the operating system's
 temporary directory as it found it.
 */
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -52,9 +52,20 @@ function isolatedDirectory(prefix: string): string {
     return directory;
 }
 
+function makeDirectoryTreeWritable(directory: string): void {
+    const info = lstatSync(directory, { throwIfNoEntry: false });
+    if (!info?.isDirectory() || info.isSymbolicLink()) return;
+    chmodSync(directory, (info.mode & 0o777) | 0o700);
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
+        if (entry.isDirectory()) makeDirectoryTreeWritable(join(directory, entry.name));
+    }
+}
+
 process.once("exit", () => {
     for (const directory of [...isolatedDirectories].reverse()) {
         try {
+            makeDirectoryTreeWritable(directory);
             rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
         } catch {
             // A directory a child process still holds open cannot be removed

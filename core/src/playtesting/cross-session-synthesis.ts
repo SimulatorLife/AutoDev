@@ -2,7 +2,7 @@ import { isRecord } from "../shared/object-guards.ts";
 import { SHA256_PATTERN } from "../shared/sha256.ts";
 import { isBoundedText } from "../shared/text-guards.ts";
 import type { PlaytestCrossSessionEvidenceReference, PlaytestCrossSessionMetricAggregation, PlaytestCrossSessionSynthesis } from "./artifacts.ts";
-import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "./batch-run.ts";
+import { PLAYTESTS_MAX_ANALYSIS_SESSIONS } from "./batch-identifiers.ts";
 import { assertPlaytestCrossSessionMetricAggregation } from "./cross-session-metric-aggregation.ts";
 import { assertPlaytestEvidenceLocator } from "./protocol.ts";
 import {

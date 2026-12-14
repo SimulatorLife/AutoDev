@@ -17,6 +17,7 @@ import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
+import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import {
     MCP_SERVER_AUTODEV,
@@ -380,6 +381,10 @@ async function verifyListedMcpInventory(
     }
 
     if (!approvedResource) return;
+    await validateApprovedResource(client, reportPhase);
+}
+
+async function validateApprovedResource(client: Omit<InventoryClient, "listTools">, reportPhase?: (phase: string) => void): Promise<void> {
     reportPhase?.("approved goal UI resource validation");
     const [listing, templates, resource] = await Promise.all([
         client.listResources({}, { timeout: 20_000 }),
@@ -497,25 +502,27 @@ async function probeLocalSurface(
 ): Promise<void> {
     reportPhase("local endpoint authentication");
     const key = readFileSync(keyFile, "utf8").trim();
-    for (const presented of [null, ingressKey]) {
-        const refused = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-                "content-type": "application/json",
-                ...(presented && { authorization: `Bearer ${presented}` })
-            },
-            body: JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "initialize",
-                params: {}
-            })
-        });
-        if (refused.status !== 401)
-            throw new Error(
-                `Expected local surface ${endpoint.pathname} to refuse ${presented ? "the ingress key" : "no key"}, got ${refused.status}`
-            );
-    }
+    await Promise.all(
+        [null, ingressKey].map(async (presented) => {
+            const refused = await fetch(endpoint, {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    ...(presented && { authorization: `Bearer ${presented}` })
+                },
+                body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "initialize",
+                    params: {}
+                })
+            });
+            if (refused.status !== 401)
+                throw new Error(
+                    `Expected local surface ${endpoint.pathname} to refuse ${presented ? "the ingress key" : "no key"}, got ${refused.status}`
+                );
+        })
+    );
     const client = new Client({
         name: "autodev-install-check",
         version: "1.0.0"
@@ -541,7 +548,7 @@ async function probeLocalSurface(
 /**
 A real Streamable HTTP MCP round trip using the official SDK across independent sessions.
 */
-export async function probeSupergateway(
+export function probeSupergateway(
     executable: string,
     configFile: string,
     environment: Record<string, string> = Object.fromEntries(
@@ -557,14 +564,34 @@ export async function probeSupergateway(
         probeConfiguredSupergateway(executable, configFile, config, poolConfig, environment, reportPhase, xacpxCatalogueSocket);
     if (Object.values(poolConfig.servers).some((spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_XACPX)) {
         reportPhase("prepare XACPX discovery coordinator");
-        return await withXacpxDiscoveryProbe(
+        return withXacpxDiscoveryProbe(
             environment.AUTODEV_XACPX_WORKSPACE || process.cwd(),
             environment.AUTODEV_REPO_ROOT || process.cwd(),
             environment,
             (probe) => run(probe.XACPX_ORCHESTRATION_SOCKET)
         );
     }
-    return await run();
+    return run();
+}
+
+async function diagnoseMissingBackendRoute(
+    pool: ChatgptBackendPoolHandle,
+    { namespace, key }: { readonly namespace: SafeToolInventoryNamespace; readonly key: string }
+): Promise<BackendStartupDiagnostic | null> {
+    const client = new Client({ name: "autodev-backend-diagnostic", version: "1.0.0" });
+    const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/${encodeURIComponent(key)}`), {
+        requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
+    });
+    try {
+        await client.connect(transport, { timeout: 5000 });
+        await client.listTools({}, { timeout: 5000 });
+        return null;
+    } catch (error_) {
+        const kind = error_ instanceof Error ? readMcpBackendStartupFailure(error_.message) : undefined;
+        return { namespace, failure: kind ?? ("unclassified" as const) };
+    } finally {
+        await closeToolDiscoverySession(client, transport);
+    }
 }
 
 async function diagnoseMissingBackends(
@@ -578,24 +605,8 @@ async function diagnoseMissingBackends(
         const namespace = safeToolInventoryNamespace(server.replaceAll("-", "_") + "__tool");
         return namespace !== "other" && missing.has(namespace) ? Object.values(roles).map((key) => ({ namespace, key })) : [];
     });
-    const failures = await Promise.all(
-        routes.map(async ({ namespace, key }) => {
-            const client = new Client({ name: "autodev-backend-diagnostic", version: "1.0.0" });
-            const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${pool.port}/mcp/${encodeURIComponent(key)}`), {
-                requestInit: { headers: { Authorization: `Bearer ${pool.token}` } }
-            });
-            try {
-                await client.connect(transport, { timeout: 5000 });
-                await client.listTools({}, { timeout: 5000 });
-                return null;
-            } catch (error_) {
-                const kind = error_ instanceof Error ? readMcpBackendStartupFailure(error_.message) : undefined;
-                return { namespace, failure: kind ?? ("unclassified" as const) };
-            } finally {
-                await closeToolDiscoverySession(client, transport);
-            }
-        })
-    );
+    if (routes.length === 0) return [];
+    const failures = await mapConcurrentOrdered(routes, routes.length, (route) => diagnoseMissingBackendRoute(pool, route));
     return failures.filter((failure) => failure !== null);
 }
 
@@ -623,6 +634,85 @@ async function verifyExternalSurfaceInventory(options: {
     }
 }
 
+type SupergatewayConfig = ReturnType<typeof supergatewayConfigSchema.parse>;
+type ExternalSurfaceConfig = Extract<SupergatewayConfig["mcpServers"][string], { mcpServers: Record<string, unknown> }>;
+
+async function probeExternalSurface(options: {
+    name: string;
+    surface: ExternalSurfaceConfig;
+    config: SupergatewayConfig;
+    pool: ChatgptBackendPoolHandle;
+    poolConfig: ReturnType<typeof chatgptBackendPoolConfigSchema.parse>;
+    probePort: number;
+    token: string;
+    reportPhase: (phase: string) => void;
+}): Promise<void> {
+    const { name, surface, config, pool, poolConfig, probePort, token, reportPhase } = options;
+    const label = SURFACE_NAME_PATTERN.test(name) ? name : "unknown";
+    reportPhase(`external surface ${label}: authentication`);
+    const endpoint = new URL(`http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`);
+    const expected = qualifiedToolNames({
+        ...config,
+        mcpServers: { [name]: surface }
+    });
+    // Derive the exception from the reviewed staged surface and pool
+    // manifests, never from capabilities returned by the upstream server.
+    const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
+    const controlRoutes = poolConfig.surface?.servers[WORKSPACE_CONTROL_SERVER];
+    const approvedWorkspacePrefix =
+        control &&
+        controlRoutes &&
+        Object.entries(controlRoutes).every(([role, key]) => {
+            const backend = poolConfig.servers[key];
+            return backend?.kind === "workspace-control" && backend.role === role;
+        })
+            ? control.toolPrefix
+            : undefined;
+    const unauthenticated = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {}
+        })
+    });
+    if (unauthenticated.status !== 401) {
+        throw new Error(`Expected unauthenticated MCP request to return 401 for surface '${label}', got ${unauthenticated.status}`);
+    }
+
+    const requestInit: RequestInit = {
+        headers: { Authorization: `Bearer ${token}` }
+    };
+    const primary = new Client({
+        name: "autodev-install-check",
+        version: "1.0.0"
+    });
+    const secondary = new Client({
+        name: "autodev-install-check-2",
+        version: "1.0.0"
+    });
+    const transportA = new StreamableHTTPClientTransport(endpoint, {
+        requestInit
+    });
+    const transportB = new StreamableHTTPClientTransport(endpoint, {
+        requestInit
+    });
+    try {
+        reportPhase(`external surface ${label}: initialize`);
+        await Promise.all([primary.connect(transportA, { timeout: 20_000 }), secondary.connect(transportB, { timeout: 20_000 })]);
+        if (!transportA.sessionId || !transportB.sessionId || transportA.sessionId === transportB.sessionId) {
+            throw new Error("Supergateway failed to isolate Streamable HTTP session IDs");
+        }
+
+        reportPhase(`external surface ${label}: tools/list and capability validation`);
+        await verifyExternalSurfaceInventory({ clients: [primary, secondary], expected, approvedWorkspacePrefix, pool, poolConfig });
+    } finally {
+        await Promise.allSettled([primary.close(), secondary.close()]);
+    }
+}
+
 async function probeConfiguredSupergateway(
     executable: string,
     configFile: string,
@@ -636,7 +726,9 @@ async function probeConfiguredSupergateway(
     if (surfaces.length === 0) throw new Error("Supergateway publishes no ChatGPT surface");
     const localSurfaces = Object.values(config.mcpServers).flatMap((surface) => ("mcpServers" in surface ? [] : [surface]));
     const apiKeyFile = surfaces[0]![1].apiKeyFile.replaceAll("$$", "$");
-    const token = readFileSync(apiKeyFile, "utf8").split("\n", 1)[0]?.trim();
+    const rawToken = readFileSync(apiKeyFile, "utf8");
+    const lineBreak = rawToken.indexOf("\n");
+    const token = (lineBreak === -1 ? rawToken : rawToken.slice(0, lineBreak)).trim();
     if (!token) throw new Error("Supergateway API key file is empty");
 
     const probePort = await allocateLoopbackPort();
@@ -694,72 +786,20 @@ async function probeConfiguredSupergateway(
         );
         if (!isReady) throw new Error("Supergateway probe did not become ready");
 
-        for (const [name, surface] of surfaces) {
-            const label = SURFACE_NAME_PATTERN.test(name) ? name : "unknown";
-            reportPhase(`external surface ${label}: authentication`);
-            const endpoint = new URL(`http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`);
-            const expected = qualifiedToolNames({
-                ...config,
-                mcpServers: { [name]: surface }
-            });
-            // Derive the exception from the reviewed staged surface and pool
-            // manifests, never from capabilities returned by the upstream server.
-            const control = surface.mcpServers[WORKSPACE_CONTROL_SERVER];
-            const controlRoutes = poolConfig.surface?.servers[WORKSPACE_CONTROL_SERVER];
-            const approvedWorkspacePrefix =
-                control &&
-                controlRoutes &&
-                Object.entries(controlRoutes).every(([role, key]) => {
-                    const backend = poolConfig.servers[key];
-                    return backend?.kind === "workspace-control" && backend.role === role;
+        await Promise.all(
+            surfaces.map(([name, surface]) =>
+                probeExternalSurface({
+                    name,
+                    surface,
+                    config,
+                    pool,
+                    poolConfig,
+                    probePort,
+                    token,
+                    reportPhase
                 })
-                    ? control.toolPrefix
-                    : undefined;
-            const unauthenticated = await fetch(endpoint, {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({
-                    jsonrpc: "2.0",
-                    id: 1,
-                    method: "initialize",
-                    params: {}
-                })
-            });
-            if (unauthenticated.status !== 401) {
-                throw new Error(`Expected unauthenticated MCP request to return 401 for surface '${label}', got ${unauthenticated.status}`);
-            }
-
-            const requestInit: RequestInit = {
-                headers: { Authorization: `Bearer ${token}` }
-            };
-            const primary = new Client({
-                name: "autodev-install-check",
-                version: "1.0.0"
-            });
-            const secondary = new Client({
-                name: "autodev-install-check-2",
-                version: "1.0.0"
-            });
-            const transportA = new StreamableHTTPClientTransport(endpoint, {
-                requestInit
-            });
-            const transportB = new StreamableHTTPClientTransport(endpoint, {
-                requestInit
-            });
-            try {
-                reportPhase(`external surface ${label}: initialize`);
-                await primary.connect(transportA, { timeout: 20_000 });
-                await secondary.connect(transportB, { timeout: 20_000 });
-                if (!transportA.sessionId || !transportB.sessionId || transportA.sessionId === transportB.sessionId) {
-                    throw new Error("Supergateway failed to isolate Streamable HTTP session IDs");
-                }
-
-                reportPhase(`external surface ${label}: tools/list and capability validation`);
-                await verifyExternalSurfaceInventory({ clients: [primary, secondary], expected, approvedWorkspacePrefix, pool, poolConfig });
-            } finally {
-                await Promise.allSettled([primary.close(), secondary.close()]);
-            }
-        }
+            )
+        );
         // Each local surface starts its own catalogue backend, so probing them
         // one after another made the install's probe as slow as the sum of every
         // backend's startup. A few workers share one queue instead.
@@ -768,27 +808,29 @@ async function probeConfiguredSupergateway(
         // workers stop reporting and that surface's phase is the one that stands.
         let isFailed = false;
         const probeNext = async (): Promise<void> => {
-            for (const surface of queue) {
-                const label = LOCAL_SURFACE_PATH_PATTERN.test(surface.path) ? surface.path : "unknown local surface";
-                let current = `${label}: start`;
-                try {
-                    await probeLocalSurface(
-                        new URL(`http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`),
-                        surface.apiKeyFile.replaceAll("$$", "$"),
-                        token,
-                        poolConfig.servers[localPoolServerKey(...(surface.path.split("/").slice(2) as [string, string]))]?.tools ?? [],
-                        (phase) => {
-                            current = `${label}: ${phase}`;
-                            if (!isFailed) reportPhase(current);
-                        }
-                    );
-                } catch (error) {
-                    if (!isFailed) reportPhase(current);
-                    isFailed = true;
-                    throw error;
-                }
-                if (isFailed) return;
+            if (isFailed) return;
+            const next = queue.next();
+            if (next.done) return;
+            const surface = next.value;
+            const label = LOCAL_SURFACE_PATH_PATTERN.test(surface.path) ? surface.path : "unknown local surface";
+            let current = `${label}: start`;
+            try {
+                await probeLocalSurface(
+                    new URL(`http://127.0.0.1:${probePort}${surface.path}${surface.streamableHttpPath}`),
+                    surface.apiKeyFile.replaceAll("$$", "$"),
+                    token,
+                    poolConfig.servers[localPoolServerKey(...(surface.path.split("/").slice(2) as [string, string]))]?.tools ?? [],
+                    (phase) => {
+                        current = `${label}: ${phase}`;
+                        if (!isFailed) reportPhase(current);
+                    }
+                );
+            } catch (error) {
+                if (!isFailed) reportPhase(current);
+                isFailed = true;
+                throw error;
             }
+            if (!isFailed) await probeNext();
         };
         const localWorkerCount = Math.min(localSurfaces.length, availableParallelism());
         await Promise.all(Array.from({ length: localWorkerCount }, probeNext));
@@ -921,10 +963,12 @@ const SAFE_PREFLIGHT_SOURCE_FILES = new Set([
     "tool-discovery.ts"
 ]);
 
+const SAFE_PREFLIGHT_STACK_FRAME_PATTERN = /(?:^|[^A-Za-z0-9_.-])([A-Za-z0-9_-]+\.ts):([1-9]\d*):\d+\)?\s*$/u;
+
 function safePreflightSourceLocation(error: Error): string {
     if (typeof error.stack !== "string") return "";
     for (const frame of error.stack.split("\n").slice(1)) {
-        const match = /(?:^|[^A-Za-z0-9_.-])([A-Za-z0-9_-]+\.ts):([1-9]\d*):\d+\)?\s*$/u.exec(frame.trim());
+        const match = SAFE_PREFLIGHT_STACK_FRAME_PATTERN.exec(frame.trim());
         if (match && SAFE_PREFLIGHT_SOURCE_FILES.has(match[1]!)) return `${match[1]}:${match[2]}`;
     }
     return "";
@@ -939,7 +983,7 @@ function safeZodIssueSummary(error: Error): string {
             if (!entry || typeof entry !== "object") return "validation";
             const issue = entry as { code?: unknown; path?: unknown };
             const code = typeof issue.code === "string" && SAFE_ZOD_ISSUE_CODES.has(issue.code) ? issue.code : "validation";
-            const path = Array.isArray(issue.path)
+            const formattedPath = Array.isArray(issue.path)
                 ? issue.path.slice(0, 6).reduce<string>((result, segment: unknown) => {
                       const part =
                           typeof segment === "number" && Number.isSafeInteger(segment) && segment >= 0
@@ -950,7 +994,7 @@ function safeZodIssueSummary(error: Error): string {
                       return result ? (part.startsWith("[") ? `${result}${part}` : `${result}.${part}`) : part;
                   }, "")
                 : "";
-            return path ? `${code}@${path}` : code;
+            return formattedPath ? `${code}@${formattedPath}` : code;
         })
         .join(",");
 }

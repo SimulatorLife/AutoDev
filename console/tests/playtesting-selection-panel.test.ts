@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+    CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+    CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
     type PlaytestCrossSessionSynthesis,
     PLAYTESTS_CROSS_SESSION_METRIC_AGGREGATION_SCHEMA,
     PLAYTESTS_CROSS_SESSION_SYNTHESIS_SCHEMA
@@ -9,6 +11,7 @@ import {
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { isPlaytestingAnalysesResponse, isPlaytestingAnalysisDispatchResponse } from "../src/features/playtesting/playtesting-client-guards.ts";
 import { parsePlaytestingScope } from "../src/features/playtesting/playtesting-url.ts";
 import { PlaytestingAnalysisResults } from "../src/features/playtesting/PlaytestingAnalysisResults.ts";
 import { PlaytestingSelectionPanel } from "../src/features/playtesting/PlaytestingSelectionPanel.ts";
@@ -330,4 +333,30 @@ test("status failures are rendered as stale rather than current", () => {
 
     assert.match(markup, /data-analysis-status="stale"/u);
     assert.match(markup, /Last known status/u);
+});
+
+test("Zod-free client payload guards accept valid analyst dispatch and list responses and reject mismatches", () => {
+    const dispatch = {
+        schema: CONTROL_API_PLAYTESTING_ANALYSIS_SCHEMA_ID,
+        operation: "dispatch",
+        workspaceId: "fixture/game",
+        requested: 2,
+        packets: run.packets,
+        receipts: run.receipts,
+        budget: run.budget,
+        analysis: run
+    };
+    assert.equal(isPlaytestingAnalysisDispatchResponse(dispatch, "fixture/game", 2), true);
+    assert.equal(isPlaytestingAnalysisDispatchResponse(dispatch, "fixture/game", 1), false);
+    assert.equal(isPlaytestingAnalysisDispatchResponse({ ...dispatch, analysis: null }, "fixture/game", 2), false);
+
+    const analyses = {
+        schema: CONTROL_API_PLAYTESTING_ANALYSES_SCHEMA_ID,
+        workspaceId: "fixture/game",
+        runs: [run],
+        syntheses: []
+    };
+    assert.equal(isPlaytestingAnalysesResponse(analyses, "fixture/game"), true);
+    assert.equal(isPlaytestingAnalysesResponse(analyses, "other/game"), false);
+    assert.equal(isPlaytestingAnalysesResponse({ ...analyses, runs: [{ ...run, workspaceId: "other/game" }] }, "fixture/game"), false);
 });

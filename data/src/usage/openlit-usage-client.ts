@@ -504,20 +504,6 @@ const SESSION_SPAN_KEYS = new Set([
 const OPTIONAL_SESSION_SPAN_KEYS = new Set(["toolName", "goalId"]);
 const SESSION_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
 const SESSION_GOAL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-const SESSION_SPAN_LABEL_KEYS = [
-    "operationName",
-    "provider",
-    "conversationId",
-    "requestedModel",
-    "role",
-    "workspace",
-    "compactionProvider",
-    "hopRoute",
-    "hopFrom",
-    "hopTo",
-    "hopReason"
-] as const;
-const SESSION_SPAN_INTEGER_KEYS = ["durationNs", "inputTokens", "outputTokens", "cacheReadInputTokens"] as const;
 
 function hasControlCharacter(value: string): boolean {
     for (let index = 0; index < value.length; index += 1) {
@@ -597,11 +583,18 @@ function isValidSessionUsagePageBounds(
     return value.partial === true || value.hasMore === isHasMoreExpected;
 }
 
+function hasExactSessionSpanKeys(candidate: Record<string, unknown>): boolean {
+    let requiredCount = 0;
+    for (const key of Object.keys(candidate)) {
+        if (SESSION_SPAN_KEYS.has(key)) requiredCount += 1;
+        else if (!OPTIONAL_SESSION_SPAN_KEYS.has(key)) return false;
+    }
+    return requiredCount === SESSION_SPAN_KEYS.size;
+}
+
 function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): UsageSessionSpanSummary | null {
+    if (!isRecord(candidate) || !hasExactSessionSpanKeys(candidate)) return null;
     if (
-        !isRecord(candidate) ||
-        Object.keys(candidate).some((key) => !SESSION_SPAN_KEYS.has(key) && !OPTIONAL_SESSION_SPAN_KEYS.has(key)) ||
-        [...SESSION_SPAN_KEYS].some((key) => !Object.hasOwn(candidate, key)) ||
         (Object.hasOwn(candidate, "toolName") && (typeof candidate.toolName !== "string" || !SESSION_TOOL_NAME_PATTERN.test(candidate.toolName))) ||
         (Object.hasOwn(candidate, "goalId") && (typeof candidate.goalId !== "string" || !SESSION_GOAL_ID_PATTERN.test(candidate.goalId))) ||
         typeof candidate.spanId !== "string" ||
@@ -610,56 +603,76 @@ function parseOpenLITSessionSpan(candidate: unknown, spanIds: Set<string>): Usag
         typeof candidate.traceId !== "string" ||
         !isOpenTelemetryTraceId(candidate.traceId) ||
         (candidate.parentSpanId !== null && (typeof candidate.parentSpanId !== "string" || !isOpenTelemetrySpanId(candidate.parentSpanId))) ||
-        typeof candidate.timestamp !== "string" ||
-        !Number.isFinite(Date.parse(candidate.timestamp)) ||
         typeof candidate.statusCode !== "string" ||
         !TRACE_STATUS_CODES.has(candidate.statusCode as UsageTraceStatus)
     )
         return null;
 
-    const labels = Object.fromEntries(SESSION_SPAN_LABEL_KEYS.map((key) => [key, safeSessionLabel(candidate[key])])) as Record<
-        (typeof SESSION_SPAN_LABEL_KEYS)[number],
-        string | null | undefined
-    >;
-    const counts = Object.fromEntries(SESSION_SPAN_INTEGER_KEYS.map((key) => [key, sessionNumber(candidate[key], true)])) as Record<
-        (typeof SESSION_SPAN_INTEGER_KEYS)[number],
-        number | null | undefined
-    >;
+    if (typeof candidate.timestamp !== "string") return null;
+    const timestampMs = Date.parse(candidate.timestamp);
+    if (!Number.isFinite(timestampMs)) return null;
+
+    const operationName = safeSessionLabel(candidate.operationName);
+    const durationNs = sessionNumber(candidate.durationNs, true);
     const costUsd = sessionNumber(candidate.costUsd, false);
+    if (typeof operationName !== "string" || typeof durationNs !== "number" || costUsd === undefined) return null;
+
+    const provider = safeSessionLabel(candidate.provider);
+    const conversationId = safeSessionLabel(candidate.conversationId);
+    const requestedModel = safeSessionLabel(candidate.requestedModel);
+    const role = safeSessionLabel(candidate.role);
+    const workspace = safeSessionLabel(candidate.workspace);
+    const compactionProvider = safeSessionLabel(candidate.compactionProvider);
+    const hopRoute = safeSessionLabel(candidate.hopRoute);
+    const hopFrom = safeSessionLabel(candidate.hopFrom);
+    const hopTo = safeSessionLabel(candidate.hopTo);
+    const hopReason = safeSessionLabel(candidate.hopReason);
+    const inputTokens = sessionNumber(candidate.inputTokens, true);
+    const outputTokens = sessionNumber(candidate.outputTokens, true);
+    const cacheReadInputTokens = sessionNumber(candidate.cacheReadInputTokens, true);
     if (
-        costUsd === undefined ||
-        Object.values(labels).includes(undefined) ||
-        typeof labels.operationName !== "string" ||
-        Object.values(counts).includes(undefined) ||
-        typeof counts.durationNs !== "number"
-    )
+        provider === undefined ||
+        conversationId === undefined ||
+        requestedModel === undefined ||
+        role === undefined ||
+        workspace === undefined ||
+        compactionProvider === undefined ||
+        hopRoute === undefined ||
+        hopFrom === undefined ||
+        hopTo === undefined ||
+        hopReason === undefined ||
+        inputTokens === undefined ||
+        outputTokens === undefined ||
+        cacheReadInputTokens === undefined
+    ) {
         return null;
+    }
 
     spanIds.add(candidate.spanId);
     return {
         spanId: candidate.spanId.toLowerCase(),
         traceId: candidate.traceId.toLowerCase(),
         parentSpanId: typeof candidate.parentSpanId === "string" ? candidate.parentSpanId.toLowerCase() : null,
-        operationName: labels.operationName,
+        operationName,
         ...(typeof candidate.toolName === "string" && { toolName: candidate.toolName }),
         ...(typeof candidate.goalId === "string" && { goalId: candidate.goalId }),
-        timestamp: new Date(candidate.timestamp).toISOString(),
-        durationNs: counts.durationNs,
+        timestamp: new Date(timestampMs).toISOString(),
+        durationNs,
         statusCode: candidate.statusCode as UsageTraceStatus,
-        provider: labels.provider ?? null,
-        conversationId: labels.conversationId ?? null,
-        requestedModel: labels.requestedModel ?? null,
-        role: labels.role ?? null,
-        workspace: labels.workspace ?? null,
-        inputTokens: counts.inputTokens ?? null,
-        outputTokens: counts.outputTokens ?? null,
-        cacheReadInputTokens: counts.cacheReadInputTokens ?? null,
+        provider,
+        conversationId,
+        requestedModel,
+        role,
+        workspace,
+        inputTokens,
+        outputTokens,
+        cacheReadInputTokens,
         costUsd,
-        compactionProvider: labels.compactionProvider ?? null,
-        hopRoute: labels.hopRoute ?? null,
-        hopFrom: labels.hopFrom ?? null,
-        hopTo: labels.hopTo ?? null,
-        hopReason: labels.hopReason ?? null
+        compactionProvider,
+        hopRoute,
+        hopFrom,
+        hopTo,
+        hopReason
     };
 }
 

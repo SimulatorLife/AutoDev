@@ -14,7 +14,9 @@ import {
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGET_REVOKE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_LIST_OPERATION_NAME,
     CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
-    CONTROL_API_WORKSPACES_SCHEMA_ID,
+    CONTROL_API_WORKSPACES_SCHEMA_ID
+} from "../src/control-api/workspace-constants.ts";
+import {
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspacePlaytestApprovalResponseSchema,
@@ -34,9 +36,9 @@ import {
     workspaceVisualPlaytestTargetRevokeInputSchema,
     workspaceVisualPlaytestTargetsListInputSchema
 } from "../src/control-api/workspaces.ts";
-import { WORKSPACE_PLAYTEST_APPROVAL_SCHEMA } from "../src/workspaces/playtesting.ts";
+import { WORKSPACE_PLAYTEST_APPROVAL_SCHEMA } from "../src/workspaces/playtesting-contract.ts";
 import type { WorkspaceCatalogStatus, WorkspaceConfigHealth, WorkspaceRuntimeAvailability } from "../src/workspaces/types.ts";
-import { WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA } from "../src/workspaces/visual-playtesting.ts";
+import { WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA } from "../src/workspaces/visual-playtesting-contract.ts";
 
 const RECONCILIATION = {
     status: {

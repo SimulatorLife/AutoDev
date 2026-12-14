@@ -457,8 +457,9 @@ export function renderSessionDiagnosticsReport(report: SessionDiagnosticsReport,
             return out.join("\n");
         }
     }
+    const routerByThread = new Map(report.router.map((entry) => [entry.thread, entry]));
     for (const thread of report.threads) {
-        const router = report.router.find((entry) => entry.thread === thread.id);
+        const router = routerByThread.get(thread.id);
         out.push(
             ...renderThreadSection(thread, router, {
                 ...options,

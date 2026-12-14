@@ -409,6 +409,7 @@ async function renderTaskScopedPage(
             sessionId: task.workerSession,
             eventsLimit: viewState.eventsLimit,
             eventsOffset: viewState.eventsOffset,
+            includeItems: viewState.tab === "threads" && viewState.threadId !== undefined,
             itemsLimit: viewState.itemsLimit,
             itemsOffset: viewState.itemsOffset,
             changesOffset: viewState.changesOffset,
@@ -1131,6 +1132,7 @@ interface SessionEvidenceRequest {
     readonly sessionId: string;
     readonly eventsLimit: number;
     readonly eventsOffset: number;
+    readonly includeItems: boolean;
     readonly itemsLimit: number;
     readonly itemsOffset: number;
     readonly changesOffset: number | undefined;
@@ -1185,7 +1187,7 @@ async function readSessionDiagnosticsReport(
             includeEvents: true,
             eventsLimit: request.eventsLimit,
             eventsOffset: request.eventsOffset,
-            includeItems: true,
+            includeItems: request.includeItems,
             itemsLimit: request.itemsLimit,
             itemsOffset: request.itemsOffset,
             ...(request.changesOffset !== undefined && { changesOffset: request.changesOffset }),
@@ -1234,6 +1236,7 @@ async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearc
             sessionId,
             eventsLimit: state.eventsLimit,
             eventsOffset: state.eventsOffset,
+            includeItems: state.tab === "threads" && state.threadId !== undefined,
             itemsLimit: state.itemsLimit,
             itemsOffset: state.itemsOffset,
             changesOffset: state.changesOffset,

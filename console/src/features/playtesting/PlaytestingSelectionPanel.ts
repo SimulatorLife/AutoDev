@@ -5,9 +5,7 @@ Bounded Console selection and live dispatch to the read-only analyst role.
 */
 import {
     type ControlApiPlaytestingAnalysesResponse,
-    controlApiPlaytestingAnalysesResponseSchema,
     type ControlApiPlaytestingAnalysisDispatchResponse,
-    controlApiPlaytestingAnalysisDispatchResponseSchema,
     isRecord,
     PLAYTESTS_MAX_ANALYSIS_SESSIONS
 } from "@simulatorlife/autodev-core";
@@ -19,6 +17,7 @@ import { CALLOUT_BAR_WARNING_CLASS } from "../../components/layout/Callout.ts";
 import { SECTION_HEADING_CLASS } from "../../components/layout/Heading.ts";
 import { LIST_PANEL_CLASS } from "../../components/layout/Panel.ts";
 import { MUTED_BODY_CLASS } from "../../components/ui/text-classes.ts";
+import { isPlaytestingAnalysesResponse, isPlaytestingAnalysisDispatchResponse } from "./playtesting-client-guards.ts";
 import { responseMessage } from "./playtesting-run-messages.ts";
 import type { PlaytestingScope } from "./playtesting-url.ts";
 import { PlaytestingAnalysisResults } from "./PlaytestingAnalysisResults.ts";
@@ -70,11 +69,10 @@ export async function dispatchAnalystReview(
         return { ok: false, message: responseMessage(payload) };
     }
     const envelope = isRecord(payload) ? payload : null;
-    const parsed = controlApiPlaytestingAnalysisDispatchResponseSchema.safeParse(envelope?.data);
-    if (envelope?.kind !== "ok" || !parsed.success || parsed.data.workspaceId !== workspaceId || parsed.data.requested !== episodeIds.length) {
+    if (envelope?.kind !== "ok" || !isPlaytestingAnalysisDispatchResponse(envelope.data, workspaceId, episodeIds.length)) {
         return { ok: false, message: responseMessage(payload) };
     }
-    return { ok: true, data: parsed.data };
+    return { ok: true, data: envelope.data };
 }
 
 export interface PlaytestingSelectionPanelProperties {
@@ -143,14 +141,13 @@ export function PlaytestingSelectionPanel({
                 });
                 const payload: unknown = await readJsonOrNull(response);
                 const envelope = isRecord(payload) ? payload : null;
-                const parsed = controlApiPlaytestingAnalysesResponseSchema.safeParse(envelope?.data);
-                if (!response.ok || envelope?.kind !== "ok" || !parsed.success || parsed.data.workspaceId !== workspaceId) {
+                if (!response.ok || envelope?.kind !== "ok" || !isPlaytestingAnalysesResponse(envelope.data, workspaceId)) {
                     throw new Error(responseMessage(payload));
                 }
                 if (isCancelled) return;
                 hasSuccessfulRead = true;
-                const incomingRuns = parsed.data.runs;
-                const incomingSyntheses = parsed.data.syntheses;
+                const incomingRuns = envelope.data.runs;
+                const incomingSyntheses = envelope.data.syntheses;
                 const previousRuns = knownRuns.current?.workspaceId === workspaceId ? knownRuns.current.runs : [];
                 const incomingIds = new Set(incomingRuns.map((run) => run.analysisId));
                 const missingActiveRuns = previousRuns.filter((run) => run.status === "running" && !incomingIds.has(run.analysisId));

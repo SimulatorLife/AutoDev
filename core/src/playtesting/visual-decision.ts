@@ -18,7 +18,7 @@ Infrastructure-free: no Runtime/Data/Console imports, no network, no
 filesystem.
 */
 
-import type { WorkspaceVisualPlaytestProgressPolicy, WorkspaceVisualPlaytestTargetApproval } from "../workspaces/visual-playtesting.ts";
+import type { WorkspaceVisualPlaytestProgressPolicy, WorkspaceVisualPlaytestTargetApproval } from "../workspaces/visual-playtesting-contract.ts";
 import type { PlaytestPlayerFocusOutcome } from "./player-debrief.ts";
 import type { PlaytestVisualAction, PlaytestVisualObservation } from "./visual-control.ts";
 import type { PLAYTESTS_VISUAL_PROGRESS_VERSION, PLAYTESTS_VISUAL_STUCK_POLICY_VERSION } from "./visual-progress.ts";

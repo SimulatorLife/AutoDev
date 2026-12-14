@@ -26,6 +26,8 @@ import {
 import { materializeRuntimeSourceGeneration } from "@simulatorlife/autodev-runtime/platform/runtime-source-generation";
 import * as ts from "typescript";
 
+import { removeDirectoryTree } from "../support/test-helpers.ts";
+
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const PATH_ORDER = new Intl.Collator("en");
 const installedModules = resolveInstalledModules(repositoryRoot);
@@ -225,7 +227,7 @@ test("the generated Runtime loads its gateway entrypoint and backend dependencie
         assert.ifError(result.error);
         assert.equal(result.status, 0, result.stderr);
     } finally {
-        rmSync(home, { recursive: true, force: true });
+        removeDirectoryTree(home);
     }
 });
 
