@@ -8,30 +8,14 @@ import {
     type WorkspaceCatalogEntry,
     type WorkspaceCatalogKind
 } from "@simulatorlife/autodev-data";
-import { ConfigError } from "@simulatorlife/autodev-runtime/config";
-import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 import { resolveWorkspaceCatalogEntryDefaults } from "../operations/workspace-catalog.ts";
-import { unsupportedChoice } from "./command-choice.ts";
-import { printWorkspaceScriptsCommand } from "./workspace-scripts.ts";
-
-export const WORKSPACE_SUBCOMMANDS = ["discover", "scripts"] as const;
 
 const DEFAULT_SCAN_SUBDIRS = ["Desktop", "Developer", "Documents", "Projects", "Code", "GitHub", "src", "workspace", "Workspace"] as const;
 const IGNORED_DIRECTORY_NAMES = new Set(["node_modules", "dist", "build", ".next", "target", ".git", "vendor", "Library"]);
 const COLLATOR = new Intl.Collator();
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
-
-function takeOptionValue(arguments_: readonly string[], index: number, flag: string): string {
-    const value = arguments_[index + 1];
-    if (!value || value.startsWith("--")) {
-        throw new ConfigError(`Missing value for ${flag}`);
-    }
-    return value;
-}
 
 function isGitOrProjectDirectory(directory: string): boolean {
     if (existsSync(path.join(directory, ".git"))) return true;
@@ -69,28 +53,6 @@ function slugFromDirectoryName(name: string): string {
     return cleaned || "workspace";
 }
 
-interface DiscoverOptions {
-    readonly customRoots: string[];
-    readonly isAsJson: boolean;
-}
-
-function parseDiscoverOptions(arguments_: readonly string[]): DiscoverOptions {
-    const customRoots: string[] = [];
-    let isAsJson = false;
-    for (let index = 0; index < arguments_.length; index += 1) {
-        const token = arguments_[index]!;
-        if (token === "--root") {
-            customRoots.push(path.resolve(takeOptionValue(arguments_, index, token)));
-            index += 1;
-        } else if (token === "--json") {
-            isAsJson = true;
-        } else {
-            throw new ConfigError(`Unknown workspaces discover option: ${token}`);
-        }
-    }
-    return { customRoots, isAsJson };
-}
-
 function buildDiscoveredWorkspaceEntry(directory: string, seenIds: Set<string>): WorkspaceCatalogEntry {
     const remoteId = readRepositoryWorkspaceId(directory);
     const kind: WorkspaceCatalogKind = remoteId ? "github" : "local";
@@ -109,13 +71,20 @@ function buildDiscoveredWorkspaceEntry(directory: string, seenIds: Set<string>):
     });
 }
 
-function discoverWorkspaces(arguments_: readonly string[]): number {
-    const { customRoots, isAsJson } = parseDiscoverOptions(arguments_);
+export interface WorkspaceDiscoveryResult {
+    readonly scanRoots: readonly string[];
+    readonly workspaces: readonly WorkspaceCatalogEntry[];
+}
+
+/**
+Scan configured home-directory roots and return candidate checkout records.
+*/
+export function discoverWorkspaces(customRoots: readonly string[] = []): WorkspaceDiscoveryResult {
     const consumer = loadEffectiveConsumerConfig();
     const home = process.env.HOME?.trim() || homedir();
     const scanRoots =
         customRoots.length > 0
-            ? customRoots
+            ? [...customRoots.map((root) => path.resolve(root))]
             : Array.from(
                   new Set([
                       ...consumer.discovery.roots,
@@ -124,52 +93,12 @@ function discoverWorkspaces(arguments_: readonly string[]): number {
               );
 
     const projectDirectories = new Set<string>();
-    for (const root of scanRoots) {
-        scanDirectory(root, 2, projectDirectories);
-    }
+    for (const root of scanRoots) scanDirectory(root, 2, projectDirectories);
 
-    const sortedDirectories = [...projectDirectories].sort(COLLATOR.compare);
-    const discovered: WorkspaceCatalogEntry[] = [];
+    const workspaces: WorkspaceCatalogEntry[] = [];
     const seenIds = new Set<string>();
-    for (const directory of sortedDirectories) {
-        discovered.push(buildDiscoveredWorkspaceEntry(directory, seenIds));
+    for (const directory of [...projectDirectories].sort(COLLATOR.compare)) {
+        workspaces.push(buildDiscoveredWorkspaceEntry(directory, seenIds));
     }
-
-    if (isAsJson) {
-        writeLine(JSON.stringify({ scanRoots, workspaces: discovered }, null, 2));
-        return 0;
-    }
-    writeLine(`Discovered ${discovered.length} workspace(s):`);
-    for (const entry of discovered) {
-        writeLine(`  ${entry.id} (${entry.kind}, branch=${entry.baseBranch}, profile=${entry.commandProfile}) -> ${entry.localPath}`);
-    }
-    return 0;
-}
-
-export function dispatchWorkspacesCommand(subcommand: string, arguments_: readonly string[] = []): number {
-    switch (subcommand) {
-        case "discover": {
-            return discoverWorkspaces(arguments_);
-        }
-        case "scripts": {
-            return printWorkspaceScriptsCommand(arguments_);
-        }
-        default: {
-            throw unsupportedChoice("workspaces subcommand", subcommand, WORKSPACE_SUBCOMMANDS);
-        }
-    }
-}
-
-function runCli(): void {
-    try {
-        const [subcommand = "", ...rest] = process.argv.slice(2);
-        process.exitCode = dispatchWorkspacesCommand(subcommand, rest);
-    } catch (error) {
-        writeErrorLine(`autodev workspaces: ${errorMessage(error)}`);
-        process.exitCode = 2;
-    }
-}
-
-if (isEntryPoint(import.meta.url)) {
-    runCli();
+    return { scanRoots, workspaces };
 }

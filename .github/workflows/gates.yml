@@ -167,6 +167,10 @@ jobs:
                   node
                   --import ./tests/support/isolate-autodev-state.ts
                   --test
+                  ../tests/cli/commands.test.ts
+                  ../tests/cli/command-usage.test.ts
+                  ../tests/cli/gateway-external.test.ts
+                  tests/host-setup-cli.test.ts
                   tests/autodev-mcp.test.ts
                   tests/autodev-operations-cli.test.ts
                   tests/playtesting-operation-definitions.test.ts
@@ -330,6 +334,16 @@ jobs:
                   tests/operation-supergateway-stdio.integration.test.ts
                   tests/qualification-operation.test.ts
                   tests/control-api-github.test.ts
+
+            - name: Test host lifecycle and diagnostic CLI groups on supported latest Node 26 hosts
+              if: ${{ !startsWith(matrix.os, 'windows') }}
+              working-directory: runtime
+              run: >-
+                  node
+                  --import ./tests/support/isolate-autodev-state.ts
+                  --test
+                  tests/host-lifecycle-operations.test.ts
+                  tests/host-diagnostics-operations.test.ts
 
             - name: Test Playtesting lifecycle on supported latest Node 26 hosts
               if: ${{ !startsWith(matrix.os, 'windows') }}

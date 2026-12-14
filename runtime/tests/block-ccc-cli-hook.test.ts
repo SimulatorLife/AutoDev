@@ -33,7 +33,14 @@ test("isCccInvocation identifies direct and compound ccc CLI invocations", () =>
         "sudo ccc index",
         "nohup ccc index &",
         "exec ccc search foo",
-        "time ccc index"
+        "time ccc index",
+        "sudo env FOO=1 ccc index",
+        "/usr/bin/env -i BAR='x y' ccc search foo",
+        "sudo -u root command -- ccc status",
+        "nohup timeout 30 nice -n 5 ccc index",
+        'eval "sudo ccc search foo"',
+        '"/Users/dev user/bin/ccc" search foo',
+        String.raw`\ccc index`
     ];
 
     for (const command of blocked) {
@@ -54,7 +61,10 @@ test("isCccInvocation ignores non-ccc commands and harmless substrings", () => {
         "cat /path/to/ccc.txt",
         'git commit -m "ccc is cool"',
         "npm run ccc-test",
-        "grep ccc file.txt"
+        "grep ccc file.txt",
+        "env FOO=ccc",
+        'sudo -u root grep "ccc" file.txt',
+        'eval "echo ccc"'
     ];
 
     for (const command of allowed) {

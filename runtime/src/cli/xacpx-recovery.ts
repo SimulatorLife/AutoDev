@@ -1,6 +1,4 @@
-/** Local operator-only recovery. Live requests go through the private
-authenticated ingress management socket, never an MCP or coordinator RPC.
-*/
+/** Local operator recovery through the journal or private ingress socket. */
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -16,22 +14,36 @@ import {
     listCoordinatorJournalSummaries,
     reconcileCoordinatorJournal
 } from "../router/xacpx-journal.ts";
-import { writeLine } from "../shared/output.ts";
+import {
+    operatorRecoveryRequestSchema,
+    type XacpxOperatorRecoveryRequest
+} from "../shared/xacpx-recovery-contract.ts";
 import { requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
-import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
-import { unsupportedChoice } from "./command-choice.ts";
 
-export const XACPX_RECOVERY_COMMANDS = [
-    "list",
-    "inspect",
-    "reconcile",
-    "inspect-live",
-    "reconcile-live",
-    "inspect-offline",
-    "reconcile-offline"
-] as const;
+export type XacpxRecoveryTarget = {
+    readonly coordinatorSession: string;
+    readonly workspace: string;
+};
 
-const RECONCILED = "Coordinator reconciled by recorded operator attestation; original receipt evidence preserved and no task replayed.";
+export type XacpxRecoveryReconciliation = XacpxRecoveryTarget & {
+    readonly checkpointDigest: string;
+    readonly evidence: string;
+};
+
+export type XacpxRecoveryMode = "automatic" | "live" | "offline";
+
+/**
+The recovery effects used by the canonical Incur command definitions. A
+caller may inject the journal root and live owner request for isolated tests.
+*/
+export interface XacpxRecoveryCommandBackend {
+    list(dirtyOnly: boolean): readonly unknown[];
+    inspect(target: XacpxRecoveryTarget, mode: XacpxRecoveryMode): Promise<unknown>;
+    reconcile(target: XacpxRecoveryReconciliation, mode: XacpxRecoveryMode): Promise<string>;
+}
+
+const RECONCILED =
+    "Coordinator reconciled by recorded operator attestation; original receipt evidence preserved and no task replayed.";
 
 function requestOwnerRecovery(request: XacpxOperatorRecoveryRequest): Promise<unknown> {
     const codexHome = process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
@@ -40,79 +52,76 @@ function requestOwnerRecovery(request: XacpxOperatorRecoveryRequest): Promise<un
     return requestLiveXacpxRecovery(ingressControlSocketPath(codexHome), token, request);
 }
 
-export function dispatchXacpxRecoveryCommand(
-    command: string,
-    arguments_: readonly string[],
-    root = coordinatorJournalDirectory(process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex")),
-    requestOwner = requestOwnerRecovery
-): number | Promise<number> {
-    if (XACPX_RECOVERY_COMMANDS.every((choice) => choice !== command))
-        throw unsupportedChoice("xacpx recovery command", command, XACPX_RECOVERY_COMMANDS);
-    if (command === "list") {
-        const isDirtyOnly = arguments_.includes("--dirty");
-        if (arguments_.some((argument) => argument !== "--dirty") || arguments_.length > 1) {
-            throw new ConfigError("xacpx list accepts only an optional --dirty flag.");
-        }
-        const journals = listCoordinatorJournalSummaries(root);
-        writeLine(JSON.stringify(isDirtyOnly ? journals.filter(isDirtyCoordinatorJournal) : journals, null, 2));
-        return 0;
-    }
-    const isInspect = command.startsWith("inspect");
-    const [session, workspace, digest, evidence] = arguments_;
+function validateLiveRecoveryResponse(result: unknown, target: XacpxRecoveryTarget, isReconcile: boolean): void {
     if (
-        !session ||
-        !workspace ||
-        !path.isAbsolute(workspace) ||
-        (isInspect ? arguments_.length !== 2 : arguments_.length !== 4 || !digest || !evidence?.trim())
-    )
-        throw new ConfigError(
-            "xacpx recovery requires <coordinator-session> <absolute-workspace>; reconcile also requires <checkpoint-digest> <verified-cleanup-evidence>."
-        );
+        !result ||
+        typeof result !== "object" ||
+        !("coordinatorSession" in result) ||
+        result.coordinatorSession !== target.coordinatorSession ||
+        (isReconcile && (!("reconciled" in result) || result.reconciled !== true))
+    ) {
+        throw new ConfigError("Invalid live XACPX recovery response; inspect again before retrying.");
+    }
+}
 
-    const live = async (): Promise<number> => {
-        const request = operatorRecoveryRequestSchema.parse(
-            isInspect
-                ? { action: "inspect", coordinatorSession: session, workspace }
-                : {
-                      action: "reconcile",
-                      coordinatorSession: session,
-                      workspace,
-                      checkpointDigest: digest,
-                      evidence
-                  }
-        );
+/**
+Creates the local recovery backend. Automatic recovery prefers the exclusive
+offline journal lease and reaches the live owner only on lease contention.
+Corrupt evidence and failed reconciliation are never retried against another
+authority.
+*/
+export function createXacpxRecoveryCommandBackend(
+    root = coordinatorJournalDirectory(process.env.CODEX_HOME?.trim() || path.join(homedir(), ".codex")),
+    requestOwner: (request: XacpxOperatorRecoveryRequest) => Promise<unknown> = requestOwnerRecovery
+): XacpxRecoveryCommandBackend {
+    const inspectLive = async (target: XacpxRecoveryTarget): Promise<unknown> => {
+        const request = operatorRecoveryRequestSchema.parse({ action: "inspect", ...target });
         const result = await requestOwner(request);
-        if (
-            !result ||
-            typeof result !== "object" ||
-            !("coordinatorSession" in result) ||
-            result.coordinatorSession !== session ||
-            (!isInspect && (!("reconciled" in result) || result.reconciled !== true))
-        ) {
-            throw new ConfigError("Invalid live XACPX recovery response; inspect again before retrying.");
-        }
-        writeLine(isInspect ? JSON.stringify(result, null, 2) : RECONCILED);
-        return 0;
+        validateLiveRecoveryResponse(result, target, false);
+        return result;
     };
 
-    if (command.endsWith("-live")) return live();
-    if (!hasCoordinatorJournal(root, session)) throw new ConfigError("No existing journal for that coordinator.");
+    const reconcileLive = async (target: XacpxRecoveryReconciliation): Promise<string> => {
+        const request = operatorRecoveryRequestSchema.parse({ action: "reconcile", ...target });
+        const result = await requestOwner(request);
+        validateLiveRecoveryResponse(result, target, true);
+        return RECONCILED;
+    };
 
-    // The exclusive lease is the authoritative ownership check. Prefer the
-    // offline path when available; only lease contention routes to the live
-    // owner. A corrupt checkpoint or failed reconciliation is never retried
-    // against a second authority.
-    try {
-        if (isInspect) {
-            const report = inspectCoordinatorJournal(root, session, workspace);
-            writeLine(JSON.stringify({ ...report, liveOwner: false }, null, 2));
-            return 0;
+    return {
+        list: (dirtyOnly) => {
+            const journals = listCoordinatorJournalSummaries(root);
+            return dirtyOnly ? journals.filter(isDirtyCoordinatorJournal) : journals;
+        },
+        async inspect(target, mode) {
+            if (mode === "live") return inspectLive(target);
+            if (!hasCoordinatorJournal(root, target.coordinatorSession)) throw new ConfigError("No existing journal for that coordinator.");
+            try {
+                return {
+                    ...inspectCoordinatorJournal(root, target.coordinatorSession, target.workspace),
+                    liveOwner: false
+                };
+            } catch (error) {
+                if (error instanceof CoordinatorJournalLeaseUnavailable && mode === "automatic") return inspectLive(target);
+                throw error;
+            }
+        },
+        async reconcile(target, mode) {
+            if (mode === "live") return reconcileLive(target);
+            if (!hasCoordinatorJournal(root, target.coordinatorSession)) throw new ConfigError("No existing journal for that coordinator.");
+            try {
+                reconcileCoordinatorJournal(
+                    root,
+                    target.coordinatorSession,
+                    target.workspace,
+                    target.checkpointDigest,
+                    target.evidence
+                );
+                return RECONCILED;
+            } catch (error) {
+                if (error instanceof CoordinatorJournalLeaseUnavailable && mode === "automatic") return reconcileLive(target);
+                throw error;
+            }
         }
-        reconcileCoordinatorJournal(root, session, workspace, digest!, evidence!);
-        writeLine(RECONCILED);
-        return 0;
-    } catch (error) {
-        if (error instanceof CoordinatorJournalLeaseUnavailable && !command.endsWith("-offline")) return live();
-        throw error;
-    }
+    };
 }

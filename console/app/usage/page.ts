@@ -4,6 +4,7 @@ import {
     type DelegatedTaskEvidence,
     exactGoalId,
     exactTaskId,
+    isExactExecutionReference,
     isHistoricalUsageSelection,
     nativeSessionIdentityForRequestedId,
     type SessionDiagnosticsReport,
@@ -14,12 +15,12 @@ import {
     type UsageSessionSpanSortDirection
 } from "@simulatorlife/autodev-core";
 import type { Metadata } from "next";
+import { redirect } from "next/navigation.js";
 import React from "react";
 
 import type { BreadcrumbsProperties } from "../../src/components/navigation/Breadcrumbs.ts";
-import { NavigationLink } from "../../src/components/navigation/NavigationLink.ts";
 import { ResourceUnavailable } from "../../src/components/status/ResourceUnavailable.ts";
-import { ACTION_LINK_CLASS, MUTED_BODY_CLASS } from "../../src/components/ui/text-classes.ts";
+import { MUTED_BODY_CLASS } from "../../src/components/ui/text-classes.ts";
 import { ChatgptGoalDetail } from "../../src/features/mcps/ChatgptGoalsPanel.ts";
 import { ChangeAttributionPanel } from "../../src/features/usage/ChangeAttributionPanel.ts";
 import { ChatgptVerificationAction } from "../../src/features/usage/ChatgptVerificationAction.ts";
@@ -51,6 +52,7 @@ import {
     fetchHookDenials,
     fetchMcpRuntime,
     fetchMcps,
+    fetchSearch,
     fetchSessionDiagnostics
 } from "../../src/lib/server/control-api.ts";
 import {
@@ -581,31 +583,16 @@ function renderExecutionScope(scope: ExecutionScope, selection: UsageFilterSelec
 }
 
 /**
-The typed goal's own scope, with the session it can also be read as.
-
-A lookup that did not resolve to one goal still reaches this scope, because the
-scope is the typed id's page: the lookup notice says why the goal is not there
-and the session link stays available.
+The typed goal's own scope.
 */
 async function renderTypedGoalScope(
-    section: CanonicalNavSection,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     typedGoal: string,
     goalLookup: GoalLookup,
     config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
     const scope = { kind: "goal", id: typedGoal } as const;
-    const sessionHref = usageSessionHref(sessionViewState(state, typedGoal), { tab: "overview" });
-    return renderExecutionScope(
-        scope,
-        state.selection,
-        React.createElement(
-            React.Fragment,
-            null,
-            React.createElement(NavigationLink, { href: sessionHref, className: ACTION_LINK_CLASS }, "Look up as session"),
-            await executionDetail(scope, state, config, goalLookup)
-        )
-    );
+    return renderExecutionScope(scope, state.selection, await executionDetail(scope, state, config, goalLookup));
 }
 
 /**
@@ -808,7 +795,13 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
     const typedGoal = isTypedLookup ? exactGoalId(state.rawSessionId) : null;
     const goalLookup = typedGoal ? await readGoalLookup(typedGoal, config) : undefined;
     if (typedGoal && goalLookup && goalLookup.kind !== "missing" && goalLookup.kind !== "unavailable") {
-        return renderTypedGoalScope(section, state, typedGoal, goalLookup, config);
+        return renderTypedGoalScope(state, typedGoal, goalLookup, config);
+    }
+    if (isTypedLookup && config !== null && state.rawSessionId.length > 0 && !isExactExecutionReference(state.rawSessionId)) {
+        const searchResult = await fetchSearch(state.rawSessionId, config, { limit: 1 });
+        if (searchResult.kind === "ok" && searchResult.data.results.length > 0) {
+            redirect(searchResult.data.results[0]!.consolePath);
+        }
     }
     if (state.rawSessionId.length > 0) {
         return renderSessionScopedUsagePage(section, state, parameters, goalLookup, config);

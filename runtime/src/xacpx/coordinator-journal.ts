@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import type { DelegatedTaskLookup, TaskLifecycleEvent } from "@simulatorlife/autodev-core";
+import type { DelegatedTaskEvidence, DelegatedTaskLookup, TaskLifecycleEvent } from "@simulatorlife/autodev-core";
 import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
 
@@ -745,23 +745,41 @@ function workspaceLabel(workspace: string): string | null {
     return label.length > 0 && label.length <= 128 ? label : null;
 }
 
-/**
-Read retained task metadata from the authoritative coordinator checkpoints.
-No recovery, leases, prompts, output, or worker handles are exposed.
-An incomplete scan cannot establish a missing or unique identity.
-*/
-export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTaskLookup {
-    if (!lstatSync(root, { throwIfNoEntry: false })) return { status: "unresolved" };
+function toDelegatedTaskEvidence(task: XacpxCoordinatorCheckpoint["tasks"][number], sharedWorker: boolean): DelegatedTaskEvidence {
+    const end = taskEnd(task);
+    const events = task.events
+        .map((event) => lifecycleEventOf(event))
+        .filter((event): event is TaskLifecycleEvent => event !== null)
+        .slice(-MAX_TASK_LIFECYCLE_EVENTS);
+    return {
+        taskId: task.taskId,
+        agent: task.targetAgent,
+        role: task.role,
+        status: task.status,
+        coordinatorSession: task.coordinatorSession,
+        workerSession: task.workerSession,
+        workspace: workspaceLabel(task.workspace),
+        groupId: task.groupId ?? null,
+        goalId: task.provenance?.goal?.id ?? null,
+        admittedAt: task.provenance?.admittedAt ?? null,
+        createdAt: new Date(task.createdAt).toISOString(),
+        updatedAt: new Date(task.updatedAt).toISOString(),
+        endedAt: end.endedAt,
+        durationMs: end.durationMs,
+        sharedWorker,
+        events
+    };
+}
+
+function scanCoordinatorTaskRecords(root: string): { readonly tasks: readonly XacpxCoordinatorCheckpoint["tasks"][number][]; readonly workerTaskCounts: ReadonlyMap<string, number> } {
+    if (!lstatSync(root, { throwIfNoEntry: false })) return { tasks: [], workerTaskCounts: new Map() };
     assertPrivateDirectory(root);
     const entries = readdirSync(root, { withFileTypes: true }).filter(
         (entry) => entry.isDirectory() && JOURNAL_DIRECTORY_NAME_PATTERN.test(entry.name)
     );
     if (entries.length > 1000) throw new Error("Coordinator lookup capacity exceeded.");
     let remainingBytes = 64 * 1024 * 1024;
-    let match: Extract<DelegatedTaskLookup, { status: "resolved" }> | null = null;
-    // A worker session may be reused by a later task of the same coordinator,
-    // so the count of tasks that ran in it decides whether this task's evidence
-    // is the whole session's or only this task's window of it.
+    const tasks: XacpxCoordinatorCheckpoint["tasks"][number][] = [];
     const workerTaskCounts = new Map<string, number>();
     for (const entry of entries) {
         const journalDirectory = path.join(root, entry.name);
@@ -771,41 +789,49 @@ export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTa
         remainingBytes -= Buffer.byteLength(raw);
         const snapshot = snapshotSchema.parse(JSON.parse(raw));
         if (directory(root, snapshot.coordinatorSession) !== journalDirectory) throw new Error("Coordinator identity mismatch.");
-        const tasks = decode(raw, snapshot.coordinatorSession, snapshot.workspaceRoot).tasks;
-        for (const candidate of tasks) {
+        const decoded = decode(raw, snapshot.coordinatorSession, snapshot.workspaceRoot).tasks;
+        for (const candidate of decoded) {
             workerTaskCounts.set(candidate.workerSession, (workerTaskCounts.get(candidate.workerSession) ?? 0) + 1);
+            tasks.push(candidate);
         }
-        const task = tasks.find((candidate) => candidate.taskId === taskId);
-        if (!task) continue;
+    }
+    return { tasks, workerTaskCounts };
+}
+
+/**
+Read retained task metadata from the authoritative coordinator checkpoints.
+No recovery, leases, prompts, output, or worker handles are exposed.
+An incomplete scan cannot establish a missing or unique identity.
+*/
+export function lookupCoordinatorTask(root: string, taskId: string): DelegatedTaskLookup {
+    const { tasks, workerTaskCounts } = scanCoordinatorTaskRecords(root);
+    let match: Extract<DelegatedTaskLookup, { status: "resolved" }> | null = null;
+    for (const task of tasks) {
+        if (task.taskId !== taskId) continue;
         if (match) return { status: "conflict" };
-        const end = taskEnd(task);
-        const events = task.events
-            .map((event) => lifecycleEventOf(event))
-            .filter((event): event is TaskLifecycleEvent => event !== null)
-            .slice(-MAX_TASK_LIFECYCLE_EVENTS);
         match = {
             status: "resolved",
-            task: {
-                taskId: task.taskId,
-                agent: task.targetAgent,
-                role: task.role,
-                status: task.status,
-                coordinatorSession: task.coordinatorSession,
-                workerSession: task.workerSession,
-                workspace: workspaceLabel(task.workspace),
-                groupId: task.groupId ?? null,
-                goalId: task.provenance?.goal?.id ?? null,
-                admittedAt: task.provenance?.admittedAt ?? null,
-                createdAt: new Date(task.createdAt).toISOString(),
-                updatedAt: new Date(task.updatedAt).toISOString(),
-                endedAt: end.endedAt,
-                durationMs: end.durationMs,
-                sharedWorker: (workerTaskCounts.get(task.workerSession) ?? 0) > 1,
-                events
-            }
+            task: toDelegatedTaskEvidence(task, (workerTaskCounts.get(task.workerSession) ?? 0) > 1)
         };
     }
     return match ?? { status: "unresolved" };
+}
+
+/**
+Search retained delegated task metadata across coordinator checkpoints.
+No prompts, output, or worker handles are exposed.
+*/
+export function searchCoordinatorTasks(root: string, query: string, limit: number): readonly DelegatedTaskEvidence[] {
+    const { tasks, workerTaskCounts } = scanCoordinatorTaskRecords(root);
+    const words = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+    const matched = tasks.filter((task) => {
+        if (words.length === 0) return true;
+        const label = workspaceLabel(task.workspace) ?? "";
+        const haystack = `${task.taskId} ${task.role} ${task.targetAgent} ${task.status} ${label} ${task.workerSession} ${task.provenance?.goal?.id ?? ""}`.toLowerCase();
+        return words.every((word) => haystack.includes(word));
+    });
+    matched.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    return matched.slice(0, limit).map((task) => toDelegatedTaskEvidence(task, (workerTaskCounts.get(task.workerSession) ?? 0) > 1));
 }
 
 export interface CoordinatorJournalSummary {

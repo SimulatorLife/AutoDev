@@ -164,7 +164,10 @@ test("importHumanStudyResponses accepts the five-player fixture: 10 rows x 1 ite
     assert.equal(outcome.unchanged.length, 0);
 });
 
-test("P3\u{2019}s missing B-build ENJ item stays visible as an explicit null, not dropped", () => {
+const RIGHT_SINGLE_QUOTE = "\u{2019}";
+const MULTIPLICATION_SIGN = "\u{D7}";
+
+test(`P3${RIGHT_SINGLE_QUOTE}s missing B-build ENJ item stays visible as an explicit null, not dropped`, () => {
     const study = makeStudy();
     const outcome = importHumanStudyResponses(study, fivePlayerFixtureRows(study), makeManifest(), allowAllValidators());
     const p3B = outcome.accepted.find((response) => response.pseudonymousParticipantId === "p3" && response.build.id === "build-B");
@@ -184,7 +187,7 @@ test("re-importing the identical five-player export is idempotent: no new accept
     assert.equal(second.quarantined.length, 0);
 });
 
-test("P5 withdrawal recomputation reproduces the fixture\u{2019}s exact A/B means and complete-pair difference", () => {
+test(`P5 withdrawal recomputation reproduces the fixture${RIGHT_SINGLE_QUOTE}s exact A/B means and complete-pair difference`, () => {
     const study = makeStudy();
     const rows = fivePlayerFixtureRows(study);
     const outcome = importHumanStudyResponses(study, rows, makeManifest(), allowAllValidators());
@@ -310,7 +313,7 @@ test("trusted build, instrument-hash, episode, consent, exposure, timing, and wi
     }
 });
 
-test("importHumanStudyResponses quarantines an independent duplicate participant\u{D7}episode\u{D7}instrument submission", () => {
+test(`importHumanStudyResponses quarantines an independent duplicate participant${MULTIPLICATION_SIGN}episode${MULTIPLICATION_SIGN}instrument submission`, () => {
     const study = makeStudy();
     const base = makeRow(study, {
         participantId: "p1",

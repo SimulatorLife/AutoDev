@@ -299,6 +299,8 @@ function verifyGoalToolSchemas(tool: Tool, shortName: string, prefix: string): v
     }
 }
 
+const APP_ONLY_GOAL_TOOLS = new Set([GOAL_UI_CLAIM_TOOL, GOAL_CONTINUE_BRIDGE_TOOL, GOAL_ENROLLMENT_PROOF_TOOL]);
+
 function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidget: boolean): void {
     if (!tool.name.startsWith(prefix)) return;
     const shortName = tool.name.slice(prefix.length);
@@ -309,10 +311,7 @@ function verifyGoalToolMetadata(tool: Tool, prefix: string, hasContinuationWidge
     if ((expectedUi || shortName === GOAL_CONTINUE_TOOL) && !isDeepStrictEqual(tool._meta?.ui, expectedUi)) {
         throw new ApprovedMcpInventoryError("goal_ui_tool_metadata_mismatch", "Approved goal UI tool metadata is missing or invalid");
     }
-    if (
-        (shortName === GOAL_UI_CLAIM_TOOL || shortName === GOAL_CONTINUE_BRIDGE_TOOL || shortName === GOAL_ENROLLMENT_PROOF_TOOL) &&
-        !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })
-    ) {
+    if (APP_ONLY_GOAL_TOOLS.has(shortName) && !isDeepStrictEqual(tool._meta?.ui, { visibility: ["app"] })) {
         throw new ApprovedMcpInventoryError("goal_probe_claim_metadata_mismatch", "Approved goal app-only tool metadata is missing or invalid");
     }
     if (
@@ -1006,7 +1005,8 @@ const runSupergatewayProbeEntry = async (executable: string, configFile: string)
 };
 
 if (isEntryPoint(import.meta.url)) {
-    const [, , executable, configFile] = process.argv;
+    const executable = process.argv[2];
+    const configFile = process.argv[3];
     if (!executable || !configFile) throw new Error("Expected Supergateway executable and config");
     await runSupergatewayProbeEntry(executable, configFile);
 }

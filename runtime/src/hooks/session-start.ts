@@ -12,15 +12,16 @@ import {
     runRouterEnsure
 } from "@simulatorlife/autodev-runtime/platform";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
+import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import { repositoryRoot } from "./hook-roots.ts";
 import { reportNativeSession } from "./native-session.ts";
 
 export function runRepositoryBootstrapSync(cwd = process.cwd()): number {
+    const sourceRoot = resolveRuntimeSourceRoot(import.meta.dirname, process.env.AUTODEV_REPO_ROOT);
     const scriptCandidates = [
         path.join(process.env.HOME ?? homedir(), ".local", "bin", "autodev-bootstrap"),
-        path.join(repositoryRoot(), "scripts", "bootstrap-repo-exclusions.sh")
+        path.join(sourceRoot, "scripts", "bootstrap-repo-exclusions.sh")
     ];
     for (const script of scriptCandidates) {
         if (existsSync(script)) {

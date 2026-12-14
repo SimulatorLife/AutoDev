@@ -180,16 +180,21 @@ test("RuleSync's project projection installs every command for Claude Code, Copi
                 .map((entry) => entry.slice(0, -suffix.length))
                 .sort(compareText);
         // Every canonical command targets `*`, so each project target receives
-        // the whole catalog in its native command surface. Antigravity CLI has no
-        // command format, so Rulesync projects commands as skills.
+        // the whole catalog in its native command surface. Copilot (since
+        // Rulesync 47) and Antigravity CLI project commands as skills.
         assert.deepEqual(listed(".claude/commands", ".md"), codexCommandNames);
-        assert.deepEqual(listed(".github/prompts", ".prompt.md"), codexCommandNames);
+        assert.deepEqual(readdirSync(join(outputRoot, ".github", "skills")).sort(compareText), codexCommandNames);
         assert.deepEqual(readdirSync(join(outputRoot, ".agents", "skills")).sort(compareText), codexCommandNames);
-        for (const name of codexCommandNames)
+        for (const name of codexCommandNames) {
+            assert.ok(
+                readFileSync(join(outputRoot, ".github", "skills", name, "SKILL.md"), "utf8").startsWith(`---\nname: ${name}\ndescription:`),
+                `${name} must project as a named Copilot skill`
+            );
             assert.ok(
                 readFileSync(join(outputRoot, ".agents", "skills", name, "SKILL.md"), "utf8").startsWith(`---\nname: ${name}\ndescription:`),
                 `${name} must project as a named Antigravity skill`
             );
+        }
     } finally {
         rmSync(outputRoot, { recursive: true, force: true });
     }

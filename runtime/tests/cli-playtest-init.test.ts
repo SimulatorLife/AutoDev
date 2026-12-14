@@ -13,7 +13,7 @@ import {
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { editWorkspaceConfig } from "@simulatorlife/autodev-data/workspaces";
 
-import { checkPlaytestIntegration, dispatchPlaytestCommand, initPlaytestIntegration, writePlaytestHashes } from "../src/cli/playtest.ts";
+import { checkPlaytestIntegration, initPlaytestIntegration, writePlaytestHashes } from "../src/cli/playtest.ts";
 import {
     doesObservationSchemaHashMatch,
     observationSchemaHash,
@@ -124,7 +124,7 @@ function nonEmptyRegistry(): PlaytestMetricRegistryInput {
 
 test("init writes one inline playtest section into autodev.jsonc", () => {
     const { root } = checkout();
-    assert.equal(initPlaytestIntegration(root), 0);
+    assert.equal(initPlaytestIntegration(root).exitCode, 0);
     const document = parseJsoncObject(readFileSync(path.join(root, "autodev.jsonc"), "utf8"));
     assert.equal(document.schema, "autodev-workspace-config-v1");
     assert.deepEqual(Object.keys(document.playtest as object).toSorted(COLLATOR.compare), ["binding", "config", "observation", "rubric"]);
@@ -132,7 +132,7 @@ test("init writes one inline playtest section into autodev.jsonc", () => {
     assert.deepEqual(readdirSync(root), ["autodev.jsonc"]);
     // A second init is not destructive.
     write(root, "config", { ...read(root, "config"), scenarios: ["edited"] });
-    assert.equal(initPlaytestIntegration(root), 0);
+    assert.equal(initPlaytestIntegration(root).exitCode, 0);
     assert.deepEqual(read(root, "config").scenarios, ["edited"]);
 });
 
@@ -148,7 +148,7 @@ test("init preserves comments, other sections and existing playtest entries", ()
         ""
     ].join("\n");
     writeFileSync(path.join(root, "autodev.jsonc"), original, "utf8");
-    assert.equal(initPlaytestIntegration(root), 0);
+    assert.equal(initPlaytestIntegration(root).exitCode, 0);
     const text = readFileSync(path.join(root, "autodev.jsonc"), "utf8");
     assert.match(text, /^\/\/ Operator notes for this workspace\./u);
     assert.match(text, /\/\/ The run_script allowlist\./u);
@@ -160,7 +160,7 @@ test("init preserves comments, other sections and existing playtest entries", ()
 test("init refuses an autodev.jsonc that does not parse rather than overwriting it", () => {
     const { root } = checkout();
     writeFileSync(path.join(root, "autodev.jsonc"), "{ not jsonc", "utf8");
-    assert.equal(initPlaytestIntegration(root), 1);
+    assert.equal(initPlaytestIntegration(root).exitCode, 1);
     assert.equal(readFileSync(path.join(root, "autodev.jsonc"), "utf8"), "{ not jsonc");
 });
 
@@ -284,12 +284,7 @@ test("the schema digest ignores key order but changes with the declared schema",
     );
 });
 
-test("dispatch rejects an unknown subcommand and reports exit codes", () => {
-    const { root } = checkout();
-    assert.equal(dispatchPlaytestCommand("init", ["--checkout-root", root]), 0);
-    assert.equal(dispatchPlaytestCommand("check", ["--checkout-root", root]), 0);
-    assert.throws(() => dispatchPlaytestCommand("definitely-not-a-command", []), /unsupported playtest subcommand.*init, check, or conformance/u);
-});
+
 test("the benchmark's derived digests are checked, not trusted", () => {
     const { root } = checkout();
     initPlaytestIntegration(root);

@@ -473,10 +473,17 @@ test("every tool call that reads a SKILL.md counts once per skill it names", () 
 });
 
 test("a code point count treats a surrogate pair as one and an unpaired surrogate as one", () => {
-    const samples = ["", "plain", "😀", "a\u{D800}b", "\u{DC00}\u{1F600}", "trailing\u{D83D}", "e\u{301}"];
+    const HIGH_SURROGATE = "\u{D800}";
+    const LOW_SURROGATE = "\u{DC00}";
+    const GRINNING_EMOJI = "\u{1F600}";
+    const TRAILING_HIGH_SURROGATE = "\u{D83D}";
+    const COMBINING_ACUTE = "\u{301}";
+    const unpairedMiddle = `a${HIGH_SURROGATE}b`;
+    const combiningEAcute = `e${COMBINING_ACUTE}`;
+    const samples = ["", "plain", "😀", unpairedMiddle, `${LOW_SURROGATE}${GRINNING_EMOJI}`, `trailing${TRAILING_HIGH_SURROGATE}`, combiningEAcute];
     for (const sample of samples) assert.equal(countCodePoints(sample), Array.from(sample).length, sample);
-    assert.equal(countCodePoints("a\u{D800}b"), 3);
-    assert.equal(countCodePoints("e\u{301}"), 2, "not a grapheme count");
+    assert.equal(countCodePoints(unpairedMiddle), 3);
+    assert.equal(countCodePoints(combiningEAcute), 2, "not a grapheme count");
 });
 
 test("traceThread derives clientSurface from each thread session_meta originator without inheriting", () => {

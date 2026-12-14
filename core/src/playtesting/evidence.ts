@@ -314,9 +314,12 @@ review can be grounded in.
 */
 const HASH_LIKE_VALUE_PATTERN = /^(?:[a-f\d]{40}|[a-f\d]{64})$/iu;
 
+const COMBINING_DIACRITICAL_START = "\u{300}";
+const COMBINING_DIACRITICAL_END = "\u{36F}";
+
 function groundingWords(value: string): Set<string> {
     const normalized = Array.from(value.normalize("NFKD").toLowerCase())
-        .filter((character) => character < "\u{300}" || character > "\u{36F}")
+        .filter((character) => character < COMBINING_DIACRITICAL_START || character > COMBINING_DIACRITICAL_END)
         .join("");
     return new Set(normalized.split(GROUNDING_WORD_SEPARATOR).filter((word) => word.length >= 3 && !REVIEW_GROUNDING_STOP_WORDS.has(word)));
 }

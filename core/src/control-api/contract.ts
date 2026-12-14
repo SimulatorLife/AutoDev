@@ -160,12 +160,15 @@ v66: MCP tool inventory moves to canonical Incur `get-mcp-tool-inventory`,
 which delegates native role-scoped `tools/list` discovery to the installed
 gateway. The Console uses generated operation types behind its same-origin
 `/api/mcps/{name}/tools` boundary.
+v67: Unified free-form `search` operation resolves goals, sessions, tasks,
+workspaces, providers, models, roles, MCPs, skills, tools, prompts, and hooks
+from free-form input without caller-selected entity-type options.
 */
 export const CONTROL_API_CONTRACT_OPERATION_NAME = "get-control-api-contract";
 
 export const CONTROL_API_CONTRACT = {
     schema: "autodev-control-api-contract-v1",
-    version: 66
+    version: 67
 } as const;
 
 export const controlApiContractResponseSchema = z

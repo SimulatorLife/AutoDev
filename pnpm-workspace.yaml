@@ -11,9 +11,9 @@ catalog:
   "@opentelemetry/api": ^1.10.0
   "@opentelemetry/sdk-metrics": ^3.1.2
   "@opentelemetry/sdk-trace": ^3.1.2
-  "@types/node": ^26.6.11
+  "@types/node": ^26.6.12
   cockatiel: 4.0.0
-  playwright-core: 1.65.2
+  playwright-core: 1.66.0
   smol-toml: ^1.9.1
   typescript: 7.0.2
   typescript7: npm:typescript@7.0.2
@@ -39,7 +39,7 @@ allowBuilds:
   tldjs: true
   unrs-resolver: true
 patchedDependencies:
-  incur@0.11.0: patches/incur@0.11.0.patch
+  incur@0.12.1: patches/incur@0.12.1.patch
   "@ganglion/xacpx@0.24.10": patches/@ganglion__xacpx@0.24.10.patch
   "@jackwener/opencli@2.0.3": patches/@jackwener__opencli@2.0.3.patch
   supergateway@4.4.0: patches/supergateway@4.4.0.patch
@@ -68,4 +68,4 @@ overrides:
 skills:
   dirs: []
 minimumReleaseAgeExclude:
-  - "@types/node@26.6.11"
+  - "@types/node@26.6.12"

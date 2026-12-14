@@ -15,7 +15,7 @@ import test from "node:test";
 
 import { parseJsoncObject } from "@simulatorlife/autodev-data/files";
 
-import { dispatchPlaytestCommand } from "../src/cli/playtest.ts";
+import { scaffoldPlaytestIntegration } from "../src/cli/playtest.ts";
 import { runPlaytestConformance } from "../src/cli/playtest-conformance.ts";
 import { PLAYTESTS_SCAFFOLD_BODY_COUNT, scaffoldAdapterModule, scaffoldBinding } from "../src/cli/playtest-scaffold.ts";
 
@@ -30,8 +30,8 @@ function playtestSection(root: string): Record<string, Record<string, any>> {
     return parseJsoncObject(readFileSync(path.join(root, "autodev.jsonc"), "utf8")).playtest as Record<string, Record<string, any>>;
 }
 
-function scaffold(root: string, ...extra: string[]): number | Promise<number> {
-    return dispatchPlaytestCommand("init", ["--scaffold", MODULE, ...extra, "--checkout-root", root]);
+function scaffold(root: string, requestedFactory = "createGame"): number {
+    return scaffoldPlaytestIntegration(root, MODULE, requestedFactory).exitCode;
 }
 
 function checkout(): {
@@ -63,8 +63,8 @@ test("a scaffold is onboarded by one command, not three", () => {
 test("--scaffold writes code only to a path the operator passes, inside the checkout", () => {
     const fixture = checkout();
     try {
-        assert.equal(dispatchPlaytestCommand("init", ["--scaffold", "--checkout-root", fixture.root]), 1);
-        assert.equal(dispatchPlaytestCommand("init", ["--scaffold", "../outside.js", "--checkout-root", fixture.root]), 1);
+        assert.equal(scaffoldPlaytestIntegration(fixture.root, "").exitCode, 1);
+        assert.equal(scaffoldPlaytestIntegration(fixture.root, "../outside.js").exitCode, 1);
         assert.equal(existsSync(path.join(fixture.root, "autodev.jsonc")), false);
     } finally {
         fixture.cleanup();
@@ -122,7 +122,7 @@ test("a scaffold does not overwrite a game already implementing", () => {
 test("--factory names the export the binding looks for", () => {
     const fixture = checkout();
     try {
-        scaffold(fixture.root, "--factory", "makeGame");
+        scaffold(fixture.root, "makeGame");
         assert.equal(playtestSection(fixture.root).binding!.factory, "makeGame");
         const module = readFileSync(path.join(fixture.root, MODULE), "utf8");
         assert.match(module, /export function makeGame\(\)/u);
@@ -134,7 +134,7 @@ test("--factory names the export the binding looks for", () => {
 test("a factory name that is not an identifier falls back rather than writing broken code", () => {
     const fixture = checkout();
     try {
-        scaffold(fixture.root, "--factory", "not an identifier");
+        scaffold(fixture.root, "not an identifier");
         assert.equal(playtestSection(fixture.root).binding!.factory, "createGame");
     } finally {
         fixture.cleanup();

@@ -27,6 +27,8 @@ import {
     CONTROL_API_PLAYTESTING_READINESS_SCHEMA,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
+    CONTROL_API_SEARCH_OPERATION_NAME,
+    CONTROL_API_SEARCH_SCHEMA_ID,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
@@ -35,6 +37,12 @@ import {
     type ControlApiHooksAppliedResponse,
     type ControlApiHooksResponse,
     controlApiPlaytestingEpisodeDetailResponseSchema,
+    type ControlApiSearchResponse,
+    type ControlApiSearchResult,
+    exactSessionReference,
+    exactTaskId,
+    hasAllSearchWords,
+    isExactExecutionReference,
     isRecord,
     PENDING_NOT_APPLIED_EXPLANATION,
     PLAYTEST_LAUNCH_REQUEST_SCHEMA,
@@ -58,7 +66,9 @@ import {
     playtestVisualEpisodeRecordId,
     type ReconciliationView,
     recordPlaytestOwnerDecision,
-    selectPlaytestBatchReviews
+    searchWords,
+    selectPlaytestBatchReviews,
+    usageExecutionPath
 } from "@simulatorlife/autodev-core";
 
 import { CONTROL_API_PATHS } from "../src/lib/server/control-api.ts";
@@ -908,6 +918,89 @@ function sendOperationSuccess(response: ServerResponse, operation: string, data:
 
 function sendOperationFailure(response: ServerResponse, operation: string, code: string, message: string, status: number): void {
     sendJson(response, { ok: false, error: { code, message }, meta: { command: operation, duration: "0ms" } }, status);
+}
+
+function sendPostMethodNotAllowed(response: ServerResponse, operation: string): void {
+    sendOperationFailure(response, operation, "autodev_control_api_method_not_allowed", "This operation accepts POST only.", 405);
+}
+
+const PLAYTEST_RUN_OPERATION = "playtest.run";
+
+/**
+The canonical free-form `search` operation over the fixture's goals, delegated
+task, providers and workspace. Like the runtime operation it infers what the
+input is from the input alone: an exact goal or task id resolves to that
+execution's Usage page, and other words match the fixture's records.
+*/
+function fixtureSearch(rawQuery: string): ControlApiSearchResponse {
+    const query = rawQuery.trim();
+    const words = searchWords(query);
+    const exact = (id: string): "exact" | "text" => (id.toLowerCase() === query.toLowerCase() ? "exact" : "text");
+    const results: ControlApiSearchResult[] = [];
+    for (const goal of GOALS_FIXTURE.goals) {
+        if (!hasAllSearchWords(`${goal.id} ${goal.title} ${goal.status}`, words)) continue;
+        results.push({
+            kind: "goal",
+            id: goal.id,
+            title: goal.title,
+            detail: `Goal · ${goal.status} · ${goal.id}`,
+            consolePath: usageExecutionPath("goalId", goal.id),
+            matchType: exact(goal.id)
+        });
+    }
+    const taskId = exactTaskId(query);
+    const task = taskId === null ? null : fixtureTaskLookup(taskId);
+    if (task?.status === "resolved") {
+        results.push({
+            kind: "task",
+            id: task.task.taskId,
+            title: task.task.taskId,
+            detail: `Task · ${task.task.role} · ${task.task.status}`,
+            consolePath: usageExecutionPath("taskId", task.task.taskId),
+            matchType: "exact"
+        });
+    }
+    const sessionId = exactSessionReference(query);
+    if (isExactExecutionReference(query)) {
+        if (sessionId !== null && results.length === 0) {
+            results.push({
+                kind: "session",
+                id: sessionId,
+                title: sessionId,
+                detail: "Session · no retained evidence; Usage checks telemetry",
+                consolePath: usageExecutionPath("sessionId", sessionId),
+                matchType: "exact"
+            });
+        }
+    } else {
+        for (const provider of ["claude", "codex", "copilot"]) {
+            if (!hasAllSearchWords(`provider ${provider}`, words)) continue;
+            results.push({
+                kind: "provider",
+                id: provider,
+                title: provider,
+                detail: "Provider",
+                consolePath: `/providers/${provider}`,
+                matchType: exact(provider)
+            });
+        }
+        if (hasAllSearchWords(`workspace ${workspaceConfig.id}`, words)) {
+            results.push({
+                kind: "workspace",
+                id: workspaceConfig.id,
+                title: workspaceConfig.id,
+                detail: "Workspace",
+                consolePath: `/workspaces/${workspaceConfig.id}`,
+                matchType: exact(workspaceConfig.id)
+            });
+        }
+    }
+    return {
+        schema: CONTROL_API_SEARCH_SCHEMA_ID,
+        query,
+        results: results.sort((a, b) => (a.matchType === b.matchType ? 0 : a.matchType === "exact" ? -1 : 1)),
+        unavailableSources: []
+    };
 }
 
 /**
@@ -1849,8 +1942,9 @@ async function didHandleSyntheticAnalysisMutation(request: IncomingMessage, resp
 async function didHandleSyntheticComparisonMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     const operationPathname = operationPath("playtesting/decideComparison");
     if (url.pathname !== operationPathname) return false;
+    const comparisonOperation = "playtest.decideComparison";
     if (request.method !== "POST") {
-        sendOperationFailure(response, "playtest.decideComparison", "autodev_control_api_method_not_allowed", "This operation accepts POST only.", 405);
+        sendPostMethodNotAllowed(response, comparisonOperation);
         return true;
     }
 
@@ -1865,7 +1959,7 @@ async function didHandleSyntheticComparisonMutation(request: IncomingMessage, re
         typeof body.reason !== "string" ||
         body.reason.trim().length === 0
     ) {
-        sendOperationFailure(response, "playtest.decideComparison", "autodev_control_playtesting_invalid_request", "Invalid or stale decision.", 409);
+        sendOperationFailure(response, comparisonOperation, "autodev_control_playtesting_invalid_request", "Invalid or stale decision.", 409);
         return true;
     }
 
@@ -1877,11 +1971,11 @@ async function didHandleSyntheticComparisonMutation(request: IncomingMessage, re
             reason: body.reason
         });
     } catch {
-        sendOperationFailure(response, "playtest.decideComparison", "autodev_control_playtesting_decision_rejected", "Decision rejected.", 400);
+        sendOperationFailure(response, comparisonOperation, "autodev_control_playtesting_decision_rejected", "Decision rejected.", 400);
         return true;
     }
 
-    sendOperationSuccess(response, "playtest.decideComparison", { ...playtestingState.comparison });
+    sendOperationSuccess(response, comparisonOperation, { ...playtestingState.comparison });
     return true;
 }
 
@@ -1954,16 +2048,34 @@ on its own so the two launches cannot be confused for one another.
 function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request: IncomingMessage, response: ServerResponse): boolean {
     const limits = launch.limits;
     if (!isSyntheticVisualLaunchShapeValid(launch, limits)) {
-        sendOperationFailure(response, "playtest.run", "synthetic_visual_launch_invalid", "Synthetic visual launch request was invalid.", 400);
+        sendOperationFailure(
+            response,
+            PLAYTEST_RUN_OPERATION,
+            "synthetic_visual_launch_invalid",
+            "Synthetic visual launch request was invalid.",
+            400
+        );
         return true;
     }
     const requestedLimits = limits as Record<string, unknown>;
     if (!areSyntheticVisualLimitsWithinApproval(launch, requestedLimits)) {
-        sendOperationFailure(response, "playtest.run", "synthetic_visual_launch_out_of_bounds", "Synthetic visual budget exceeded the approved fixture limits.", 409);
+        sendOperationFailure(
+            response,
+            PLAYTEST_RUN_OPERATION,
+            "synthetic_visual_launch_out_of_bounds",
+            "Synthetic visual budget exceeded the approved fixture limits.",
+            409
+        );
         return true;
     }
     if (!playtestingState.isSyntheticVisualRunEnabled) {
-        sendOperationFailure(response, "playtest.run", "synthetic_visual_launch_refused", "Synthetic launch request captured; no browser or game was started.", 409);
+        sendOperationFailure(
+            response,
+            PLAYTEST_RUN_OPERATION,
+            "synthetic_visual_launch_refused",
+            "Synthetic launch request captured; no browser or game was started.",
+            409
+        );
         return true;
     }
     const launchIntentHash = createHash("sha256").update(JSON.stringify(launch)).digest("hex");
@@ -1974,14 +2086,14 @@ function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request
         if (priorIntent.launchIntentHash !== launchIntentHash) {
             sendOperationFailure(
                 response,
-                "playtest.run",
+                PLAYTEST_RUN_OPERATION,
                 "autodev_control_playtesting_request_id_conflict",
                 "This requestId is already bound to another payload.",
                 409
             );
             return true;
         }
-        sendOperationSuccess(response, "playtest.run", {
+        sendOperationSuccess(response, PLAYTEST_RUN_OPERATION, {
             batchId: priorIntent.batchId,
             assignmentCount: priorIntent.assignmentCount,
             assignmentIds: priorIntent.assignmentIds,
@@ -2039,14 +2151,14 @@ function didHandleSyntheticVisualLaunch(launch: Record<string, unknown>, request
         playtestingState.isFailNextRunAcknowledgement = false;
         sendOperationFailure(
             response,
-            "playtest.run",
+            PLAYTEST_RUN_OPERATION,
             "synthetic_ack_lost",
             "The fixture persisted the visual launch but lost its acknowledgement.",
             503
         );
         return true;
     }
-    sendOperationSuccess(response, "playtest.run", {
+    sendOperationSuccess(response, PLAYTEST_RUN_OPERATION, {
         batchId,
         assignmentCount: visualAssignments.length,
         assignmentIds: intent.assignmentIds,
@@ -2061,14 +2173,20 @@ async function didHandleSyntheticLaunchMutation(request: IncomingMessage, respon
     const operation = "playtesting/run";
     if (url.pathname !== operationPath(operation)) return false;
     if (request.method !== "POST") {
-        sendOperationFailure(response, "playtest.run", "autodev_control_api_method_not_allowed", "This operation accepts POST only.", 405);
+        sendPostMethodNotAllowed(response, PLAYTEST_RUN_OPERATION);
         return true;
     }
 
     const input = await readJsonBody(request);
     const launch = isRecord(input?.launchRequest) ? input.launchRequest : null;
     if (!launch) {
-        sendOperationFailure(response, "playtest.run", "autodev_control_invalid_operation_input", "A canonical launchRequest is required.", 400);
+        sendOperationFailure(
+            response,
+            PLAYTEST_RUN_OPERATION,
+            "autodev_control_invalid_operation_input",
+            "A canonical launchRequest is required.",
+            400
+        );
         return true;
     }
     if (launch.mode === FIXTURE_AUTONOMOUS_VISUAL_MODE) {
@@ -2076,7 +2194,13 @@ async function didHandleSyntheticLaunchMutation(request: IncomingMessage, respon
     }
     const runRequest = activeSyntheticRunRequest(launch);
     if (!runRequest) {
-        sendOperationFailure(response, "playtest.run", "autodev_control_invalid_operation_input", "The launchRequest is invalid for this fixture.", 400);
+        sendOperationFailure(
+            response,
+            PLAYTEST_RUN_OPERATION,
+            "autodev_control_invalid_operation_input",
+            "The launchRequest is invalid for this fixture.",
+            400
+        );
         return true;
     }
     const launchIntentHash = createHash("sha256").update(JSON.stringify(launch)).digest("hex");
@@ -2099,7 +2223,7 @@ async function didHandleSyntheticLaunchMutation(request: IncomingMessage, respon
         }
         const priorRun = syntheticRuns.get(priorIntent.batchId);
         if (priorRun) completeSyntheticRunIfReady(priorRun);
-        sendOperationSuccess(response, "playtest.run", {
+        sendOperationSuccess(response, PLAYTEST_RUN_OPERATION, {
             batchId: priorIntent.batchId,
             assignmentCount: priorIntent.assignmentCount,
             assignmentIds: priorIntent.assignmentIds,
@@ -2187,14 +2311,14 @@ async function didHandleSyntheticLaunchMutation(request: IncomingMessage, respon
         playtestingState.isFailNextRunAcknowledgement = false;
         sendOperationFailure(
             response,
-            "playtest.run",
+            PLAYTEST_RUN_OPERATION,
             "synthetic_ack_lost",
             "The fixture persisted the launch but lost its acknowledgement.",
             503
         );
         return true;
     }
-    sendOperationSuccess(response, "playtest.run", {
+    sendOperationSuccess(response, PLAYTEST_RUN_OPERATION, {
         batchId,
         assignmentCount: runRequest.assignments.length,
         assignmentIds: runRequest.assignments.map((assignment) => assignment.assignmentId),
@@ -2209,15 +2333,21 @@ async function didHandleSyntheticCancellationMutation(request: IncomingMessage, 
     const operation = "playtesting/cancel";
     if (url.pathname !== operationPath(operation)) return false;
     if (request.method !== "POST") {
-        sendOperationFailure(response, "playtest.cancel", "autodev_control_api_method_not_allowed", "This operation accepts POST only.", 405);
+        sendPostMethodNotAllowed(response, "playtest.cancel");
         return true;
     }
 
     const body = await readJsonBody(request);
     const batchId = typeof body?.batchId === "string" ? body.batchId : "";
     const run = syntheticRuns.get(batchId);
-    if (!body || body.workspaceId !== WORKSPACE_ID || !run || run.status !== "running") {
-        sendOperationFailure(response, "playtest.cancel", "autodev_control_playtesting_invalid_request", "The active run could not be cancelled.", 409);
+    if (!body || !run || body.workspaceId !== WORKSPACE_ID || run.status !== "running") {
+        sendOperationFailure(
+            response,
+            "playtest.cancel",
+            "autodev_control_playtesting_invalid_request",
+            "The active run could not be cancelled.",
+            409
+        );
         return true;
     }
 
@@ -2228,11 +2358,13 @@ async function didHandleSyntheticCancellationMutation(request: IncomingMessage, 
 }
 
 async function didHandleSyntheticRunOperations(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    return Boolean((await didHandleSyntheticComparisonMutation(request, response, url)) ||
+    return Boolean(
+        (await didHandleSyntheticComparisonMutation(request, response, url)) ||
         (await didHandleSyntheticLaunchMutation(request, response, url)) ||
         (await didHandleSyntheticCancellationMutation(request, response, url)) ||
         (await didRespondSyntheticRunLookupOperation(request, response, url)) ||
-        (await didRespondSyntheticRunWaitOperation(request, response, url)));
+        (await didRespondSyntheticRunWaitOperation(request, response, url))
+    );
 }
 
 function syntheticModeReadiness(isApproved: boolean, runnableAssignmentCount: number) {
@@ -2508,8 +2640,9 @@ function syntheticRunResult(batchId: string, run: SyntheticRun): Record<string, 
 async function didRespondSyntheticRunWaitOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     const operation = "playtesting/wait";
     if (url.pathname !== operationPath(operation)) return false;
+    const waitOperation = "playtest.wait";
     if (request.method !== "POST") {
-        sendOperationFailure(response, "playtest.wait", "autodev_control_api_method_not_allowed", "This operation accepts POST only.", 405);
+        sendPostMethodNotAllowed(response, waitOperation);
         return true;
     }
 
@@ -2517,17 +2650,23 @@ async function didRespondSyntheticRunWaitOperation(request: IncomingMessage, res
     const batchId = typeof body?.batchId === "string" ? body.batchId : "";
     const waitMs = body?.waitMs;
     const run = syntheticRuns.get(batchId);
-    if (!body || body.workspaceId !== WORKSPACE_ID || !batchId || !Number.isSafeInteger(waitMs) || (waitMs as number) < 0) {
-        sendOperationFailure(response, "playtest.wait", "autodev_control_invalid_operation_input", "A workspace, batch id, and nonnegative waitMs are required.", 400);
+    if (!body || !batchId || body.workspaceId !== WORKSPACE_ID || !Number.isSafeInteger(waitMs) || (waitMs as number) < 0) {
+        sendOperationFailure(
+            response,
+            waitOperation,
+            "autodev_control_invalid_operation_input",
+            "A workspace, batch id, and nonnegative waitMs are required.",
+            400
+        );
         return true;
     }
     if (!run) {
-        sendOperationFailure(response, "playtest.wait", "autodev_control_playtesting_run_not_found", "The run was not found.", 404);
+        sendOperationFailure(response, waitOperation, "autodev_control_playtesting_run_not_found", "The run was not found.", 404);
         return true;
     }
 
     completeSyntheticRunIfReady(run);
-    sendOperationSuccess(response, "playtest.wait", {
+    sendOperationSuccess(response, waitOperation, {
         batchId,
         status: run.status,
         cancellationReason: run.status === "cancelled" ? "cancelled" : null,
@@ -2543,15 +2682,22 @@ The fixture's answer to a request lookup.
 async function didRespondSyntheticRunLookupOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     const operation = "playtesting/lookupRequest";
     if (url.pathname !== operationPath(operation)) return false;
+    const lookupOperation = "playtest.lookupRequest";
     if (request.method !== "POST") {
-        sendOperationFailure(response, "playtest.lookupRequest", "autodev_control_api_method_not_allowed", "This operation accepts POST only.", 405);
+        sendPostMethodNotAllowed(response, lookupOperation);
         return true;
     }
 
     const body = await readJsonBody(request);
     const requestId = typeof body?.requestId === "string" ? body.requestId : "";
-    if (!body || body.workspaceId !== WORKSPACE_ID || !requestId) {
-        sendOperationFailure(response, "playtest.lookupRequest", "autodev_control_invalid_operation_input", "A workspace and original requestId are required.", 400);
+    if (!body || !requestId || body.workspaceId !== WORKSPACE_ID) {
+        sendOperationFailure(
+            response,
+            lookupOperation,
+            "autodev_control_invalid_operation_input",
+            "A workspace and original requestId are required.",
+            400
+        );
         return true;
     }
 
@@ -2561,7 +2707,7 @@ async function didRespondSyntheticRunLookupOperation(request: IncomingMessage, r
     const transientNotFound = playtestingState.isFailNextRunLookup;
     if (transientNotFound) playtestingState.isFailNextRunLookup = false;
     if (!intent || transientNotFound) {
-        sendOperationSuccess(response, "playtest.lookupRequest", {
+        sendOperationSuccess(response, lookupOperation, {
             requestId,
             state: "not-found",
             batchId: null,
@@ -2576,7 +2722,7 @@ async function didRespondSyntheticRunLookupOperation(request: IncomingMessage, r
 
     const run = syntheticRuns.get(intent.batchId);
     if (run) completeSyntheticRunIfReady(run);
-    sendOperationSuccess(response, "playtest.lookupRequest", {
+    sendOperationSuccess(response, lookupOperation, {
         requestId,
         state: run ? "accepted" : "pending",
         batchId: intent.batchId,
@@ -2637,8 +2783,6 @@ async function didRespondSyntheticActiveRunsOperation(request: IncomingMessage, 
     return true;
 }
 
-
-
 function didRespondSyntheticReadDataReadinessOperation(response: ServerResponse, url: URL): boolean {
     if (url.pathname !== operationPath("playtesting/readDataReadiness")) return false;
     const workspaceId = url.searchParams.get("workspaceId");
@@ -2676,11 +2820,7 @@ function didRespondSyntheticReadDataReadinessOperation(response: ServerResponse,
     return true;
 }
 
-async function didRespondSyntheticInitializeDataOperation(
-    request: IncomingMessage,
-    response: ServerResponse,
-    url: URL
-): Promise<boolean> {
+async function didRespondSyntheticInitializeDataOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     if (url.pathname !== operationPath("playtesting/initializeData")) return false;
     if (request.method !== "POST") {
         response.writeHead(405).end();
@@ -2689,13 +2829,7 @@ async function didRespondSyntheticInitializeDataOperation(
     const body = await readJsonBody(request);
     const workspaceId = body?.workspaceId;
     if (typeof workspaceId !== "string" || workspaceId.length === 0) {
-        sendOperationFailure(
-            response,
-            "playtest.initializeData",
-            "autodev_control_invalid_operation_input",
-            "A valid workspaceId is required.",
-            400
-        );
+        sendOperationFailure(response, "playtest.initializeData", "autodev_control_invalid_operation_input", "A valid workspaceId is required.", 400);
         return true;
     }
     if (workspaceId !== WORKSPACE_ID) {
@@ -2749,7 +2883,7 @@ function syntheticEpisodeDetail(episodeId: string) {
 async function didRespondSyntheticFindingsOperation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
     if (url.pathname !== operationPath("playtesting/findings")) return false;
     if (request.method !== "POST") {
-        sendOperationFailure(response, "playtest.findings", "autodev_control_api_method_not_allowed", "This operation accepts POST only.", 405);
+        sendPostMethodNotAllowed(response, "playtest.findings");
         return true;
     }
 
@@ -2764,8 +2898,8 @@ async function didRespondSyntheticFindingsOperation(request: IncomingMessage, re
         return true;
     }
 
-    const findingId = typeof body?.findingId === "string" ? body.findingId : null;
-    const rows = findingId === null || findingId === finding.findingId ? [finding] : [];
+    const requestedFindingId = typeof body?.findingId === "string" ? body.findingId : null;
+    const rows = requestedFindingId === null || requestedFindingId === finding.findingId ? [finding] : [];
     sendOperationSuccess(response, "playtest.findings", page("findings", rows, rows.length));
     return true;
 }
@@ -2811,11 +2945,12 @@ function didRespondSyntheticEpisodeDetailOperation(response: ServerResponse, url
     if (url.pathname !== operationPath("playtesting/readEpisode")) return false;
     const workspaceId = url.searchParams.get("workspaceId") ?? WORKSPACE_ID;
     if (workspaceId !== WORKSPACE_ID) return false;
+    const readEpisodeOperation = "playtest.readEpisode";
 
     if (playtestingState.isSyntheticReadinessUnavailable) {
         sendOperationFailure(
             response,
-            "playtest.readEpisode",
+            readEpisodeOperation,
             "autodev_control_playtesting_source_unavailable",
             "The Playtesting Data source could not initialize its schema. An operator can retry initialization.",
             503
@@ -2825,7 +2960,7 @@ function didRespondSyntheticEpisodeDetailOperation(response: ServerResponse, url
     if (playtestingState.syntheticReadinessPollCount < playtestingState.syntheticReadinessPendingPolls) {
         sendOperationFailure(
             response,
-            "playtest.readEpisode",
+            readEpisodeOperation,
             "autodev_control_playtesting_source_initializing",
             "Playtesting Data is initializing. This page will load automatically when the Data schema is ready.",
             503
@@ -2835,21 +2970,21 @@ function didRespondSyntheticEpisodeDetailOperation(response: ServerResponse, url
 
     const episodeId = url.searchParams.get("episodeId");
     if (!episodeId || episodeId.length > 256) {
-        sendOperationFailure(response, "playtest.readEpisode", "autodev_control_invalid_operation_input", "A valid episodeId is required.", 400);
+        sendOperationFailure(response, readEpisodeOperation, "autodev_control_invalid_operation_input", "A valid episodeId is required.", 400);
         return true;
     }
     const detail = syntheticEpisodeDetail(episodeId);
     if (detail === null) {
         sendOperationFailure(
             response,
-            "playtest.readEpisode",
+            readEpisodeOperation,
             "autodev_control_playtesting_episode_not_found",
             "The requested episode was not found.",
             404
         );
         return true;
     }
-    sendOperationSuccess(response, "playtest.readEpisode", detail);
+    sendOperationSuccess(response, readEpisodeOperation, detail);
     return true;
 }
 /**
@@ -2857,12 +2992,12 @@ The fixture's answer to the canonical readWindow operation.
 */
 function didRespondSyntheticReadWindowOperation(response: ServerResponse, url: URL): boolean {
     if (url.pathname !== operationPath("playtesting/readWindow")) return false;
-    const operation = "playtest.readWindow";
     const workspaceId = url.searchParams.get("workspaceId") ?? WORKSPACE_ID;
     if (workspaceId !== WORKSPACE_ID) {
         response.writeHead(404).end();
         return true;
     }
+    const operation = "playtest.readWindow";
 
     const episodeId = url.searchParams.get("episodeId");
     const artifactId = url.searchParams.get("artifactId");
@@ -2874,8 +3009,8 @@ function didRespondSyntheticReadWindowOperation(response: ServerResponse, url: U
     const maxBytes = maxBytesValue === null ? undefined : Number(maxBytesValue);
     if (
         !episodeId ||
-        episodeId.length > 256 ||
         !artifactId ||
+        episodeId.length > 256 ||
         artifactId.length > 256 ||
         !Number.isSafeInteger(fromStep) ||
         fromStep < 0 ||
@@ -2894,11 +3029,11 @@ function didRespondSyntheticReadWindowOperation(response: ServerResponse, url: U
     }
 
     const record = syntheticEpisodeFor(episodeId);
-    const isVisualTrace = episodeId === VISUAL_EPISODE_ID && artifactId === VISUAL_TRACE_ID;
     if (!record) {
         sendOperationFailure(response, operation, "autodev_control_playtesting_episode_not_found", "The requested episode was not found.", 404);
         return true;
     }
+    const isVisualTrace = episodeId === VISUAL_EPISODE_ID && artifactId === VISUAL_TRACE_ID;
     if (artifactId !== TRACE_ID && !isVisualTrace) {
         sendOperationFailure(
             response,
@@ -5416,10 +5551,11 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         (await didHandleGithubMutations(request, response, url)) ||
         didHandleFixtureCatalogRoutes(request, response, url) ||
         (await didRespondSyntheticCapabilitiesOperation(request, response, url)) ||
-        (await didRespondSyntheticActiveRunsOperation(request, response, url))
+        (await didRespondSyntheticActiveRunsOperation(request, response, url)) ||
+        (await didRespondSyntheticInitializeDataOperation(request, response, url)) ||
+        (await didRespondSyntheticFindingsOperation(request, response, url))
     )
         return;
-    if ((await didRespondSyntheticInitializeDataOperation(request, response, url)) || (await didRespondSyntheticFindingsOperation(request, response, url))) return;
     if (request.method !== "GET") {
         response.writeHead(405).end();
         return;
@@ -5435,6 +5571,10 @@ const server = createServer(async (request: IncomingMessage, response: ServerRes
         return;
     if (url.pathname === operationPath("get-chatgpt-goal-status")) {
         sendOperationSuccess(response, "get-chatgpt-goal-status", GOALS_FIXTURE);
+        return;
+    }
+    if (url.pathname === operationPath(CONTROL_API_SEARCH_OPERATION_NAME)) {
+        sendOperationSuccess(response, CONTROL_API_SEARCH_OPERATION_NAME, fixtureSearch(url.searchParams.get("query") ?? ""));
         return;
     }
     if (url.pathname === operationPath("list-workspace-catalog")) {

@@ -4,32 +4,13 @@ import test from "node:test";
 import { runMain } from "@simulatorlife/autodev-runtime/cli";
 
 /**
-What a caller is told when they get a command wrong.
-
-These paths are the CLI's most-used failure modes and used to be its least
-informative. Every family declared its accepted values twice -- once as a
-TypeScript union, once as a chain of `!==` comparisons in the dispatcher --
-and the hand-typed `--help` string spelled them a third time. Nothing tied
-the three together, which is why the messages could only ever name the value
-the caller got wrong: the lists were already written down, three times, and
-none of them reached the message.
-*/
-
-/**
-The rejection's message, without the `Error: ` prefix `String` prepends.
-*/
-function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
-
-/**
-Runs `runMain` with the CLI's own argument separator and returns stdout.
+Capture the generated Incur CLI help.
 */
 async function capture(argv: string[]): Promise<string> {
     const output: string[] = [];
     const originalWrite = process.stdout.write;
     process.stdout.write = ((chunk: string | Uint8Array) => {
-        output.push(String(chunk).trimEnd());
+        output.push(String(chunk));
         return true;
     }) as typeof process.stdout.write;
     try {
@@ -37,187 +18,28 @@ async function capture(argv: string[]): Promise<string> {
     } finally {
         process.stdout.write = originalWrite;
     }
-    return output.join("\n");
+    return output.join("");
 }
 
 /**
-The `--help` rows, as `command -> advertised subcommands`.
-
-Parsed by indentation rather than a pattern: the rows are exactly two spaces
-deep, and a regex over them trips `security/detect-unsafe-regex` for no gain.
+Parse the command names from Incur's top-level help rows.
 */
-function advertisedCommands(help: string): Map<string, string[]> {
-    const rows = new Map<string, string[]>();
+function commandNames(help: string): Set<string> {
+    const names = new Set<string>();
     for (const line of help.split("\n")) {
-        if (!line.startsWith("  ") || line.startsWith(" ".repeat(3))) continue;
-        const parts = line.trim().split(" ");
-        const name = parts.at(0);
-        if (name === undefined) continue;
-        const choices = parts.slice(1).join(" ");
-        rows.set(name, choices.length > 0 ? choices.split("|") : []);
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const name = trimmed.split(/\s+/u, 1)[0];
+        if (name !== undefined) names.add(name);
     }
-    return rows;
+    return names;
 }
 
-/**
-Backends that satisfy every family, so dispatch is reached without side effects.
-*/
-const STUBS = {
-    router: {
-        run: () => 0,
-        ensure: () => 0,
-        rollback: () => Promise.resolve({ activeGenerationId: "a", retiringGenerationId: null })
-    },
-    repo: { bootstrap: () => 0 },
-    playtest: { init: () => 0, check: () => 0, conformance: () => 0 },
-    install: { install: () => 0 },
-    gateway: {
-        checkTasks: () => Promise.resolve([]),
-        checkTools: () => Promise.resolve([]),
-        checkXacpx: () => Promise.resolve([])
-    },
-    lease: {
-        location: "/tmp/run",
-        list: () => [],
-        release: () => ({ released: true, reason: "released" })
-    }
-};
+test("root help is generated from the canonical Incur command groups", async () => {
+    const help = await capture(["--help"]);
+    const names = commandNames(help);
 
-/**
-The rejection a family gives when it is invoked without a value.
-
-A family that selects on a value answers with the values it accepts, so this
-is the message a value is rejected with when the dispatcher never saw it: the
-family answered as if it had been called bare.
-*/
-function bareRejection(command: string): string {
-    try {
-        runMain([command], STUBS);
-    } catch (error: unknown) {
-        return messageOf(error);
-    }
-    throw new Error(`${command} accepted a missing subcommand`);
-}
-
-test("a command invoked without its subcommand names the values it accepts", () => {
-    // The most likely mistake a caller makes, and the one the CLI answered worst.
-    // Five of the six families were reachable with their subcommand omitted, and
-    // each fell past its own dispatch to a top-level catch-all that reported it as
-    // "not implemented in this migration slice" -- false for every command it
-    // named, because `--help` listed them all -- then told the caller to "complete
-    // the owning subsystem migration", which is not something a caller can do.
-    for (const [command, label, expected] of [
-        ["config", "config subcommand", "show, init, set, validate, or import"],
-        ["workspaces", "workspaces subcommand", "discover or scripts"],
-        ["render", "render target", "contract or mcp"],
-        ["router", "router command", "run, ensure, or rollback"],
-        ["repo", "repo subcommand", "bootstrap"],
-        ["playtest", "playtest subcommand", "init, check, or conformance"],
-        ["lease", "lease subcommand", "list or release"],
-        ["gateway", "gateway command", "check-tasks, check-tools, check-xacpx, or goal-tabs"],
-        ["xacpx", "xacpx recovery command", "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline"]
-    ] as const) {
-        assert.throws(
-            () => runMain([command], STUBS),
-            (error: unknown) => {
-                const message = messageOf(error);
-                assert.doesNotMatch(message, /migration slice|owning subsystem/u, `${command} is still reported as an unfinished migration`);
-                assert.equal(message, `${label} requires one of: ${expected}`);
-                return true;
-            },
-            `${command} accepted a missing subcommand`
-        );
-    }
-});
-
-test("an unusable value reports what was accepted, not just what was typed", () => {
-    for (const [command, label] of [
-        ["config", "config subcommand"],
-        ["workspaces", "workspaces subcommand"],
-        ["render", "render target"],
-        ["router", "router command"],
-        ["repo", "repo subcommand"],
-        ["playtest", "playtest subcommand"],
-        ["lease", "lease subcommand"],
-        ["gateway", "gateway command"],
-        ["xacpx", "xacpx recovery command"]
-    ] as const) {
-        assert.throws(
-            () => runMain([command, "definitely-not-a-command"], STUBS),
-            (error: unknown) => {
-                const message = messageOf(error);
-                assert.equal(message, `unsupported ${label}: definitely-not-a-command (expected one of: ${acceptedList(command)})`);
-                // The old wording buried the failure behind an implementation placeholder.
-                assert.doesNotMatch(message, /\(missing\)/u);
-                return true;
-            },
-            `${command} accepted an invented value`
-        );
-    }
-});
-
-/**
-The values each command family accepts, spelled the way the CLI prints them.
-*/
-function acceptedList(command: string): string {
-    switch (command) {
-        case "config": {
-            return "show, init, set, validate, or import";
-        }
-        case "workspaces": {
-            return "discover or scripts";
-        }
-        case "render": {
-            return "contract or mcp";
-        }
-        case "router": {
-            return "run, ensure, or rollback";
-        }
-        case "repo": {
-            return "bootstrap";
-        }
-        case "playtest": {
-            return "init, check, or conformance";
-        }
-        case "lease": {
-            return "list or release";
-        }
-        case "gateway": {
-            return "check-tasks, check-tools, check-xacpx, or goal-tabs";
-        }
-        case "xacpx": {
-            return "list, inspect, reconcile, inspect-live, reconcile-live, inspect-offline, or reconcile-offline";
-        }
-        default: {
-            throw new Error(`no accepted list for ${command}`);
-        }
-    }
-}
-
-test("an unknown command lists the families instead of blaming a migration", () => {
-    assert.throws(
-        () => runMain(["definitely-not-a-command"], STUBS),
-        (error: unknown) => {
-            assert.equal(
-                messageOf(error),
-                "unsupported command: definitely-not-a-command (expected one of: check, operations, config, workspaces, render, router, repo, qualify, playtest, install, lease, gateway, or xacpx)"
-            );
-            return true;
-        }
-    );
-});
-
-test("help advertises exactly what each command accepts", async () => {
-    // The help text was a hand-typed literal repeating the subcommands a third
-    // time, with nothing tying it to the validators -- which is how `render` could
-    // be listed here while the catch-all called it unimplemented. This asserts
-    // the link through the real dispatch path: a value the help shows must not be
-    // rejected as unsupported, and a value it does not show must be.
-    const help = await capture(["--", "--help"]);
-    const rows = advertisedCommands(help);
-    assert.deepEqual(rows.get("workspaces"), ["discover", "scripts"]);
-    assert.match(help, /Catalog mutations require the revision returned by its read operation/u);
-    assert.deepEqual(rows.keys().toArray(), [
+    for (const command of [
         "check",
         "operations",
         "config",
@@ -231,196 +53,29 @@ test("help advertises exactly what each command accepts", async () => {
         "lease",
         "gateway",
         "xacpx"
-    ]);
-
-    for (const [command, choices] of rows) {
-        // The rejection the family gives when it is called bare: the values it
-        // accepts. A value that is rejected with that same message was ignored.
-        const bare = choices.length > 0 ? bareRejection(command) : null;
-        for (const choice of choices) {
-            let failure: unknown;
-            try {
-                await runMain([command, choice], STUBS);
-            } catch (error: unknown) {
-                failure = error;
-            }
-            if (failure === undefined) continue;
-            const message = messageOf(failure);
-            // A value the help shows must be a value the family accepts: it is
-            // never an unsupported value, and it is never ignored in favour of the
-            // family's own list of values.
-            //
-            // A nested command such as `gateway goal-tabs` may ask for a further choice.
-            // That rejection names the family it belongs to, not the value reached
-            // through it, and it is not a rejection of the value the help advertised.
-            assert.doesNotMatch(message, /unsupported /u, `--help advertises '${command} ${choice}' but dispatch rejects it as unsupported`);
-            assert.notEqual(message, bare, `--help advertises '${command} ${choice}' but dispatch ignored it`);
-        }
-        // A value the help does not show is still a rejection -- but only for a
-        // family that selects on one. `check` and `install` take no subcommand, and
-        // `install` forwards its arguments, so neither has a set to be outside of.
-        if (choices.length > 0)
-            assert.throws(
-                () => runMain([command, "not-advertised"], STUBS),
-                /unsupported |requires one of/u,
-                `${command} accepted an unadvertised value`
-            );
+    ]) {
+        assert.ok(names.has(command), `Incur root help includes the ${command} command group`);
     }
+
+    assert.doesNotMatch(help, /Render target arguments|Lease arguments|Consumer config arguments/u);
 });
 
-test("help shows required and optional arguments for every render target", async () => {
-    const help = await capture(["--", "--help"]);
-    for (const [target, required, optional] of [
-        ["contract", "--output <file>", "[--subagents-dir <dir>] [--root-config <file>] [--contract <file>] [--check]"],
-        ["mcp", "--mcp-source <toml> --output <file>", "[--check]"]
-    ] as const) {
-        assert.ok(help.includes(`    ${target} ${required}\n      ${optional}`), `help omits ${target} arguments`);
-    }
-    assert.match(help, /Defaults \(checkout-relative\): --subagents-dir \.rulesync\/subagents,[\s\S]*--contract config\/execution-contract\.json\./u);
-    assert.match(help, /--mcp-source expects Codex TOML generated from the RuleSync MCP catalog/u);
+test("runtime operation help is generated from the canonical operation tree", async () => {
+    const help = await capture(["operations", "--help"]);
+    const names = commandNames(help);
+
+    assert.ok(names.has("get-runtime-status"));
+    assert.ok(names.has("get-control-api-contract"));
+    assert.ok(names.has("playtest"));
 });
 
-test("retired gateway subcommands are absent from help and dispatch", async () => {
-    const help = await capture(["--", "--help"]);
-    assert.doesNotMatch(help, /gateway[^\n]*external/u);
-    assert.doesNotMatch(help, /gateway[^\n]*goals/u);
-    assert.doesNotMatch(help, /external (?:list|admit|revoke)/u);
-    assert.throws(() => runMain(["gateway", "external", "list"], STUBS), /unsupported gateway command: external/u);
-    assert.throws(() => runMain(["gateway", "goals", "status"], STUBS), /unsupported gateway command: goals/u);
-});
+test("host workflow help exposes typed commands and options from Incur definitions", async () => {
+    const configHelp = await capture(["config", "--help"]);
+    const routerHelp = await capture(["router", "--help"]);
+    const gatewayHelp = await capture(["gateway", "--help"]);
 
-test("gateway task check fails for absent or unqualified surfaces", async () => {
-    for (const [roles, expected] of [
-        [[], 1],
-        [
-            [
-                {
-                    role: "orchestrator",
-                    surface: "combined" as const,
-                    status: "method-not-found" as const
-                }
-            ],
-            1
-        ],
-        [
-            [
-                {
-                    role: "orchestrator",
-                    surface: "combined" as const,
-                    status: "ok" as const
-                }
-            ],
-            0
-        ],
-        [
-            [
-                {
-                    role: "orchestrator",
-                    surface: "combined" as const,
-                    status: "not-advertised" as const
-                },
-                {
-                    role: "orchestrator",
-                    surface: "local-commands" as const,
-                    status: "ok" as const
-                }
-            ],
-            1
-        ]
-    ] as const) {
-        const output: string[] = [];
-        const originalWrite = process.stdout.write;
-        process.stdout.write = ((chunk: string | Uint8Array) => {
-            output.push(String(chunk));
-            return true;
-        }) as typeof process.stdout.write;
-        try {
-            assert.equal(
-                await runMain(["gateway", "check-tasks"], {
-                    gateway: {
-                        ...STUBS.gateway,
-                        checkTasks: () => Promise.resolve(roles)
-                    }
-                }),
-                expected
-            );
-            assert.deepEqual(JSON.parse(output.join("")), {
-                ok: expected === 0,
-                roles
-            });
-        } finally {
-            process.stdout.write = originalWrite;
-        }
-    }
-    assert.throws(() => runMain(["gateway", "check-tasks", "extra"], STUBS), /do not accept positional arguments/u);
-});
-
-test("gateway tool check reports incomplete and complete live inventories", async () => {
-    for (const status of ["delegation-unavailable", "contract-mismatch", "ok"] as const) {
-        const roles = [
-            {
-                role: "orchestrator",
-                status,
-                expectedTools: ["filesystem__read_text_file"],
-                actualTools: ["filesystem__read_text_file"],
-                missingTools: [],
-                unexpectedTools: [],
-                unpublishedContractServers: status === "delegation-unavailable" ? ["xacpx"] : [],
-                missingDelegationTools: status === "delegation-unavailable" ? ["delegate_request"] : [],
-                ...(status === "contract-mismatch" && { reason: "MCP resource content does not match the approved static UI" })
-            }
-        ];
-        const output: string[] = [];
-        const originalWrite = process.stdout.write;
-        process.stdout.write = ((chunk: string | Uint8Array) => {
-            output.push(String(chunk));
-            return true;
-        }) as typeof process.stdout.write;
-        try {
-            assert.equal(
-                await runMain(["gateway", "check-tools"], {
-                    gateway: {
-                        ...STUBS.gateway,
-                        checkTools: () => Promise.resolve(roles)
-                    }
-                }),
-                status === "ok" ? 0 : 1
-            );
-            assert.deepEqual(JSON.parse(output.join("")), {
-                ok: status === "ok",
-                roles
-            });
-        } finally {
-            process.stdout.write = originalWrite;
-        }
-    }
-});
-
-test("gateway scoped XACPX check reports actual qualification rather than discovery", async () => {
-    for (const status of ["scoped-call-failed", "unexpected-task-list", "ok"] as const) {
-        const roles = [{ role: "orchestrator", status }];
-        const output: string[] = [];
-        const originalWrite = process.stdout.write;
-        process.stdout.write = ((chunk: string | Uint8Array) => {
-            output.push(String(chunk));
-            return true;
-        }) as typeof process.stdout.write;
-        try {
-            assert.equal(
-                await runMain(["gateway", "check-xacpx"], {
-                    gateway: {
-                        ...STUBS.gateway,
-                        checkXacpx: () => Promise.resolve(roles)
-                    }
-                }),
-                status === "ok" ? 0 : 1
-            );
-            assert.deepEqual(JSON.parse(output.join("")), {
-                ok: status === "ok",
-                roles
-            });
-        } finally {
-            process.stdout.write = originalWrite;
-        }
-    }
+    assert.ok(commandNames(configHelp).has("show"));
+    assert.ok(commandNames(configHelp).has("import"));
+    assert.ok(commandNames(routerHelp).has("rollback"));
+    assert.ok(commandNames(gatewayHelp).has("check-tasks"));
 });

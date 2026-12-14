@@ -127,6 +127,7 @@ export {
     CHATGPT_GOALS_SCHEMA_ID,
     CHATGPT_TUNNEL_SCHEMA_ID,
     type ChatgptGoalBrowserRecoveryView,
+    chatgptGoalBrowserTabViewSchema,
     type ChatgptGoalBrowserTabView,
     type ChatgptGoalCheckOutcomeView,
     type ChatgptGoalCheckpointView,

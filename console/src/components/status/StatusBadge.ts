@@ -118,10 +118,12 @@ the dash is never a bare shape, and `data-not-observed` marks it for tests
 and tooling. Use `NOT_OBSERVED_LABEL` only where a plain string is required
 (a `<select>` option, an attribute, an accessible name).
 */
+const EN_DASH = "\u{2013}";
+
 export const NOT_OBSERVED_VALUE: React.ReactElement = React.createElement(
     "span",
     { className: MUTED_TEXT_CLASS, title: NOT_OBSERVED_LABEL, "data-not-observed": "true" },
-    React.createElement("span", { "aria-hidden": "true" }, "\u{2013}"),
+    React.createElement("span", { "aria-hidden": "true" }, EN_DASH),
     React.createElement("span", { className: "sr-only" }, NOT_OBSERVED_LABEL)
 );
 

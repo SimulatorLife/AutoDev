@@ -3,7 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
-import { renderBridgeMcpCatalogue, renderExecutionContract, runBridgeMcpCatalogue, runCompose } from "@simulatorlife/autodev-runtime/config";
+import { isBridgeMcpCatalogueCurrent, renderBridgeMcpCatalogue, renderExecutionContract, runCompose } from "@simulatorlife/autodev-runtime/config";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
@@ -505,7 +505,7 @@ function checkUserConfigAndContract(
     );
     check(
         "bridge MCP catalogue",
-        runBridgeMcpCatalogue(canonicalMcpSource, path.join(paths.codexHome, "provider-runtime", "mcp-servers.json"), true) === 0,
+        isBridgeMcpCatalogueCurrent(canonicalMcpSource, path.join(paths.codexHome, "provider-runtime", "mcp-servers.json")),
         failures
     );
 }

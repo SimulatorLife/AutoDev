@@ -1,21 +1,24 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
-import { compareStrings } from "@simulatorlife/autodev-core";
+import { CONTROL_API_SEARCH_SCHEMA_ID, type ControlApiSearchResponse } from "@simulatorlife/autodev-core";
 
 import { GET } from "../app/api/console/search/route.ts";
 
 async function withSearchRoute(
     token: string | null,
+    query: string,
     respond: (url: string) => Response
 ): Promise<{
     readonly response: Response;
     readonly requests: readonly string[];
 }> {
-    const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const previousBase = process.env.AUTODEV_CONTROL_API_BASE_URL;
-    const previousHome = process.env.HOME;
-    const previousCodexHome = process.env.CODEX_HOME;
+    const previous = {
+        AUTODEV_CONTROL_API_TOKEN: process.env.AUTODEV_CONTROL_API_TOKEN,
+        AUTODEV_CONTROL_API_BASE_URL: process.env.AUTODEV_CONTROL_API_BASE_URL,
+        HOME: process.env.HOME,
+        CODEX_HOME: process.env.CODEX_HOME
+    };
     const requests: string[] = [];
     if (token === null) {
         delete process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -29,56 +32,51 @@ async function withSearchRoute(
         return respond(url);
     }) as typeof fetch);
     try {
-        return { response: await GET(), requests };
+        const request = new Request(`http://console.test/api/console/search?${new URLSearchParams({ q: query }).toString()}`);
+        return { response: await GET(request), requests };
     } finally {
         fetchMock.mock.restore();
-        if (previousToken === undefined) {
-            delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        } else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
-        if (previousBase === undefined) {
-            delete process.env.AUTODEV_CONTROL_API_BASE_URL;
-        } else process.env.AUTODEV_CONTROL_API_BASE_URL = previousBase;
-        if (previousHome === undefined) delete process.env.HOME;
-        else process.env.HOME = previousHome;
-        if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
-        else process.env.CODEX_HOME = previousCodexHome;
+        for (const [name, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
     }
 }
 
-test("console search API identifies partial failures and returns the available canonical source", async () => {
-    const { response, requests } = await withSearchRoute("search-test-token", (url) =>
-        Response.json({
-            ok: true,
-            data: url.endsWith("/control/operations/get-model-catalog")
-                ? {
-                      schema: "autodev-control-models-v2",
-                      source: "fixture",
-                      models: []
-                  }
-                : { schema: "unrecognized" }
-        })
+function searchResponse(query: string, overrides: Partial<ControlApiSearchResponse> = {}): ControlApiSearchResponse {
+    return { schema: CONTROL_API_SEARCH_SCHEMA_ID, query, results: [], unavailableSources: [], ...overrides };
+}
+
+test("free-form input is resolved by the canonical search operation, with no entity type chosen", async () => {
+    const provider = {
+        kind: "provider",
+        id: "codex",
+        title: "codex",
+        detail: "Provider",
+        consolePath: "/providers/codex",
+        matchType: "exact"
+    } as const;
+    const { response, requests } = await withSearchRoute("search-test-token", " codex ", () =>
+        Response.json({ ok: true, data: searchResponse("codex", { results: [provider], unavailableSources: ["models"] }) })
     );
     assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.deepEqual(body.unavailableSources, ["providers", "agentRoles", "workspaces"]);
-    assert.equal(body.models.schema, "autodev-control-models-v2");
-    assert.deepEqual([...requests].sort(compareStrings), [
-        "http://control.test/control/operations/get-agents",
-        "http://control.test/control/operations/get-model-catalog",
-        "http://control.test/control/operations/get-providers",
-        "http://control.test/control/operations/list-workspace-catalog"
-    ]);
+    assert.deepEqual(await response.json(), { query: "codex", results: [provider], unavailableSources: ["models"] });
+    assert.equal(requests.length, 1);
+    const searchUrl = new URL(requests[0]!);
+    assert.equal(searchUrl.pathname, "/control/operations/search");
+    assert.equal(searchUrl.searchParams.get("query"), "codex");
+    assert.equal(searchUrl.searchParams.has("kind"), false);
 });
 
-test("console search API reports total source and configuration failure", async () => {
-    const failedReads = await withSearchRoute("search-test-token", () => Response.json({ ok: true, data: { schema: "unrecognized" } }));
-    assert.equal(failedReads.response.status, 503);
-    assert.deepEqual((await failedReads.response.json()).unavailableSources, ["providers", "models", "agentRoles", "workspaces"]);
+test("an incompatible search response or a missing configuration is reported as one unavailable source", async () => {
+    const incompatible = await withSearchRoute("search-test-token", "codex", () => Response.json({ ok: true, data: { schema: "unrecognized" } }));
+    assert.equal(incompatible.response.status, 503);
+    assert.deepEqual((await incompatible.response.json()).unavailableSources, ["endpoint"]);
 
-    const missingConfig = await withSearchRoute(null, () => {
+    const missingConfig = await withSearchRoute(null, "codex", () => {
         throw new Error("configuration must prevent a request");
     });
     assert.equal(missingConfig.response.status, 503);
-    assert.deepEqual((await missingConfig.response.json()).unavailableSources, ["configuration", "providers", "models", "agentRoles", "workspaces"]);
+    assert.deepEqual((await missingConfig.response.json()).unavailableSources, ["configuration"]);
     assert.deepEqual(missingConfig.requests, []);
 });

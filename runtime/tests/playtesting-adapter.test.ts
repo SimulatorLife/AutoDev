@@ -122,7 +122,7 @@ async function wait(ms: number): Promise<void> {
 
 function counterMintId(start = 0): () => string {
     let n = start;
-    return () => "req-" + (n++).toString().padStart(4, "0");
+    return () => "req-" + String(n++).padStart(4, "0");
 }
 
 test("golden fixture: outbound game.capabilities matches the documented envelope shape", async () => {

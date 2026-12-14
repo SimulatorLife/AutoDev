@@ -3584,9 +3584,9 @@ tasks its caller created.
         changeCapture?: PendingChangeAttribution | null
     ): Promise<JsonRecord | null> {
         const method = message.method;
+        if (typeof method !== "string") return Promise.resolve(null);
         const rawId = message.id;
         const id = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
-        if (typeof method !== "string") return Promise.resolve(null);
 
         // Static UI resources are served only by the gateway-owned workspace
         // controller; never relay resource operations to arbitrary backends.

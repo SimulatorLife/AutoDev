@@ -859,6 +859,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Search free-form across AutoDev goals, sessions, delegated tasks, workspaces, providers, models, roles, MCP servers, skills, tools, prompts, and hooks without selecting an entity type.
+        */
+        get: operations["getSearch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/list-workspace-catalog": {
         parameters: {
             query?: never;
@@ -7038,7 +7057,7 @@ export interface operations {
                             /**
                             @constant
                             */
-                            version: 66;
+                            version: 67;
                         };
                         meta: {
                             command: string;
@@ -13973,6 +13992,141 @@ export interface operations {
                                 limit: number;
                                 hasMore: boolean;
                             };
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getSearch: {
+        parameters: {
+            query?: {
+                query?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data: {
+                            /**
+                            @constant
+                            */
+                            schema: "autodev-control-search-v1";
+                            query: string;
+                            results: {
+                                /**
+                                @enum {string}
+                                */
+                                kind:
+                                    | "goal"
+                                    | "session"
+                                    | "task"
+                                    | "workspace"
+                                    | "provider"
+                                    | "model"
+                                    | "role"
+                                    | "mcp"
+                                    | "skill"
+                                    | "tool"
+                                    | "prompt"
+                                    | "hook";
+                                id: string;
+                                title: string;
+                                detail: string;
+                                consolePath: string;
+                                /**
+                                @enum {string}
+                                */
+                                matchType: "exact" | "text";
+                            }[];
+                            unavailableSources: (
+                                | "goals"
+                                | "tasks"
+                                | "sessions"
+                                | "providers"
+                                | "models"
+                                | "agentRoles"
+                                | "workspaces"
+                                | "mcps"
+                                | "skills"
+                                | "tools"
+                                | "prompts"
+                                | "hooks"
+                                | "configuration"
+                                | "endpoint"
+                            )[];
                         };
                         meta: {
                             command: string;

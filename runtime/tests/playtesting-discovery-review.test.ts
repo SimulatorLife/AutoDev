@@ -664,6 +664,8 @@ test("an analyst that submits no review reports its own words in the failure", a
     }
 });
 
+const HORIZONTAL_ELLIPSIS = "\u{2026}";
+
 function cappedControlName(step: number, index: number): string {
     const name =
         "Velocity Motors - #" +
@@ -673,7 +675,7 @@ function cappedControlName(step: number, index: number): string {
         " - Position 1 - Lap 1, 99% of the lap - Delta gap unavailable before " +
         "race start - mechanically healthy - Tire age 0 laps - 0 of 1 required " +
         "pit stops completed - 1% of the lap to the finish line";
-    return name.slice(0, PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH - 1) + "\u{2026}";
+    return name.slice(0, PLAYTESTS_DISCOVERY_CONTROL_NAME_MAX_LENGTH - 1) + HORIZONTAL_ELLIPSIS;
 }
 
 test("a real game's visible state produces one packet that fits the analyst budget", () => {

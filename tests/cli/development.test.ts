@@ -24,10 +24,12 @@ import {
     type DevelopmentBackendDependencies,
     type DevelopmentCommandOptions,
     type DevelopmentCommandResult,
+    type DevelopmentConsoleRunner,
     didEnsureModelRouter,
     ensureBackends,
     ensureConsolePortAvailable,
     ensureConsoleSecrets,
+    launchDevelopmentConsole,
     readDevelopmentOpenLITUsageConfig,
     repositoryRoot
 } from "@simulatorlife/autodev-runtime/cli/development";
@@ -968,4 +970,144 @@ test("ensureConsolePortAvailable stops conflicting launchd console service when 
     assert.equal(commands[1]?.args[0], "bootout");
     assert.ok(loggedMessages.some((message) => message.includes("Stopping conflicting LaunchAgent com.codex.autodev-console")));
     assert.ok(loggedMessages.some((message) => message.includes("Port 3300 is now available")));
+});
+
+test("launchDevelopmentConsole propagates exit status, spawn failures, and signal termination", async () => {
+    const invocations: Array<{ file: string; args: readonly string[]; cwd: string; env: NodeJS.ProcessEnv; reject: false }> = [];
+    const logged: string[] = [];
+    const errors: string[] = [];
+    const exitCodes: number[] = [];
+    const reRaisedSignals: NodeJS.Signals[] = [];
+
+    const makeExec =
+        (outcome: { readonly exitCode?: number; readonly signal?: NodeJS.Signals; readonly cause?: unknown }): DevelopmentConsoleRunner =>
+        (file, arguments_, options) => {
+            invocations.push({ file, args: arguments_, cwd: options.cwd, env: options.env, reject: options.reject });
+            return Object.assign(Promise.resolve(outcome), {
+                kill: () => true
+            });
+        };
+
+    await launchDevelopmentConsole({
+        consolePort: 3456,
+        extraArguments: ["--turbo"],
+        overrides: {
+            platform: "darwin",
+            repoRoot: "/mock/repo",
+            exec: makeExec({ exitCode: 0 }),
+            writeLine: (message) => {
+                logged.push(message);
+            },
+            writeErrorLine: (message) => {
+                errors.push(message);
+            },
+            setExitCode: (code) => {
+                exitCodes.push(code);
+            },
+            forwardProcessSignal: (signal) => {
+                reRaisedSignals.push(signal);
+            }
+        }
+    });
+
+    assert.deepEqual(invocations[0], {
+        file: "pnpm",
+        args: ["--filter", "@simulatorlife/autodev-console", "dev:next", "-H", "127.0.0.1", "--turbo"],
+        cwd: "/mock/repo",
+        env: { AUTODEV_CONSOLE_PORT: "3456" },
+        reject: false
+    });
+    assert.deepEqual(exitCodes, [0]);
+    assert.equal(errors.length, 0);
+    assert.equal(reRaisedSignals.length, 0);
+    assert.ok(logged.some((message) => message.includes("http://localhost:3456")));
+
+    await launchDevelopmentConsole({
+        consolePort: 3456,
+        overrides: {
+            platform: "win32",
+            repoRoot: "/mock/repo",
+            exec: makeExec({ cause: new Error("spawn pnpm.cmd ENOENT") }),
+            writeLine: () => {},
+            writeErrorLine: (message) => {
+                errors.push(message);
+            },
+            setExitCode: (code) => {
+                exitCodes.push(code);
+            },
+            forwardProcessSignal: (signal) => {
+                reRaisedSignals.push(signal);
+            }
+        }
+    });
+
+    assert.equal(invocations[1]?.file, "pnpm.cmd");
+    assert.deepEqual(errors, ["[dev] Failed to launch console: spawn pnpm.cmd ENOENT"]);
+    assert.deepEqual(exitCodes, [0, 1]);
+
+    await launchDevelopmentConsole({
+        consolePort: 3456,
+        overrides: {
+            platform: "darwin",
+            repoRoot: "/mock/repo",
+            exec: makeExec({ signal: "SIGTERM" }),
+            writeLine: () => {},
+            writeErrorLine: (message) => {
+                errors.push(message);
+            },
+            setExitCode: (code) => {
+                exitCodes.push(code);
+            },
+            forwardProcessSignal: (signal) => {
+                reRaisedSignals.push(signal);
+            }
+        }
+    });
+
+    assert.deepEqual(reRaisedSignals, ["SIGTERM"]);
+    assert.deepEqual(exitCodes, [0, 1]);
+});
+
+test("launchDevelopmentConsole forwards parent signals while running and detaches handlers on exit", async () => {
+    const killedWith: NodeJS.Signals[] = [];
+    const exitCodes: number[] = [];
+    const baselineSigint = process.listenerCount("SIGINT");
+    const baselineSigterm = process.listenerCount("SIGTERM");
+
+    const { promise: childPromise, resolve: resolveChild } = Promise.withResolvers<{ exitCode: number }>();
+
+    const running = launchDevelopmentConsole({
+        consolePort: 3300,
+        overrides: {
+            platform: "darwin",
+            repoRoot: "/mock/repo",
+            exec: () =>
+                Object.assign(childPromise, {
+                    kill: (signal: NodeJS.Signals) => {
+                        killedWith.push(signal);
+                        return true;
+                    }
+                }),
+            writeLine: () => {},
+            writeErrorLine: () => {},
+            setExitCode: (code) => {
+                exitCodes.push(code);
+            },
+            forwardProcessSignal: () => {}
+        }
+    });
+
+    assert.equal(process.listenerCount("SIGINT"), baselineSigint + 1);
+    assert.equal(process.listenerCount("SIGTERM"), baselineSigterm + 1);
+
+    process.emit("SIGINT", "SIGINT");
+    process.emit("SIGTERM", "SIGTERM");
+    assert.deepEqual(killedWith, ["SIGINT", "SIGTERM"]);
+
+    resolveChild({ exitCode: 130 });
+    await running;
+
+    assert.equal(process.listenerCount("SIGINT"), baselineSigint);
+    assert.equal(process.listenerCount("SIGTERM"), baselineSigterm);
+    assert.deepEqual(exitCodes, [130]);
 });

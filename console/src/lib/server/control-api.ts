@@ -63,6 +63,8 @@ import {
     CONTROL_API_PROMPT_VERSIONS_OPERATION_NAME,
     CONTROL_API_PROMPTS_OPERATION_NAME,
     CONTROL_API_QUALIFICATION_SCHEMA_ID,
+    CONTROL_API_SEARCH_OPERATION_NAME,
+    CONTROL_API_SEARCH_SCHEMA_ID,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
@@ -148,6 +150,8 @@ import {
     controlApiQualificationResponseSchema,
     type ControlApiRuntimeResponse,
     controlApiRuntimeResponseSchema,
+    type ControlApiSearchResponse,
+    controlApiSearchResponseSchema,
     type ControlApiSkillContentResponse,
     controlApiSkillContentResponseSchema,
     type ControlApiSkillsResponse,
@@ -2428,6 +2432,30 @@ export async function fetchHookDenials(
         code: "autodev_control_api_invalid_hook_denials_response",
         message: "AutoDev Control API returned an incompatible hook-denial response; the Console requires the v1 hook-denials contract."
     };
+}
+
+export async function fetchSearch(
+    query: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions & { readonly limit?: number } = {}
+): Promise<ControlApiResult<ControlApiSearchResponse>> {
+    const result = await fetchIncurOperation<unknown>(
+        (client, signal) =>
+            client.GET(`/${CONTROL_API_SEARCH_OPERATION_NAME}`, {
+                params: {
+                    query: {
+                        query,
+                        ...(options.limit !== undefined && { limit: options.limit })
+                    }
+                },
+                signal
+            }),
+        config,
+        { timeoutMs: DIAGNOSTICS_CONTROL_API_TIMEOUT_MS, ...options }
+    );
+    if (result.kind !== "ok") return result;
+    const parsed = controlApiSearchResponseSchema.safeParse(result.data);
+    return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("Search", CONTROL_API_SEARCH_SCHEMA_ID);
 }
 
 export async function fetchChatgptTunnel(

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import type { RouterEnsureDependencies, RouterEnsureOptions, RouterEnsureResult } from "@simulatorlife/autodev-runtime/platform/router-ensure";
 
-import { createSessionStart } from "../src/hooks/session-start.ts";
+import { createSessionStart, runRepositoryBootstrapSync } from "../src/hooks/session-start.ts";
 
 function withCodexHome<T>(callback: (home: string) => T): T {
     const previous = process.env.CODEX_HOME;
@@ -100,4 +100,25 @@ test("session-start surfaces the typed exit code from the ensure runner", async 
     };
     const run = createSessionStart(runner);
     assert.equal(await run(Buffer.from("{}")), 1);
+});
+
+test("runRepositoryBootstrapSync resolves repository bootstrap directly through resolveRuntimeSourceRoot", () => {
+    const previousHome = process.env.HOME;
+    const previousRepositoryRoot = process.env.AUTODEV_REPO_ROOT;
+    const sandbox = mkdtempSync(join(tmpdir(), "autodev-bootstrap-root-"));
+    try {
+        mkdirSync(join(sandbox, "scripts"), { recursive: true });
+        const scriptPath = join(sandbox, "scripts", "bootstrap-repo-exclusions.sh");
+        writeFileSync(scriptPath, "#!/bin/sh\nexit 0\n");
+        chmodSync(scriptPath, 0o755);
+        process.env.HOME = sandbox;
+        process.env.AUTODEV_REPO_ROOT = sandbox;
+        assert.equal(runRepositoryBootstrapSync(sandbox), 0);
+    } finally {
+        if (previousHome === undefined) delete process.env.HOME;
+        else process.env.HOME = previousHome;
+        if (previousRepositoryRoot === undefined) delete process.env.AUTODEV_REPO_ROOT;
+        else process.env.AUTODEV_REPO_ROOT = previousRepositoryRoot;
+        rmSync(sandbox, { recursive: true, force: true });
+    }
 });

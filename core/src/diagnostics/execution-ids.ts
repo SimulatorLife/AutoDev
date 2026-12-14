@@ -11,6 +11,12 @@ carry zod and those schemas into every page.
 import { parseChatgptConversationReference } from "../usage/chatgpt-conversation-reference.ts";
 import { safeAutoDevelopmentSessionId } from "../usage/session-id.ts";
 
+/**
+An AutoDev session id: a `local:` or `chatgpt:` namespace and a non-empty
+identity after it.
+*/
+const AUTODEV_SESSION_ID_PATTERN = /^(?:local|chatgpt):\S/u;
+
 const TASK_ID_PATTERN = /^task-[a-z0-9][a-z0-9-]{0,110}$/u;
 
 /**
@@ -57,4 +63,36 @@ export function exactSessionId(value: string): string | null {
     }
     if (MINIMAX_CODE_SESSION_ID_PATTERN.test(id) || PROVIDER_SESSION_ID_PATTERN.test(id)) return id;
     return null;
+}
+
+/**
+Any session id a search can resolve exactly: a host session id
+(`exactSessionId`) or an AutoDev session id (`local:`/`chatgpt:`).
+*/
+export function exactSessionReference(value: string): string | null {
+    const id = value.trim();
+    const hostSessionId = exactSessionId(id);
+    if (hostSessionId !== null) return hostSessionId;
+    return AUTODEV_SESSION_ID_PATTERN.test(id) && safeAutoDevelopmentSessionId(id) === id ? id : null;
+}
+
+/**
+Whether free-form search input is itself an execution identifier.
+
+Search infers what the operator typed from its shape: a delegated task id, a
+goal or session id (`exactSessionReference`), or a ChatGPT conversation
+reference (including a rejected one, which is still a reference and must not
+fall through to a text search). Such input resolves to one execution
+destination rather than to catalog text matches.
+*/
+export function isExactExecutionReference(value: string): boolean {
+    return exactTaskId(value) !== null || exactSessionReference(value) !== null || parseChatgptConversationReference(value) !== null;
+}
+
+/**
+The Console Usage page for one goal, delegated task or session: the
+destination every execution search result and lookup links to.
+*/
+export function usageExecutionPath(key: "goalId" | "taskId" | "sessionId", id: string): string {
+    return `/usage?${new URLSearchParams({ [key]: id }).toString()}`;
 }

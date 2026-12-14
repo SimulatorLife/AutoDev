@@ -325,7 +325,7 @@ test("the open palette is legible, whole and named", async ({ page }) => {
     expect(unnamed, "every control in the palette names itself").toEqual([]);
 });
 
-test("the palette looks up exact delegated task and goal IDs", async ({ page }) => {
+test("the palette resolves a pasted task or goal ID with no entity-type choice", async ({ page }) => {
     await page.goto("/agents");
     await waitForPageContent(page);
     await (await paletteTrigger(page)).click();
@@ -333,7 +333,7 @@ test("the palette looks up exact delegated task and goal IDs", async ({ page }) 
     const dialog = page.getByRole("dialog", { name: "Search" });
     const field = page.locator("#command-palette-input");
     await field.fill(FIXTURE_TASK_ID);
-    const task = dialog.getByRole("option", { name: /Look up delegated task/u });
+    const task = dialog.getByRole("option", { name: new RegExp(FIXTURE_TASK_ID, "u") }).first();
     await expect(task).toBeVisible();
     await expect(task).toHaveAttribute("href", "/usage?taskId=" + FIXTURE_TASK_ID);
     await task.click();
@@ -345,7 +345,7 @@ test("the palette looks up exact delegated task and goal IDs", async ({ page }) 
 
     await (await paletteTrigger(page)).click();
     await field.fill(FIXTURE_GOAL_ID);
-    const goal = dialog.getByRole("option", { name: /Look up goal/u });
+    const goal = dialog.getByRole("option", { name: new RegExp(FIXTURE_GOAL_ID, "u") }).first();
     await expect(goal).toBeVisible();
     await expect(goal).toHaveAttribute("href", "/usage?goalId=" + FIXTURE_GOAL_ID);
     await goal.click();
@@ -353,7 +353,7 @@ test("the palette looks up exact delegated task and goal IDs", async ({ page }) 
     await expect(page.locator('[data-usage-execution-scoped="goal"]')).toContainText("Harden ChatGPT goal lifecycle");
 });
 
-test("the palette looks up the session id a host shows its operator", async ({ page }) => {
+test("the palette resolves the session id a host shows its operator", async ({ page }) => {
     await page.goto("/agents");
     await waitForPageContent(page);
     await (await paletteTrigger(page)).click();
@@ -363,7 +363,7 @@ test("the palette looks up the session id a host shows its operator", async ({ p
     // The id MiniMax Code's own application shows the operator.
     const hostSessionId = "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511";
     await field.fill(hostSessionId);
-    const session = dialog.getByRole("option", { name: /Look up AutoDev session/u });
+    const session = dialog.getByRole("option", { name: new RegExp(hostSessionId, "u") }).first();
     await expect(session).toBeVisible();
     await expect(session).toHaveAttribute("href", "/usage?sessionId=" + hostSessionId);
     await session.click();
@@ -372,43 +372,31 @@ test("the palette looks up the session id a host shows its operator", async ({ p
     expect(new URL(page.url()).searchParams.get("sessionId")).toBe(hostSessionId);
 });
 
-test("partial record failures are announced and retried when Search is reopened", async ({ page }) => {
-    let requests = 0;
-    await page.route("**/api/console/search", async (route) => {
-        requests += 1;
-        await route.fulfill({
+test("the palette infers a provider or workspace from free-form words", async ({ page }) => {
+    await page.goto("/agents");
+    await waitForPageContent(page);
+    await (await paletteTrigger(page)).click();
+
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    const field = page.locator("#command-palette-input");
+    await field.fill("codex");
+    const provider = dialog.getByRole("option", { name: /^codex Provider/u });
+    await expect(provider).toBeVisible();
+    await expect(provider).toHaveAttribute("href", "/providers/codex");
+    // An exact match is offered first, so Enter opens it.
+    await expect(dialog.getByRole("option").first()).toHaveAttribute("href", "/providers/codex");
+    await expect(dialog.getByRole("option", { name: /Look up/u })).toHaveCount(0);
+});
+
+test("sources the search could not read are announced while the other results remain usable", async ({ page }) => {
+    await page.route("**/api/console/search?**", (route) =>
+        route.fulfill({
             status: 200,
             contentType: "application/json",
             body: JSON.stringify({
-                providers: { providers: [{ id: "codex" }] },
-                unavailableSources: requests === 1 ? ["models"] : []
-            })
-        });
-    });
-    await page.goto("/agents");
-    await waitForPageContent(page);
-    const trigger = await paletteTrigger(page);
-    await trigger.click();
-    const dialog = page.getByRole("dialog", { name: "Search" });
-    const status = dialog.locator("[data-search-record-status]");
-    await expect(status).toContainText("Some search records are unavailable: Models");
-    await expect(status).toHaveAttribute("role", "status");
-    await expect(dialog.getByRole("option", { name: /codex Provider/u })).toBeVisible();
-
-    await page.keyboard.press("Escape");
-    await trigger.click();
-    await expect.poll(() => requests).toBe(2);
-    await expect(status).toHaveText("");
-    await expect(dialog.getByRole("option", { name: /codex Provider/u })).toBeVisible();
-});
-
-test("total record failure is announced while canonical section results remain usable", async ({ page }) => {
-    await page.route("**/api/console/search", (route) =>
-        route.fulfill({
-            status: 503,
-            contentType: "application/json",
-            body: JSON.stringify({
-                unavailableSources: ["endpoint", "providers", "models", "agentRoles", "workspaces"]
+                query: "codex",
+                results: [{ kind: "provider", id: "codex", title: "codex", detail: "Provider", consolePath: "/providers/codex", matchType: "exact" }],
+                unavailableSources: ["models"]
             })
         })
     );
@@ -416,8 +404,26 @@ test("total record failure is announced while canonical section results remain u
     await waitForPageContent(page);
     await (await paletteTrigger(page)).click();
     const dialog = page.getByRole("dialog", { name: "Search" });
-    await expect(dialog.locator("[data-search-record-status]")).toContainText("Search records are unavailable: search service");
-    await expect(dialog.locator("[data-search-record-status]")).toContainText("Section results remain available");
-    await expect(dialog.locator("a")).toHaveCount(14);
+    await page.locator("#command-palette-input").fill("codex");
+    const status = dialog.locator("[data-search-status]");
+    await expect(status).toHaveText("Some sources could not be searched: Models. Section results remain available.");
+    await expect(status).toHaveAttribute("role", "status");
+    await expect(dialog.getByRole("option", { name: /^codex Provider/u })).toBeVisible();
+});
+
+test("an unavailable search is announced while section results remain usable", async ({ page }) => {
+    await page.route("**/api/console/search?**", (route) =>
+        route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ query: "agents", results: [], unavailableSources: ["endpoint"] })
+        })
+    );
+    await page.goto("/agents");
+    await waitForPageContent(page);
+    await (await paletteTrigger(page)).click();
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    await page.locator("#command-palette-input").fill("agents");
+    await expect(dialog.locator("[data-search-status]")).toHaveText("Search is unavailable: search service. Section results remain available.");
     await expect(dialog.getByRole("option", { name: /^Agents\b/u })).toBeVisible();
 });

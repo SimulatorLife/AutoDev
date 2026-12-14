@@ -475,8 +475,8 @@ test("all hooks are Runtime-owned and installed at canonical RuleSync paths", ()
     const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
     assert.equal(runtimePackage.exports["./hooks"], "./src/hooks/index.ts");
 
-    const hookSources = ["block-ccc-cli.ts", "hook-log.ts", "hook-roots.ts", "lifecycle.ts", "session-start.ts", "skill-read-telemetry.ts"];
-    const materializedHookSources = new Set(["block-ccc-cli.ts", "hook-log.ts", "hook-roots.ts", "session-start.ts", "skill-read-telemetry.ts"]);
+    const hookSources = ["block-ccc-cli.ts", "hook-log.ts", "lifecycle.ts", "session-start.ts", "skill-read-telemetry.ts"];
+    const materializedHookSources = new Set(["block-ccc-cli.ts", "hook-log.ts", "session-start.ts", "skill-read-telemetry.ts"]);
     const runtimeModules = installedModules as readonly string[];
     const hookExports = readFileSync(join(repositoryRoot, "runtime/src/hooks/index.ts"), "utf8");
     for (const name of hookSources) {

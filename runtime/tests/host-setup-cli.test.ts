@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { requireSupportedNodeRuntime } from "../src/config/node-runtime.ts";
+import { createCheckCli, createConfigCli, createRenderCli, createRepositoryCli, createWorkspacesCli } from "../src/operations/host/setup.ts";
+import { runCommandSync } from "../src/shared/subprocess.ts";
+
+type ServableCli = Pick<ReturnType<typeof createConfigCli>, "serve">;
+
+interface CliResult {
+    readonly exitCode: number;
+    readonly output: string;
+}
+
+const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const temporaryRoots: string[] = [];
+
+test.after(() => {
+    for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
+});
+
+async function serve(cli: ServableCli, argv: string[]): Promise<CliResult> {
+    let exitCode = 0;
+    let output = "";
+    await cli.serve(argv, {
+        stdout: (chunk) => {
+            output += chunk;
+        },
+        exit: (code) => {
+            exitCode = code;
+        }
+    });
+    return { exitCode, output };
+}
+
+function temporaryRoot(prefix: string): string {
+    const root = mkdtempSync(path.join(tmpdir(), prefix));
+    temporaryRoots.push(root);
+    return root;
+}
+
+test("host setup groups generate command help and option contracts from Incur definitions", async () => {
+    const helpCases = [
+        { cli: createConfigCli(), argv: ["init", "--help"], expected: ["--automation-repo", "--default-owner", "--root"] },
+        { cli: createWorkspacesCli(), argv: ["discover", "--help"], expected: ["--root"] },
+        { cli: createRepositoryCli(), argv: ["bootstrap", "--help"], expected: ["--check", "--cgc-mode"] },
+        { cli: createCheckCli(), argv: ["--help"], expected: ["check"] },
+        { cli: createRenderCli(), argv: ["contract", "--help"], expected: ["--output", "--subagents-dir", "--root-config", "--contract", "--check"] },
+        { cli: createRenderCli(), argv: ["mcp", "--help"], expected: ["--mcp-source", "--output", "--check"] }
+    ] as const;
+
+    for (const helpCase of helpCases) {
+        const result = await serve(helpCase.cli, [...helpCase.argv]);
+        assert.equal(result.exitCode, 0, result.output);
+        for (const option of helpCase.expected) assert.ok(result.output.includes(option), result.output);
+    }
+});
+
+test("repository readiness check reaches git diff only after runtime and file checks pass", async () => {
+    const result = await serve(createCheckCli(), []);
+    assert.ok(result.exitCode === 0 || result.exitCode === 1, result.output);
+    assert.doesNotMatch(result.output, /unsupported_node_runtime/u);
+    if (result.exitCode === 0) assert.match(result.output, /AutoDev check passed on Node/u);
+    else assert.match(result.output, /git diff --check failed/u);
+});
+
+test("unsupported Node runtime ranges are rejected", () => {
+    const root = temporaryRoot("autodev-host-node-runtime-");
+    writeFileSync(path.join(root, "package.json"), JSON.stringify({ engines: { node: ">=999.0.0" } }), "utf8");
+    assert.throws(() => requireSupportedNodeRuntime(root), /requires Node\.js >=999\.0\.0/u);
+});
+
+test("config set rejects unknown keys and invalid boolean values before execution", async () => {
+    const unknownKey = await serve(createConfigCli(), ["set", "unknown.setting", "value"]);
+    assert.notEqual(unknownKey.exitCode, 0);
+
+    const invalidBoolean = await serve(createConfigCli(), ["set", "discovery.includeDefaultDirectories", "sometimes"]);
+    assert.notEqual(invalidBoolean.exitCode, 0);
+});
+
+test("workspace discovery honors its repeated root option", async () => {
+    const root = temporaryRoot("autodev-host-discovery-");
+    const workspace = path.join(root, "example-workspace");
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(path.join(workspace, "package.json"), JSON.stringify({ name: "example-workspace" }), "utf8");
+
+    const result = await serve(createWorkspacesCli(), ["discover", "--root", root, "--json"]);
+    assert.equal(result.exitCode, 0, result.output);
+    assert.ok(result.output.includes("local/example-workspace"), result.output);
+    assert.ok(result.output.includes(workspace), result.output);
+});
+
+test("repository bootstrap check-only mode leaves a temporary repository unchanged", async () => {
+    const root = temporaryRoot("autodev-host-repository-");
+    const initialized = runCommandSync("git", ["init"], { cwd: root, stdio: "ignore" });
+    assert.equal(initialized.status, 0, initialized.error?.message);
+
+    const excludePath = path.join(root, ".git", "info", "exclude");
+    const excludeBefore = readFileSync(excludePath, "utf8");
+    const result = await serve(createRepositoryCli(), ["bootstrap", root, "--check", "--cgc-mode", "per_repo"]);
+
+    assert.equal(result.exitCode, 1, result.output);
+    assert.equal(readFileSync(excludePath, "utf8"), excludeBefore);
+    assert.equal(existsSync(path.join(root, ".cgcignore")), false);
+});
+
+test("render contract writes and checks output through the canonical command", async () => {
+    const root = temporaryRoot("autodev-host-contract-");
+    const output = path.join(root, "execution-contract.json");
+    const renderArgs = [
+        "contract",
+        "--output",
+        output,
+        "--subagents-dir",
+        path.join(REPOSITORY_ROOT, ".rulesync", "subagents"),
+        "--root-config",
+        path.join(REPOSITORY_ROOT, ".rulesync", "mcp.jsonc"),
+        "--contract",
+        path.join(REPOSITORY_ROOT, "config", "execution-contract.json")
+    ];
+
+    const rendered = await serve(createRenderCli(), renderArgs);
+    assert.equal(rendered.exitCode, 0, rendered.output);
+    assert.ok(JSON.parse(readFileSync(output, "utf8")));
+
+    const checked = await serve(createRenderCli(), [...renderArgs, "--check"]);
+    assert.equal(checked.exitCode, 0, checked.output);
+
+    writeFileSync(output, "{}\n", "utf8");
+    const drifted = await serve(createRenderCli(), [...renderArgs, "--check"]);
+    assert.notEqual(drifted.exitCode, 0);
+});
+
+test("render mcp writes and checks catalogue output through the canonical command", async () => {
+    const root = temporaryRoot("autodev-host-render-");
+    const source = path.join(root, "mcp.jsonc");
+    const output = path.join(root, "bridge-catalogue.json");
+    writeFileSync(
+        source,
+        JSON.stringify({
+            mcpServers: {
+                filesystem: {
+                    command: "node",
+                    args: ["filesystem-server.js"]
+                }
+            }
+        }),
+        "utf8"
+    );
+
+    const rendered = await serve(createRenderCli(), ["mcp", "--mcp-source", source, "--output", output]);
+    assert.equal(rendered.exitCode, 0, rendered.output);
+    assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), {
+        filesystem: {
+            command: "node",
+            args: ["filesystem-server.js"]
+        }
+    });
+
+    const checked = await serve(createRenderCli(), ["mcp", "--mcp-source", source, "--output", output, "--check"]);
+    assert.equal(checked.exitCode, 0, checked.output);
+
+    writeFileSync(output, "{}\n", "utf8");
+    const drifted = await serve(createRenderCli(), ["mcp", "--mcp-source", source, "--output", output, "--check"]);
+    assert.notEqual(drifted.exitCode, 0);
+});

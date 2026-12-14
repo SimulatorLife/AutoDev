@@ -96,10 +96,11 @@ test("InstantDisplay server-renders the machine value and its storage form, neve
         "<time>when the runtime said so</time>"
     );
     // A moment the source did not record is not observed, not an empty cell.
+    const EN_DASH = "\u{2013}";
     for (const value of [null, undefined, ""]) {
         assert.equal(
             renderToStaticMarkup(React.createElement(InstantDisplay, { value })),
-            '<span><span class="text-fg-muted" title="Not observed" data-not-observed="true"><span aria-hidden="true">\u{2013}</span><span class="sr-only">Not observed</span></span></span>'
+            `<span><span class="text-fg-muted" title="Not observed" data-not-observed="true"><span aria-hidden="true">${EN_DASH}</span><span class="sr-only">Not observed</span></span></span>`
         );
     }
     // A calendar date names a day, not a moment, so it never becomes a relative

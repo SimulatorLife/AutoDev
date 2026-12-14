@@ -390,7 +390,7 @@ test("local provider tooling resolves the playwright MCP from a pinned Runtime d
     // The Runtime launches it, so the Runtime's own (protected, deployed)
     // dependency tree pins it.
     const manifest = JSON.parse(await readFile(path.join(root, "runtime", "package.json"), "utf8"));
-    assert.equal(manifest.dependencies["@playwright/mcp"], "^0.0.86");
+    assert.equal(manifest.dependencies["@playwright/mcp"], "^0.0.87");
 
     for (const role of ["browser-tester", "smart"])
         assert.equal(readRuleSyncSubagent(path.join(root, SUBAGENTS_SOURCE), role).mcp.playwright?.approval, "approve", role);

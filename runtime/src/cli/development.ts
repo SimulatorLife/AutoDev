@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -10,6 +9,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
+import { execa } from "execa";
 
 import { parseEnvironmentFileToken, readControlApiConfig, verifyControlApiCompatibility } from "./control-api-preflight.ts";
 
@@ -350,6 +350,104 @@ function setProcessExitCode(code: number): void {
     process.exitCode = code;
 }
 
+export interface DevelopmentConsoleOutcome {
+    readonly exitCode?: number | undefined;
+    readonly signal?: NodeJS.Signals | undefined;
+    readonly cause?: unknown;
+}
+
+export interface DevelopmentConsoleSubprocess extends PromiseLike<DevelopmentConsoleOutcome> {
+    kill(signal: NodeJS.Signals): unknown;
+}
+
+export type DevelopmentConsoleRunner = (
+    file: string,
+    arguments_: readonly string[],
+    options: {
+        readonly cwd: string;
+        readonly stdio: "inherit";
+        readonly env: NodeJS.ProcessEnv;
+        readonly reject: false;
+    }
+) => DevelopmentConsoleSubprocess;
+
+export interface DevelopmentConsoleDependencies {
+    readonly platform: NodeJS.Platform;
+    readonly repoRoot: string;
+    readonly exec: DevelopmentConsoleRunner;
+    readonly writeLine: (message: string) => void;
+    readonly writeErrorLine: (message: string) => void;
+    readonly setExitCode: (code: number) => void;
+    readonly forwardProcessSignal: (signal: NodeJS.Signals) => void;
+}
+
+export interface LaunchDevelopmentConsoleOptions {
+    readonly consolePort: number;
+    readonly extraArguments?: readonly string[] | undefined;
+    readonly overrides?: Partial<DevelopmentConsoleDependencies> | undefined;
+}
+
+/**
+Launch the Console Next.js dev server under `execa` and propagate its exit
+status or terminating signal to the parent process.
+*/
+export async function launchDevelopmentConsole(options: LaunchDevelopmentConsoleOptions): Promise<void> {
+    const dependencies: DevelopmentConsoleDependencies = {
+        platform: process.platform,
+        repoRoot: repositoryRoot,
+        exec: execa,
+        writeLine,
+        writeErrorLine,
+        setExitCode: setProcessExitCode,
+        forwardProcessSignal: (signal) => {
+            process.kill(process.pid, signal);
+        },
+        ...options.overrides
+    };
+    const extraArguments = options.extraArguments ?? [];
+    const pnpmBin = dependencies.platform === "win32" ? "pnpm.cmd" : "pnpm";
+    dependencies.writeLine(`[dev] 🚀 Starting AutoDev Console dev server on http://localhost:${options.consolePort}...\n`);
+
+    const subprocess = dependencies.exec(pnpmBin, ["--filter", "@simulatorlife/autodev-console", "dev:next", "-H", "127.0.0.1", ...extraArguments], {
+        cwd: dependencies.repoRoot,
+        stdio: "inherit",
+        env: {
+            AUTODEV_CONSOLE_PORT: String(options.consolePort)
+        },
+        reject: false
+    });
+
+    const onSigint = () => {
+        subprocess.kill("SIGINT");
+    };
+    const onSigterm = () => {
+        subprocess.kill("SIGTERM");
+    };
+    process.on("SIGINT", onSigint);
+    process.on("SIGTERM", onSigterm);
+
+    let result: DevelopmentConsoleOutcome;
+    try {
+        result = await subprocess;
+    } finally {
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
+    }
+
+    if (result.signal) {
+        dependencies.forwardProcessSignal(result.signal);
+        return;
+    }
+
+    if (result.exitCode === undefined) {
+        dependencies.writeErrorLine(`[dev] Failed to launch console: ${errorMessage(result.cause ?? result)}`);
+        dependencies.setExitCode(1);
+        return;
+    }
+
+    dependencies.setExitCode(result.exitCode);
+}
+
 export async function startDevelopment(): Promise<void> {
     const consolePort = Number(process.env.AUTODEV_CONSOLE_PORT || "3300");
     try {
@@ -386,52 +484,9 @@ export async function startDevelopment(): Promise<void> {
         return;
     }
 
-    writeLine(`[dev] 🚀 Starting AutoDev Console dev server on http://localhost:${consolePort}...\n`);
-
-    const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-    const extraArguments = process.argv.slice(2);
-    const child = spawn(pnpmBin, ["--filter", "@simulatorlife/autodev-console", "dev:next", "-H", "127.0.0.1", ...extraArguments], {
-        cwd: repositoryRoot,
-        stdio: "inherit",
-        env: {
-            ...process.env,
-            AUTODEV_CONSOLE_PORT: String(consolePort)
-        }
-    });
-
-    const forwardSignal = (sig: NodeJS.Signals) => {
-        if (!child.killed) {
-            child.kill(sig);
-        }
-    };
-    const onSigint = () => forwardSignal("SIGINT");
-    const onSigterm = () => forwardSignal("SIGTERM");
-    process.on("SIGINT", onSigint);
-    process.on("SIGTERM", onSigterm);
-
-    /**
-End the process with the status the Console child reported.
-
-The signal handlers keep the event loop alive, so they are removed before the
-status is set: the process then ends on its own with that status.
-    */
-    const exitWith = (code: number): void => {
-        process.off("SIGINT", onSigint);
-        process.off("SIGTERM", onSigterm);
-        process.exitCode = code;
-    };
-
-    child.on("error", (error) => {
-        writeErrorLine(`[dev] Failed to launch console: ${error.message}`);
-        exitWith(1);
-    });
-
-    child.on("exit", (code, signal) => {
-        if (signal) {
-            process.kill(process.pid, signal);
-            return;
-        }
-        exitWith(code ?? 0);
+    await launchDevelopmentConsole({
+        consolePort,
+        extraArguments: process.argv.slice(2)
     });
 }
 

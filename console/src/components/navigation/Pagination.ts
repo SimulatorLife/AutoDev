@@ -103,12 +103,14 @@ bookmark reaches, and which the Runtime answers with an empty page rather
 than an error -- would render a range starting beyond the total, so it says
 what is actually true: the collection has rows, this page does not.
 */
+const EN_DASH = "\u{2013}";
+
 export function pageRangeLabel(page: PagePosition): string {
     if (page.total === 0) return "No rows";
     if (page.offset >= page.total) return "No rows on this page";
     const first = page.offset + 1;
     const last = Math.min(endOfPage(page), page.total);
-    return `${first}\u{2013}${last} of ${page.total}`;
+    return `${first}${EN_DASH}${last} of ${page.total}`;
 }
 
 /**

@@ -2670,10 +2670,10 @@ function renderUsageFilterBar(
     const searchInput = React.createElement(TextField, {
         id: "usage-session-id",
         name: "sessionId",
-        label: "Search by ID:",
+        label: "Search:",
         hideLabel: true,
         defaultValue: executionScope?.id ?? sessionScope?.rawSessionId ?? "",
-        placeholder: "Session, thread, task or goal ID",
+        placeholder: "Search session, goal, task, workspace, provider, model, role…",
         maxLength: 128,
         className: "min-w-48 basis-56",
         testId: "usage-session-id"

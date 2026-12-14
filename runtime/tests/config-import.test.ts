@@ -6,9 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { ConfigRepository, WORKSPACE_CATALOG_SCHEMA } from "@simulatorlife/autodev-data";
-import { ZodError } from "zod";
-
-import { dispatchConfigCommand } from "../src/cli/config.ts";
+import { createConfigCli } from "../src/operations/host/setup.ts";
 import { getOperationHistory } from "../src/control-api/operation-audit.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -18,6 +16,17 @@ const temporaryRoots: string[] = [];
 test.after(() => {
     for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
 });
+
+async function serveConfig(argv: string[]): Promise<number> {
+    let exitCode = 0;
+    await createConfigCli().serve(argv, {
+        stdout: () => {},
+        exit: (code) => {
+            exitCode = code;
+        }
+    });
+    return exitCode;
+}
 
 function temporaryRoot(): string {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-config-import-"));
@@ -64,7 +73,7 @@ test("config import replaces workspace entries through canonical operations", as
             }
         ]);
         const revisionBefore = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog().revision;
-        assert.equal(await dispatchConfigCommand("import", ["--file", bundlePath]), 0);
+        assert.equal(await serveConfig(["import", "--file", bundlePath]), 0);
         return { before: revisionBefore, after: new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog() };
     });
 
@@ -115,7 +124,7 @@ test("config import validates all workspace entries before changing the catalog"
             }
         ]);
         const before = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog();
-        await assert.rejects(async () => dispatchConfigCommand("import", ["--file", bundlePath]), ZodError);
+        assert.notEqual(await serveConfig(["import", "--file", bundlePath]), 0);
         const after = new ConfigRepository(REPOSITORY_ROOT).readWorkspaceCatalog();
         assert.equal(after.revision, before.revision);
         assert.deepEqual(after.workspaces, before.workspaces);

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
+import { z } from "incur";
 import { autodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
@@ -15,7 +16,6 @@ import { checkChatgptBrowserBridgeReadiness } from "../mcp/chatgpt-browser-turns
 import type { OpencliBrowserBridgeIncompatibility } from "../shared/opencli-bridge-readiness.ts";
 import { CHATGPT_TUNNEL_API_KEY_ENV, type ChatgptTunnelMode } from "./chatgpt-tunnel-install.ts";
 import { createCodexMcpSource } from "./codex-mcp-source.ts";
-import { APPROVE_COMMAND_CATALOGUE_FLAG } from "./command-catalogue-approval.ts";
 import {
     installAntigravity,
     installCocoIndex,
@@ -34,58 +34,89 @@ import {
 import { installedServiceRunner } from "./mcp-gateway-service.ts";
 import { requireGatewayXacpxReady } from "./mcp-gateway-task-listing.ts";
 
-export interface InstallCommandOptions {
+export interface InstallCommandOverrides {
     readonly repositoryRoot?: string;
     readonly home?: string;
     readonly codexHome?: string;
     readonly keychainDeps?: KeychainDependencies;
 }
 
+/**
+Canonical options accepted by the Incur installer command. Defaults,
+mutually-exclusive tunnel choices, and cross-option validation belong here so
+the CLI cannot drift from the execution contract.
+*/
+export const installCommandOptionsSchema = z
+    .strictObject({
+        check: z.boolean().default(false),
+        materializeOnly: z.boolean().default(false),
+        rotateIngressSecret: z.boolean().default(false),
+        enableChatgptTunnel: z.boolean().default(false),
+        disableChatgptTunnel: z.boolean().default(false),
+        approveCommandCatalogue: z.string().trim().min(1).optional()
+    })
+    .superRefine((options, context) => {
+        if (options.enableChatgptTunnel && options.disableChatgptTunnel) {
+            context.addIssue({
+                code: "custom",
+                message: "Choose only one ChatGPT tunnel option",
+                path: ["disableChatgptTunnel"]
+            });
+        }
+        if (
+            options.check &&
+            (options.materializeOnly ||
+                options.rotateIngressSecret ||
+                options.enableChatgptTunnel ||
+                options.disableChatgptTunnel ||
+                options.approveCommandCatalogue !== undefined)
+        ) {
+            context.addIssue({
+                code: "custom",
+                message: "The install check cannot be combined with installation options",
+                path: ["check"]
+            });
+        }
+        if (options.materializeOnly && (options.enableChatgptTunnel || options.disableChatgptTunnel)) {
+            context.addIssue({
+                code: "custom",
+                message: "ChatGPT tunnel setup requires a normal install",
+                path: ["materializeOnly"]
+            });
+        }
+        if (options.rotateIngressSecret && options.disableChatgptTunnel) {
+            context.addIssue({
+                code: "custom",
+                message: "Router ingress secret rotation cannot be combined with ChatGPT tunnel disable",
+                path: ["rotateIngressSecret"]
+            });
+        }
+    });
+
+export type InstallCommandCliOptions = z.output<typeof installCommandOptionsSchema>;
+export type InstallCommandOptions = Omit<InstallCommandCliOptions, "check">;
+
 interface InstallFlags {
     materializeOnly: boolean;
     rotateIngressSecret: boolean;
     chatgptTunnel: ChatgptTunnelMode;
-    /**
-  The command catalogue digest the operator approved on this command line.
-  */
     approveCommandCatalogue?: string;
 }
 
-/**
-The ChatGPT tunnel mode a flag selects; only one of them may be chosen.
-*/
-function parseChatgptTunnelMode(current: InstallFlags["chatgptTunnel"], argument: string): InstallFlags["chatgptTunnel"] {
-    if (current !== "reconcile") throw new ConfigError("Choose only one ChatGPT tunnel option");
-    return argument === "--enable-chatgpt-tunnel" ? "enable" : "disable";
-}
-
-function parseFlags(arguments_: readonly string[]): InstallFlags {
-    const flags: InstallFlags = {
-        materializeOnly: false,
-        rotateIngressSecret: false,
-        chatgptTunnel: "reconcile"
+function installFlags(options: InstallCommandOptions): InstallFlags {
+    const {
+        materializeOnly,
+        rotateIngressSecret,
+        enableChatgptTunnel,
+        disableChatgptTunnel,
+        approveCommandCatalogue
+    } = options;
+    return {
+        materializeOnly,
+        rotateIngressSecret,
+        chatgptTunnel: enableChatgptTunnel ? "enable" : disableChatgptTunnel ? "disable" : "reconcile",
+        ...(approveCommandCatalogue !== undefined && { approveCommandCatalogue })
     };
-    for (const argument of arguments_) {
-        if (argument.startsWith(`${APPROVE_COMMAND_CATALOGUE_FLAG}=`))
-            flags.approveCommandCatalogue = argument.slice(APPROVE_COMMAND_CATALOGUE_FLAG.length + 1);
-        else if (argument === "--materialize-only") flags.materializeOnly = true;
-        else if (argument === "--rotate-ingress-secret") flags.rotateIngressSecret = true;
-        else if (argument === "--enable-chatgpt-tunnel" || argument === "--disable-chatgpt-tunnel") {
-            flags.chatgptTunnel = parseChatgptTunnelMode(flags.chatgptTunnel, argument);
-        } else if (argument === "--check") {
-            throw new ConfigError("autodev install --check is still owned by the installer check boundary; run scripts/install.sh --check");
-        } else {
-            throw new ConfigError(
-                argument === "--restart"
-                    ? "unsupported install option: --restart; normal installs restart services, use --materialize-only for a live session"
-                    : `unsupported install option: ${argument}`
-            );
-        }
-    }
-    if (flags.materializeOnly && flags.chatgptTunnel !== "reconcile") throw new ConfigError("ChatGPT tunnel setup requires a normal install");
-    if (flags.rotateIngressSecret && flags.chatgptTunnel === "disable")
-        throw new ConfigError("Router ingress secret rotation cannot be combined with ChatGPT tunnel disable");
-    return flags;
 }
 
 function runNodeModule(modulePath: string, arguments_: readonly string[], environment: NodeJS.ProcessEnv): void {
@@ -100,10 +131,11 @@ function runNodeModule(modulePath: string, arguments_: readonly string[], enviro
 }
 
 /**
-Typed normal-install coordinator; `autodev install --check` is owned by the typed install-check boundary.
+Coordinates the install side effects after the Incur command has parsed and
+validated the canonical options.
 */
-export async function runInstallCommand(arguments_: readonly string[], overrides: InstallCommandOptions = {}): Promise<number> {
-    const flags = parseFlags(arguments_);
+export async function runInstallCommand(options: InstallCommandOptions, overrides: InstallCommandOverrides = {}): Promise<number> {
+    const flags = installFlags(options);
     const repositoryRoot = path.resolve(overrides.repositoryRoot ?? process.env.AUTODEV_REPO_ROOT ?? resolveRuntimeSourceRoot(import.meta.dirname));
     requireSupportedNodeRuntime(repositoryRoot);
     // The manifest closure is a property of the checkout's own sources: it

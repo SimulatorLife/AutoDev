@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { renderExecutionContract } from "../src/config/render-execution-contract.ts";
+import { isExecutionContractCurrent, renderExecutionContract, writeExecutionContractToFile } from "../src/config/render-execution-contract.ts";
 
 /**
 The temporary roots this file created, removed when the file's tests end.
@@ -77,6 +77,18 @@ function fixture(roles: Record<string, string>): Fixture {
 function render(options: Fixture): ReturnType<typeof renderExecutionContract> {
     return renderExecutionContract(options.subagentsDirectory, options.rootConfigPath, options.contractPath);
 }
+
+test("the execution contract writer and freshness check share the canonical projection", () => {
+    const options = fixture(roleFiles());
+    const outputPath = path.join(path.dirname(options.contractPath), "generated-contract.json");
+    const input = { ...options, outputPath };
+
+    writeExecutionContractToFile(input);
+    assert.equal(isExecutionContractCurrent(input), true);
+
+    writeFileSync(outputPath, "{}\n", "utf8");
+    assert.equal(isExecutionContractCurrent(input), false);
+});
 
 test("a role's kind and capability flags are projected from its subagent declaration", () => {
     const contract = render(fixture(roleFiles()));

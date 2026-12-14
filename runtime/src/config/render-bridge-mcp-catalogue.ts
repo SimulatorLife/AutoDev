@@ -2,13 +2,10 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 
 import { isRecord } from "@simulatorlife/autodev-core";
 import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
-import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { codexEnvironmentHeaders } from "@simulatorlife/autodev-runtime/shared/mcp-headers";
-import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 
 import { compareStrings } from "../shared/sorting.ts";
-import { parseArguments, requiredArgument } from "./cli-arguments.ts";
 import { ConfigError, parseTomlFile, type TomlTable } from "./config-files.ts";
 
 const LAUNCH_KEYS = ["command", "args", "cwd", "url", "bearer_token_env_var", "http_headers"] as const;
@@ -175,31 +172,14 @@ export function renderBridgeMcpCatalogue(source: string): string {
     return `${JSON.stringify(catalogue, null, 2)}\n`;
 }
 
-export function runBridgeMcpCatalogue(source: string, output: string, shouldCheck = false): number {
-    const rendered = renderBridgeMcpCatalogue(source);
-    if (shouldCheck) {
-        if (existsSync(output) && !lstatSync(output).isSymbolicLink() && readFileSync(output, "utf8") === rendered) {
-            writeLine(`ok bridge MCP catalogue ${output}`);
-            return 0;
-        }
-        writeLine(`missing-or-drifted bridge MCP catalogue ${output}`);
-        return 1;
-    }
-    atomicWriteSync(output, rendered, { mode: 0o644, skipUnchanged: true });
-    writeLine(`rendered bridge MCP catalogue into ${output}`);
-    return 0;
+export function writeBridgeMcpCatalogueToFile(source: string, output: string): void {
+    atomicWriteSync(output, renderBridgeMcpCatalogue(source), { mode: 0o644, skipUnchanged: true });
 }
 
-function runEntryPoint(): void {
-    try {
-        const { values, flags } = parseArguments(process.argv.slice(2));
-        process.exitCode = runBridgeMcpCatalogue(requiredArgument(values, "mcp-source"), requiredArgument(values, "output"), flags.has("check"));
-    } catch (error) {
-        writeErrorLine(`render-bridge-mcp-catalogue: ${errorMessage(error)}`);
-        process.exitCode = 2;
-    }
-}
-
-if (isEntryPoint(import.meta.url)) {
-    runEntryPoint();
+export function isBridgeMcpCatalogueCurrent(source: string, output: string): boolean {
+    return (
+        existsSync(output) &&
+        !lstatSync(output).isSymbolicLink() &&
+        readFileSync(output, "utf8") === renderBridgeMcpCatalogue(source)
+    );
 }

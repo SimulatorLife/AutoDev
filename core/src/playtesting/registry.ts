@@ -589,6 +589,7 @@ function expandCoverageRequirements(raw: unknown, metrics: readonly PlaytestMetr
             throw new TypeError(field + " cannot require human-post-play data from a game episode.");
         }
         const requirement = entry as unknown as PlaytestCoverageRequirement;
+        const UNIT_SEPARATOR = "\u{1F}";
         const key = [
             requirement.coverageMetricId,
             requirement.mechanicKey,
@@ -597,7 +598,7 @@ function expandCoverageRequirements(raw: unknown, metrics: readonly PlaytestMetr
             requirement.cohort,
             requirement.policy,
             requirement.modality
-        ].join("\u{1F}");
+        ].join(UNIT_SEPARATOR);
         if (seen.has(key)) throw new TypeError("Coverage requirement cells must be unique.");
         seen.add(key);
         return requirement;

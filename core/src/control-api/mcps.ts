@@ -851,7 +851,7 @@ const chatgptGoalBrowserRecoveryViewSchema = z
     })
     .readonly();
 
-const chatgptGoalBrowserTabViewSchema = z
+export const chatgptGoalBrowserTabViewSchema = z
     .strictObject({
         enrollmentId: z.string().uuid(),
         status: z.enum(["pending_identity", "challenging", "verified", "revoked"]),

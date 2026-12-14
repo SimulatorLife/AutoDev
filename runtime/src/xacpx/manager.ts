@@ -485,8 +485,11 @@ message followed by end_turn. This is an observed provider failure, not
 a completed task. Match only the full, provider-specific banner; arbitrary
 agent prose, quoted errors and partial results are not CLI diagnostics.
 */
+const VARIATION_SELECTOR_16 = "\u{FE0F}";
+const WARNING_EMOJI = `⚠${VARIATION_SELECTOR_16}`;
+
 function isAntigravityQuotaBanner(text: string): boolean {
-    const warningMarkerLength = text.startsWith("⚠\u{FE0F}") ? 2 : text.startsWith("⚠") ? 1 : 0;
+    const warningMarkerLength = text.startsWith(WARNING_EMOJI) ? 2 : text.startsWith("⚠") ? 1 : 0;
     if (warningMarkerLength === 0) return false;
 
     const quotaMessage = " Individual quota reached. Please upgrade your subscription to increase your limits.";
@@ -1217,7 +1220,7 @@ async function defaultAcpTransportFactory(
         isAlive: () => child.exitCode === null && child.signalCode === null && !isRetiring,
         close: () => {
             isRetiring = true;
-            return closing ??= (async () => {
+            return (closing ??= (async () => {
                 try {
                     // Keep IPC connected for the supervisor's fixed diagnostic. A lost
                     // IPC channel still closes its launch gate and starts cleanup.
@@ -1238,7 +1241,7 @@ async function defaultAcpTransportFactory(
                     closing = undefined;
                     throw error;
                 }
-            })();
+            })());
         }
     };
 }
@@ -2137,7 +2140,7 @@ export class XacpxSessionManager {
             if (plan.kind !== "acp") throw new Error("Missing OpenCLI session state.");
 
             let handle = this.liveSessions.get(request.sessionId);
-            if (!handle?.executorId && lease.bindExecutor && handle) throw new Error("Persistent ACP executor has no managed settlement identity.");
+            if (handle && !handle.executorId && lease.bindExecutor) throw new Error("Persistent ACP executor has no managed settlement identity.");
             const binding = await lease.bindExecutor?.(handle?.executorId);
             if (!handle) {
                 this.reportTurnProgress(request.sessionId, "Starting ACP executor and negotiating session");

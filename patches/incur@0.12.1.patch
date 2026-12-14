@@ -1,8 +1,8 @@
 diff --git a/dist/Cli.d.ts b/dist/Cli.d.ts
-index 8dd617f..609ba58 100644
+index 56e179f..36bc284 100644
 --- a/dist/Cli.d.ts
 +++ b/dist/Cli.d.ts
-@@ -240,6 +240,8 @@ export declare namespace create {
+@@ -247,6 +247,8 @@ export declare namespace create {
              ok: (data: InferReturn<output>, meta?: {
                  cta?: CtaBlock | undefined;
              }) => never;
@@ -11,7 +11,7 @@ index 8dd617f..609ba58 100644
              options: InferOutput<options>;
              /** Variables set by middleware. */
              var: InferVars<vars>;
-@@ -468,6 +470,8 @@ type CommandDefinition<args extends z.ZodObject<any> | undefined = undefined, en
+@@ -475,6 +477,8 @@ type CommandDefinition<args extends z.ZodObject<any> | undefined = undefined, en
          instructions?: string | undefined;
          /** Human-readable tool title. */
          title?: string | undefined;
@@ -20,7 +20,7 @@ index 8dd617f..609ba58 100644
      } | undefined;
      /** Zod schema for the command's return value. */
      output?: output | undefined;
-@@ -519,6 +523,8 @@ type CommandDefinition<args extends z.ZodObject<any> | undefined = undefined, en
+@@ -533,6 +537,8 @@ type CommandDefinition<args extends z.ZodObject<any> | undefined = undefined, en
          }) => never;
          /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
          request?: Request | undefined;
@@ -30,10 +30,10 @@ index 8dd617f..609ba58 100644
          /** Variables set by middleware. */
          var: InferVars<vars>;
 diff --git a/dist/Cli.js b/dist/Cli.js
-index 4d6e56c..0bd9406 100644
+index ee9c1f6..447ac26 100644
 --- a/dist/Cli.js
 +++ b/dist/Cli.js
-@@ -1775,10 +1775,18 @@ async function fetchImpl(name, commands, req, options = {}) {
+@@ -1780,10 +1780,18 @@ async function fetchImpl(name, commands, req, options = {}) {
          return new Response('Not Found', { status: 404 });
      }
      // Parse options from search params (GET) or body (non-GET)
@@ -56,7 +56,7 @@ index 4d6e56c..0bd9406 100644
      else {
          try {
              const contentType = req.headers.get('content-type') ?? '';
-@@ -1830,6 +1838,21 @@ async function fetchImpl(name, commands, req, options = {}) {
+@@ -1835,6 +1843,21 @@ async function fetchImpl(name, commands, req, options = {}) {
      if ('fetchGateway' in resolved)
          return resolved.fetchGateway.fetch(req);
      const { command, path, rest } = resolved;
@@ -507,10 +507,10 @@ index bf9fbe9..594ed90 100644
      set<key extends string & keyof InferVars<vars>>(key: key, value: InferVars<vars>[key]): void;
      /** Variables set by upstream middleware. */
 diff --git a/src/Cli.ts b/src/Cli.ts
-index 72ac0e1..8a5d893 100644
+index 521a895..eb38034 100644
 --- a/src/Cli.ts
 +++ b/src/Cli.ts
-@@ -722,6 +722,8 @@ export declare namespace create {
+@@ -729,6 +729,8 @@ export declare namespace create {
            name: string
            /** Return a success result with optional metadata (e.g. CTAs). */
            ok: (data: InferReturn<output>, meta?: { cta?: CtaBlock | undefined }) => never
@@ -519,7 +519,7 @@ index 72ac0e1..8a5d893 100644
            options: InferOutput<options>
            /** Variables set by middleware. */
            var: InferVars<vars>
-@@ -2491,9 +2493,15 @@ async function fetchImpl(
+@@ -2506,9 +2508,15 @@ async function fetchImpl(
    }
  
    // Parse options from search params (GET) or body (non-GET)
@@ -538,7 +538,7 @@ index 72ac0e1..8a5d893 100644
      try {
        const contentType = req.headers.get('content-type') ?? ''
        if (contentType.includes('application/json'))
-@@ -2558,6 +2566,21 @@ async function fetchImpl(
+@@ -2573,6 +2581,21 @@ async function fetchImpl(
    if ('fetchGateway' in resolved) return resolved.fetchGateway.fetch(req)
  
    const { command, path, rest } = resolved
@@ -560,7 +560,7 @@ index 72ac0e1..8a5d893 100644
    const groupMiddlewares = 'middlewares' in resolved ? resolved.middlewares : []
    return executeCommand(path, command, rest, inputOptions, req, start, {
      ...options,
-@@ -4330,6 +4353,8 @@ type CommandDefinition<
+@@ -4345,6 +4368,8 @@ type CommandDefinition<
          instructions?: string | undefined
          /** Human-readable tool title. */
          title?: string | undefined
@@ -569,7 +569,7 @@ index 72ac0e1..8a5d893 100644
        }
      | undefined
    /** Zod schema for the command's return value. */
-@@ -4380,6 +4405,8 @@ type CommandDefinition<
+@@ -4402,6 +4427,8 @@ type CommandDefinition<
      ok: (data: InferReturn<output>, meta?: { cta?: CtaBlock | undefined }) => never
      /** The inbound HTTP request when invoked via HTTP or HTTP MCP; undefined for CLI/stdio invocations. */
      request?: Request | undefined

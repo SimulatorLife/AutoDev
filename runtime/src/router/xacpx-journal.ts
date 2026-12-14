@@ -9,7 +9,7 @@ coordinator checkpoint, and reading retained task evidence -- while the XACPX
 layer keeps owning the journal itself. The journal handle, its lease and its
 checkpoint format stay behind this surface.
 */
-import type { DelegatedTaskLookup } from "@simulatorlife/autodev-core";
+import type { DelegatedTaskEvidence, DelegatedTaskLookup } from "@simulatorlife/autodev-core";
 
 import {
     type CoordinatorJournalSummary,
@@ -19,6 +19,7 @@ import {
     lookupCoordinatorTask,
     openXacpxCoordinatorJournal,
     reconcileCoordinatorCheckpoint,
+    searchCoordinatorTasks,
     xacpxCoordinatorJournalDirectory,
     XacpxJournalLeaseUnavailable
 } from "../xacpx/coordinator-journal.ts";
@@ -135,4 +136,12 @@ missing or unique identity.
 */
 export function lookupRetainedTaskEvidence(root: string, taskId: string): DelegatedTaskLookup {
     return lookupCoordinatorTask(root, taskId);
+}
+
+/**
+Search retained task metadata across coordinator journals without exposing
+prompts, output, worker handles, or journal internals.
+*/
+export function searchRetainedTaskEvidence(root: string, query: string, limit: number): readonly DelegatedTaskEvidence[] {
+    return searchCoordinatorTasks(root, query, limit);
 }

@@ -578,8 +578,10 @@ is its hover title and its screen-reader text. The slot's text content is
 therefore the dash plus the hidden words, so it is identified by the
 placeholder's marker rather than by matching text.
 */
+const NOT_OBSERVED_DASH = "\u{2013}";
+
 export async function expectNotObserved(slot: Locator): Promise<void> {
     const placeholder = slot.locator('[data-not-observed="true"]').first();
     await expect(placeholder).toHaveAttribute("title", "Not observed");
-    await expect(placeholder.locator('[aria-hidden="true"]')).toHaveText("\u{2013}");
+    await expect(placeholder.locator('[aria-hidden="true"]')).toHaveText(NOT_OBSERVED_DASH);
 }

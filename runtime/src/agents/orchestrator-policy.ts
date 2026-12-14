@@ -20,7 +20,7 @@ opencli roots, whose tools Codex executes) and the Copilot bridge's
 `--deny-tool` arguments (Copilot runs its own shell tool).
 */
 
-import { tokenize } from "../shared/shell-tokenize.ts";
+import { tokenize, wrappedCommandIndex } from "../shared/shell-tokenize.ts";
 import { normalizeToolName } from "../shared/tool-names.ts";
 import { gitSubcommand, isShellToolName, shellCommandFromToolInput, shellInterpreterScript, splitSegments } from "./read-only-policy.ts";
 
@@ -57,48 +57,6 @@ export const GIT_HISTORY_SUBCOMMANDS: readonly string[] = [
 ];
 
 const GIT_HISTORY: ReadonlySet<string> = new Set(GIT_HISTORY_SUBCOMMANDS);
-
-const ENVIRONMENT_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
-
-/**
-Commands that run the command that follows them.
-*/
-const COMMAND_WRAPPERS: ReadonlySet<string> = new Set(["builtin", "command", "env", "exec", "nice", "nohup", "sudo", "time", "timeout", "xargs"]);
-
-const DURATION = /^\d/u;
-
-/**
-The index of the command a segment runs, past env assignments and wrappers.
-*/
-function wrappedCommandIndex(tokens: readonly string[]): number {
-    let index = 0;
-    while (index < tokens.length) {
-        const token = tokens[index] ?? "";
-        const wrapper = token.slice(token.lastIndexOf("/") + 1);
-        if (ENVIRONMENT_ASSIGNMENT.test(token)) {
-            index += 1;
-            continue;
-        }
-        if (!COMMAND_WRAPPERS.has(wrapper)) return index;
-        index += 1;
-        // Wrapper flags and a `timeout` duration precede the wrapped command.
-        index = wrappedCommandArgumentEnd(tokens, index, wrapper);
-    }
-    return index;
-}
-
-/**
-The index past the wrapper flags and duration that precede the wrapped command.
-*/
-function wrappedCommandArgumentEnd(tokens: readonly string[], startIndex: number, wrapper: string): number {
-    let index = startIndex;
-    for (const argument of tokens.slice(startIndex)) {
-        const skipped = argument.startsWith("-") || (wrapper === "timeout" && DURATION.test(argument));
-        if (!skipped) break;
-        index += 1;
-    }
-    return index;
-}
 
 /**
 The history subcommand a shell segment runs, or null when it runs none.

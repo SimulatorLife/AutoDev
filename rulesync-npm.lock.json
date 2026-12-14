@@ -3,12 +3,12 @@
   "sources": {
     "acpx": {
       "requestedVersion": "latest",
-      "resolvedVersion": "0.23.0",
-      "integrity": "sha512-NlViJc5ocUVgzuPdvmWbN9qyokTfeLbZKDdjNgDT7RsvbpS/wGjKsi2GxKlD8l8MuufZfKy8h/LFwQVbON2VzA==",
-      "resolvedAt": "2026-12-01T01:57:57.506Z",
+      "resolvedVersion": "0.25.0",
+      "integrity": "sha512-MyvAIPgs3N+ByPuFqjdi2BRFI1v3Wsfy2JeSxjwDizyTkn7Te640xhBRIHesSRjouIavYBgvF3ew1jz0I8PUfQ==",
+      "resolvedAt": "2026-12-14T17:40:47.567Z",
       "skills": {
         "acpx": {
-          "integrity": "sha256-f0a0837f8f0b18e3130f4a1499c1e0a9d6cb32fa7776b96c1a1c8e1f096a2212"
+          "integrity": "sha256-6ece84da23d331deda5d9b5f01da2ca69db68e188725093bb8436318fca300d1"
         }
       },
       "skillSelection": [
@@ -18,9 +18,9 @@
     },
     "quota-axi": {
       "requestedVersion": "latest",
-      "resolvedVersion": "0.1.72",
-      "integrity": "sha512-efgSmrqZweW2gruuhD04qEzUEXMzJUW9JepRujLuy6ulsaARbyHa6hbdH4xwgYA1Zwh67+CxWWXagjEgzbkvsg==",
-      "resolvedAt": "2026-12-10T03:30:28.930Z",
+      "resolvedVersion": "0.1.74",
+      "integrity": "sha512-8LdgMhBuVZUKLd3Kr1Sm5b45Y2zp1N+gGGilfhls9kUzcKDqPmaGywGVYCPAE9GIyDq0BTQ+OpxgxBOlJ8YH/g==",
+      "resolvedAt": "2026-12-14T17:40:47.816Z",
       "skills": {
         "quota-axi": {
           "integrity": "sha256-e5d4999e8b73bf64e518d96762fbc602ed99bd1c12f89466a9846a2c9e1baacf"
@@ -58,7 +58,7 @@
       "requestedVersion": "latest",
       "resolvedVersion": "9.3.1",
       "integrity": "sha512-E6Ya5TnY6EaGyZYIUqig/29Lr/gJSAubQkLJFqiWkUl5nRCr0Xr9hvJot+NiRTtG+TzGxHTiqUW3bnLtQxlHug==",
-      "resolvedAt": "2026-12-01T01:57:58.362Z",
+      "resolvedAt": "2026-12-14T17:40:48.727Z",
       "skills": {
         "getting-started": {
           "integrity": "sha256-90a178a7d65b58c7c427bd798390b7fe3ae425e6262865929741024777c55551"

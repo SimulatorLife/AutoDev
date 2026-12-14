@@ -36,6 +36,9 @@ is `sonnet`), or null for an id outside the Claude families. Claude ACP's
 model option and the Claude subscription catalog name a family by its alias
 rather than by a versioned id.
 */
+const LINE_SEPARATOR = "\u{2028}";
+const PARAGRAPH_SEPARATOR = "\u{2029}";
+
 export function claudeModelAlias(model: string): (typeof CLAUDE_MODEL_FAMILIES)[number] | null {
     for (const alias of CLAUDE_MODEL_FAMILIES) {
         const family = `claude-${alias}`;
@@ -43,7 +46,8 @@ export function claudeModelAlias(model: string): (typeof CLAUDE_MODEL_FAMILIES)[
         const suffix = model.slice(family.length);
         if (!model.startsWith(family)) continue;
         const hasSupportedSeparatorPrefix = suffix.startsWith("-") || suffix.startsWith("@");
-        const hasLineTerminator = suffix.includes("\r") || suffix.includes("\n") || suffix.includes("\u{2028}") || suffix.includes("\u{2029}");
+        const hasLineTerminator =
+            suffix.includes("\r") || suffix.includes("\n") || suffix.includes(LINE_SEPARATOR) || suffix.includes(PARAGRAPH_SEPARATOR);
         if (hasSupportedSeparatorPrefix && !hasLineTerminator) return alias;
     }
     return null;

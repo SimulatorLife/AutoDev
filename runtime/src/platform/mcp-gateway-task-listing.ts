@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ErrorCode, ListTasksResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 
 import { CHATGPT_SURFACE_NAME, qualifiedToolNames } from "../config/render-chatgpt-supergateway.ts";
 import { inspectLiveMcpInventory } from "../mcp/chatgpt-supergateway-probe.ts";
@@ -27,25 +28,36 @@ import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path
 import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
 import { mcpGatewayAuthPaths, readInstalledMcpGatewayConfig, readInstalledMcpGatewayPool, readMcpGatewayState } from "./mcp-gateway-service.ts";
 
-type TaskListingStatus =
-    | "ok"
-    | "not-advertised"
-    | "method-not-found"
-    | "listing-failed"
-    | "listing-incomplete"
-    | "unexpected-tasks"
-    | "initialize-failed"
-    | "admission-failed";
+const taskListingStatusSchema = z.enum([
+    "ok",
+    "not-advertised",
+    "method-not-found",
+    "listing-failed",
+    "listing-incomplete",
+    "unexpected-tasks",
+    "initialize-failed",
+    "admission-failed"
+]);
 
-export interface NativeTaskListingReport {
-    readonly status: TaskListingStatus;
-    readonly protocolVersion?: string;
-}
+type TaskListingStatus = z.infer<typeof taskListingStatusSchema>;
 
-export interface GatewayTaskListingReport extends NativeTaskListingReport {
-    readonly role: string;
-    readonly surface: "combined" | "local-commands";
-}
+export const nativeTaskListingReportSchema = z
+    .strictObject({
+        status: taskListingStatusSchema,
+        protocolVersion: z.string().optional()
+    })
+    .readonly();
+export type NativeTaskListingReport = z.infer<typeof nativeTaskListingReportSchema>;
+
+export const gatewayTaskListingReportSchema = z
+    .strictObject({
+        role: z.string(),
+        surface: z.enum(["combined", "local-commands"]),
+        status: taskListingStatusSchema,
+        protocolVersion: z.string().optional()
+    })
+    .readonly();
+export type GatewayTaskListingReport = z.infer<typeof gatewayTaskListingReportSchema>;
 
 /**
 Never create or mutate tasks, supply a forged conversation identity, or
@@ -170,25 +182,31 @@ The local Commands route a role is served on.
 */
 const LOCAL_COMMANDS_PATH_PATTERN = /^\/local\/([a-z0-9-]+)\/commands$/u;
 
-export interface GatewayToolListingReport {
-    readonly role: string;
-    readonly status:
-        | "ok"
-        | "surface-missing"
-        | "initialize-failed"
-        | "listing-failed"
-        | "inventory-mismatch"
-        | "contract-mismatch"
-        | "delegation-unavailable"
-        | "contract-incomplete";
-    readonly expectedTools: readonly string[];
-    readonly actualTools: readonly string[];
-    readonly missingTools: readonly string[];
-    readonly unexpectedTools: readonly string[];
-    readonly unpublishedContractServers: readonly string[];
-    readonly missingDelegationTools: readonly string[];
-    readonly reason?: string;
-}
+const gatewayToolListingStatusSchema = z.enum([
+    "ok",
+    "surface-missing",
+    "initialize-failed",
+    "listing-failed",
+    "inventory-mismatch",
+    "contract-mismatch",
+    "delegation-unavailable",
+    "contract-incomplete"
+]);
+
+export const gatewayToolListingReportSchema = z
+    .strictObject({
+        role: z.string(),
+        status: gatewayToolListingStatusSchema,
+        expectedTools: z.array(z.string()).readonly(),
+        actualTools: z.array(z.string()).readonly(),
+        missingTools: z.array(z.string()).readonly(),
+        unexpectedTools: z.array(z.string()).readonly(),
+        unpublishedContractServers: z.array(z.string()).readonly(),
+        missingDelegationTools: z.array(z.string()).readonly(),
+        reason: z.string().optional()
+    })
+    .readonly();
+export type GatewayToolListingReport = z.infer<typeof gatewayToolListingReportSchema>;
 
 function qualifiedPrefix(server: string): string {
     return server.replaceAll("-", "_") + "__";
@@ -279,19 +297,23 @@ export async function checkGatewayTools(codexHome: string): Promise<GatewayToolL
     });
 }
 
-export interface GatewayXacpxReport {
-    readonly role: string;
-    readonly status:
-        | "ok"
-        | "admission-failed"
-        | "initialize-failed"
-        | "router-ipc-unavailable"
-        | "scoped-call-failed"
-        | "unexpected-task-list"
-        | "incomplete-tool-surface"
-        | "peer-capability-unavailable"
-        | "unexpected-peer-list";
-}
+export const gatewayXacpxReportSchema = z
+    .strictObject({
+        role: z.string(),
+        status: z.enum([
+            "ok",
+            "admission-failed",
+            "initialize-failed",
+            "router-ipc-unavailable",
+            "scoped-call-failed",
+            "unexpected-task-list",
+            "incomplete-tool-surface",
+            "peer-capability-unavailable",
+            "unexpected-peer-list"
+        ])
+    })
+    .readonly();
+export type GatewayXacpxReport = z.infer<typeof gatewayXacpxReportSchema>;
 
 /**
 Qualify the real XACPX backend through a fresh, normally admitted local

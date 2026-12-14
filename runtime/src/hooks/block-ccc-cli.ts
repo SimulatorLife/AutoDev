@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { tokenize, wrappedCommandIndex } from "../shared/shell-tokenize.ts";
 import { logPreToolUseDenial } from "./hook-log.ts";
 import { extractHookContext, extractHookToolCall, formatPreToolUseDenyResponse, parseHookPayload } from "./hook-payload.ts";
 
@@ -13,11 +14,8 @@ Instead:
 2. The MCP search tool automatically maintains and updates the index before querying (\`refresh_index: true\` by default) — you do not need to run 'ccc index'.
 3. For details on tool parameters and semantic search capabilities, consult the 'ccc' skill.`;
 
-const CCC_TOKEN = /(?:^|[\s/;|&`('"=])ccc(?:\s|$|['";|&`)])/;
-const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=(?:[^\s"'\\]+|"[^"]*"|'[^']*')\s*/;
-const COMMAND_WRAPPER = /^(?:sudo|exec|nohup|time|xargs|env|eval|command|builtin)\s+(\S.*)$/;
-const FIRST_WORD = /^(\S+)/;
 const DELIMITER_END = /[\s;&|()]/;
+const MAX_EVAL_DEPTH = 3;
 
 /**
 The shell's own separators, as the characters that end one command.
@@ -291,35 +289,31 @@ export function splitShellSegments(command: string): string[] {
     return segments;
 }
 
-/**
-Strip leading `NAME=value` environment assignments from a command segment.
-*/
-function withoutEnvironmentAssignments(segment: string): string {
-    let rest = segment;
-    for (let assignment = ENV_ASSIGNMENT.exec(rest); assignment; assignment = ENV_ASSIGNMENT.exec(rest)) rest = rest.slice(assignment[0].length);
-    return rest;
+function isSegmentCccInvocation(segment: string, depth: number): boolean {
+    const tokens = tokenize(segment);
+    const index = wrappedCommandIndex(tokens);
+    const command = tokens[index];
+    if (command === undefined) return false;
+    const base = command.slice(command.lastIndexOf("/") + 1);
+    if (base === "ccc") return true;
+    if (base === "eval" && depth < MAX_EVAL_DEPTH) {
+        const evaluated = tokens.slice(index + 1).join(" ");
+        return evaluated.length > 0 && isCommandCccInvocation(evaluated, depth + 1);
+    }
+    return false;
 }
 
-/**
-The command word of a segment, without the quotes that may wrap it.
-*/
-function commandWord(segment: string): string {
-    const match = FIRST_WORD.exec(segment);
-    if (!match) return "";
-    return match[1]!.replaceAll(/^["']|["']$/g, "");
+function isCommandCccInvocation(command: string, depth: number): boolean {
+    if (!command || typeof command !== "string" || !command.includes("ccc")) return false;
+
+    for (const segment of splitShellSegments(command)) {
+        if (isSegmentCccInvocation(segment, depth)) return true;
+    }
+    return false;
 }
 
 export function isCccInvocation(command: string): boolean {
-    if (!command || typeof command !== "string" || !CCC_TOKEN.test(command)) return false;
-
-    for (const segment of splitShellSegments(command)) {
-        let candidate = withoutEnvironmentAssignments(segment.trim());
-        const wrapped = COMMAND_WRAPPER.exec(candidate);
-        if (wrapped) candidate = wrapped[1]!.trim();
-        const base = commandWord(candidate).split("/").pop() ?? "";
-        if (base === "ccc") return true;
-    }
-    return false;
+    return isCommandCccInvocation(command, 0);
 }
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };

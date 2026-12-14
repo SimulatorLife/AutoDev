@@ -29,10 +29,10 @@ import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-p
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
     parseTomlFile,
-    runBridgeMcpCatalogue,
+    writeBridgeMcpCatalogueToFile,
     runCompose,
-    runExecutionContract,
     serializeToml,
+    writeExecutionContractToFile,
     type TomlTable
 } from "@simulatorlife/autodev-runtime/config";
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
@@ -128,7 +128,6 @@ const RUNTIME_INSTALL_ROOTS = [
     "runtime/src/mcp/commands-main.ts",
     "runtime/src/mcp/autodev-main.ts",
     "runtime/src/cli/command-choice.ts",
-    "runtime/src/hooks/hook-roots.ts",
     "runtime/src/hooks/native-session.ts"
 ] as const;
 
@@ -1192,7 +1191,7 @@ export function materializeMcpConfig(options: {
     readonly codexMcpSource: string;
     readonly codexPermissionsSource?: string;
 }): void {
-    runBridgeMcpCatalogue(
+    writeBridgeMcpCatalogueToFile(
         path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"),
         path.join(options.codexHome, "provider-runtime", "mcp-servers.json")
     );
@@ -1626,13 +1625,12 @@ the repo's `config/execution-contract.json` and to its installed copy under
 `$CODEX_HOME/config`. Idempotent: same inputs produce the same output.
 */
 function renderAndMaterializeContract(repositoryRoot: string, target: FileTarget): void {
-    const exitCode = runExecutionContract(
-        path.join(repositoryRoot, SUBAGENTS_SOURCE),
-        path.join(repositoryRoot, ".rulesync", "mcp.jsonc"),
-        path.join(repositoryRoot, "config/execution-contract.json"),
-        target("config/execution-contract.json")
-    );
-    if (exitCode !== 0) throw new Error(`render-execution-contract exited with status ${exitCode}`);
+    writeExecutionContractToFile({
+        subagentsDirectory: path.join(repositoryRoot, SUBAGENTS_SOURCE),
+        rootConfigPath: path.join(repositoryRoot, ".rulesync", "mcp.jsonc"),
+        contractPath: path.join(repositoryRoot, "config/execution-contract.json"),
+        outputPath: target("config/execution-contract.json")
+    });
 }
 
 /**

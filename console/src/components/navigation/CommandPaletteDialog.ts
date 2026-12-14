@@ -1,6 +1,7 @@
 "use client";
 
 import * as Ariakit from "@ariakit/react";
+import { type ControlApiSearchResult, type ControlApiSearchSource, isExactExecutionReference } from "@simulatorlife/autodev-core";
 import React from "react";
 
 import { CANONICAL_NAV_GROUPS, type CanonicalNavSection, canonicalSectionPurpose } from "../../lib/navigation.ts";
@@ -9,19 +10,21 @@ import { LoadingSpinner } from "../status/LoadingSpinner.ts";
 import { MUTED_META_CLASS, MUTED_TEXT_CLASS } from "../ui/text-classes.ts";
 import { NavigationLink } from "./NavigationLink.ts";
 import {
-    chatgptLookupResult,
-    executionLookupResults,
+    isControlApiSearchResult,
     isSearchDestinationMatch,
     isSearchSource,
-    type SearchDestination,
-    searchDestinations,
-    searchFailureMessage,
-    type SearchSource
+    rejectedSearchReference,
+    searchFailureMessage
 } from "./search-destinations.ts";
 
 /**
-The command palette's dialog: the search field, the results and the record
-read behind them.
+The command palette's dialog: the search field and its results.
+
+The palette matches its own navigation sections locally and asks the
+canonical `search` operation (through `/api/console/search`) for every
+AutoDev record. The operation infers what the input is -- a goal, task or
+session id, a workspace, provider, model, role or another resource -- so the
+palette never offers an entity-type choice.
 
 This module is the part of the palette an operator only needs once they open
 it, so `CommandPalette.ts` loads it on the first open (and warms it when the
@@ -29,10 +32,6 @@ pointer or the focus reaches the trigger). It is the only Console module that
 uses Ariakit, and the dialog, the combobox and their focus machinery are
 about a hundred kilobytes of script that every page would otherwise download
 and evaluate before it is interactive, for a control most visits never open.
-
-The dialog stays mounted once it has been loaded, so the records it read on
-the first open answer the next one, exactly as they did when the dialog was
-part of the trigger's module.
 */
 
 interface PaletteResult {
@@ -42,7 +41,10 @@ interface PaletteResult {
     readonly path: string;
     readonly detail: string;
     readonly type?: string;
+    readonly matchType?: "exact" | "text";
 }
+
+const TEXT_SEARCH_DEBOUNCE_MS = 80;
 
 /**
 How a result row looks.
@@ -89,6 +91,25 @@ export interface CommandPaletteDialogProperties {
     readonly navigatedReference: React.RefObject<boolean>;
 }
 
+interface ServerSearchState {
+    readonly query: string | null;
+    readonly results: readonly ControlApiSearchResult[];
+    readonly unavailableSources: readonly ControlApiSearchSource[];
+}
+
+const EMPTY_SERVER_SEARCH: ServerSearchState = { query: null, results: [], unavailableSources: [] };
+
+function serverResultToPaletteResult(item: ControlApiSearchResult): PaletteResult {
+    return {
+        id: `search:${item.kind}:${item.id}`,
+        title: item.title,
+        path: item.consolePath,
+        detail: item.detail,
+        type: item.kind,
+        matchType: item.matchType
+    };
+}
+
 /**
 The palette is Ariakit's dialog around Ariakit's combobox.
 
@@ -113,10 +134,8 @@ export function CommandPaletteDialog({
     navigatedReference
 }: CommandPaletteDialogProperties): React.JSX.Element {
     const [query, setQuery] = React.useState("");
-    const [recordData, setRecordData] = React.useState<readonly SearchDestination[]>([]);
-    const [recordsLoaded, setRecordsLoaded] = React.useState(false);
-    const [recordStatus, setRecordStatus] = React.useState("");
-    const [recordsLoading, setRecordsLoading] = React.useState(false);
+    const [serverSearch, setServerSearch] = React.useState<ServerSearchState>(EMPTY_SERVER_SEARCH);
+    const [serverSearchLoading, setServerSearchLoading] = React.useState(false);
 
     const combobox = Ariakit.useComboboxStore({
         open: isOpen,
@@ -148,109 +167,77 @@ export function CommandPaletteDialog({
     );
 
     React.useEffect(() => {
+        const trimmed = query.trim();
         const controller = new AbortController();
+        // A cleared query keeps no stale answer: results are shown only for the
+        // query they answer, and nothing is requested until there is one.
+        const isActive = isOpen && trimmed.length > 0;
+        setServerSearchLoading(isActive);
+        if (!isActive) setServerSearch(EMPTY_SERVER_SEARCH);
+        const delayMs = isExactExecutionReference(trimmed) ? 0 : TEXT_SEARCH_DEBOUNCE_MS;
 
-        async function loadRecords(): Promise<void> {
-            setRecordStatus("");
-            setRecordsLoading(true);
-            try {
-                const response = await fetch("/api/console/search", {
-                    signal: controller.signal
-                });
-                const data: unknown = await response.json();
-                if (controller.signal.aborted) return;
-                if (data === null || typeof data !== "object") {
-                    setRecordStatus(searchFailureMessage(["endpoint"]));
-                    return;
-                }
-                const body = data as Record<string, unknown>;
-                const unavailableSources: SearchSource[] = Array.isArray(body.unavailableSources)
-                    ? body.unavailableSources.filter(isSearchSource)
-                    : [];
-                if (!response.ok && unavailableSources.length === 0) {
-                    unavailableSources.push("endpoint");
-                }
-                setRecordData(searchDestinations(body as Parameters<typeof searchDestinations>[0]));
-                if (unavailableSources.length > 0) {
-                    setRecordStatus(searchFailureMessage(unavailableSources));
-                    // A following open retries reads that were partial or unavailable.
-                    setRecordsLoaded(false);
-                } else {
-                    setRecordStatus("");
-                    setRecordsLoaded(response.ok);
-                }
-            } catch {
-                if (controller.signal.aborted) return;
-                setRecordStatus(searchFailureMessage(["endpoint"]));
-                setRecordsLoaded(false);
-            } finally {
-                setRecordsLoading(false);
-            }
-        }
+        const timer = isActive
+            ? setTimeout(() => {
+                  void (async () => {
+                      try {
+                          const response = await fetch(`/api/console/search?${new URLSearchParams({ q: trimmed }).toString()}`, {
+                              signal: controller.signal
+                          });
+                          const data: unknown = await response.json();
+                          if (controller.signal.aborted) return;
+                          const body = data !== null && typeof data === "object" ? (data as Record<string, unknown>) : {};
+                          const parsedResults = Array.isArray(body.results) ? body.results.filter(isControlApiSearchResult) : [];
+                          const unavailableSources = Array.isArray(body.unavailableSources) ? body.unavailableSources.filter(isSearchSource) : [];
+                          if (!response.ok && unavailableSources.length === 0) unavailableSources.push("endpoint");
+                          setServerSearch({ query: trimmed, results: parsedResults, unavailableSources });
+                      } catch {
+                          if (controller.signal.aborted) return;
+                          setServerSearch({ query: trimmed, results: [], unavailableSources: ["endpoint"] });
+                      } finally {
+                          if (!controller.signal.aborted) setServerSearchLoading(false);
+                      }
+                  })();
+              }, delayMs)
+            : undefined;
 
-        if (isOpen && !recordsLoaded) void loadRecords();
         return () => {
+            clearTimeout(timer);
             controller.abort();
         };
-    }, [isOpen, recordsLoaded]);
+    }, [isOpen, query]);
 
-    const allResults = React.useMemo<readonly PaletteResult[]>(
-        () => [
-            ...results,
-            ...recordData.map((record) => ({
-                id: record.id,
-                title: record.title,
-                path: record.path,
-                detail: record.detail,
-                type: record.type
-            }))
-        ],
-        [recordData, results]
-    );
+    const trimmedQuery = query.trim();
+    const isQueryActive = trimmedQuery.length > 0;
+    const isServerCurrent = isQueryActive && serverSearch.query === trimmedQuery;
+    const isSearching = isQueryActive && (serverSearchLoading || !isServerCurrent);
 
-    const chatgptLookup = React.useMemo(() => chatgptLookupResult(query), [query]);
+    const rejection = rejectedSearchReference(trimmedQuery);
 
     const shown = React.useMemo(() => {
-        const lookups = [
-            ...executionLookupResults(query),
-            ...(chatgptLookup?.kind === "lookup"
-                ? [
-                      {
-                          id: chatgptLookup.id,
-                          title: chatgptLookup.title,
-                          detail: chatgptLookup.detail,
-                          path: chatgptLookup.path
-                      } satisfies PaletteResult
-                  ]
-                : [])
-        ];
-        // A bare UUID is both a ChatGPT conversation reference and a provider
-        // session id, and both read the same Usage session page. Offer the one
-        // destination, not the same link twice under two labels.
+        if (!isQueryActive) return results;
+
+        const serverEntries = isServerCurrent ? serverSearch.results.map(serverResultToPaletteResult) : [];
+        const sectionMatches = results.filter((result) => isSearchDestinationMatch(result, trimmedQuery));
         const seenPaths = new Set<string>();
-        return [
-            ...lookups.filter((lookup) => {
-                if (seenPaths.has(lookup.path)) return false;
-                seenPaths.add(lookup.path);
-                return true;
-            }),
-            ...allResults.filter((result) => isSearchDestinationMatch(result, query))
-        ];
-    }, [allResults, chatgptLookup, query]);
+        const combined = [...serverEntries, ...sectionMatches];
+        return combined.filter((entry) => {
+            if (seenPaths.has(entry.path)) return false;
+            seenPaths.add(entry.path);
+            return true;
+        });
+    }, [isQueryActive, isServerCurrent, results, serverSearch.results, trimmedQuery]);
 
     const activeResult = shown.find((result) => resultId(result.id) === activeId) ?? null;
 
     const count =
         shown.length === 0
-            ? chatgptLookup?.kind === "rejected"
-                ? chatgptLookup.message
-                : "No resources match that search."
+            ? (rejection ?? (isSearching ? "Searching…" : "No resources match that search."))
             : String(shown.length) + " " + (shown.length === 1 ? "resource matches" : "resources match") + ".";
 
     const label = React.createElement(
         "label",
         { htmlFor: PALETTE_INPUT_ID, className: "sr-only" },
-        "Search the Console's resources by name or by what they are for"
+        "Search the Console's resources by ID, name, or what they are for"
     );
 
     const input = React.createElement(Ariakit.Combobox, {
@@ -262,7 +249,7 @@ export function CommandPaletteDialog({
         autoSelect: "always",
         focusOnMove: false,
         autoFocus: true,
-        placeholder: "Search the Console's resources",
+        placeholder: "Search goal, session, task, workspace, provider, model, role…",
         className: "w-full bg-transparent text-sm text-fg outline-none placeholder:text-fg-muted"
     });
 
@@ -276,15 +263,21 @@ export function CommandPaletteDialog({
         count
     );
 
-    const recordStatusLine = React.createElement(
+    const statusContent = isSearching
+        ? React.createElement(LoadingSpinner, { label: "Searching", size: 14 })
+        : isServerCurrent && serverSearch.unavailableSources.length > 0
+          ? searchFailureMessage(serverSearch.unavailableSources)
+          : "";
+
+    const searchStatusLine = React.createElement(
         "p",
         {
             className: MUTED_META_CLASS + " px-3 py-1.5",
             role: "status",
             "aria-live": "polite",
-            "data-search-record-status": "true"
+            "data-search-status": "true"
         },
-        recordsLoading ? React.createElement(LoadingSpinner, { label: "Loading search records", size: 14 }) : recordStatus
+        statusContent
     );
 
     /**
@@ -340,7 +333,8 @@ export function CommandPaletteDialog({
                   {
                       className: "min-h-0 max-h-80 flex-1 overflow-y-auto p-2 px-3 py-6 text-center text-sm " + MUTED_TEXT_CLASS
                   },
-                  chatgptLookup?.kind === "rejected" ? chatgptLookup.message : "No resource matches that. Try a resource's name, or what it is for."
+                  rejection ??
+                      (isSearching ? "Searching…" : "No resource matches that. Try an ID, workspace, provider, model, role, or resource name.")
               )
             : React.createElement(
                   Ariakit.ComboboxList,
@@ -357,7 +351,7 @@ export function CommandPaletteDialog({
         { enabled: true, className: "flex min-h-0 flex-1 flex-col" },
         React.createElement("div", { className: "border-b border-border p-3" }, label, input),
         countLine,
-        recordStatusLine,
+        searchStatusLine,
         selection,
         list
     );

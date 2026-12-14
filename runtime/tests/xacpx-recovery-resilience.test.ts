@@ -26,7 +26,8 @@ import { fileURLToPath } from "node:url";
 import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
-import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
+import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
+import { createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { CommandProcessTree, type ProcessRecord, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";
@@ -1278,8 +1279,15 @@ test("the Incur recovery operation and CLI xacpx list expose actionable recovery
     if (ticket.diagnostics !== undefined) closeSync(ticket.diagnostics);
     journal.close();
 
-    // CLI list command
-    assert.equal(dispatchXacpxRecoveryCommand("list", ["--dirty"], journalDirectory), 0);
+    // The canonical Incur CLI exposes the dirty journal summary.
+    const cliOutput: string[] = [];
+    const cli = createXacpxRecoveryCli(createXacpxRecoveryCommandBackend(journalDirectory));
+    await cli.serve(["list", "--dirty", "--json"], {
+        stdout: (chunk) => {
+            cliOutput.push(chunk);
+        }
+    });
+    assert.match(cliOutput.join(""), /diag-coord/u);
 
     // Authenticated Control API request through the canonical Incur route
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;

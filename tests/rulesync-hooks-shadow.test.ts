@@ -64,14 +64,15 @@ const canonicalEvents = Object.keys(canonicalHooks).map((event) => event.toLower
 /**
 The canonical events a client cannot receive.
 
-Each entry is a limitation of the pinned RuleSync projection. Copilot
-drops the session-start matcher; Antigravity does not support prompt-submit
-or session-end in its native hook surface.
+Each entry is a limitation of the pinned RuleSync projection. Antigravity does
+not support prompt-submit or session-end in its native hook surface. On Copilot,
+`sessionStart` entries with a `matcher` are dropped while matcher-free
+`sessionStart` hooks are kept.
 */
 const unsupportedEvents: Record<(typeof targets)[number], readonly string[]> = {
     codexcli: [],
     claudecode: [],
-    copilot: ["sessionstart"],
+    copilot: [],
     "antigravity-cli": ["beforesubmitprompt", "sessionend"]
 };
 
@@ -217,7 +218,11 @@ test("target projections preserve their documented command losses", () => {
     for (const target of targets) {
         const expectedCommands = Object.entries(canonicalHooks)
             .filter(([event]) => !unsupportedEvents[target].includes(event.toLowerCase()))
-            .flatMap(([, groups]) => groups.map((group) => group.command));
+            .flatMap(([event, groups]) =>
+                groups
+                    .filter((group) => target !== "copilot" || event !== "sessionStart" || typeof group.matcher !== "string")
+                    .map((group) => group.command)
+            );
         assert.deepEqual(projected[target], new Set(expectedCommands), target);
         const native = Array.from(targetEvents[target], canonicalEventName);
         assert.deepEqual(
@@ -304,12 +309,13 @@ test("Copilot and Antigravity retain their documented parity limits", () => {
         groupedCommands(asObject(antigravity.rulesync)),
         [...canonicalPreToolUse, ...(canonicalHooks.postToolUse ?? [])].map((group) => group.command)
     );
-    assert.deepEqual(asObject(antigravity.rulesync).SessionStart, [
-        {
+    assert.deepEqual(
+        asObject(antigravity.rulesync).SessionStart,
+        (canonicalHooks.sessionStart ?? []).map((group) => ({
             type: "command",
-            command: canonicalHooks.sessionStart?.[0]?.command
-        }
-    ]);
+            command: group.command
+        }))
+    );
     assert.deepEqual(
         (asObject(antigravity.rulesync).PreToolUse as unknown[]).map((entry) => {
             const group = asObject(entry);

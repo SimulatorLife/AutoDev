@@ -18,7 +18,8 @@ import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
-import { dispatchXacpxRecoveryCommand } from "../src/cli/xacpx-recovery.ts";
+import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
+import { createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
@@ -50,6 +51,31 @@ import { createScriptedAcpManager, createSeededRoutingPolicy, issueTestDelegatio
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 ensureLocalAdmission(process.env.CODEX_HOME!);
+
+async function serveXacpxRecoveryCommand(
+    journalRoot: string,
+    argv: string[],
+    requestOwner?: Parameters<typeof createXacpxRecoveryCommandBackend>[1]
+): Promise<{ readonly exitCode: number; readonly output: string }> {
+    const output: string[] = [];
+    let exitCode: number | undefined;
+    const previousExitCode = process.exitCode;
+    process.exitCode = 0;
+    try {
+        const cli = createXacpxRecoveryCli(createXacpxRecoveryCommandBackend(journalRoot, requestOwner));
+        await cli.serve([...argv, "--json"], {
+            exit: (code) => {
+                exitCode = code;
+            },
+            stdout: (chunk) => {
+                output.push(chunk);
+            }
+        });
+        return { exitCode: exitCode ?? process.exitCode ?? 0, output: output.join("") };
+    } finally {
+        process.exitCode = previousExitCode;
+    }
+}
 
 async function waitForCoordinatorRecovery(inspect: () => { readonly quarantined: boolean }, timeoutMs: number): Promise<void> {
     const deadline = performance.now() + timeoutMs;
@@ -1208,21 +1234,19 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
         assert.equal(report.liveOwner, true);
         assert.equal(report.tasks[0]?.taskId, original.taskId);
         const ownerCalls: string[] = [];
-        const owner: NonNullable<Parameters<typeof dispatchXacpxRecoveryCommand>[3]> = async (request) => {
+        const owner: NonNullable<Parameters<typeof createXacpxRecoveryCommandBackend>[1]> = async (request) => {
             ownerCalls.push(request.action);
             return ipc.operatorRecovery(request);
         };
-        assert.equal(await dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, owner), 0);
+        const inspected = await serveXacpxRecoveryCommand(journalRoot, ["inspect", coordinatorSession, root], owner);
+        assert.equal(inspected.exitCode, 0);
         assert.deepEqual(ownerCalls, ["inspect"]);
         let rejectedCalls = 0;
-        await assert.rejects(
-            async () =>
-                dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, async () => {
-                    rejectedCalls++;
-                    throw new Error("fixture owner response unavailable");
-                }),
-            /fixture owner response unavailable/u
-        );
+        const unavailable = await serveXacpxRecoveryCommand(journalRoot, ["inspect", coordinatorSession, root], async () => {
+            rejectedCalls++;
+            throw new Error("fixture owner response unavailable");
+        });
+        assert.equal(unavailable.exitCode, 1);
         assert.equal(rejectedCalls, 1, "no alternate owner or retry on ambiguous failure");
         assert.throws(
             () =>
@@ -1250,15 +1274,12 @@ test("live journal owner reconciles only exact idle legacy quarantine without st
             evidence: "not an operator"
         });
         assert.equal(denied.ok, false, "ordinary orchestration RPC must never expose operator recovery");
-        assert.equal(
-            await dispatchXacpxRecoveryCommand(
-                "reconcile",
-                [coordinatorSession, root, report.checkpointDigest, "fixture verified predecessor settlement"],
-                journalRoot,
-                owner
-            ),
-            0
+        const reconciledByOwner = await serveXacpxRecoveryCommand(
+            journalRoot,
+            ["reconcile", coordinatorSession, root, report.checkpointDigest, "fixture verified predecessor settlement"],
+            owner
         );
+        assert.equal(reconciledByOwner.exitCode, 0);
         assert.deepEqual(ownerCalls, ["inspect", "reconcile"]);
         const restored = await rpcOk<{ resultText: string }>(socketPath, "task.get", { coordinatorSession, taskId: original.taskId });
         assert.equal(restored.resultText, "RESULT_1");
@@ -1497,25 +1518,31 @@ test("legacy journal recovery requires an exact offline operator attestation", a
     };
     try {
         journal.save(snapshot);
-        assert.throws(() => dispatchXacpxRecoveryCommand("inspect-offline", [coordinatorSession, root], journalRoot), /live owner/u);
+        const refusedLiveOfflineRead = await serveXacpxRecoveryCommand(journalRoot, ["inspect-offline", coordinatorSession, root]);
+        assert.equal(refusedLiveOfflineRead.exitCode, 1);
         journal.close();
         const unexpectedLive = async () => assert.fail("exclusive offline ownership must not contact the live owner");
-        assert.equal(dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, root], journalRoot, unexpectedLive), 0);
-        assert.throws(
-            () => dispatchXacpxRecoveryCommand("inspect", [coordinatorSession, journalRoot], journalRoot, unexpectedLive),
-            /workspace or identity mismatch/u
+        const inspectedOffline = await serveXacpxRecoveryCommand(journalRoot, ["inspect", coordinatorSession, root], unexpectedLive);
+        assert.equal(inspectedOffline.exitCode, 0);
+        const mismatchedWorkspace = await serveXacpxRecoveryCommand(
+            journalRoot,
+            ["inspect", coordinatorSession, journalRoot],
+            unexpectedLive
         );
+        assert.equal(mismatchedWorkspace.exitCode, 1);
         const reopened = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
         const digest = createHash("sha256").update(JSON.stringify(reopened.previous)).digest("hex");
         reopened.close();
-        assert.throws(
-            () => dispatchXacpxRecoveryCommand("reconcile", [coordinatorSession, root, "wrong", "fixture evidence"], journalRoot),
-            /exact inspected/u
+        const wrongDigest = await serveXacpxRecoveryCommand(
+            journalRoot,
+            ["reconcile", coordinatorSession, root, "wrong", "fixture evidence"]
         );
-        assert.equal(
-            dispatchXacpxRecoveryCommand("reconcile", [coordinatorSession, root, digest, "fixture: prior executor settlement verified"], journalRoot),
-            0
+        assert.equal(wrongDigest.exitCode, 1);
+        const reconciledCommand = await serveXacpxRecoveryCommand(
+            journalRoot,
+            ["reconcile", coordinatorSession, root, digest, "fixture: prior executor settlement verified"]
         );
+        assert.equal(reconciledCommand.exitCode, 0);
         const reconciled = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
         try {
             assert.deepEqual(reconciled.previous, {
@@ -1882,7 +1909,7 @@ test("recovered receipt-aware coordinator requires exact trusted attestation and
     }
 });
 
-test("offline operator recovery refuses malformed receipts without modifying the checkpoint", () => {
+test("offline operator recovery refuses malformed receipts without modifying the checkpoint", async () => {
     const root = realpathSync(createShortTemporaryDirectory("adair-", DAEMON_SOCKET_RESERVED_BYTES));
     const journalRoot = path.join(root, "journal");
     const coordinatorSession = "invalid-receipt";
@@ -1912,10 +1939,14 @@ test("offline operator recovery refuses malformed receipts without modifying the
         assert.equal(report.executorReceipts?.[0]?.state, "invalid");
         assert.equal(report.settledTickets, 0);
         journal.close();
-        assert.throws(
-            () => dispatchXacpxRecoveryCommand("reconcile", [coordinatorSession, root, report.checkpointDigest, "fixture evidence"], journalRoot),
-            /readable receipt evidence/u
-        );
+        let exitCode = 0;
+        const cli = createXacpxRecoveryCli(createXacpxRecoveryCommandBackend(journalRoot));
+        await cli.serve(["reconcile", coordinatorSession, root, report.checkpointDigest, "fixture evidence"], {
+            exit: (code) => {
+                exitCode = code;
+            }
+        });
+        assert.equal(exitCode, 1);
         const reopened = openXacpxCoordinatorJournal(journalRoot, coordinatorSession, root);
         try {
             assert.deepEqual(reopened.previous, snapshot);

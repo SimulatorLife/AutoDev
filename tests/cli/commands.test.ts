@@ -3,175 +3,47 @@ import test from "node:test";
 
 import { runMain } from "@simulatorlife/autodev-runtime/cli";
 
-import manifest from "../../package.json" with { type: "json" };
-
-test("CLI dispatches router, install, and repository commands through typed backends", async () => {
-    const calls: string[] = [];
-    const result = await runMain(["router", "run"], {
-        router: {
-            run: () => {
-                calls.push("router run");
-                return 11;
-            },
-            ensure: () => {
-                calls.push("router ensure");
-                return 12;
-            },
-            rollback: () => Promise.resolve({ activeGenerationId: "a", retiringGenerationId: null })
-        }
-    });
-    assert.equal(result, 11);
-    assert.deepEqual(calls, ["router run"]);
-
-    assert.equal(
-        await runMain(["install"], {
-            install: {
-                install: () => {
-                    calls.push("install");
-                    return 15;
-                }
-            }
-        }),
-        15
-    );
-    const installArguments: string[] = [];
-    assert.equal(
-        await runMain(["install", "--materialize-only"], {
-            install: {
-                install: (arguments_ = []) => {
-                    installArguments.push(...arguments_);
-                    return 16;
-                }
-            }
-        }),
-        16
-    );
-    assert.equal(
-        await runMain(["repo", "bootstrap", "--check"], {
-            repo: {
-                bootstrap: (arguments_ = []) => {
-                    calls.push(`repo bootstrap ${arguments_.join(" ")}`);
-                    return 17;
-                }
-            }
-        }),
-        17
-    );
-    assert.deepEqual(installArguments, ["--materialize-only"]);
-    assert.deepEqual(calls, ["router run", "install", "repo bootstrap --check"]);
-});
-
-test("CLI help uses the documented pnpm entrypoint", async () => {
+async function withCapturedStdout<T>(run: () => Promise<T>): Promise<{ readonly result: T; readonly output: string }> {
     const output: string[] = [];
     const originalWrite = process.stdout.write;
+    const originalExitCode = process.exitCode;
     process.stdout.write = ((chunk: string | Uint8Array) => {
-        output.push(String(chunk).trimEnd());
+        output.push(String(chunk));
         return true;
     }) as typeof process.stdout.write;
     try {
-        assert.equal(await runMain(["--", "--help"]), 0);
+        return { result: await run(), output: output.join("") };
     } finally {
         process.stdout.write = originalWrite;
+        process.exitCode = originalExitCode;
     }
-    assert.match(output.join("\n"), /^Usage: pnpm autodev -- <command> \[subcommand\] \[options\]/u);
-});
-
-test("documented pnpm argument separator reaches the check command", async () => {
-    const output: string[] = [];
-    const originalWrite = process.stdout.write;
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-        output.push(String(chunk).trimEnd());
-        return true;
-    }) as typeof process.stdout.write;
-    try {
-        assert.equal(await runMain(["--", "check"]), 0);
-    } finally {
-        process.stdout.write = originalWrite;
-    }
-    assert.deepEqual(output, [`AutoDev check passed on Node ${process.versions.node}`]);
-});
-
-const runningNodeVersion = process.versions.node;
-const nextNodeMajor = Number(runningNodeVersion.slice(0, runningNodeVersion.indexOf("."))) + 1;
-for (const unsupportedNode of ["24.12.0", `${nextNodeMajor}.0.0`]) {
-    test(`repository check rejects Node ${unsupportedNode} outside the manifest range`, (t) => {
-        t.mock.property(process.versions, "node", unsupportedNode);
-        assert.throws(() => runMain(["--", "check"]), {
-            message: `AutoDev requires Node.js ${manifest.engines.node} (package.json engines.node). Found ${unsupportedNode}.`
-        });
-    });
 }
+
+test("runMain serves explicit arguments through the Incur root CLI", async () => {
+    const { result, output } = await withCapturedStdout(() => runMain(["operations", "--help"]));
+
+    assert.equal(result, 0);
+    assert.match(output, /get-runtime-status/u);
+    assert.match(output, /get-control-api-contract/u);
+});
 
 test("runMain reads process arguments when argv is omitted", async () => {
     const originalArgv = process.argv;
-    const calls: string[] = [];
-    process.argv = [...originalArgv.slice(0, 2), "--", "router", "run"];
+    process.argv = [...originalArgv.slice(0, 2), "--help"];
     try {
-        assert.equal(
-            await runMain(undefined, {
-                router: {
-                    run: () => {
-                        calls.push("router run");
-                        return 18;
-                    },
-                    ensure: () => 0,
-                    rollback: () => Promise.resolve({ activeGenerationId: "a", retiringGenerationId: null })
-                }
-            }),
-            18
-        );
+        const { result, output } = await withCapturedStdout(() => runMain());
+        assert.equal(result, 0);
+        assert.match(output, /operations/u);
+        assert.match(output, /config/u);
     } finally {
         process.argv = originalArgv;
     }
-    assert.deepEqual(calls, ["router run"]);
 });
 
-test("router status is exposed through canonical operations only", () => {
-    assert.throws(() => runMain(["router", "status"]), /unsupported router command/u);
+test("runMain removes the package-manager argument separator before Incur parsing", async () => {
+    const { result, output } = await withCapturedStdout(() => runMain(["--", "--help"]));
 
-    const output: string[] = [];
-    const originalWrite = process.stdout.write;
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-        output.push(String(chunk).trimEnd());
-        return true;
-    }) as typeof process.stdout.write;
-    try {
-        assert.equal(runMain(["--help"]), 0);
-    } finally {
-        process.stdout.write = originalWrite;
-    }
-    const help = output.join("\n");
-    assert.match(help, /^ {2}router run\|ensure\|rollback$/mu);
-    assert.doesNotMatch(help, /^ {2}router .*status/mu);
-});
-
-test("removed provider and hook commands are absent from help and rejected", async () => {
-    const output: string[] = [];
-    const originalWrite = process.stdout.write;
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-        output.push(String(chunk).trimEnd());
-        return true;
-    }) as typeof process.stdout.write;
-    try {
-        assert.equal(await runMain(["--help"]), 0);
-    } finally {
-        process.stdout.write = originalWrite;
-    }
-
-    const help = output.join("\n");
-    assert.doesNotMatch(help, /^ {2}provider(?: |$)/mu);
-    assert.doesNotMatch(help, /^ {2}hook(?: |$)/mu);
-    for (const leaf of ["claude", "mcode", "copilot", "antigravity"]) {
-        assert.throws(() => runMain(["provider", leaf]), /unsupported command: provider/u);
-    }
-    for (const leaf of ["session-start", "skill-read"]) {
-        assert.throws(() => runMain(["hook", leaf]), /unsupported command: hook/u);
-    }
-});
-
-test("typed command boundaries reject unknown names and extra arguments", async () => {
-    assert.throws(() => runMain(["provider", "unknown"]), /unsupported command: provider/u);
-    assert.throws(() => runMain(["hook", "unknown"]), /unsupported command: hook/u);
-    assert.throws(() => runMain(["router", "unknown"]), /unsupported router command/);
-    assert.equal(await runMain(["install", "--check"], { install: { install: () => 17 } }), 17);
+    assert.equal(result, 0);
+    assert.match(output, /autodev/u);
+    assert.match(output, /operations/u);
 });

@@ -206,8 +206,11 @@ test("the providers table names the CLI version each provider is on", async ({ p
 
     // A CLI that is installed but would not answer is not the same fact as a
     // CLI that is not installed, and the page says which one it is.
-    await expect(page.locator('[data-tab-panel="providers"] [data-provider-cli-version="not-readable"]')).toHaveText("codex \u{B7} Not read");
-    await expect(page.locator('[data-tab-panel="providers"] [data-provider-cli-version="not-installed"]')).toHaveText("copilot \u{B7} Not installed");
+    const MIDDLE_DOT = "\u{B7}";
+    await expect(page.locator('[data-tab-panel="providers"] [data-provider-cli-version="not-readable"]')).toHaveText(`codex ${MIDDLE_DOT} Not read`);
+    await expect(page.locator('[data-tab-panel="providers"] [data-provider-cli-version="not-installed"]')).toHaveText(
+        `copilot ${MIDDLE_DOT} Not installed`
+    );
 
     // The provider's own page carries the same fact, in the place where an
     // operator looks for the provider's own details.

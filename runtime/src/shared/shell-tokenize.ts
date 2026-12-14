@@ -60,3 +60,72 @@ export function tokenize(segment: string): string[] {
     if (current.length > 0) tokens.push(current);
     return tokens;
 }
+
+const ENVIRONMENT_ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+const DURATION = /^\d/u;
+
+/**
+Commands that execute a wrapped command and arguments that follow.
+*/
+export const DEFAULT_COMMAND_WRAPPERS: ReadonlySet<string> = new Set([
+    "builtin",
+    "command",
+    "env",
+    "exec",
+    "nice",
+    "nohup",
+    "sudo",
+    "time",
+    "timeout",
+    "xargs"
+]);
+
+const VALUE_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+    env: new Set(["-C", "-S", "-u", "--chdir", "--split-string", "--unset"]),
+    nice: new Set(["-n", "--adjustment"]),
+    sudo: new Set(["-C", "-D", "-R", "-T", "-U", "-g", "-h", "-p", "-r", "-t", "-u"]),
+    timeout: new Set(["-k", "-s", "--kill-after", "--signal"]),
+    xargs: new Set(["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"])
+};
+
+function wrappedCommandArgumentEnd(tokens: readonly string[], startIndex: number, wrapper: string): number {
+    const valueFlags = VALUE_OPTIONS[wrapper];
+    let index = startIndex;
+    let hasTimeoutDuration = false;
+    while (index < tokens.length) {
+        const argument = tokens[index]!;
+        if (argument === "--") return index + 1;
+        if (argument.startsWith("-")) {
+            index += valueFlags?.has(argument) ? 2 : 1;
+            continue;
+        }
+        if (wrapper === "timeout" && !hasTimeoutDuration && DURATION.test(argument)) {
+            hasTimeoutDuration = true;
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    return Math.min(index, tokens.length);
+}
+
+/**
+The index of the command a tokenized shell segment runs, past leading
+environment assignments, wrapper commands, and their options.
+*/
+export function wrappedCommandIndex(tokens: readonly string[], wrappers: ReadonlySet<string> = DEFAULT_COMMAND_WRAPPERS): number {
+    let index = 0;
+    while (index < tokens.length) {
+        const token = tokens[index] ?? "";
+        if (ENVIRONMENT_ASSIGNMENT.test(token)) {
+            index += 1;
+            continue;
+        }
+        const wrapper = token.slice(token.lastIndexOf("/") + 1);
+        if (!wrappers.has(wrapper)) return index;
+        index += 1;
+        // Wrapper flags and an initial `timeout` duration precede the wrapped command.
+        index = wrappedCommandArgumentEnd(tokens, index, wrapper);
+    }
+    return index;
+}

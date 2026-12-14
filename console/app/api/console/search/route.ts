@@ -1,50 +1,29 @@
+import type { ControlApiSearchSource } from "@simulatorlife/autodev-core";
 import { NextResponse } from "next/server.js";
 
-import type { SearchSource } from "../../../../src/components/navigation/search-destinations.ts";
-import { fetchAgents, fetchModels, fetchProviders, fetchWorkspaces } from "../../../../src/lib/server/control-api.ts";
+import { fetchSearch } from "../../../../src/lib/server/control-api.ts";
 import { readNodeContext } from "../../../_console.ts";
 
 export const dynamic = "force-dynamic";
 
-const RECORD_SOURCES = ["providers", "models", "agentRoles", "workspaces"] as const;
+function unavailable(query: string, source: ControlApiSearchSource): NextResponse {
+    return NextResponse.json({ query, results: [], unavailableSources: [source] }, { status: 503 });
+}
 
 /**
-Serialize canonical Control API records for the shared client-side search.
+Resolve free-form search input (`?q=`) through the canonical `search`
+operation, which infers whether it is a goal, task, session, workspace,
+provider, model, role or another AutoDev resource.
 */
-export async function GET(): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
+    const query = (new URL(request.url).searchParams.get("q") ?? "").trim();
     try {
         const { config } = readNodeContext("/providers");
-        if (config === null) {
-            return NextResponse.json(
-                {
-                    unavailableSources: ["configuration", ...RECORD_SOURCES]
-                } satisfies { readonly unavailableSources: readonly SearchSource[] },
-                { status: 503 }
-            );
-        }
-        const [providers, models, agents, workspaces] = await Promise.all([
-            fetchProviders(config),
-            fetchModels(config),
-            fetchAgents(config),
-            fetchWorkspaces(config)
-        ]);
-        const unavailableSources: SearchSource[] = [];
-        if (providers.kind !== "ok") unavailableSources.push("providers");
-        if (models.kind !== "ok") unavailableSources.push("models");
-        if (agents.kind !== "ok") unavailableSources.push("agentRoles");
-        if (workspaces.kind !== "ok") unavailableSources.push("workspaces");
-        const successfulReads = 4 - unavailableSources.length;
-        return NextResponse.json(
-            {
-                ...(providers.kind === "ok" && { providers: providers.data }),
-                ...(models.kind === "ok" && { models: models.data }),
-                ...(agents.kind === "ok" && { agents: agents.data }),
-                ...(workspaces.kind === "ok" && { workspaces: workspaces.data }),
-                unavailableSources
-            },
-            { status: successfulReads === 0 ? 503 : 200 }
-        );
+        if (config === null) return unavailable(query, "configuration");
+        const result = await fetchSearch(query, config);
+        if (result.kind !== "ok") return unavailable(query, "endpoint");
+        return NextResponse.json({ query, results: result.data.results, unavailableSources: result.data.unavailableSources });
     } catch {
-        return NextResponse.json({ unavailableSources: ["endpoint", ...RECORD_SOURCES] }, { status: 503 });
+        return unavailable(query, "endpoint");
     }
 }

@@ -33,6 +33,7 @@ import {
     WORKSPACE_PLAYTEST_REQUIRED_KEYS
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
+import { z } from "zod";
 import {
     editWorkspaceConfig,
     readWorkspaceConfig,
@@ -50,11 +51,9 @@ import {
 } from "../playtesting/hash-chain.ts";
 import { PLAYTESTS_BUILTIN_POLICY_IDS } from "../playtesting/policies.ts";
 import { errorMessage } from "../shared/error-message.ts";
-import { unsupportedChoice } from "./command-choice.ts";
 import { formatConformanceReport, runPlaytestConformance } from "./playtest-conformance.ts";
 import { PLAYTESTS_SCAFFOLD_BODY_COUNT, scaffoldAdapterModule, scaffoldBinding } from "./playtest-scaffold.ts";
 
-export const PLAYTESTS_SUBCOMMANDS = ["init", "check", "conformance"] as const;
 /**
 The `autodev.jsonc` section this command owns.
 */
@@ -76,56 +75,59 @@ const HASH_MISMATCH = "hash-mismatch" as const;
 const WRITE_HASHES_HINT = ' Run "autodev playtest check --write-hashes" to regenerate it.';
 
 type PlaytestSubsection = (typeof WORKSPACE_PLAYTEST_REQUIRED_KEYS)[number] | "benchmark" | "conformance";
-type PlaytestProblemSeverity = "error" | "warning";
-type PlaytestProblemCode =
-    | "missing-section"
-    | "invalid-json"
-    | "invalid-config"
-    | "invalid-contract"
-    | "invalid-rubric"
-    | "invalid-conformance"
-    | "invalid-workspace-config"
-    | "hash-mismatch"
-    | "empty-rubric"
-    | "invalid-binding"
-    | "incomplete-binding"
-    | "unknown-policy";
+const playtestProblemSeveritySchema = z.enum(["error", "warning"]);
+const playtestProblemCodeSchema = z.enum([
+    "missing-section",
+    "invalid-json",
+    "invalid-config",
+    "invalid-contract",
+    "invalid-rubric",
+    "invalid-conformance",
+    "invalid-workspace-config",
+    "hash-mismatch",
+    "empty-rubric",
+    "invalid-binding",
+    "incomplete-binding",
+    "unknown-policy"
+]);
 
-interface PlaytestCheckProblem {
-    readonly severity: PlaytestProblemSeverity;
-    readonly code: PlaytestProblemCode;
-    /**
-  The `autodev.jsonc` section the problem is in, such as `playtest.binding`.
-  */
-    readonly section: string;
-    readonly message: string;
-}
+export const playtestCheckProblemSchema = z
+    .strictObject({
+        severity: playtestProblemSeveritySchema,
+        code: playtestProblemCodeSchema,
+        section: z.string(),
+        message: z.string()
+    })
+    .readonly();
+export type PlaytestCheckProblem = z.infer<typeof playtestCheckProblemSchema>;
 
-export interface PlaytestCheckReport {
-    readonly problems: readonly PlaytestCheckProblem[];
-    /**
-  The canonical digest of every sub-section present, keyed by section name.
-  */
-    readonly hashes: Readonly<Record<string, string>>;
-}
+const playtestCommandMessageSchema = z
+    .strictObject({
+        level: z.enum(["info", "warning", "error"]),
+        text: z.string()
+    })
+    .readonly();
 
-export interface PlaytestCommandBackend {
-    init(arguments_?: readonly string[]): number;
-    check(arguments_?: readonly string[]): number;
-    /**
-  Async because the episode is real: it loads the game's entry module and
-  speaks the protocol to it, so it cannot be answered synchronously.
-  */
-    conformance(arguments_?: readonly string[]): number | Promise<number>;
-}
+const playtestCommandResultObjectSchema = z.strictObject({
+    exitCode: z.number().int(),
+    messages: z.array(playtestCommandMessageSchema).readonly()
+});
 
-function writeLine(message: string): void {
-    process.stdout.write(`${message}\n`);
-}
+const playtestCheckReportObjectSchema = z.strictObject({
+    problems: z.array(playtestCheckProblemSchema).readonly(),
+    hashes: z.record(z.string(), z.string()).readonly()
+});
 
-function writeErrorLine(message: string): void {
-    process.stderr.write(`${message}\n`);
-}
+export const playtestCheckReportSchema = playtestCheckReportObjectSchema.readonly();
+export type PlaytestCheckReport = z.infer<typeof playtestCheckReportSchema>;
+
+export const playtestCommandResultSchema = playtestCommandResultObjectSchema.readonly();
+export type PlaytestCommandResult = z.infer<typeof playtestCommandResultSchema>;
+
+export const playtestCheckCommandResultSchema = playtestCommandResultObjectSchema
+    .extend(playtestCheckReportObjectSchema.shape)
+    .readonly();
+export type PlaytestCheckCommandResult = z.infer<typeof playtestCheckCommandResultSchema>;
 
 function sectionName(subsection: PlaytestSubsection): string {
     return `${PLAYTESTS_WORKSPACE_SECTION}.${subsection}`;
@@ -567,11 +569,13 @@ the rest of the file. Nothing here encodes measurement intent: the rubric
 starts empty and says so, because a metric AutoDev invented would be
 indistinguishable from one the game chose.
 */
-export function initPlaytestIntegration(checkoutRoot: string, options: { readonly binding?: PlaytestAdapterBinding } = {}): number {
+export function initPlaytestIntegration(
+    checkoutRoot: string,
+    options: { readonly binding?: PlaytestAdapterBinding } = {}
+): PlaytestCommandResult {
     const document = readPlaytestDocument(checkoutRoot);
     if (!document.ok) {
-        writeErrorLine(`error: ${document.problem.message}`);
-        return 1;
+        return { exitCode: 1, messages: [{ level: "error", text: `error: ${document.problem.message}` }] };
     }
     const existing = document.playtest ?? {};
     const binding = options.binding ?? resolvedBinding(existing.binding) ?? defaultBinding();
@@ -589,19 +593,15 @@ export function initPlaytestIntegration(checkoutRoot: string, options: { readonl
     try {
         editWorkspaceConfig(checkoutRoot, edits);
     } catch (error) {
-        writeErrorLine(`error: ${errorMessage(error)}`);
-        return 1;
+        return { exitCode: 1, messages: [{ level: "error", text: `error: ${errorMessage(error)}` }] };
     }
-    writeLine(`initialised the playtest section of ${WORKSPACE_CONFIG_FILE}; run "autodev playtest check" before requesting approval`);
-    return 0;
-}
-
-function checkoutRootFrom(arguments_: readonly string[]): string {
-    const index = arguments_.indexOf("--checkout-root");
-    if (index !== -1 && index + 1 < arguments_.length) {
-        return path.resolve(arguments_[index + 1]!);
-    }
-    return process.cwd();
+    return {
+        exitCode: 0,
+        messages: [{
+            level: "info",
+            text: `initialised the playtest section of ${WORKSPACE_CONFIG_FILE}; run "autodev playtest check" before requesting approval`
+        }]
+    };
 }
 
 /**
@@ -610,78 +610,75 @@ the operator names in the game's own source tree, and the binding that
 declares AutoDev wrote them.
 
 Never overwrites. A game that has started implementing must not have its work
-replaced by a fresh set of stubs, so a second `--scaffold` is reported rather
-than silently regenerating over the top.
+replaced by a fresh set of stubs, so a second scaffold request is reported
+rather than silently regenerating over the top.
 */
-function reportScaffold(checkoutRoot: string, arguments_: readonly string[]): number {
-    const index = arguments_.indexOf("--scaffold");
-    const declared = arguments_[index + 1];
-    if (declared === undefined || declared.startsWith("--")) {
-        writeErrorLine("error: --scaffold needs the path of the adapter module to generate, relative to the checkout root.");
-        return 1;
+export function scaffoldPlaytestIntegration(
+    checkoutRoot: string,
+    declared: string,
+    requestedFactory = "createGame"
+): PlaytestCommandResult {
+    if (!declared || declared.startsWith("--")) {
+        return {
+            exitCode: 1,
+            messages: [{ level: "error", text: "error: scaffold needs the path of the adapter module to generate, relative to the checkout root." }]
+        };
     }
     const root = path.resolve(checkoutRoot);
     const modulePath = path.resolve(root, declared);
     if (modulePath === root || !isPathWithin(root, modulePath)) {
-        writeErrorLine("error: the scaffold module must be inside the checkout.");
-        return 1;
+        return { exitCode: 1, messages: [{ level: "error", text: "error: the scaffold module must be inside the checkout." }] };
     }
     const entry = path.relative(root, modulePath).split(path.sep).join("/");
     const document = readPlaytestDocument(root);
     if (!document.ok) {
-        writeErrorLine(`error: ${document.problem.message}`);
-        return 1;
+        return { exitCode: 1, messages: [{ level: "error", text: `error: ${document.problem.message}` }] };
     }
     if (existsSync(modulePath) || document.playtest?.binding !== undefined) {
-        writeErrorLine(`error: ${entry} or ${sectionName("binding")} already exists; not regenerating over work in progress.`);
-        return 1;
+        return {
+            exitCode: 1,
+            messages: [{ level: "error", text: `error: ${entry} or ${sectionName("binding")} already exists; not regenerating over work in progress.` }]
+        };
     }
-    const factory = scaffoldFactoryFrom(arguments_);
+    const factory = SCAFFOLD_FACTORY_PATTERN.test(requestedFactory) ? requestedFactory : "createGame";
     mkdirSync(path.dirname(modulePath), { recursive: true });
     writeFileSync(modulePath, scaffoldAdapterModule({ factory, fileName: entry }), "utf8");
     // The rest of the section comes with it, so a scaffolded game is onboarded
-    // by this one command rather than by `init` plus a second run.
-    const status = initPlaytestIntegration(root, { binding: scaffoldBinding({ factory, entry }) });
-    if (status !== 0) return status;
-    writeLine(
-        `generated ${entry} with ${String(PLAYTESTS_SCAFFOLD_BODY_COUNT)} throwing bodies; replace each one, then run "autodev playtest conformance".`
-    );
-    return 0;
+    // by this one command rather than by init plus a second run.
+    const initialized = initPlaytestIntegration(root, { binding: scaffoldBinding({ factory, entry }) });
+    if (initialized.exitCode !== 0) return initialized;
+    return {
+        exitCode: 0,
+        messages: [
+            ...initialized.messages,
+            {
+                level: "info",
+                text: `generated ${entry} with ${String(PLAYTESTS_SCAFFOLD_BODY_COUNT)} throwing bodies; replace each one, then run "autodev playtest conformance".`
+            }
+        ]
+    };
 }
 
 /**
-`--factory <name>`, defaulting to the conventional export name.
+Run the workspace check and keep its existing actionable CLI report.
 */
-function scaffoldFactoryFrom(arguments_: readonly string[]): string {
-    const index = arguments_.indexOf("--factory");
-    const declared = index === -1 ? undefined : arguments_[index + 1];
-    return declared && SCAFFOLD_FACTORY_PATTERN.test(declared) ? declared : "createGame";
-}
-
-function reportCheck(checkoutRoot: string, shouldWriteHashes: boolean): number {
+export function runPlaytestCheck(checkoutRoot: string, shouldWriteHashes: boolean): PlaytestCheckCommandResult {
     const report = shouldWriteHashes ? writePlaytestHashes(checkoutRoot) : checkPlaytestIntegration(checkoutRoot);
-    for (const problem of report.problems) {
-        const line = `${problem.severity}: ${problem.message}`;
-        if (problem.severity === "error") writeErrorLine(line);
-        else writeLine(line);
-    }
     const errors = report.problems.filter((problem) => problem.severity === "error");
+    const messages: PlaytestCommandMessage[] = report.problems.map((problem) => ({
+        level: problem.severity,
+        text: `${problem.severity}: ${problem.message}`
+    }));
     if (errors.length > 0) {
-        writeErrorLine(`playtest check failed: ${String(errors.length)} blocking ${errors.length === 1 ? "problem" : "problems"}`);
-        return 1;
+        messages.push({
+            level: "error",
+            text: `playtest check failed: ${String(errors.length)} blocking ${errors.length === 1 ? "problem" : "problems"}`
+        });
+    } else {
+        messages.push({ level: "info", text: "playtest check passed" });
     }
-    writeLine("playtest check passed");
-    return 0;
+    return { exitCode: errors.length > 0 ? 1 : 0, problems: report.problems, hashes: report.hashes, messages };
 }
-
-export const defaultPlaytestBackend: PlaytestCommandBackend = {
-    init: (arguments_ = []) =>
-        arguments_.includes("--scaffold")
-            ? reportScaffold(checkoutRootFrom(arguments_), arguments_)
-            : initPlaytestIntegration(checkoutRootFrom(arguments_)),
-    check: (arguments_ = []) => reportCheck(checkoutRootFrom(arguments_), arguments_.includes("--write-hashes")),
-    conformance: (arguments_ = []) => reportConformance(checkoutRootFrom(arguments_))
-};
 
 /**
 Run the game's own episode and report where it stopped.
@@ -690,24 +687,11 @@ Asynchronous because the episode is real: it loads the game's entry module
 and speaks the protocol to it. Exit code is non-zero when it does not hold
 up, so onboarding a game can gate on it.
 */
-async function reportConformance(checkoutRoot: string): Promise<number> {
+export async function runPlaytestConformanceCommand(checkoutRoot: string): Promise<PlaytestCommandResult> {
     const report = await runPlaytestConformance(checkoutRoot);
-    const text = formatConformanceReport(report);
-    if (report.ok) {
-        writeLine(text);
-        return 0;
-    }
-    writeErrorLine(text);
-    return 1;
+    return {
+        exitCode: report.ok ? 0 : 1,
+        messages: [{ level: report.ok ? "info" : "error", text: formatConformanceReport(report) }]
+    };
 }
 
-export function dispatchPlaytestCommand(
-    subcommand: string,
-    arguments_: readonly string[],
-    backend: PlaytestCommandBackend = defaultPlaytestBackend
-): number | Promise<number> {
-    if (subcommand === "init") return backend.init(arguments_);
-    if (subcommand === "check") return backend.check(arguments_);
-    if (subcommand === "conformance") return backend.conformance(arguments_);
-    throw unsupportedChoice("playtest subcommand", subcommand, PLAYTESTS_SUBCOMMANDS);
-}

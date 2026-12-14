@@ -1530,6 +1530,12 @@ test("canonical read operations have CLI, MCP, and HTTP execution and validation
             query: { conversationId }
         },
         {
+            name: "search",
+            mcpOptions: { query: "task-fc1d24ba-803" },
+            cliArgs: ["--query", "task-fc1d24ba-803", "--json"],
+            query: { query: "task-fc1d24ba-803" }
+        },
+        {
             name: "get-change-attribution",
             mcpOptions: { workspace: "Alpha,Beta" },
             cliArgs: ["--workspace", "Alpha,Beta", "--json"],

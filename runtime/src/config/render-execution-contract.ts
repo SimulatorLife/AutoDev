@@ -1,14 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/files";
 import { readRuleSyncSubagents, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
-import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
-import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { parse as parseToml } from "smol-toml";
 
 import { compareStrings } from "../shared/sorting.ts";
-import { parseArguments, requiredArgument } from "./cli-arguments.ts";
 import { ConfigError, readJsonFile } from "./config-files.ts";
 
 const MCP_ORDER: Record<string, number> = {
@@ -198,30 +194,30 @@ export function renderExecutionContract(subagentsDirectory: string, rootConfigPa
     };
 }
 
-export function runExecutionContract(subagentsDirectory: string, rootConfigPath: string, contractPath: string, output: string): number {
-    atomicWriteSync(output, JSON.stringify(renderExecutionContract(subagentsDirectory, rootConfigPath, contractPath), null, 2) + "\n", {
-        mode: 0o644,
-        skipUnchanged: true
-    });
-    writeLine(`rendered execution contract into ${output}`);
-    return 0;
+export interface ExecutionContractWriteInput {
+    readonly subagentsDirectory: string;
+    readonly rootConfigPath: string;
+    readonly contractPath: string;
+    readonly outputPath: string;
 }
 
-function runEntryPoint(): void {
-    try {
-        const { values } = parseArguments(process.argv.slice(2));
-        process.exitCode = runExecutionContract(
-            requiredArgument(values, "subagents-dir"),
-            requiredArgument(values, "root-config"),
-            requiredArgument(values, "contract"),
-            requiredArgument(values, "output")
-        );
-    } catch (error) {
-        writeErrorLine(`render-execution-contract: ${errorMessage(error)}`);
-        process.exitCode = 2;
-    }
+/**
+Write the rendered contract atomically, leaving status reporting to the caller.
+*/
+export function writeExecutionContractToFile(input: ExecutionContractWriteInput): void {
+    atomicWriteSync(
+        input.outputPath,
+        JSON.stringify(renderExecutionContract(input.subagentsDirectory, input.rootConfigPath, input.contractPath), null, 2) + "\n",
+        { mode: 0o644, skipUnchanged: true }
+    );
 }
 
-if (isEntryPoint(import.meta.url)) {
-    runEntryPoint();
+/**
+Check whether the generated contract matches its canonical inputs.
+*/
+export function isExecutionContractCurrent(input: ExecutionContractWriteInput): boolean {
+    if (!existsSync(input.outputPath)) return false;
+    const expected =
+        JSON.stringify(renderExecutionContract(input.subagentsDirectory, input.rootConfigPath, input.contractPath), null, 2) + "\n";
+    return readFileSync(input.outputPath, "utf8") === expected;
 }

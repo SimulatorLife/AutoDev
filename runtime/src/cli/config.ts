@@ -8,6 +8,8 @@ import {
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspacesResponseSchema,
+    consumerConfigSchema,
+    workspaceCatalogEntrySchema,
     workspaceCatalogRemoveInputSchema,
     workspaceCatalogUpsertInputSchema
 } from "@simulatorlife/autodev-core";
@@ -25,45 +27,55 @@ import {
 } from "@simulatorlife/autodev-data";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
-import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
-import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import type { z } from "zod";
 
 import { parseCommandCatalogueText } from "../mcp/commands-catalogue.ts";
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
-import { unsupportedChoice } from "./command-choice.ts";
 import { createOperationsCliContext } from "./operation-context.ts";
-
-export const CONFIG_SUBCOMMANDS = ["show", "init", "set", "validate", "import"] as const;
 
 const repositoryRoot = path.resolve(resolveRuntimeSourceRoot(import.meta.dirname));
 
-function takeOptionValue(arguments_: readonly string[], index: number, flag: string): string {
-    const value = arguments_[index + 1];
-    if (!value || value.startsWith("--")) {
-        throw new ConfigError(`Missing value for ${flag}`);
-    }
-    return value;
+export interface ConfigStatus {
+    readonly paths: {
+        readonly consumer: string;
+        readonly workspaces: string;
+        readonly weights: string;
+        readonly validationProfiles: string;
+    };
+    readonly consumerStatus: "valid" | "invalid" | "unavailable";
+    readonly consumer: z.infer<typeof consumerConfigSchema>;
+    readonly workspacesStatus: "valid" | "invalid" | "unavailable";
+    readonly workspaces: readonly z.infer<typeof workspaceCatalogEntrySchema>[];
 }
 
-function nullableString(value: string): string | null {
-    return value === "null" || value === "" ? null : value;
+export interface ConfigInitInput {
+    readonly automationRepository?: string | null;
+    readonly defaultOwner?: string | null;
+    readonly tokenSecretName?: string;
+    readonly organisationName?: string;
+    readonly organisationSlug?: string;
+    readonly commandProfile?: string | null;
+    readonly roots: readonly string[];
 }
 
-function isBooleanTrue(value: string): boolean {
-    if (value === "true") return true;
-    if (value === "false") return false;
-    throw new ConfigError(`Expected "true" or "false", received "${value}".`);
+export interface ConfigValidation {
+    readonly ok: boolean;
+    readonly issues: readonly string[];
+    readonly consumerStatus: "valid" | "invalid" | "unavailable";
+    readonly workspacesStatus: "valid" | "invalid" | "unavailable";
+    readonly workspaceCount: number;
 }
 
-function showConfig(arguments_: readonly string[]): number {
-    const isAsJson = arguments_.includes("--json");
+/**
+Read the effective consumer and workspace configuration for the local CLI.
+*/
+export function readConfigStatus(): ConfigStatus {
     const repository = new ConfigRepository(repositoryRoot);
     const consumer = repository.readConsumerConfig();
     const workspaces = repository.readWorkspaceCatalog();
-    const payload = {
+    return {
         paths: {
             consumer: repository.consumerConfigPath(),
             workspaces: repository.workspaceCatalogPath(),
@@ -75,111 +87,54 @@ function showConfig(arguments_: readonly string[]): number {
         workspacesStatus: workspaces.status,
         workspaces: workspaces.status === "valid" ? workspaces.workspaces : []
     };
-    if (isAsJson) {
-        writeLine(JSON.stringify(payload, null, 2));
-        return 0;
-    }
-    writeLine(`Consumer config: ${payload.paths.consumer} (${payload.consumerStatus})`);
-    writeLine(`Workspace catalog: ${payload.paths.workspaces} (${payload.workspacesStatus}, ${payload.workspaces.length} workspaces)`);
-    writeLine(`Scheduler policy: ${payload.paths.weights}`);
-    writeLine(`Validation profiles: ${payload.paths.validationProfiles}`);
-    writeLine(`GitHub automation repo: ${payload.consumer.github.automationRepository ?? "(unconfigured)"}`);
-    writeLine(`GitHub default owner: ${payload.consumer.github.defaultOwner ?? "(unconfigured)"}`);
-    writeLine(`GitHub token secret: ${payload.consumer.github.tokenSecretName}`);
-    writeLine(`Discovery roots: ${payload.consumer.discovery.roots.join(", ") || "(defaults only)"}`);
-    writeLine(`OpenLIT organisation: ${payload.consumer.openlit.organisationName} (${payload.consumer.openlit.organisationSlug})`);
-    writeLine(`Default command profile: ${payload.consumer.commandProfile ?? "(auto-detect per workspace)"}`);
-    return 0;
 }
 
-interface InitAccumulator {
-    readonly roots: string[];
-    readonly patchGithub: {
-        automationRepository?: string | null;
-        defaultOwner?: string | null;
-        tokenSecretName?: string;
-    };
-    readonly patchOpenlit: {
-        organisationName?: string;
-        organisationSlug?: string;
-    };
-    commandProfile?: string | null;
-    hasPatch: boolean;
-}
-
-function applyInitOption(arguments_: readonly string[], index: number, accumulator: InitAccumulator): number {
-    const token = arguments_[index]!;
-    const value = takeOptionValue(arguments_, index, token);
-    accumulator.hasPatch = true;
-    switch (token) {
-        case "--automation-repo": {
-            accumulator.patchGithub.automationRepository = nullableString(value);
-            return index + 1;
-        }
-        case "--default-owner": {
-            accumulator.patchGithub.defaultOwner = nullableString(value);
-            return index + 1;
-        }
-        case "--token-secret": {
-            accumulator.patchGithub.tokenSecretName = value;
-            return index + 1;
-        }
-        case "--org-name": {
-            accumulator.patchOpenlit.organisationName = value;
-            return index + 1;
-        }
-        case "--org-slug": {
-            accumulator.patchOpenlit.organisationSlug = value;
-            return index + 1;
-        }
-        case "--command-profile": {
-            accumulator.commandProfile = nullableString(value);
-            return index + 1;
-        }
-        case "--root": {
-            accumulator.roots.push(path.resolve(value));
-            return index + 1;
-        }
-        default: {
-            throw new ConfigError(`Unknown config init option: ${token}`);
-        }
-    }
-}
-
-function initConfig(arguments_: readonly string[]): number {
-    const accumulator: InitAccumulator = {
-        roots: [],
-        patchGithub: {},
-        patchOpenlit: {},
-        hasPatch: false
-    };
-    for (let index = 0; index < arguments_.length; index += 1) {
-        index = applyInitOption(arguments_, index, accumulator);
-    }
-
+/**
+Initialize local config files and apply any explicitly supplied settings.
+*/
+export function initializeConfig(input: ConfigInitInput): {
+    readonly consumerPath: string;
+    readonly consumerCreated: boolean;
+    readonly workspacePath: string;
+    readonly workspaceCreated: boolean;
+} {
     const ensuredConsumer = ensureConsumerConfigFile();
     const ensuredWorkspaces = ensureWorkspaceCatalogFile(writableWorkspaceCatalogFilePath());
-    if (accumulator.hasPatch) {
+
+    const patchGithub = {
+        ...(input.automationRepository !== undefined && { automationRepository: input.automationRepository }),
+        ...(input.defaultOwner !== undefined && { defaultOwner: input.defaultOwner }),
+        ...(input.tokenSecretName !== undefined && { tokenSecretName: input.tokenSecretName })
+    };
+    const patchOpenlit = {
+        ...(input.organisationName !== undefined && { organisationName: input.organisationName }),
+        ...(input.organisationSlug !== undefined && { organisationSlug: input.organisationSlug })
+    };
+    const roots = input.roots.map((root) => path.resolve(root));
+
+    if (Object.keys(patchGithub).length + Object.keys(patchOpenlit).length + roots.length > 0 || input.commandProfile !== undefined) {
         const current = loadEffectiveConsumerConfig();
-        const nextRoots =
-            accumulator.roots.length > 0 ? Array.from(new Set([...current.discovery.roots, ...accumulator.roots])) : current.discovery.roots;
+        const nextRoots = roots.length > 0 ? Array.from(new Set([...current.discovery.roots, ...roots])) : current.discovery.roots;
         updateConsumerConfig({
-            ...(Object.keys(accumulator.patchGithub).length > 0 && { github: accumulator.patchGithub }),
-            ...(Object.keys(accumulator.patchOpenlit).length > 0 && { openlit: accumulator.patchOpenlit }),
-            ...(accumulator.roots.length > 0 && { discovery: { roots: nextRoots } }),
-            ...(accumulator.commandProfile !== undefined && { commandProfile: accumulator.commandProfile })
+            ...(Object.keys(patchGithub).length > 0 && { github: patchGithub }),
+            ...(Object.keys(patchOpenlit).length > 0 && { openlit: patchOpenlit }),
+            ...(roots.length > 0 && { discovery: { roots: nextRoots } }),
+            ...(input.commandProfile !== undefined && { commandProfile: input.commandProfile })
         });
     }
-    writeLine(`Initialized consumer config at ${ensuredConsumer.path} (${ensuredConsumer.created ? "created" : "preserved"})`);
-    writeLine(`Initialized workspace catalog at ${ensuredWorkspaces.path} (${ensuredWorkspaces.created ? "created" : "preserved"})`);
-    return 0;
+
+    return {
+        consumerPath: ensuredConsumer.path,
+        consumerCreated: ensuredConsumer.created,
+        workspacePath: ensuredWorkspaces.path,
+        workspaceCreated: ensuredWorkspaces.created
+    };
 }
 
-function setConfig(arguments_: readonly string[]): number {
-    const [key, rawValue, ...extra] = arguments_;
-    if (!key || rawValue === undefined || extra.length > 0) {
-        throw new ConfigError("Usage: autodev config set <key> <value>");
-    }
+/**
+Apply one validated consumer setting.
+*/
+export function updateConfigSetting(key: string, rawValue: string): { readonly key: string } {
     const current = loadEffectiveConsumerConfig();
     switch (key) {
         case "github.automationRepository": {
@@ -213,7 +168,7 @@ function setConfig(arguments_: readonly string[]): number {
             break;
         }
         case "discovery.includeDefaultDirectories": {
-            updateConsumerConfig({ discovery: { includeDefaultDirectories: isBooleanTrue(rawValue) } });
+            updateConsumerConfig({ discovery: { includeDefaultDirectories: rawValue === "true" } });
             break;
         }
         case "openlit.organisationName": {
@@ -229,13 +184,14 @@ function setConfig(arguments_: readonly string[]): number {
             break;
         }
         default: {
-            throw new ConfigError(
-                `Unknown config key "${key}". Supported: github.automationRepository, github.defaultOwner, github.tokenSecretName, github.commitIdentity.name, github.commitIdentity.email, discovery.addRoot, discovery.removeRoot, discovery.includeDefaultDirectories, openlit.organisationName, openlit.organisationSlug, commandProfile.`
-            );
+            throw new ConfigError(`Unknown config key "${key}".`);
         }
     }
-    writeLine(`Updated ${key}`);
-    return 0;
+    return { key };
+}
+
+function nullableString(value: string): string | null {
+    return value === "null" || value === "" ? null : value;
 }
 
 function validateCommandCatalogue(commandProfile: string | null | undefined, issues: string[]): void {
@@ -264,47 +220,28 @@ function validateValidationProfilesFile(validationProfilesPath: string, issues: 
     }
 }
 
-function validateConfig(arguments_: readonly string[]): number {
-    const isAsJson = arguments_.includes("--json");
+/**
+Validate local consumer, workspace, command, and validation-profile configuration.
+*/
+export function validateConfig(): ConfigValidation {
     const repository = new ConfigRepository(repositoryRoot);
     const issues: string[] = [];
-
     const consumerRead = readConsumerConfig();
-    if (consumerRead.status === "invalid") {
-        issues.push(consumerRead.reason);
-    }
+    if (consumerRead.status === "invalid") issues.push(consumerRead.reason);
 
     const workspacesRead = repository.readWorkspaceCatalog();
-    if (workspacesRead.status === "invalid") {
-        issues.push(`Workspace catalog is invalid: ${repository.workspaceCatalogPath()}`);
-    }
+    if (workspacesRead.status === "invalid") issues.push(`Workspace catalog is invalid: ${repository.workspaceCatalogPath()}`);
 
     validateCommandCatalogue(consumerRead.config?.commandProfile, issues);
     validateValidationProfilesFile(repository.validationProfilesPath(), issues);
 
-    const isOk = issues.length === 0;
-    if (isAsJson) {
-        writeLine(
-            JSON.stringify(
-                {
-                    ok: isOk,
-                    issues,
-                    consumerStatus: consumerRead.status,
-                    workspacesStatus: workspacesRead.status,
-                    workspaceCount: workspacesRead.workspaces.length
-                },
-                null,
-                2
-            )
-        );
-        return isOk ? 0 : 1;
-    }
-    if (isOk) {
-        writeLine(`Configuration valid (${workspacesRead.workspaces.length} registered workspaces, consumer config ${consumerRead.status}).`);
-    } else {
-        for (const issue of issues) writeErrorLine(`config validation error: ${issue}`);
-    }
-    return isOk ? 0 : 1;
+    return {
+        ok: issues.length === 0,
+        issues,
+        consumerStatus: consumerRead.status,
+        workspacesStatus: workspacesRead.status,
+        workspaceCount: workspacesRead.workspaces.length
+    };
 }
 
 interface ConsumerBundleDocument {
@@ -399,20 +336,13 @@ async function importWorkspaceCatalog(entries: readonly unknown[]): Promise<void
     await upsertCatalogEntries(0, expectedRevision);
 }
 
-async function importConfig(arguments_: readonly string[]): Promise<number> {
-    let filePath: string | undefined;
-    for (let index = 0; index < arguments_.length; index += 1) {
-        if (arguments_[index] === "--file") {
-            filePath = path.resolve(takeOptionValue(arguments_, index, "--file"));
-            index += 1;
-        } else {
-            throw new ConfigError(`Unknown config import option: ${arguments_[index]}`);
-        }
-    }
-    if (!filePath || !existsSync(filePath)) {
-        throw new ConfigError("config import requires an existing --file <path>");
-    }
-    const bundle = JSON.parse(readFileSync(filePath, "utf8")) as ConsumerBundleDocument;
+/**
+Import one checked consumer/workspace bundle from disk.
+*/
+export async function importConfigBundle(filePath: string): Promise<{ readonly file: string }> {
+    const resolvedPath = path.resolve(filePath);
+    if (!existsSync(resolvedPath)) throw new ConfigError("config import requires an existing file.");
+    const bundle = JSON.parse(readFileSync(resolvedPath, "utf8")) as ConsumerBundleDocument;
     if (bundle.consumer) {
         updateConsumerConfig(bundle.consumer);
     } else {
@@ -431,47 +361,5 @@ async function importConfig(arguments_: readonly string[]): Promise<number> {
         mkdirSync(path.dirname(target), { recursive: true });
         atomicWriteSync(target, `${JSON.stringify(bundle.validationProfiles, null, 2)}\n`, { mode: 0o644 });
     }
-    writeLine(`Imported consumer configuration from ${filePath}`);
-    return 0;
-}
-
-export function dispatchConfigCommand(subcommand: string, arguments_: readonly string[] = []): number | Promise<number> {
-    switch (subcommand) {
-        case "show": {
-            return showConfig(arguments_);
-        }
-        case "init": {
-            return initConfig(arguments_);
-        }
-        case "set": {
-            return setConfig(arguments_);
-        }
-        case "validate": {
-            return validateConfig(arguments_);
-        }
-        case "import": {
-            return importConfig(arguments_);
-        }
-        default: {
-            throw unsupportedChoice("config subcommand", subcommand, CONFIG_SUBCOMMANDS);
-        }
-    }
-}
-
-function setExitCode(exitCode: number): void {
-    process.exitCode = exitCode;
-}
-
-async function runCli(): Promise<void> {
-    const [subcommand = "", ...rest] = process.argv.slice(2);
-    try {
-        setExitCode(await dispatchConfigCommand(subcommand, rest));
-    } catch (error: unknown) {
-        writeErrorLine(`autodev config: ${errorMessage(error)}`);
-        setExitCode(2);
-    }
-}
-
-if (isEntryPoint(import.meta.url)) {
-    void runCli();
+    return { file: resolvedPath };
 }

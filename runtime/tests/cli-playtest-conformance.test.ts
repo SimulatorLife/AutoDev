@@ -81,7 +81,7 @@ function checkout(entryModule: string | null): {
 } {
     const temporaryBase = realpathSync(tmpdir());
     const root = mkdtempSync(path.join(temporaryBase, "autodev-playtest-conformance-"));
-    assert.equal(initPlaytestIntegration(root), 0);
+    assert.equal(initPlaytestIntegration(root).exitCode, 0);
     // The game's adapter lives in its own source tree, named by the binding.
     setBinding(root, { entry: ENTRY });
     if (entryModule !== null) {

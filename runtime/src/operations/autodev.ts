@@ -47,6 +47,7 @@ import {
     CONTROL_API_PROVIDERS_OPERATION_NAME,
     CONTROL_API_PROVIDERS_RESET_OPERATION_NAME,
     CONTROL_API_ROUTING_OPERATION_NAME,
+    CONTROL_API_SEARCH_OPERATION_NAME,
     CONTROL_API_SKILL_CONTENT_OPERATION_NAME,
     CONTROL_API_SKILLS_OPERATION_NAME,
     CONTROL_API_TOOLS_OPERATION_NAME,
@@ -108,6 +109,8 @@ import {
     controlApiQualificationResponseSchema,
     controlApiRoutingResponseSchema,
     controlApiRuntimeResponseSchema,
+    controlApiSearchQuerySchema,
+    controlApiSearchResponseSchema,
     controlApiSkillContentResponseSchema,
     controlApiSkillsResponseSchema,
     controlApiToolsRequestSchema,
@@ -273,6 +276,7 @@ import {
     resolveAutoDevelopmentCodexHome
 } from "./autodev-diagnostics.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
+import { executeAutoDevelopmentSearch, renderAutoDevelopmentSearch } from "./search.ts";
 import { readToolsCatalog } from "./tools-catalog.ts";
 import {
     applyWorkspaceCatalogRemoval,
@@ -360,12 +364,12 @@ function operationInputString(input: unknown, key: string): string | undefined {
     return typeof value === "string" ? value : undefined;
 }
 
-function operationInputNestedString(input: unknown, objectKey: string, key: string): string | undefined {
+function operationInputEntryId(input: unknown): string | undefined {
     if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
-    return operationInputString((input as Record<string, unknown>)[objectKey], key);
+    return operationInputString((input as Record<string, unknown>).entry, "id");
 }
 
-function operationOwnsMappedOutcome(status: number, errorCode: string | undefined, errorStatuses: Readonly<Record<string, number>>): boolean {
+function doesOperationOwnMappedOutcome(status: number, errorCode: string | undefined, errorStatuses: Readonly<Record<string, number>>): boolean {
     return status < 400 || (errorCode !== undefined && Object.hasOwn(errorStatuses, errorCode));
 }
 
@@ -1002,25 +1006,25 @@ function workspaceVisualPlaytestTargetAuditResource(workspaceId: string, targetI
         : `workspace-visual-playtest-target:${workspaceId}:${targetId}`;
 }
 
-function workspacePlaytestApprovalResponse(workspaceId: string, workspaceEnabled: boolean, approval: WorkspacePlaytestApproval | null) {
+function workspacePlaytestApprovalResponse(workspaceId: string, isWorkspaceEnabled: boolean, approval: WorkspacePlaytestApproval | null) {
     return controlApiWorkspacePlaytestApprovalResponseSchema.parse({
         schema: CONTROL_API_WORKSPACE_PLAYTEST_APPROVAL_SCHEMA_ID,
         workspaceId,
-        workspaceEnabled,
+        workspaceEnabled: isWorkspaceEnabled,
         approval
     });
 }
 
 function workspaceVisualPlaytestTargetsResponse(
     workspaceId: string,
-    workspaceEnabled: boolean,
+    isWorkspaceEnabled: boolean,
     targets: readonly WorkspaceVisualPlaytestTargetApproval[]
 ) {
     const sortedTargets = [...targets].sort((left, right) => left.targetId.localeCompare(right.targetId));
     return controlApiWorkspaceVisualPlaytestTargetsResponseSchema.parse({
         schema: CONTROL_API_WORKSPACE_VISUAL_PLAYTEST_TARGETS_SCHEMA_ID,
         workspaceId,
-        workspaceEnabled,
+        workspaceEnabled: isWorkspaceEnabled,
         targets: sortedTargets
     });
 }
@@ -1315,7 +1319,7 @@ export function createAutoDevelopmentCli({
                     action: CONCURRENCY_UPDATE_AUDIT_ACTION,
                     resource: () => CONCURRENCY_UPDATE_AUDIT_RESOURCE,
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, CONCURRENCY_CONTROL_ERROR_STATUSES)
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, CONCURRENCY_CONTROL_ERROR_STATUSES)
                 },
                 httpErrorStatuses: CONCURRENCY_CONTROL_ERROR_STATUSES
             }),
@@ -1383,7 +1387,7 @@ export function createAutoDevelopmentCli({
                         return provider === undefined || model === undefined ? MODEL_ENABLEMENT_AUDIT_RESOURCE : modelResource(provider, model);
                     },
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, MODEL_ENABLEMENT_ERROR_STATUSES)
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, MODEL_ENABLEMENT_ERROR_STATUSES)
                 },
                 httpErrorStatuses: MODEL_ENABLEMENT_ERROR_STATUSES
             }),
@@ -1631,7 +1635,7 @@ export function createAutoDevelopmentCli({
                         return name === undefined ? MCP_SERVER_MUTATION_AUDIT_RESOURCE : mcpServerMutationAuditResource(name);
                     },
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, MCP_SERVER_MUTATION_ERROR_STATUSES),
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, MCP_SERVER_MUTATION_ERROR_STATUSES),
                     failureReason: (status, errorCode) => {
                         if (errorCode === "autodev_control_api_forbidden") return "operator_required";
                         if (errorCode === "VALIDATION_ERROR") return "invalid_body";
@@ -1740,7 +1744,7 @@ export function createAutoDevelopmentCli({
                         return role === undefined ? AGENT_ENABLEMENT_AUDIT_RESOURCE : agentAuditResource(role);
                     },
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, AGENT_ENABLEMENT_ERROR_STATUSES),
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, AGENT_ENABLEMENT_ERROR_STATUSES),
                     failureReason: (status, errorCode) => {
                         if (errorCode === "autodev_control_api_forbidden") return "operator_required";
                         if (errorCode === "VALIDATION_ERROR" || status === 400) return "invalid_body";
@@ -2014,7 +2018,7 @@ export function createAutoDevelopmentCli({
                     resource: (input) =>
                         providerControlOperationAuditResource(CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME, operationInputString(input, "provider")),
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
                 },
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
@@ -2044,7 +2048,7 @@ export function createAutoDevelopmentCli({
                             operationInputString(input, "provider")
                         ),
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
                 },
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
@@ -2075,7 +2079,7 @@ export function createAutoDevelopmentCli({
                             operationInputString(input, "provider")
                         ),
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
                 },
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
@@ -2101,7 +2105,7 @@ export function createAutoDevelopmentCli({
                     action: PROVIDER_CONTROL_AUDIT_ACTIONS.reset,
                     resource: () => providerControlOperationAuditResource(CONTROL_API_PROVIDERS_RESET_OPERATION_NAME),
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES)
                 },
                 httpErrorStatuses: PROVIDER_CONTROL_ERROR_STATUSES
             }),
@@ -2142,7 +2146,7 @@ export function createAutoDevelopmentCli({
                             : providerControlOperationAuditResource(PROVIDER_ROUTING_OPERATION_NAME, provider);
                     },
                     changes: null,
-                    recordsOutcome: (status, errorCode) => operationOwnsMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES),
+                    recordsOutcome: (status, errorCode) => doesOperationOwnMappedOutcome(status, errorCode, PROVIDER_CONTROL_ERROR_STATUSES),
                     failureReason: (status, errorCode) => {
                         if (errorCode === "autodev_control_api_forbidden") return "operator_required";
                         if (errorCode === "VALIDATION_ERROR" || status === 400) return "invalid_body";
@@ -2366,6 +2370,27 @@ export function createAutoDevelopmentCli({
                         })
                     );
                 })
+        })
+        .command(CONTROL_API_SEARCH_OPERATION_NAME, {
+            description:
+                "Search free-form across AutoDev goals, sessions, delegated tasks, workspaces, providers, models, roles, MCP servers, skills, tools, prompts, and hooks without selecting an entity type.",
+            options: registerAutoDevelopmentOperationPolicy(controlApiSearchQuerySchema, { readOnly: true }),
+            output: controlApiSearchResponseSchema,
+            mcp: {
+                title: "Search AutoDev resources",
+                annotations: READ_ONLY_MCP_ANNOTATIONS
+            },
+            render: (response) => renderAutoDevelopmentSearch(response),
+            run: ({ options, error }) =>
+                execute({ error }, () => {
+                    const scope = resolveAutoDevelopmentMcpScope(environment);
+                    return executeAutoDevelopmentSearch({
+                        query: options.query,
+                        limit: options.limit,
+                        repositoryRoot: scope.workspace,
+                        environment
+                    });
+                })
         });
 
     operationsTaskEvidence
@@ -2390,10 +2415,10 @@ export function createAutoDevelopmentCli({
                 audit: {
                     action: "upsert_workspace_catalog_entry",
                     resource: (input) => {
-                        const workspaceId = operationInputNestedString(input, "entry", "id");
+                        const workspaceId = operationInputEntryId(input);
                         return workspaceId === undefined ? WORKSPACE_CATALOG_AUDIT_RESOURCE : workspaceCatalogEntryAuditResource(workspaceId);
                     },
-                    workspaceId: (input) => operationInputNestedString(input, "entry", "id"),
+                    workspaceId: (input) => operationInputEntryId(input),
                     changes: null,
                     recordsOutcome: (status) => status < 400,
                     failureReason: (status, errorCode) => {

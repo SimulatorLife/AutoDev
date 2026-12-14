@@ -32,7 +32,8 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         "get-recovery-diagnostics",
         "get-delegated-task-lookup",
         "get-chatgpt-conversation-lookup",
-        "get-change-attribution"
+        "get-change-attribution",
+        "search"
     ],
     "workspace catalog and config import": [
         CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
