@@ -148,11 +148,21 @@ test("durable continuation permits expire at their stored TTL", () => {
     );
 });
 
-test("continuation permit claims fail closed on malformed stored token digests", () => {
-    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-continuation-malformed-"));
+test("probe receipts and continuation permits verify tokens through shared SHA-256 matching", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-digest-match-"));
     const store = createChatgptGoalStore(root.path);
     const { revision } = store.set(BINDING_A, setInput);
     const now = Date.now();
+
+    const receiptId = "00000000-0000-4000-8000-000000000001";
+    const probeScope = { ...BINDING_A, role: "coordinator" } as const;
+    store.probeReceipts.issue(BINDING_A.conversationKey, "coordinator", receiptId, now);
+    const reportToken = store.probeReceipts.claim(probeScope, receiptId, revision, "ui://autodev/goal", now);
+    assert.ok(reportToken);
+    assert.equal(store.probeReceipts.report(probeScope, "wrong-report-token", revision, "acknowledged", now), false);
+    assert.equal(store.probeReceipts.report(probeScope, reportToken, revision + 1, "acknowledged", now), false);
+    assert.equal(store.probeReceipts.report(probeScope, reportToken, revision, "acknowledged", now), true);
+
     const attempt = store.beginContinuationDispatch(BINDING_A, {
         expectedRevision: revision,
         mode: "user_confirmed",
@@ -162,11 +172,11 @@ test("continuation permit claims fail closed on malformed stored token digests",
     assert.ok(attempt.dispatched);
     const token = store.continuationPermits.issue(BINDING_A, attempt.dispatchId, revision, "Continue the goal.", now);
     const { conversation } = goalBindingDigests(BINDING_A);
-    const goalFile = path.join(root.path, "goals", `${conversation}.json`);
+    const goalFile = path.join(root.path, `${conversation}.json`);
     const persisted = JSON.parse(readFileSync(goalFile, "utf8")) as {
         continuationPermit?: { tokenDigest: string };
     };
-    persisted.continuationPermit!.tokenDigest = "truncated";
+    persisted.continuationPermit!.tokenDigest = "0".repeat(64);
     writeFileSync(goalFile, JSON.stringify(persisted), "utf8");
 
     assert.equal(createChatgptGoalStore(root.path).continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now), null);

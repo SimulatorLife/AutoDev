@@ -2801,10 +2801,9 @@ export function createChatgptGoalStore(
                     receipt.role !== scope.role ||
                     receipt.claimedAt === null ||
                     now < receipt.claimedAt ||
-                    now >= receipt.claimedAt + GOAL_PROBE_BRIDGE_WINDOW_MS
-                )
-                    return false;
-                if (!isSha256DigestMatch(receipt.reportAuthorizationDigest, probeReportPayload(scope, receipt.receiptId, revision, token))) {
+                    now >= receipt.claimedAt + GOAL_PROBE_BRIDGE_WINDOW_MS ||
+                    !isSha256DigestMatch(receipt.reportAuthorizationDigest, probeReportPayload(scope, receipt.receiptId, revision, token))
+                ) {
                     return false;
                 }
                 if (receipt.bridgeReport) {
@@ -3048,11 +3047,11 @@ export function createChatgptGoalStore(
                         record.goal.inFlightDispatch.revision !== revision ||
                         permit?.dispatchId !== dispatchId ||
                         permit.revision !== revision ||
-                        permit.expiresAt <= now
+                        permit.expiresAt <= now ||
+                        !isSha256DigestMatch(permit.tokenDigest, token)
                     ) {
                         return null;
                     }
-                    if (!isSha256DigestMatch(permit.tokenDigest, token)) return null;
                     write({ ...record, continuationPermit: undefined });
                     return { prompt: permit.prompt };
                 });

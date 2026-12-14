@@ -55,10 +55,7 @@ const generatedTypes = await openapiTS(specification, {
 });
 // The AST printer drops the blank line the injected block asked for, so the
 // generated file would carry its import straight into the alias it declares.
-const generatedComments = toMultilineBlockComments(astToString(generatedTypes)).replace(
-    `${jsonValueImport}\n${jsonValueAlias}`,
-    () => jsonValueType
-);
+const generatedComments = toMultilineBlockComments(astToString(generatedTypes)).replace(`${jsonValueImport}\n${jsonValueAlias}`, () => jsonValueType);
 const formattingConfig = (await resolveConfig(outputPath)) ?? {};
 const generated = await format(`// Generated from Incur's OpenAPI document. Do not edit directly.\n\n${generatedComments}`, {
     ...formattingConfig,
