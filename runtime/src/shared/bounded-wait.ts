@@ -28,15 +28,25 @@ async function didSettle(work: PromiseLike<unknown>): Promise<boolean> {
 /**
 Wait for `work` for at most `milliseconds`. Resolves `true` when the work
 settled first (fulfilled or rejected, the rejection is not surfaced), `false`
-when the bound elapsed. The timer is always cancelled and never keeps the
-process alive.
+when the bound elapsed or `signal` was aborted. Aborting stops only this wait;
+it does not cancel `work`. The timer and abort listener are always cleaned up.
 */
-export async function didSettleWithin(work: PromiseLike<unknown>, milliseconds: number): Promise<boolean> {
+export async function didSettleWithin(work: PromiseLike<unknown>, milliseconds: number, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
+
     const timer = new AbortController();
+    let onAbort: (() => void) | undefined;
+    const aborted = signal
+        ? new Promise<boolean>((resolve) => {
+              onAbort = () => resolve(false);
+              signal.addEventListener("abort", onAbort, { once: true });
+          })
+        : undefined;
     try {
-        return await Promise.race([didSettle(work), delay(milliseconds, false, { signal: timer.signal, ref: false })]);
+        return await Promise.race([didSettle(work), delay(milliseconds, false, { signal: timer.signal, ref: false }), ...(aborted ? [aborted] : [])]);
     } finally {
         timer.abort();
+        if (onAbort) signal?.removeEventListener("abort", onAbort);
     }
 }
 

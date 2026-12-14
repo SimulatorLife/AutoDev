@@ -75,6 +75,34 @@ test("native lifecycle hook projects only bounded observation fields and exclude
     );
 });
 
+test("Antigravity IDE lifecycle hooks report the host conversation UUID", () => {
+    const sessionId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
+    const payload = (hookEventName: "SessionStart" | "Stop") =>
+        JSON.stringify({
+            hookEventName,
+            conversationId: sessionId,
+            cwd: "/workspace/project",
+            artifactDirectoryPath: `/home/test/.gemini/antigravity-ide/brain/${sessionId}`
+        });
+
+    const start = nativeHookObservation(payload("SessionStart"), "start", {}, []);
+    assert.deepEqual(start, {
+        client: "antigravity_ide",
+        sessionId,
+        event: "start",
+        model: null,
+        provider: null,
+        workspace: "project"
+    });
+    assert.equal(nativeSessionObservationSchema.safeParse(start).success, true);
+    assert.equal(nativeSessionIdentity(start!), `native:antigravity_ide:${sessionId}`);
+
+    const stop = nativeHookObservation(payload("Stop"), "stop", {}, []);
+    assert.equal(stop?.client, "antigravity_ide");
+    assert.equal(stop?.sessionId, sessionId);
+    assert.equal(stop?.event, "stop");
+});
+
 test("a hook reads the host's own transcript for the served model and provider", () => {
     using directory = mkdtempDisposableSync(path.join(tmpdir(), "autodev-native-transcript-"));
     const transcript = path.join(directory.path, "session.jsonl");

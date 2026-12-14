@@ -1,7 +1,7 @@
 /**
 The client surface a session was started from -- the Codex desktop app, the
 interactive Codex CLI, `codex exec`, the Codex VS Code extension, Claude Code,
-MiniMax Code or ChatGPT.
+MiniMax Code, Antigravity IDE or ChatGPT.
 
 Codex names its own client in the `originator` it sends with every model
 request (the `originator` header, and the first token of its `User-Agent`)
@@ -29,6 +29,7 @@ export const CLIENT_SURFACES = [
     "codex_vscode",
     "claude_code",
     "minimax_code",
+    "antigravity_ide",
     "chatgpt",
     "other"
 ] as const;
@@ -43,7 +44,7 @@ The host-native clients whose lifecycle hooks or authenticated gateway
 observations report sessions outside managed Runtime turns. Shared by the
 Runtime's intake schema and Data's evidence reader.
 */
-export const NATIVE_SESSION_CLIENTS = ["claude_code", "minimax_code", "chatgpt"] as const satisfies readonly ClientSurface[];
+export const NATIVE_SESSION_CLIENTS = ["claude_code", "minimax_code", "antigravity_ide", "chatgpt"] as const satisfies readonly ClientSurface[];
 
 /**
 A client surface that reports native session lifecycle observations.
@@ -281,6 +282,7 @@ const CLIENT_SURFACE_LABELS: Readonly<Record<ClientSurface, string>> = {
     codex_vscode: "Codex VS Code extension",
     claude_code: "Claude Code",
     minimax_code: "MiniMax Code",
+    antigravity_ide: "Antigravity IDE",
     chatgpt: "ChatGPT",
     other: "Other client"
 };

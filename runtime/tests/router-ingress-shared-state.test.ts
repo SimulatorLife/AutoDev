@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME, CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { ProviderCooldowns } from "../src/router/cooldown/index.ts";
-import { startRouterIngressProcess } from "../src/router/ingress-main.ts";
+import { startRouterIngressProcess } from "../src/router/ingress-process.ts";
 import { loadRoutingConfig } from "../src/router/routing.ts";
 import { SharedRouterStateClient, SharedRouterStateServer } from "../src/router/shared-state-ipc.ts";
 import { didWaitForProbe } from "../src/shared/bounded-wait.ts";

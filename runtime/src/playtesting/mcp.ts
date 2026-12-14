@@ -78,11 +78,7 @@ import {
     SHA256_PATTERN,
     triagePlaytestFindings
 } from "@simulatorlife/autodev-core";
-import {
-    PlaytestInvalidCursorError,
-    type PlaytestRepository,
-    PlaytestSourceUnavailableError
-} from "@simulatorlife/autodev-data/playtesting";
+import { PlaytestInvalidCursorError, type PlaytestRepository, PlaytestSourceUnavailableError } from "@simulatorlife/autodev-data/playtesting";
 import { Cli, z } from "incur";
 
 import {
@@ -96,17 +92,15 @@ import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { writeErrorLine } from "../shared/output.ts";
 import { createKeyedSerialQueue } from "../shared/serial-queue.ts";
 import { type PlaytestArtifactStore, type PlaytestArtifactWindowReadResult } from "./artifact-store.ts";
-import {
-    type PlaytestingCapabilitiesActor,
-    type PlaytestingCapabilitiesOptions,
-    projectPlaytestingCapabilities} from "./capabilities.ts";
+import { type PlaytestingCapabilitiesActor, type PlaytestingCapabilitiesOptions, projectPlaytestingCapabilities } from "./capabilities.ts";
 import { standardizePlaytestCohorts } from "./cohort-standardization-run.ts";
 import { preparePlaytestSandbox } from "./docker-sandbox.ts";
 import { readPlaytestingEpisodeDetail } from "./episode-detail.ts";
 import {
     type PlaytestingHumanStudyOperationOptions,
     type PlaytestingHumanStudyRepository,
-    registerPlaytestingHumanStudyOperations} from "./human-study-operations.ts";
+    registerPlaytestingHumanStudyOperations
+} from "./human-study-operations.ts";
 import { playtestBranchLaunchRequestSchema, playtestLaunchRequestSchema } from "./launch-request-schema.ts";
 import {
     PLAYTEST_EVIDENCE_STATUSES,
@@ -223,9 +217,7 @@ export interface PlaytestMcpOptions extends PlaytestRunControlOptions {
     Process-shared Runtime owner; the MCP facade never creates another
     scheduler. Analyst status and operator dispatch use its scoped review methods.
     */
-    readonly playtestRunControl:
-        | (PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket>>)
-        | null;
+    readonly playtestRunControl: (PlaytestRunControl & Partial<PlaytestAnalystReviewDispatch<PlaytestAnalystReviewDispatchPacket>>) | null;
     readonly capabilityVisualTargetRepository?: Pick<NonNullable<PlaytestRunControlOptions["visualTargetRepository"]>, "list">;
     readonly playtestingHumanStudyRepository?: PlaytestingHumanStudyRepository;
     readonly restrictedHumanResponseRepository?: PlaytestingHumanStudyOperationOptions["responses"];
@@ -247,13 +239,9 @@ function requirePlaytestRunControl(control: PlaytestRunControl | null): Playtest
     return control;
 }
 
-function analystPacketReferences(
-    packets: readonly PlaytestAnalystReviewDispatchPacket[]
-): readonly PlaytestAnalystPacketReference[] {
+function analystPacketReferences(packets: readonly PlaytestAnalystReviewDispatchPacket[]): readonly PlaytestAnalystPacketReference[] {
     return packets.map((packet) =>
-        "packetId" in packet
-            ? packet
-            : { episodeId: packet.episodeId, batchId: packet.batchId, packetId: packet.packet.packetId }
+        "packetId" in packet ? packet : { episodeId: packet.episodeId, batchId: packet.batchId, packetId: packet.packet.packetId }
     );
 }
 
@@ -282,11 +270,7 @@ function mapPlaytestingPageReadError(error: unknown): unknown {
         return new PlaytestSessionContextError(400, "autodev_control_playtesting_invalid_cursor", error.message);
     }
     if (error instanceof PlaytestSourceUnavailableError) {
-        return new PlaytestSessionContextError(
-            503,
-            "autodev_control_playtesting_source_unavailable",
-            "The Playtesting data source is unavailable."
-        );
+        return new PlaytestSessionContextError(503, "autodev_control_playtesting_source_unavailable", "The Playtesting data source is unavailable.");
     }
     return error;
 }
@@ -1305,13 +1289,14 @@ const dispatchCrossSessionReviewOptionsSchema = z.strictObject({
 });
 const playtestingPageInputShape = {
     workspaceId: z.string().regex(PLAYTEST_WORKSPACE_ID_PATTERN),
-    cursor: z.string().trim().min(1).max(2048).refine((value) => !hasControlCharacters(value)).optional(),
-    limit: z
-        .union([
-            z.number().int().min(1).max(500),
-            z.string().regex(PLAYTESTING_PAGE_LIMIT_PATTERN).transform(Number)
-        ])
-        .default(50)
+    cursor: z
+        .string()
+        .trim()
+        .min(1)
+        .max(2048)
+        .refine((value) => !hasControlCharacters(value))
+        .optional(),
+    limit: z.union([z.number().int().min(1).max(500), z.string().regex(PLAYTESTING_PAGE_LIMIT_PATTERN).transform(Number)]).default(50)
 };
 const playtestingPageFilterTextSchema = episodeFilterTextSchema.trim();
 const listBatchesOptionsSchema = z.strictObject({
@@ -1353,7 +1338,12 @@ const findingsOptionsSchema = z.strictObject({
     verificationStage: z.enum([...PLAYTESTS_VERIFICATION_STAGES]).optional(),
     evidenceStatus: z.enum([...PLAYTEST_EVIDENCE_STATUSES]).optional(),
     findingId: z.string().refine(isPlaytestFindingId, "Invalid finding id.").optional(),
-    cursor: z.string().min(1).max(2048).refine((value) => !hasControlCharacters(value)).optional(),
+    cursor: z
+        .string()
+        .min(1)
+        .max(2048)
+        .refine((value) => !hasControlCharacters(value))
+        .optional(),
     limit: z.coerce.number().int().min(1).max(500).default(50)
 });
 const policyValidityOptionsSchema = z.object({
@@ -1550,11 +1540,17 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
         options: registerAutoDevelopmentOperationPolicy(waitOptionsSchema, { readOnly: true }),
         mcp: { name: "playtest.wait", annotations: PLAYTEST_READ_ONLY_ANNOTATIONS },
         output: playtestRunStatusOutputSchema,
-        run: ({ options: { workspaceId, batchId, waitMs }, error, request }) =>
+        run: ({ options: { workspaceId, batchId, waitMs }, error, request, mcp }) =>
             safely(error, async () => {
                 const session = await sessionProvider.current(request, workspaceId);
                 const targetWorkspaceId = authorizeWorkspace(workspaceId, session);
-                return requirePlaytestRunControl(playtestRunControl).waitForRun(session, targetWorkspaceId, batchId, waitMs);
+                return requirePlaytestRunControl(playtestRunControl).waitForRun(
+                    session,
+                    targetWorkspaceId,
+                    batchId,
+                    waitMs,
+                    mcp?.signal ?? request?.signal
+                );
             })
     });
 
@@ -2925,11 +2921,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
                 const session = await sessionProvider.current(request, arguments_.workspaceId);
                 assertPlaytestToolRole(session.role, PLAYTEST_PAGE_READER_ROLES, "playtest.findings");
                 const authorizedWorkspaceId = authorizeWorkspace(arguments_.workspaceId, session);
-                const targetWorkspaceId = authorizeReadinessWorkspace(
-                    authorizedWorkspaceId,
-                    session,
-                    options.readWorkspaceCatalog
-                );
+                const targetWorkspaceId = authorizeReadinessWorkspace(authorizedWorkspaceId, session, options.readWorkspaceCatalog);
                 assertPlaytestRepositoryAvailable(
                     playtestRepository,
                     targetWorkspaceId,

@@ -2179,7 +2179,10 @@ test(
                 }
             };
             assert.equal(
-                await runChatgptTunnelDaemon(paths, { HOME: paths.home }, daemonDependencies),
+                await runChatgptTunnelDaemon(paths, {
+                    environment: { HOME: paths.home },
+                    dependencies: daemonDependencies
+                }),
                 1,
                 "an unexpected tunnel-client exit fails the job so launchd restarts it"
             );
@@ -2189,24 +2192,22 @@ test(
             assert.equal(seen[0]?.args[2], path.join(directory, firstState.generation, "autodev.yaml"));
             assert.equal(seen[0]?.env.AUTODEV_CHATGPT_TUNNEL_API_KEY, "fixture-runtime");
             assert.equal(seen[0]?.env.MCP_EXTRA_HEADERS, `Authorization: file:${gatewayHeader}`);
-            await runChatgptTunnelDaemon(
-                paths,
-                {
+            await runChatgptTunnelDaemon(paths, {
+                environment: {
                     HOME: paths.home,
                     AUTODEV_CHATGPT_TUNNEL_API_KEY: "explicit-daemon-override"
                 },
-                daemonDependencies
-            );
+                dependencies: daemonDependencies
+            });
             assert.equal(seen[1]?.env.AUTODEV_CHATGPT_TUNNEL_API_KEY, "explicit-daemon-override");
             assert.equal(
-                await runChatgptTunnelDaemon(
-                    paths,
-                    { HOME: paths.home },
-                    {
+                await runChatgptTunnelDaemon(paths, {
+                    environment: { HOME: paths.home },
+                    dependencies: {
                         ...daemonDependencies,
                         waitForGateway: async () => false
                     }
-                ),
+                }),
                 1
             );
             assert.equal(seen.length, 2, "no tunnel-client without a ready gateway");

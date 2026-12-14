@@ -555,6 +555,58 @@ test("a host session id is read for the identity the session was recorded under"
     }
 });
 
+test("an Antigravity IDE conversation UUID reads usage under its observed native identity", async (t) => {
+    const restore = withUsageConfig();
+    const restoreControl = withControlApiConfig();
+    try {
+        const hostId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
+        const recordedId = `native:antigravity_ide:${hostId}`;
+        const sessionIdsRead: string[] = [];
+        const diagnosticsRead: string[] = [];
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = requestUrl(input);
+            if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: hostId })) {
+                diagnosticsRead.push(url);
+                return incurSuccessResponse({
+                    ...diagnosticsReport,
+                    found: true,
+                    requestedId: hostId,
+                    rootSessionId: recordedId,
+                    clientSurface: "antigravity_ide",
+                    threads: [],
+                    router: [],
+                    acpPins: [],
+                    delegatedTasks: [],
+                    nativeSession: {
+                        startedAt: "2026-12-14T14:00:00.000Z",
+                        lastObservedAt: "2026-12-14T14:05:00.000Z",
+                        endedAt: null,
+                        model: "gemini-fixture",
+                        workspace: "AutoDev"
+                    }
+                });
+            }
+            if (url === "http://openlit.test/api/autodev/usage/session") {
+                const body = JSON.parse(String(init?.body)) as { limit: number; sessionId: string };
+                sessionIdsRead.push(body.sessionId);
+                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            }
+            throw new Error(`Unexpected request: ${url}`);
+        });
+
+        const markup = renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve({ sessionId: hostId }) }));
+
+        assert.deepEqual(sessionIdsRead, [recordedId]);
+        assert.equal(diagnosticsRead.length, 1);
+        assert.match(markup, new RegExp(`value="${recordedId}"`, "u"));
+        assert.match(markup, /Antigravity IDE/u);
+        assert.match(markup, new RegExp(`sessionId=${encodeURIComponent(recordedId)}`, "u"));
+    } finally {
+        restoreControl();
+        restore();
+    }
+});
+
 test("a host session id with no observed evidence says no session matched", async (t) => {
     const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();

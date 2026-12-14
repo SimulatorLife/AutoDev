@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -15,6 +16,7 @@ import { Cli, Openapi, z } from "incur";
 
 import type { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
+import { getFinishedSpans, resetTelemetryExporter, setTelemetryExporter } from "../src/router/telemetry.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RUNTIME_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -22,6 +24,9 @@ const AUTODEV_MCP_ENTRYPOINT = fileURLToPath(new URL("../src/mcp/autodev-main.ts
 const SERVICE_TOKEN = "s".repeat(64);
 const VIEWER = "operation-transport-viewer";
 const OPERATOR = "operation-transport-operator";
+const operationSpanExporter = new InMemorySpanExporter();
+setTelemetryExporter(operationSpanExporter);
+test.beforeEach(() => resetTelemetryExporter());
 
 type LoopbackDispatchOutcome = "handled" | "unhandled";
 
@@ -156,6 +161,14 @@ test("authenticated Incur operations traverse the Control API over loopback HTTP
     assert.equal(read.headers.get("cache-control"), "no-store");
     const readBody = (await read.json()) as { data?: { schema?: unknown } };
     assert.equal(typeof readBody.data?.schema, "string", "the canonical Runtime status operation executed");
+    const httpOperationSpan = getFinishedSpans().find(
+        (span) =>
+            span.name === "autodev.control.operation" &&
+            span.attributes["autodev.control.operation"] === "get-runtime-status" &&
+            span.attributes["autodev.control.transport"] === "http"
+    );
+    assert.ok(httpOperationSpan, "authenticated HTTP operation calls produce a safe operation span");
+    assert.equal(httpOperationSpan.status.code, 1, "successful HTTP operation spans are marked successful");
 
     const contractOperationPath = `${server.url}${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
     const contractRead = await fetch(contractOperationPath, { headers });
@@ -185,6 +198,17 @@ test("authenticated Incur operations traverse the Control API over loopback HTTP
     const mcpContract = await client.callTool({ name: CONTROL_API_CONTRACT_OPERATION_NAME, arguments: {} });
     assert.notEqual(mcpContract.isError, true, "a real Streamable HTTP MCP client can call the contract operation");
     assert.ok(hasTextContent(mcpContract.content));
+    const mcpOperationSpans = getFinishedSpans().filter(
+        (span) => span.name === "autodev.control.operation" && span.attributes["autodev.control.transport"] === "mcp"
+    );
+    assert.ok(
+        mcpOperationSpans.some((span) => span.attributes["autodev.control.operation"] === "get-runtime-status"),
+        "the same canonical Runtime operation emits a span through Streamable HTTP MCP"
+    );
+    assert.ok(
+        mcpOperationSpans.some((span) => span.attributes["autodev.control.operation"] === CONTROL_API_CONTRACT_OPERATION_NAME),
+        "canonical contract operation telemetry is attributed by operation name"
+    );
 });
 
 test("Streamable HTTP MCP keeps operator-only execution behind the authenticated gateway", { timeout: 10_000 }, async (t) => {

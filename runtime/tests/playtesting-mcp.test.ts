@@ -3601,6 +3601,16 @@ test("playtest.branch reuses approved batch ownership, budgets replay steps, mou
         assert.equal(JSON.parse(immediate.content[0].text).status, "running", immediate.content[0].text);
         const cancelActive = await waitForActiveRun(server);
         assert.equal(cancelActive.batchId, cancelBatchId);
+        const waitController = new AbortController();
+        const disconnectedWait = server.playtestRunControl.waitForRun(
+            { workspaceId: WORKSPACE_ID, role: "playtester", actor: "branch-operator" },
+            WORKSPACE_ID,
+            cancelBatchId,
+            30_000,
+            waitController.signal
+        );
+        waitController.abort();
+        assert.equal((await disconnectedWait).status, "running", "disconnect stops waiting without cancelling the accepted run");
         const cancellation = await (server as any)._registeredTools["playtest.cancel"].handler({
             batchId: cancelBatchId
         });
@@ -5435,6 +5445,9 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
                         independentUnits: 1,
                         provenance: {
                             workspaceId: WORKSPACE_ID,
+                            buildSha: "a".repeat(40),
+                            evaluatorHash: "b".repeat(64),
+                            rubricHash: "c".repeat(64),
                             measurementVersion: "1.0.0",
                             generatedAt: new Date().toISOString()
                         },
@@ -5607,20 +5620,21 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
             },
             artifactStoreForWorkspace: () => artifacts,
             approvalRepository: approvalRepository,
-            playtestRepository: mockRepository
+            playtestRepository: mockRepository,
+            readWorkspaceCatalog: enabledWorkspaceCatalog()
         });
 
         // 1. listEpisodes
         const listResult = await (server as any)._registeredTools["playtest.listEpisodes"].handler({ scenario: "tutorial" });
         assert.equal(listResult.isError, undefined);
         const listParsed = JSON.parse(listResult.content[0].text);
-        assert.equal(listParsed.total, 2);
+        assert.equal(listParsed.page.total, 2);
 
         // 2. readEpisode
         const readResult = await (server as any)._registeredTools["playtest.readEpisode"].handler({ episodeId: "ep-dummy-1" });
         assert.equal(readResult.isError, undefined);
         const readParsed = JSON.parse(readResult.content[0].text);
-        assert.equal(readParsed.episode.episodeId, "ep-dummy-1");
+        assert.equal(readParsed.record.episodeId, "ep-dummy-1");
 
         // 3. readWindow honors the requested step range -- never the whole
         // underlying artifact window regardless of fromStep/toStep.
@@ -5781,8 +5795,8 @@ test("playtest MCP server: listEpisodes, readEpisode, readWindow with bounded st
         const findingsResult = await (server as any)._registeredTools["playtest.findings"].handler({});
         assert.equal(findingsResult.isError, undefined);
         const findingsParsed = JSON.parse(findingsResult.content[0].text);
-        assert.equal(findingsParsed.total, 1);
-        assert.equal(findingsParsed.rows[0].findingId, dummyFinding.findingId);
+        assert.equal(findingsParsed.page.total, 1);
+        assert.equal(findingsParsed.page.rows[0].findingId, dummyFinding.findingId);
     } finally {
         rmSync(temporaryRoot, { recursive: true, force: true });
     }

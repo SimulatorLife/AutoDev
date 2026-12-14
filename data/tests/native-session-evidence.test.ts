@@ -649,6 +649,51 @@ test("a host's own session id reaches the session its namespaced identity names"
     assert.equal(report.threads.length, 0);
 });
 
+test("an Antigravity IDE conversation UUID resolves to its observed native session", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "antigravity-native-session-alias-"));
+    const log = path.join(root.path, "router.log");
+    const hostSessionId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
+    const id = `native:antigravity_ide:${hostSessionId}`;
+    const event = (timestamp: string, outcome: string) =>
+        JSON.stringify({
+            schema: "autodev-router-event-v1",
+            phase: "native_session",
+            origin: "native_session",
+            timestamp,
+            thread: id,
+            outcome,
+            clientSurface: "antigravity_ide",
+            model: "gemini-fixture",
+            workspace: "AutoDev"
+        });
+    writeFileSync(
+        log,
+        [event("2026-12-14T14:00:00.000Z", "start"), event("2026-12-14T14:05:00.000Z", "stop")].join("\n") + "\n"
+    );
+
+    const report = await buildSessionDiagnosticsReport({
+        id: hostSessionId,
+        codexHome: root.path,
+        routerLog: log,
+        offline: true,
+        includeEfficiency: false,
+        includeEvents: false,
+        includeItems: false,
+        eventsLimit: 50,
+        eventsOffset: 0,
+        itemsLimit: 50,
+        itemsOffset: 0
+    });
+
+    assert.equal(report.found, true);
+    assert.equal(report.rootSessionId, id);
+    assert.equal(report.clientSurface, "antigravity_ide");
+    assert.equal(report.nativeSession?.lastEvent, "stop");
+    assert.equal(report.nativeSession?.model, "gemini-fixture");
+    assert.equal(report.nativeSession?.workspace, "AutoDev");
+    assert.equal(report.threads.length, 0);
+});
+
 test("a host id two clients claim resolves to neither of them", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "native-host-session-ambiguous-"));
     const log = path.join(root.path, "router.log");

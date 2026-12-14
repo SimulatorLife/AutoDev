@@ -85,9 +85,31 @@ function declaredClient(arguments_: readonly string[]): ReturnType<typeof native
 }
 
 /**
-A host's projection names the client it projects for; MiniMax Code's
-projection supplies a fixed host marker and Claude Code supplies its own
-launch environment. Never infer a client from a model.
+Antigravity IDE's hook contract pairs its conversationId with an artifact path
+under its own app-data directory. Other clients use their declared marker or
+Claude Code's launch environment.
+*/
+function isAntigravityIdeHook(payload: Readonly<Record<string, unknown>>, event: NativeSessionObservation["event"]): boolean {
+    const hookEventName = event === "start" ? "SessionStart" : event === "stop" ? "Stop" : null;
+    const artifactDirectoryPath = payload.artifactDirectoryPath;
+    const conversationId = payload.conversationId;
+    if (
+        hookEventName === null ||
+        payload.hookEventName !== hookEventName ||
+        typeof conversationId !== "string" ||
+        conversationId.trim().length === 0 ||
+        typeof artifactDirectoryPath !== "string"
+    ) {
+        return false;
+    }
+    const pathSegments = artifactDirectoryPath.split(/[\\/]/u);
+    return pathSegments.some((segment, index) => segment === ".gemini" && pathSegments[index + 1] === "antigravity-ide");
+}
+
+/**
+A host's own hook identifies its client through a declared marker, its
+documented hook contract, or its launch environment. Never infer a client from
+the model or from a UUID's shape.
 */
 export function nativeHookObservation(
     input: string,
@@ -101,7 +123,13 @@ export function nativeHookObservation(
     if (context.origin !== "unmanaged" || environment.AUTODEV_SESSION_ID?.trim() || environment.AUTODEV_AGENT_ROLE?.trim() || !context.sessionId) {
         return null;
     }
-    const client = declaredClient(arguments_) ?? (environment.CLAUDECODE === "1" || environment.CLAUDE_CODE_ENTRYPOINT ? "claude_code" : null);
+    const client =
+        declaredClient(arguments_) ??
+        (isAntigravityIdeHook(payload, event)
+            ? "antigravity_ide"
+            : environment.CLAUDECODE === "1" || environment.CLAUDE_CODE_ENTRYPOINT
+              ? "claude_code"
+              : null);
     if (!client) return null;
     // A payload names the model only on some events (Claude Code: session
     // start), so the host's transcript supplies it on the others.
@@ -128,7 +156,7 @@ export async function reportNativeSession(input: string, event: NativeSessionObs
 
 if (isEntryPoint(import.meta.url)) {
     const event = process.argv[2];
-    if (["prompt", "stop", "end"].includes(event ?? "")) {
-        await reportNativeSession(readFileSync(0, "utf8"), event as "prompt" | "stop" | "end");
+    if (["start", "prompt", "stop", "end"].includes(event ?? "")) {
+        await reportNativeSession(readFileSync(0, "utf8"), event as "start" | "prompt" | "stop" | "end");
     }
 }

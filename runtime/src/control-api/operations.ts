@@ -1,3 +1,4 @@
+import { SpanKind, SpanStatusCode, type Span } from "@opentelemetry/api";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 
@@ -7,6 +8,7 @@ import { Cli as IncurCli, Mcp as IncurMcp, Openapi as IncurOpenapi, type z as In
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA, type AutoDevelopmentOperationPolicyMetadata } from "../operations/policy-metadata.ts";
 import { errorBody, sendJson } from "../router/proxy.ts";
 import { readControlApiJsonObject } from "./json-request-body.ts";
+import { routerTelemetryTracer } from "../router/telemetry.ts";
 import { PLAYTEST_PROCESS_SESSION_HEADER } from "./playtesting-session-context.ts";
 
 type AutoDevelopmentOperationsFetch = (request: Request) => Response | Promise<Response>;
@@ -607,6 +609,37 @@ function destroyResponseIfOpen(response: ServerResponse): void {
     if (!response.destroyed && !response.writableEnded) response.destroy();
 }
 
+function startOperationSpan(actor: AutoDevelopmentOperationActor, policy: OperationPolicy, isMcpRoute: boolean): Span | null {
+    try {
+        return routerTelemetryTracer().startSpan("autodev.control.operation", {
+            kind: SpanKind.SERVER,
+            attributes: {
+                "autodev.control.operation": policy.operation,
+                "autodev.control.actor_role": actor.role,
+                "autodev.control.transport": isMcpRoute ? "mcp" : "http"
+            }
+        });
+    } catch {
+        return null;
+    }
+}
+
+function endOperationSpan(span: Span | null, outcome: "ok" | "error" | "cancelled", status?: number): void {
+    if (!span) return;
+    try {
+        span.setAttribute("autodev.control.outcome", outcome);
+        if (status !== undefined) span.setAttribute("http.response.status_code", status);
+        span.setStatus(
+            outcome === "ok"
+                ? { code: SpanStatusCode.OK }
+                : { code: SpanStatusCode.ERROR, message: outcome === "cancelled" ? "client disconnected" : "operation failed" }
+        );
+        span.end();
+    } catch {
+        // Telemetry must never change the outcome of a control operation.
+    }
+}
+
 function sendOperationFailure(response: ServerResponse, signal: AbortSignal): void {
     if (signal.aborted || response.headersSent) {
         destroyResponseIfOpen(response);
@@ -631,6 +664,9 @@ async function forwardOperationRequest(
     request.once("aborted", abortOnRequest);
     response.once("close", abortOnResponseClose);
     if (request.aborted) abortController.abort();
+    const span = startOperationSpan(actor, admission.policy, admission.isMcpRoute);
+    let spanOutcome: "ok" | "error" | "cancelled" = "error";
+    let responseStatus: number | undefined;
 
     try {
         const forwardedRequest = createForwardedOperationRequest(
@@ -643,22 +679,32 @@ async function forwardOperationRequest(
         );
         const result = await options.fetch(forwardedRequest);
         if (abortController.signal.aborted) {
+            spanOutcome = "cancelled";
             auditMutation(options, actor, admission.policy, "error", undefined, body);
             destroyResponseIfOpen(response);
             return;
         }
 
         const { status, errorCode, output } = await operationHttpOutcome(result, admission.policy);
+        responseStatus = status;
+        spanOutcome = status < 400 ? "ok" : "error";
         await writeOperationResponse(response, result, status, abortController.signal);
+        if (abortController.signal.aborted) {
+            spanOutcome = "cancelled";
+            responseStatus = undefined;
+        }
         if (didOperationRecordItsOwnOutcome(status, errorCode, admission.policy)) {
             return;
         }
         const reason = operationAuditFailureReason(admission.policy, status, errorCode);
         auditMutation(options, actor, admission.policy, status < 400 ? "ok" : "error", reason ?? undefined, body, status < 400 ? output : undefined);
     } catch {
+        spanOutcome = abortController.signal.aborted ? "cancelled" : "error";
+        responseStatus = undefined;
         auditMutation(options, actor, admission.policy, "error", operationTransportFailureReason(admission.policy) ?? undefined, body);
         sendOperationFailure(response, abortController.signal);
     } finally {
+        endOperationSpan(span, spanOutcome, responseStatus);
         request.removeListener("aborted", abortOnRequest);
         response.removeListener("close", abortOnResponseClose);
     }

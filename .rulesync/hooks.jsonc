@@ -5,6 +5,10 @@
         "type": "command",
         "matcher": ".*",
         "command": "~/.autodev/hooks/run-autodev-hook.sh ~/.autodev/src/hooks/session-start.ts"
+      },
+      {
+        "type": "command",
+        "command": "~/.autodev/hooks/run-autodev-hook.sh ~/.autodev/src/hooks/native-session.ts start"
       }
     ],
     "beforeSubmitPrompt": [

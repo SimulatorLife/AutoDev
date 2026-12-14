@@ -12,6 +12,8 @@ import { promisify } from "node:util";
 
 import {
     CHANGE_ATTRIBUTION_PAGE_DEFAULT,
+    chatgptTunnelMutationSchema,
+    CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PROMPT_DETAIL_OPERATION_NAME,
     CONTROL_API_PROMPT_VERSION_OPERATION_NAME,
@@ -3503,6 +3505,129 @@ test("AutoDev Incur commands receive MCP request metadata and HTTP cancellation 
             await invocation;
         } catch {
             // The request is aborted on purpose, so its rejection is the expected cancellation.
+        }
+    } finally {
+        requestController.abort();
+    }
+});
+
+test("MCP cancellation reaches the ChatGPT tunnel command handler", { timeout: 10_000 }, async () => {
+    const commandStarted = Promise.withResolvers<AbortSignal>();
+    const commandAborted = Promise.withResolvers<void>();
+    const cli = createAutoDevelopmentCli({
+        operatorActor: "mcp-tunnel-cancellation-test",
+        environment: {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-mcp-tunnel-cancellation-test"
+        },
+        chatgptTunnel: {
+            runCommand: async (_executable, _arguments, options) => {
+                const signal = options?.signal;
+                if (!signal) throw new Error("The tunnel command did not receive a cancellation signal.");
+                commandStarted.resolve(signal);
+                if (!signal.aborted) {
+                    await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+                }
+                commandAborted.resolve();
+                throw new Error("The tunnel command was cancelled.");
+            }
+        }
+    });
+    const client = await connectMcp(cli);
+    const requestController = new AbortController();
+    const invocation = client.request(
+        "tools/call",
+        {
+            name: CONTROL_API_CHATGPT_TUNNEL_UPDATE_OPERATION_NAME,
+            arguments: chatgptTunnelMutationSchema.parse({
+                action: "disable",
+                expectedRevision: "a".repeat(64)
+            })
+        },
+        undefined,
+        requestController.signal
+    );
+
+    try {
+        const commandSignal = await commandStarted.promise;
+        requestController.abort();
+        await commandAborted.promise;
+        assert.equal(commandSignal.aborted, true, "disconnect reaches the external tunnel command");
+        try {
+            await invocation;
+        } catch {
+            // The request is aborted on purpose, so its rejection is expected.
+        }
+    } finally {
+        requestController.abort();
+    }
+});
+
+test("MCP disconnect stops playtest.wait without cancelling the Runtime run", { timeout: 10_000 }, async () => {
+    const waitStarted = Promise.withResolvers<AbortSignal>();
+    const waitAborted = Promise.withResolvers<void>();
+    const playtestRunControl = {
+        waitForRun: async (_session: unknown, _workspaceId: string, batchId: string, _waitMs: number, signal?: AbortSignal) => {
+            if (!signal) throw new Error("playtest.wait did not receive a cancellation signal.");
+            waitStarted.resolve(signal);
+            if (!signal.aborted) {
+                await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+            }
+            waitAborted.resolve();
+            return {
+                batchId,
+                status: "running" as const,
+                cancellationReason: null,
+                result: null,
+                error: null
+            };
+        }
+    } as unknown as PlaytestRunControl;
+    const cli = createAutoDevelopmentCli({
+        operatorActor: "mcp-playtest-wait-cancellation-test",
+        environment: {
+            ...process.env,
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT,
+            AUTODEV_XACPX_COORDINATOR_SESSION: "autodev-mcp-playtest-wait-cancellation-test"
+        },
+        playtestingOptions: {
+            sessionProvider: playtestMcpSessionProvider({
+                workspaceId: "owner/game",
+                role: "playtester",
+                actor: "mcp-playtest-wait-cancellation-test",
+                taskId: "task-playtest-wait-cancellation",
+                runId: "run-playtest-wait-cancellation",
+                repositoryRoot: null
+            }),
+            playtestRunControl
+        }
+    });
+    const client = await connectMcp(cli);
+    const requestController = new AbortController();
+    const invocation = client.request(
+        "tools/call",
+        {
+            name: "playtest.wait",
+            arguments: { workspaceId: "owner/game", batchId: "batch-disconnected", waitMs: 30_000 }
+        },
+        undefined,
+        requestController.signal
+    );
+
+    try {
+        const waitSignal = await waitStarted.promise;
+        requestController.abort();
+        await waitAborted.promise;
+        assert.equal(waitSignal.aborted, true, "MCP disconnect reaches the bounded status wait");
+        try {
+            await invocation;
+        } catch {
+            // The request is aborted on purpose, so its rejection is expected.
         }
     } finally {
         requestController.abort();

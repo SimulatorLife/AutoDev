@@ -104,3 +104,17 @@ test("names the host-native identity a host id resolved to, and only that one", 
     assert.equal(nativeSessionIdentityForRequestedId(null, hostId), null);
     assert.equal(nativeSessionIdentityForRequestedId(undefined, hostId), null);
 });
+
+test("recognizes Antigravity IDE conversation UUIDs as native session aliases", () => {
+    const hostId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
+    const recordedId = `native:antigravity_ide:${hostId}`;
+
+    assert.equal(isClientSurface("antigravity_ide"), true);
+    assert.equal(formatClientSurface("antigravity_ide"), "Antigravity IDE");
+    assert.deepEqual(parseNativeSessionIdentity(recordedId), {
+        client: "antigravity_ide",
+        hostSessionId: hostId
+    });
+    assert.equal(nativeSessionHostId(recordedId), hostId);
+    assert.equal(nativeSessionIdentityForRequestedId(recordedId, hostId), recordedId);
+});

@@ -1278,9 +1278,9 @@ export function createAutoDevelopmentCli({
                       annotations: OPERATOR_MUTATION_MCP_ANNOTATIONS
                   }
                 : false,
-            run: ({ options, error, request }) =>
+            run: ({ options, error, request, mcp }) =>
                 execute({ error }, () =>
-                    updateChatgptTunnel(environment, operatorActor, options, readTunnelStatus, runTunnelCommand, request?.signal)
+                    updateChatgptTunnel(environment, operatorActor, options, readTunnelStatus, runTunnelCommand, mcp?.signal ?? request?.signal)
                 )
         })
         .command("get-router-status", {

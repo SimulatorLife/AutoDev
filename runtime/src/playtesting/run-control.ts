@@ -456,7 +456,13 @@ export interface PlaytestRunControl {
         workspaceId: string,
         batchId: string
     ): PlaytestRunCancellationResult | Promise<PlaytestRunCancellationResult>;
-    waitForRun(session: PlaytestRunControlActor, workspaceId: string, batchId: string, waitMs: number): Promise<PlaytestRunStatus>;
+    waitForRun(
+        session: PlaytestRunControlActor,
+        workspaceId: string,
+        batchId: string,
+        waitMs: number,
+        signal?: AbortSignal
+    ): Promise<PlaytestRunStatus>;
     /**
   Prepare evidence packets over an explicit, bounded selection. The owner,
   not any caller, decides eligibility, the per-batch critique cap, and which
@@ -5596,7 +5602,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 cancellationRequested: didCancelActiveRun(run, "cancelled")
             };
         },
-        async waitForRun(session, workspaceId, batchId, waitMs) {
+        async waitForRun(session, workspaceId, batchId, waitMs, signal) {
             assertRunStatusReader(session);
             const authorizedWorkspaceId = authorizeExistingRunWorkspace(session, workspaceId, readWorkspaceCatalog);
             assertRunWaitDuration(waitMs);
@@ -5613,7 +5619,7 @@ export function createPlaytestRunControl(options: PlaytestRunControlOptions): Pl
                 return readStoredRunStatus(repository, authorizedWorkspaceId, batchId, assignmentQueue);
             }
             if (active && waitMs > 0) {
-                await didSettleWithin(active.completion, waitMs);
+                await didSettleWithin(active.completion, waitMs, signal);
             }
             const terminal = completedRuns.get(batchId);
             if (terminal) return terminal.status;
