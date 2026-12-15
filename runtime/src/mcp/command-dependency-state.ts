@@ -6,7 +6,8 @@ install can leave missing package files even when those metadata agree.
 The caller holds the workspace's exclusive command lease for the entire
 transition. Mark an install incomplete before any child can mutate the
 tree; clear that marker only after a successful, settled installation.
-A failed or interrupted install requires an unfiltered repair.
+Until then, checks use pnpm's native dependency verification, while filtered
+installs and non-validation workspace commands require an unfiltered repair.
 */
 import { lstatSync, mkdirSync, rmdirSync } from "node:fs";
 import path from "node:path";
@@ -31,7 +32,7 @@ function repairRequired(commandId: string): CommandResult {
         exitCode: null,
         durationMs: 0,
         stdout: "",
-        stderr: "A previous dependency installation did not complete. Run install_dependencies without workspace selectors before running pnpm commands.",
+        stderr: "A previous dependency installation did not complete. Run install_dependencies without workspace selectors before another dependency install or non-validation command.",
         outputTruncated: false
     };
 }
@@ -51,7 +52,9 @@ export async function runWithDependencyState(
 
     const isInstall = definition.executionClass === "dependency_install";
     const isRepairRequired = isIncomplete(stateRoot);
-    if (isRepairRequired && (!isInstall || selection !== null)) return repairRequired(commandId);
+    if (isRepairRequired && definition.executionClass !== "validation" && (!isInstall || selection !== null)) {
+        return repairRequired(commandId);
+    }
     if (!isInstall) return run(false);
 
     if (!isRepairRequired) mkdirSync(incompleteMarker(stateRoot), { mode: 0o700 });

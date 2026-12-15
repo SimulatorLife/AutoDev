@@ -30,7 +30,7 @@ function result(status: "succeeded" | "failed"): CommandResult {
     };
 }
 
-test("dependency installation is marked incomplete before launch and requires full recovery after failure", async (t) => {
+test("a failed dependency install leaves a marker but does not block validation commands", async (t) => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-dependency-state-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const marker = path.join(root, "incomplete");
@@ -44,18 +44,33 @@ test("dependency installation is marked incomplete before launch and requires fu
     assert.equal(failed.status, "failed");
     assert.ok(existsSync(marker));
 
-    // Reopening the same state from another broker must not run a check or
-    // mistake a filtered install for a full repair.
-    for (const [definition, selection] of [
-        [validation, null],
-        [install, scoped]
-    ] as const) {
-        const blocked = await runWithDependencyState(root, "fixture", definition, selection, () => {
-            assert.fail("An incomplete dependency tree must not be used.");
-        });
-        assert.equal(blocked.status, "startup_failure");
-        assert.match(blocked.stderr, /without workspace selectors/u);
-    }
+    // A check can report whether the dependencies it needs are available.
+    // Its result does not erase the marker that protects later installs.
+    const checked = await runWithDependencyState(root, "fixture", validation, null, async (isRepair) => {
+        assert.equal(isRepair, false);
+        assert.ok(existsSync(marker));
+        return result("succeeded");
+    });
+    assert.equal(checked.status, "succeeded");
+    assert.ok(existsSync(marker));
+
+    // A broken dependency still produces the package manager's actual failure.
+    const broken = await runWithDependencyState(root, "fixture", validation, null, async () => ({
+        ...result("failed"),
+        stderr: "ERR_MODULE_NOT_FOUND"
+    }));
+    assert.equal(broken.status, "failed");
+    assert.match(broken.stderr, /ERR_MODULE_NOT_FOUND/u);
+    assert.ok(existsSync(marker));
+
+    // A filtered install or a workspace mutation cannot treat that check as
+    // proof that the entire dependency tree is ready.
+    const blocked = await runWithDependencyState(root, "fixture", install, scoped, () => {
+        assert.fail("A filtered install cannot repair the whole dependency tree.");
+    });
+    assert.equal(blocked.status, "startup_failure");
+    assert.match(blocked.stderr, /without workspace selectors/u);
+    assert.ok(existsSync(marker));
 
     const repaired = await runWithDependencyState(root, "fixture", install, null, async (isRepair) => {
         assert.equal(isRepair, true);

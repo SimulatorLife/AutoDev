@@ -186,10 +186,15 @@ launchd services and the live provider surfaces still carry the previous state.
   error` rather than implicitly installing dependencies. The broker marks an
   installation incomplete in private workspace-specific state before starting it
   under the exclusive lease; failure or interruption leaves the marker in place.
-  Subsequent pnpm commands, including filtered installs, are refused until a full
-  `install_dependencies({})` succeeds. Only that recovery install enables pnpm's
-  native force mode. The selector does not grant control over package proxies or
-  stores belonging to another workspace.
+  Validation commands remain available and use `verifyDepsBeforeRun: error`,
+  so pnpm still rejects stale manifest or lockfile state. Missing files needed
+  by a requested check surface through that check's own result. A passing
+  validation does not clear the marker, since one check cannot certify the
+  whole workspace dependency tree. Filtered installs and non-validation
+  workspace commands remain blocked until a full `install_dependencies({})`
+  succeeds. Only that recovery install enables pnpm's native force mode. The
+  selector does not grant control over package proxies or stores belonging to
+  another workspace.
 - **A regression suite can serve local IPC, and only that command can.** A
   validation command that declares `allowsLocalListening` (only `test` does)
   may bind, accept and connect on loopback TCP and on Unix sockets inside its
