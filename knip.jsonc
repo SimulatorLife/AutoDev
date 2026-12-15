@@ -26,8 +26,7 @@
             "project": ["*.{js,ts}", ".rulesync/**/*.ts", "scripts/*.ts", "tests/**/*.ts"],
             // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it
             // through runtime/package.json with createRequire.
-            // semantic-release loads the preset by runtime string.
-            "ignoreDependencies": ["@jackwener/opencli", "conventional-changelog-conventionalcommits"],
+            "ignoreDependencies": ["@jackwener/opencli"],
             // System tools installed outside pnpm.
             "ignoreBinaries": ["actionlint", "shellcheck"]
         },
