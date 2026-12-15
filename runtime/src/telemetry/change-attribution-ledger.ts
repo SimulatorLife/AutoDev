@@ -44,6 +44,7 @@ import {
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
 
 import { safeAutoDevelopmentAgentRole } from "../shared/execution-contract.ts";
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { sha256Hex } from "../shared/secure-digest.ts";
 import { runCommand } from "../shared/subprocess.ts";
 import { measureGitCommitDetail } from "./git-change-metrics.ts";
@@ -158,7 +159,7 @@ function readPersistedEventIds(filePath: string, target: Set<string>): void {
     }
     try {
         const stats = fstatSync(fileDescriptor);
-        if (!stats.isFile() || stats.nlink !== 1 || (stats.mode & 0o077) !== 0) return;
+        if (!stats.isFile() || stats.nlink !== 1 || hasModeBits(stats.mode, 0o077)) return;
         const raw = readFileSync(fileDescriptor, "utf8");
         const slice = Buffer.byteLength(raw, "utf8") > MAX_SEED_READ_BYTES ? raw.slice(-MAX_SEED_READ_BYTES) : raw;
         for (const line of slice.split("\n")) {
@@ -222,7 +223,7 @@ function isSafeRotationTarget(rotatedPath: string): boolean {
     if (!existsSync(rotatedPath)) return true;
     try {
         const stats = lstatSync(rotatedPath);
-        return !stats.isSymbolicLink() && stats.isFile() && stats.nlink === 1 && (stats.mode & 0o077) === 0;
+        return !stats.isSymbolicLink() && stats.isFile() && stats.nlink === 1 && !hasModeBits(stats.mode, 0o077);
     } catch {
         return false;
     }
@@ -242,11 +243,11 @@ function openPrivateLedgerForAppend(ledgerFile: string): { readonly fileDescript
             closeSync(fileDescriptor);
             return null;
         }
-        if (existedBefore && (stats.mode & 0o077) !== 0) {
+        if (existedBefore && hasModeBits(stats.mode, 0o077)) {
             closeSync(fileDescriptor);
             return null;
         }
-        if ((stats.mode & 0o077) !== 0) {
+        if (hasModeBits(stats.mode, 0o077)) {
             fchmodSync(fileDescriptor, 0o600);
         }
         return { fileDescriptor, size: stats.size };

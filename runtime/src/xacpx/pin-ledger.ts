@@ -9,6 +9,7 @@ import {
     parseAcpPinLedger
 } from "@simulatorlife/autodev-core";
 
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { isProcessAlive } from "../shared/subprocess.ts";
 
@@ -24,7 +25,7 @@ const COLLATOR = new Intl.Collator();
 function seedLedgerEntries(file: string, entries: Map<string, AcpPinRecord>): void {
     try {
         const stat = lstatSync(path.dirname(file));
-        if (!stat.isDirectory() || (stat.mode & 0o077) !== 0) return;
+        if (!stat.isDirectory() || hasModeBits(stat.mode, 0o077)) return;
         const raw = privateRead(file);
         if (!raw) return;
         const parsed = parseAcpPinLedger(JSON.parse(raw));

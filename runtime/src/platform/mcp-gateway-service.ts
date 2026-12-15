@@ -57,6 +57,7 @@ import { didWaitForProbe } from "../shared/bounded-wait.ts";
 import { resolveCommandOnPath, runtimeBinDirectory } from "../shared/executables.ts";
 import { declaredRoleNames, roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, mcpGatewayLogsDirectory, readLocalAdmission } from "../shared/local-admission.ts";
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { MCP_SERVER_XACPX } from "../shared/tool-names.ts";
 import type { XacpxDiscoveryProbe } from "../shared/xacpx-discovery.ts";
@@ -177,7 +178,7 @@ export { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/pri
 export function generationPath(directory: string, generation: string): string {
     const target = path.join(directory, generation);
     const stat = lstatSync(target);
-    if (!stat.isDirectory() || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid()))
+    if (!stat.isDirectory() || hasModeBits(stat.mode, 0o077) || (process.getuid && stat.uid !== process.getuid()))
         throw new Error("Invalid private service generation directory");
     return target;
 }
@@ -190,7 +191,7 @@ const installLockOwnerSchema = z.strictObject({
 function installLockBlockReason(lock: string): string {
     try {
         const stat = lstatSync(lock);
-        if (!stat.isDirectory() || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid()))
+        if (!stat.isDirectory() || hasModeBits(stat.mode, 0o077) || (process.getuid && stat.uid !== process.getuid()))
             return "lock is not a private owned directory";
         const raw = privateRead(path.join(lock, "owner.json"));
         if (!raw) return "lock has no recorded owner";

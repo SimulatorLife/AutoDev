@@ -37,6 +37,7 @@ import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { SharedRouterStateClient } from "../router/shared-state-ipc.ts";
 import type { ExecutorLaunch } from "../shared/executor-launch.ts";
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { ingressControlSocketPath, routerSharedStateSocketPath } from "../shared/router-ingress-client.ts";
 import { compareStrings } from "../shared/sorting.ts";
 
@@ -715,7 +716,13 @@ function openSpecializedReceipt(file: string): number {
     const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
         const stat = fstatSync(fd);
-        if (!stat.isFile() || stat.nlink !== 1 || stat.size > 0 || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+        if (
+            !stat.isFile() ||
+            stat.nlink !== 1 ||
+            stat.size > 0 ||
+            hasModeBits(stat.mode, 0o077) ||
+            (process.getuid && stat.uid !== process.getuid())
+        ) {
             throw new Error("Specialized execution receipt is not a private, unused record.");
         }
         return fd;

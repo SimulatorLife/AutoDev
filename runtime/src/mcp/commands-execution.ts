@@ -22,6 +22,7 @@ import { findExecutable } from "@simulatorlife/autodev-runtime/shared/executable
 import { findPnpmGlobalBinary, managedNode, pnpmHome } from "@simulatorlife/autodev-runtime/shared/managed-toolchain";
 import { runCheckedCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import type { SupervisedCommandProgress, SupervisedCommandStart } from "./command-supervisor.ts";
 import {
     type CommandDefinition,
@@ -322,7 +323,7 @@ either, which insists on owning a directory it can create files in.
 */
 function assertPrivateCommandRoot(root: string): void {
     const stat = statSync(root);
-    if ((stat.mode & 0o077) !== 0 || (stat.mode & 0o300) !== 0o300 || (process.getuid && stat.uid !== process.getuid())) {
+    if (hasModeBits(stat.mode, 0o077) || (stat.mode & 0o300) !== 0o300 || (process.getuid && stat.uid !== process.getuid())) {
         throw new Error("Command scratch and cache must be private and owned by the Runtime user.");
     }
 }

@@ -64,6 +64,7 @@ import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { requestXacpxOrchestration } from "../src/xacpx/orchestration-client.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 import { EXECUTION_PARITY_FIXTURE_GROUPS } from "./support/operation-execution-parity-fixtures.ts";
 import { createScriptedAcpManager, createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
@@ -1219,7 +1220,7 @@ async function assertProviderRouting(client: McpTestClient): Promise<void> {
 test("Incur derives AutoDev MCP tools and validated results from the operation definitions", async (t) => {
     const temporaryDirectory = createShortTemporaryDirectory("autodev-mcp-", DAEMON_SOCKET_RESERVED_BYTES);
     const codexHome = createShortTemporaryDirectory("autodev-mcp-chatgpt-", DAEMON_SOCKET_RESERVED_BYTES);
-    const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
+    const socketPath = localIpcEndpoint(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
     const coordinatorSession = `autodev-mcp-test-${randomUUID()}`;
     const manager = new XacpxSessionManager();
     const orchestration = await startXacpxOrchestrationIpcServer({
@@ -1382,7 +1383,7 @@ test("Incur derives AutoDev MCP tools and validated results from the operation d
 test("canonical read operations have CLI, MCP, and HTTP execution and validation parity", async (t) => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-operation-parity-"));
     const temporaryDirectory = createShortTemporaryDirectory("mcat-", DAEMON_SOCKET_RESERVED_BYTES);
-    const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
+    const socketPath = localIpcEndpoint(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
     const orchestration = await startXacpxOrchestrationIpcServer({
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,
@@ -2079,7 +2080,7 @@ test("get-usage detail scopes have CLI, MCP, and authenticated HTTP parity", asy
 test("defaultable read-only handlers execute with parity through CLI, MCP, and the authenticated gateway", async (t) => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-read-operation-parity-"));
     const temporaryDirectory = createShortTemporaryDirectory("mcat-", DAEMON_SOCKET_RESERVED_BYTES);
-    const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
+    const socketPath = localIpcEndpoint(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
     const orchestration = await startXacpxOrchestrationIpcServer({
         socketPath,
         repositoryRoot: REPOSITORY_ROOT,

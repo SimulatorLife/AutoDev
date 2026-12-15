@@ -49,6 +49,7 @@ import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
 import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 import { createScriptedAcpManager } from "./support/xacpx-ipc.ts";
 
 const SERVICE_TOKEN = "s".repeat(64);
@@ -1543,7 +1544,7 @@ test("Incur handlers can stop cooperatively from the Control API request signal"
 test("provider catalogs use authenticated Incur operations", async () => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-provider-catalog-"));
     const temporaryDirectory = createShortTemporaryDirectory("pcat-", DAEMON_SOCKET_RESERVED_BYTES);
-    const socketPath = path.join(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
+    const socketPath = localIpcEndpoint(temporaryDirectory, `xacpx-${randomUUID().slice(0, 8)}.sock`);
     const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
     const orchestration = await startXacpxOrchestrationIpcServer({
         socketPath,

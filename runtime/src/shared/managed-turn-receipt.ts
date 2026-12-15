@@ -7,6 +7,7 @@ import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import path from "node:path";
 
 import { recordLeaseTransition } from "../mcp/command-recovery-record.ts";
+import { hasModeBits } from "./posix-file-mode.ts";
 
 export const MANAGED_TURN_AUTHORIZED = "managed-turn-authorized\n";
 export const MANAGED_TURN_SETTLED = MANAGED_TURN_AUTHORIZED + "managed-turn-settled\n";
@@ -17,7 +18,13 @@ export function openManagedTurnReceipt(file: string, id: string): number {
     const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
         const stat = fstatSync(fd);
-        if (!stat.isFile() || stat.nlink !== 1 || stat.size > 0 || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+        if (
+            !stat.isFile() ||
+            stat.nlink !== 1 ||
+            stat.size > 0 ||
+            hasModeBits(stat.mode, 0o077) ||
+            (process.getuid && stat.uid !== process.getuid())
+        ) {
             throw new Error("Managed turn receipt must be a private unused file.");
         }
         return fd;

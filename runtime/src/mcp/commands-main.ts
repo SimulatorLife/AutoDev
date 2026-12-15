@@ -42,6 +42,7 @@ import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-messag
 import { gitCommitIdentityEnvironment } from "@simulatorlife/autodev-runtime/shared/git-commit-identity";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "./command-process-tree.ts";
 import { recordLeaseTransition, SUPERVISED_NOT_STARTED_KEY, SUPERVISED_SETTLED_KEY } from "./command-recovery-record.ts";
 import type { CommandScheduler, SettleWorkspaceCommand } from "./command-scheduler.ts";
@@ -150,7 +151,7 @@ export function readApprovedCatalogue(cataloguePath: string): string {
     const descriptor = openSync(cataloguePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
         const stat = fstatSync(descriptor);
-        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o022) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+        if (!stat.isFile() || stat.nlink !== 1 || hasModeBits(stat.mode, 0o022) || (process.getuid && stat.uid !== process.getuid())) {
             throw new CommandsAdmissionError("The approved command catalogue is not a protected regular file.");
         }
         if (stat.size > MAX_CATALOGUE_BYTES) {
@@ -219,7 +220,7 @@ other users, but never writable by them; command-private children are 0700.
 */
 function commandDirectoryIdentity(directory: string, isPrivateDirectory: boolean) {
     const stat = lstatSync(directory);
-    if (!stat.isDirectory() || (stat.mode & (isPrivateDirectory ? 0o077 : 0o022)) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+    if (!stat.isDirectory() || hasModeBits(stat.mode, isPrivateDirectory ? 0o077 : 0o022) || (process.getuid && stat.uid !== process.getuid())) {
         throw new CommandsAdmissionError("Command state directory must be private and must not redirect.");
     }
     return stat;
@@ -468,7 +469,7 @@ function readLeaseSnapshot(lockPath: string): CommandLeaseSnapshot | null {
         if (
             !identity.isFile() ||
             identity.nlink !== 1 ||
-            (identity.mode & 0o077) !== 0 ||
+            hasModeBits(identity.mode, 0o077) ||
             (process.getuid && identity.uid !== process.getuid()) ||
             identity.size > MAX_LEASE_BYTES
         )

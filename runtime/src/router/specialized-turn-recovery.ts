@@ -13,6 +13,7 @@ import { z } from "zod";
 import { isRecordedProcessAlive, readProcessStartIdentitySync } from "../mcp/command-process-tree.ts";
 import { type OpencliExecutionLookupResult, verifiedOpencliSettlement } from "../providers/opencli-role.ts";
 import { MANAGED_TURN_AUTHORIZED, MANAGED_TURN_SETTLED, MANAGED_TURN_UNCERTAIN } from "../shared/managed-turn-receipt.ts";
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead, privateWrite } from "../shared/private-service-files.ts";
 import { tryAcquireRuntimeDirectoryLease } from "../shared/runtime-directory-lease.ts";
 import { ACP_EXECUTOR_SETTLED } from "../xacpx/executor-supervisor.ts";
@@ -86,7 +87,7 @@ function readPrivateReceipt(file: string, identity: z.infer<typeof receiptIdenti
         if (
             !stat.isFile() ||
             stat.nlink !== 1 ||
-            (stat.mode & 0o077) !== 0 ||
+            hasModeBits(stat.mode, 0o077) ||
             (process.getuid && stat.uid !== process.getuid()) ||
             stat.dev !== identity.dev ||
             stat.ino !== identity.ino ||

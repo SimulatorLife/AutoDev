@@ -39,6 +39,7 @@ import { createWorkspaceGoalOperations, WORKSPACE_GOAL_TOOL_NAMES, type Workspac
 import { createChatgptConversationRoleStore } from "../src/shared/chatgpt-conversation-roles.ts";
 import { mcpGatewayDirectory, readLocalAdmission } from "../src/shared/local-admission.ts";
 import { openXacpxCoordinatorJournal, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
+import { localIpcEndpoint } from "./support/ipc-endpoint.ts";
 
 const A = "1234567890abcdef12345678";
 const B = "abcdef1234567890abcdef12";
@@ -1840,7 +1841,7 @@ test("SDK goal continuation fails closed when delegated work is active or unobse
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-task-evidence-"));
     const f = fixture(root.path);
     using socketDirectory = mkdtempDisposableSync(path.join(tmpdir(), "ags-"));
-    const socketPath = path.join(socketDirectory.path, "scope.sock");
+    const socketPath = localIpcEndpoint(socketDirectory.path, "scope.sock");
     let activity: "idle" | "approval_required" | "busy" | "unavailable" = "idle";
     let isProviderReady = false;
     let providerReadinessReads = 0;

@@ -53,7 +53,7 @@ const capacitySensitiveFailures = new Set<CommandInputObservationFailure>(["entr
 
 function isPrivateDirectory(directory: string): boolean {
     const stat = statSync(directory);
-    return (stat.mode & 0o077) === 0 && (!process.getuid || stat.uid === process.getuid());
+    return !hasModeBits(stat.mode, 0o077) && (!process.getuid || stat.uid === process.getuid());
 }
 
 function revisionCache(roots: readonly string[]):
@@ -196,6 +196,7 @@ import {
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import path from "node:path";
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 
 const [maxEntriesText, maxBytesText, deadlineText, cacheFile, readRootsJson, excludedJson, ...roots] = process.argv.slice(1);
 const maxEntries = Number(maxEntriesText);

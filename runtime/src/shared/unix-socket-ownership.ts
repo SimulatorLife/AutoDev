@@ -3,6 +3,7 @@ import { createConnection, type Server, type Socket } from "node:net";
 
 import { flockSync } from "fs-ext";
 
+import { hasModeBits } from "./posix-file-mode.ts";
 import { isWindowsNamedPipePath } from "./xacpx-socket-path.ts";
 
 /**
@@ -31,7 +32,7 @@ export function tryLockRouterSocket(socketPath: string): number | null {
     const lock = openSync(socketPath + ".lock", constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     try {
         const stat = fstatSync(lock);
-        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.()) {
+        if (!stat.isFile() || stat.nlink !== 1 || hasModeBits(stat.mode, 0o077) || stat.uid !== process.getuid?.()) {
             throw new Error("Router socket lock must be a private owned file: " + socketPath);
         }
         flockSync(lock, "exnb");

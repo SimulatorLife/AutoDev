@@ -11,6 +11,7 @@ import { ConstantBackoff, ExponentialBackoff, handleAll, handleWhen, retry } fro
 
 import { errorMessage } from "../shared/error-message.ts";
 import { writeErrorLine } from "../shared/output.ts";
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { controlTokenFileForSocket, privateRead, readControlTokenFile, replaceControlTokenFile } from "../shared/private-service-files.ts";
 import {
     ROUTER_INGRESS_CONTRACT_VERSION,
@@ -289,7 +290,7 @@ export class RouterIngressSupervisor {
 
     private async assertPrivateSocketDirectory(): Promise<void> {
         const directory = await lstat(path.dirname(this.controlSocket));
-        if (!directory.isDirectory() || (directory.mode & 0o077) !== 0 || directory.uid !== process.getuid?.()) {
+        if (!directory.isDirectory() || hasModeBits(directory.mode, 0o077) || directory.uid !== process.getuid?.()) {
             throw new Error("Ingress control socket directory must be a private (0700) directory owned by this user");
         }
     }
