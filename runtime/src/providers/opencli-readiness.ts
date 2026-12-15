@@ -10,9 +10,9 @@ each refusal is named here and carries the action that resolves it.
 */
 import { OpencliCommandError } from "./opencli-turn.ts";
 
-export type OpencliReadinessDimension = "bridge" | "site_auth" | "composer_model" | "mcp_integration" | "role_capability";
+type OpencliReadinessDimension = "bridge" | "site_auth" | "composer_model" | "mcp_integration" | "role_capability";
 
-export type OpencliReadinessCode =
+type OpencliReadinessCode =
     | "BRIDGE_UNAVAILABLE"
     | "SITE_AUTH_REQUIRED"
     | "COMPOSER_UNAVAILABLE"

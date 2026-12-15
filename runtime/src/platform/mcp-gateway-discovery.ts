@@ -93,7 +93,7 @@ const reviewedCacheSchema = z
     })
     .strict();
 
-export type ReviewedCacheEntry = z.infer<typeof reviewedCacheEntrySchema>;
+type ReviewedCacheEntry = z.infer<typeof reviewedCacheEntrySchema>;
 export type ReviewedCache = Record<string, ReviewedCacheEntry>;
 
 export interface DiscoveredToolEntry {

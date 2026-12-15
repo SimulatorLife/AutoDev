@@ -35,7 +35,7 @@ How long one check may take before the run stops waiting for it.
 A check that does not answer has not observed the capability, so the verdict
 is `blocked` rather than a failure: the thing under test may well be fine.
 */
-export const QUALIFICATION_CHECK_TIMEOUT_MS = 30_000;
+const QUALIFICATION_CHECK_TIMEOUT_MS = 30_000;
 
 export interface QualificationRunOptions {
     readonly codexHome: string;

@@ -11,9 +11,7 @@ import {
     WORKSPACE_CONFIG_FILE,
     workspaceCatalogRemoveInputSchema,
     type WorkspaceCommandScriptsApproval,
-    type WorkspaceCommandsSection,
-    type WorkspaceScriptStatus,
-    workspaceScriptStatuses
+    type WorkspaceCommandsSection
 } from "@simulatorlife/autodev-core";
 import { ConfigRepository, readRepositoryWorkspaceId, readWorkspaceConfig } from "@simulatorlife/autodev-data";
 import { defaultWorkspaceCommandScriptsApprovalRoot, WorkspaceCommandScriptsApprovalRepository } from "@simulatorlife/autodev-data/workspaces";
@@ -146,30 +144,6 @@ function manifestScripts(checkout: string): ReadonlySet<string> | null {
     } catch {
         throw new WorkspaceCommandScriptsError("autodev_workspace_command_scripts_manifest_invalid", `${manifest} is invalid.`);
     }
-}
-
-function readApproval(repository: WorkspaceCommandScriptsApprovalRepository, workspaceId: string): WorkspaceCommandScriptsApproval | null {
-    try {
-        return repository.read(workspaceId);
-    } catch {
-        throw new WorkspaceCommandScriptsError(
-            "autodev_workspace_command_scripts_store_unavailable",
-            "Workspace command script approval storage is unavailable."
-        );
-    }
-}
-
-/**
-Read the current declarations and approvals for the local inspection command.
-*/
-export function readWorkspaceCommandScriptStatuses(
-    repositoryRoot: string,
-    environment: NodeJS.ProcessEnv,
-    input: { readonly workspaceId: string; readonly checkoutPath?: string }
-): readonly WorkspaceScriptStatus[] {
-    const repository = approvalsRepository(environment);
-    const checkout = resolveCheckout(repositoryRoot, environment, input.workspaceId, input.checkoutPath);
-    return workspaceScriptStatuses(readDeclaration(checkout), readApproval(repository, input.workspaceId));
 }
 
 /**

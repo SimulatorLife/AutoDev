@@ -23,5 +23,3 @@ export const providerControlCatalogRpcResponseSchema = z
         versions: controlApiProviderVersionsResponseSchema
     })
     .strict();
-
-export type ProviderControlCatalogRpcResponse = z.infer<typeof providerControlCatalogRpcResponseSchema>;

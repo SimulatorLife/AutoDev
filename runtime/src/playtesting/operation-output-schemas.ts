@@ -5,7 +5,6 @@ import {
     assertPlaytestDiscoverySessionReview,
     assertPlaytestEvidencePacket,
     assertPlaytestSessionReviewHasEvidence,
-    CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
     controlApiPlaytestingActiveRunsOperationOutputSchema,
     controlApiPlaytestingPageResponseSchema,
     controlApiPlaytestingRunCancellationResponseSchema,
@@ -677,23 +676,6 @@ const confirmatoryPacketOutputSchema = z
         }
     });
 
-function hasValidCorePageRows(resource: "episodes" | "findings", page: { readonly rows: readonly unknown[] }): boolean {
-    if (page.rows.length === 0) return true;
-    const first = page.rows[0];
-    if (typeof first !== "object" || first === null || Array.isArray(first)) return false;
-    const identity = (first as { identity?: unknown }).identity;
-    if (typeof identity !== "object" || identity === null || Array.isArray(identity)) return false;
-    const workspaceId = (identity as { workspaceId?: unknown }).workspaceId;
-    if (typeof workspaceId !== "string") return false;
-    return controlApiPlaytestingPageResponseSchema(resource).safeParse({
-        schema: CONTROL_API_PLAYTESTING_PAGE_SCHEMA_ID,
-        workspaceId,
-        resource,
-        readOnly: true,
-        page
-    }).success;
-}
-
 export const playtestRunStartedOutputSchema: z.ZodType<PlaytestRunStartReceipt> = controlApiPlaytestingRunStartedResponseSchema
     .unwrap()
     .omit({ schema: true, workspaceId: true })
@@ -987,18 +969,6 @@ export const playtestCrossSessionSynthesisOutputSchema = z
             assertPlaytestCrossSessionSynthesis(synthesis);
         } catch {
             context.addIssue({ code: "custom", message: "The synthesis must satisfy Core invariants." });
-        }
-    });
-
-export const playtestFindingPageOutputSchema = z
-    .object({
-        rows: readonlyArray(findingOutputSchema),
-        total: nonNegativeIntegerSchema,
-        nextCursor: z.string().nullable()
-    })
-    .superRefine((page, context) => {
-        if (!hasValidCorePageRows("findings", page)) {
-            context.addIssue({ code: "custom", message: "Finding page rows must satisfy the Core Playtesting contract." });
         }
     });
 

@@ -18,7 +18,7 @@ permitted to do this", which covers both a non-operator credential and a
 disabled workspace refusing to accept a new approval -- the workspace is
 not, right now, something this action is permitted against.
 */
-export function workspacePlaytestingRefusalFor(result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>): ControlRefusalReason {
+function workspacePlaytestingRefusalFor(result: Exclude<ControlApiResult<unknown>, { readonly kind: "ok" }>): ControlRefusalReason {
     if (result.kind === "unreachable") return "unavailable";
     const code = "code" in result ? result.code : "";
     switch (code) {

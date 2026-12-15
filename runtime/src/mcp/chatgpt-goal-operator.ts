@@ -159,11 +159,11 @@ export function applyGatewayOperatorGoalAction(codexHome: string, action: Chatgp
     return store.applyOperatorAction(action);
 }
 
-export function listGatewayBrowserTabs(codexHome: string): BrowserTabEnrollmentView[] {
+function listGatewayBrowserTabs(codexHome: string): BrowserTabEnrollmentView[] {
     return [...createBrowserEnrollmentStore(path.join(mcpGatewayDirectory(codexHome), "goals")).listViews()];
 }
 
-export function listGatewayOperatorGoalProbes(codexHome: string) {
+function listGatewayOperatorGoalProbes(codexHome: string) {
     const store = createChatgptGoalStore(path.join(mcpGatewayDirectory(codexHome), "goals"));
     return store.probeReceipts.listRecent();
 }

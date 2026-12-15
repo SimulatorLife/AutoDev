@@ -3,14 +3,13 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import type { UsageFilterSelection, UsageSnapshot } from "@simulatorlife/autodev-core";
+import { type UsageFilterSelection, usageOperationResponseSchema, type UsageSnapshot } from "@simulatorlife/autodev-core";
 import type { OpenLITUsageResult } from "@simulatorlife/autodev-data/usage";
 
 import {
     createUsageOperationDefinition,
     USAGE_TELEMETRY_TTL_MS,
     usageOperationOptionsSchema,
-    usageOperationResponseSchema,
     UsageTelemetryReader
 } from "../src/operations/usage.ts";
 

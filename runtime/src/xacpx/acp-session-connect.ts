@@ -352,7 +352,7 @@ The provider's own configuration carries it: the model option's current
 value is what the adapter says it serves. A transport that publishes no
 configuration confirms no model, and the served model stays unknown.
 */
-export function confirmedAcpModel(options: readonly SessionConfigOption[] | null | undefined): string | null {
+function confirmedAcpModel(options: readonly SessionConfigOption[] | null | undefined): string | null {
     const option = findAcpModelOption(options);
     if (option?.type !== "select") return null;
     return parseMcodeModelValue(option.currentValue)?.model ?? option.currentValue;

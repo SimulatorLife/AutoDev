@@ -27,7 +27,7 @@ Reactivate the ingress's retained prior release through its authenticated
 control socket. The new generation is named after the release it restores,
 so a later install of that same release is recognised as already active.
 */
-export async function rollbackRouterGeneration(environment: NodeJS.ProcessEnv = process.env): Promise<IngressActivationResponse> {
+async function rollbackRouterGeneration(environment: NodeJS.ProcessEnv = process.env): Promise<IngressActivationResponse> {
     const codexHome = environment.CODEX_HOME?.trim() || path.join(homedir(), ".codex");
     const controlSocket = ingressControlSocketPath(codexHome);
     const token = readIngressControlSecret(codexHome);

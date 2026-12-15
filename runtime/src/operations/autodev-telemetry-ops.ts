@@ -88,19 +88,19 @@ export const sessionDiagnosticsOptionsSchema = z
     })
     .strict();
 
-export const recentSessionsOptionsSchema = z
+const recentSessionsOptionsSchema = z
     .object({
         limit: z.coerce.number().int().min(1).max(SESSION_RECENT_LIMIT).default(SESSION_RECENT_LIMIT)
     })
     .strict();
 
-export const fleetSessionScanOptionsSchema = z
+const fleetSessionScanOptionsSchema = z
     .object({
         limit: z.coerce.number().int().min(1).max(SESSION_FLEET_SCAN_LIMIT).default(10)
     })
     .strict();
 
-export const hookDenialsOptionsSchema = z
+const hookDenialsOptionsSchema = z
     .object({
         sinceDays: z.coerce.number().int().min(1).max(SESSION_HOOK_DENIAL_WINDOW_DAYS).default(7)
     })

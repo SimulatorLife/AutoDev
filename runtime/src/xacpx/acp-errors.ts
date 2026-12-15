@@ -491,7 +491,7 @@ const PROVIDER_DIAGNOSTIC_CLASSIFIERS: Readonly<Partial<Record<AcpProviderId, (t
     antigravity: classifyAntigravityDiagnostic
 };
 
-export function classifyAcpDiagnostic(executor: string, outputText: string, routedProvider?: string): AcpTurnFailure | null {
+function classifyAcpDiagnostic(executor: string, outputText: string, routedProvider?: string): AcpTurnFailure | null {
     const text = outputText.trim();
     if (isAcpAuthenticationFailure(text)) return new AcpTurnFailure(text, null, "", SIGN_IN_REQUIRED_FAILURE_CLASS);
     const providerId = resolveAcpProviderId(executor);

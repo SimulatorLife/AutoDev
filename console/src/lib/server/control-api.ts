@@ -766,10 +766,8 @@ type AgentEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateAgen
 export type AgentEnablementUpdateInput = AgentEnablementUpdateOperation["requestBody"]["content"]["application/json"];
 type ModelEnablementUpdateOperation = AutoDevelopmentOperations["patchUpdateModelEnablement"];
 export type ModelEnablementUpdateInput = ModelEnablementUpdateOperation["requestBody"]["content"]["application/json"];
-export type AgentEnablementUpdateResponse = AgentEnablementUpdateOperation["responses"][200]["content"]["application/json"]["data"];
 type ProviderRoutingUpdateOperation = AutoDevelopmentOperations["patchUpdateProviderRouting"];
 export type ProviderRoutingUpdateInput = ProviderRoutingUpdateOperation["requestBody"]["content"]["application/json"];
-export type ProviderRoutingUpdateResponse = ProviderRoutingUpdateOperation["responses"][200]["content"]["application/json"]["data"];
 type ProviderRefreshOperation = AutoDevelopmentOperations["postRefreshProvider"];
 export type ProviderRefreshInput = ProviderRefreshOperation["requestBody"]["content"]["application/json"];
 type ProviderRefreshResponse = ProviderRefreshOperation["responses"][200]["content"]["application/json"]["data"];
@@ -788,15 +786,15 @@ type WorkspaceVisualPlaytestTargetsListOperation = AutoDevelopmentOperations["ge
 type WorkspaceVisualPlaytestTargetApproveOperation = AutoDevelopmentOperations["postApproveWorkspaceVisualPlaytestTarget"];
 type WorkspaceVisualPlaytestTargetRevokeOperation = AutoDevelopmentOperations["postRevokeWorkspaceVisualPlaytestTarget"];
 export type WorkspacePlaytestApprovalResponse = WorkspacePlaytestApprovalGetOperation["responses"][200]["content"]["application/json"]["data"];
-export type WorkspacePlaytestApprovalApproveInput = WorkspacePlaytestApprovalApproveOperation["requestBody"]["content"]["application/json"];
+type WorkspacePlaytestApprovalApproveInput = WorkspacePlaytestApprovalApproveOperation["requestBody"]["content"]["application/json"];
 export type WorkspacePlaytestApprovalApproveSubmission = Omit<WorkspacePlaytestApprovalApproveInput, "workspaceId">;
-export type WorkspacePlaytestApprovalRevokeInput = WorkspacePlaytestApprovalRevokeOperation["requestBody"]["content"]["application/json"];
+type WorkspacePlaytestApprovalRevokeInput = WorkspacePlaytestApprovalRevokeOperation["requestBody"]["content"]["application/json"];
 export type WorkspacePlaytestApprovalRevokeSubmission = Omit<WorkspacePlaytestApprovalRevokeInput, "workspaceId">;
 export type WorkspaceVisualPlaytestTargetsResponse =
     WorkspaceVisualPlaytestTargetsListOperation["responses"][200]["content"]["application/json"]["data"];
-export type WorkspaceVisualPlaytestTargetApproveInput = WorkspaceVisualPlaytestTargetApproveOperation["requestBody"]["content"]["application/json"];
+type WorkspaceVisualPlaytestTargetApproveInput = WorkspaceVisualPlaytestTargetApproveOperation["requestBody"]["content"]["application/json"];
 export type WorkspaceVisualPlaytestTargetApproveSubmission = Omit<WorkspaceVisualPlaytestTargetApproveInput, "workspaceId">;
-export type WorkspaceVisualPlaytestTargetRevokeInput = WorkspaceVisualPlaytestTargetRevokeOperation["requestBody"]["content"]["application/json"];
+type WorkspaceVisualPlaytestTargetRevokeInput = WorkspaceVisualPlaytestTargetRevokeOperation["requestBody"]["content"]["application/json"];
 export type WorkspaceVisualPlaytestTargetRevokeSubmission = Omit<WorkspaceVisualPlaytestTargetRevokeInput, "workspaceId">;
 
 type AutoDevelopmentOperationRequestBody<Operation extends keyof AutoDevelopmentOperations> = AutoDevelopmentOperations[Operation] extends {
@@ -816,7 +814,6 @@ export type ChatgptGoalOperationMutation =
     | { readonly action: "reconcile_ambiguous"; readonly body: ChatgptGoalRecordMutationBody<"postReconcileChatgptGoal"> };
 export type BeginChatgptConversationVerificationResult =
     BeginChatgptConversationVerificationOperation["responses"][200]["content"]["application/json"]["data"];
-export type ManualChatgptConversationVerificationResult = Extract<BeginChatgptConversationVerificationResult, { mode: "manual" }>;
 
 type IncurOperationResponse<T = unknown> = {
     readonly response: Response;
@@ -1297,6 +1294,7 @@ export async function updateAgentEnablement(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiAgentEnablementPatchResponse>> {
+    type AgentEnablementUpdateResponse = AgentEnablementUpdateOperation["responses"][200]["content"]["application/json"]["data"];
     const canonicalRole = request.role.trim().toLowerCase();
     const body: AgentEnablementUpdateInput = { ...request, role: canonicalRole };
     const result = await fetchIncurOperation<AgentEnablementUpdateResponse>(
@@ -1947,6 +1945,7 @@ export async function updateProviderRouting(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiProviderRoutingUpdateResponse>> {
+    type ProviderRoutingUpdateResponse = ProviderRoutingUpdateOperation["responses"][200]["content"]["application/json"]["data"];
     const result = await fetchIncurOperation<ProviderRoutingUpdateResponse>(
         (client, signal) => client.PATCH("/update-provider-routing", { body: request, signal }),
         config,
@@ -2116,12 +2115,7 @@ export async function postWorkspaceVisualPlaytestTargetRevocation(
           };
 }
 
-type GetGithubWorkflowsOperation = AutoDevelopmentOperations["getGetGithubWorkflows"];
-type UpdateGithubWorkflowEnablementOperation = AutoDevelopmentOperations["patchUpdateGithubWorkflowEnablement"];
-type UpdateGithubManagedJobEnablementOperation = AutoDevelopmentOperations["patchUpdateGithubManagedJobEnablement"];
-export type GithubWorkflowsResponse = GetGithubWorkflowsOperation["responses"][200]["content"]["application/json"]["data"];
-export type UpdateGithubWorkflowEnablementInput = UpdateGithubWorkflowEnablementOperation["requestBody"]["content"]["application/json"];
-export type UpdateGithubManagedJobEnablementInput = UpdateGithubManagedJobEnablementOperation["requestBody"]["content"]["application/json"];
+// GitHub workflows and managed-job configuration reads/mutations.
 
 export async function fetchGithubWorkflows(
     config: ControlApiConfig,
@@ -2153,6 +2147,8 @@ export async function patchGithubWorkflowEnablement(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiGithubWorkflowEnablementPatchResponse>> {
+    type UpdateGithubWorkflowEnablementOperation = AutoDevelopmentOperations["patchUpdateGithubWorkflowEnablement"];
+    type UpdateGithubWorkflowEnablementInput = UpdateGithubWorkflowEnablementOperation["requestBody"]["content"]["application/json"];
     const body: UpdateGithubWorkflowEnablementInput = {
         workflowId,
         enabled: request.enabled,
@@ -2185,6 +2181,8 @@ export async function patchGithubManagedJobEnablement(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<ControlApiGithubManagedJobPatchResponse>> {
+    type UpdateGithubManagedJobEnablementOperation = AutoDevelopmentOperations["patchUpdateGithubManagedJobEnablement"];
+    type UpdateGithubManagedJobEnablementInput = UpdateGithubManagedJobEnablementOperation["requestBody"]["content"]["application/json"];
     const body: UpdateGithubManagedJobEnablementInput = {
         jobId,
         enabled: request.enabled,

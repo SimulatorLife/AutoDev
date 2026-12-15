@@ -17,7 +17,7 @@ import { failed, passed, type QualificationCheck, untested } from "../types.ts";
 How old the gateway's published evidence may be before it stops describing
 the current state.
 */
-export const COMMAND_EVIDENCE_FRESHNESS_MS = 15 * 60 * 1000;
+const COMMAND_EVIDENCE_FRESHNESS_MS = 15 * 60 * 1000;
 
 export const commandsChecks: readonly QualificationCheck[] = [
     {

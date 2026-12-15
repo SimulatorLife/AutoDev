@@ -91,7 +91,7 @@ const playtestProblemCodeSchema = z.enum([
     "unknown-policy"
 ]);
 
-export const playtestCheckProblemSchema = z
+const playtestCheckProblemSchema = z
     .strictObject({
         severity: playtestProblemSeveritySchema,
         code: playtestProblemCodeSchema,
@@ -99,7 +99,7 @@ export const playtestCheckProblemSchema = z
         message: z.string()
     })
     .readonly();
-export type PlaytestCheckProblem = z.infer<typeof playtestCheckProblemSchema>;
+type PlaytestCheckProblem = z.infer<typeof playtestCheckProblemSchema>;
 
 const playtestCommandMessageSchema = z
     .strictObject({
@@ -107,8 +107,6 @@ const playtestCommandMessageSchema = z
         text: z.string()
     })
     .readonly();
-
-export type PlaytestCommandMessage = z.infer<typeof playtestCommandMessageSchema>;
 
 const playtestCommandResultObjectSchema = z.strictObject({
     exitCode: z.number().int(),
@@ -120,8 +118,7 @@ const playtestCheckReportObjectSchema = z.strictObject({
     hashes: z.record(z.string(), z.string()).readonly()
 });
 
-export const playtestCheckReportSchema = playtestCheckReportObjectSchema.readonly();
-export type PlaytestCheckReport = z.infer<typeof playtestCheckReportSchema>;
+export type PlaytestCheckReport = z.infer<typeof playtestCheckReportObjectSchema>;
 
 export const playtestCommandResultSchema = playtestCommandResultObjectSchema.readonly();
 export type PlaytestCommandResult = z.infer<typeof playtestCommandResultSchema>;
@@ -723,6 +720,7 @@ export function scaffoldPlaytestIntegration(checkoutRoot: string, declared: stri
 Run the workspace check and keep its existing actionable CLI report.
 */
 export function runPlaytestCheck(checkoutRoot: string, shouldWriteHashes: boolean): PlaytestCheckCommandResult {
+    type PlaytestCommandMessage = z.infer<typeof playtestCommandMessageSchema>;
     const report = shouldWriteHashes ? writePlaytestHashes(checkoutRoot) : checkPlaytestIntegration(checkoutRoot);
     const errors = report.problems.filter((problem) => problem.severity === "error");
     const messages: PlaytestCommandMessage[] = report.problems.map((problem) => ({

@@ -19,12 +19,12 @@ import { ensurePrivateDirectory, privateRead, privateWrite } from "../shared/pri
 /**
 The journal's file name inside the qualification directory.
 */
-export const QUALIFICATION_RUN_FILE = "last-run.json";
+const QUALIFICATION_RUN_FILE = "last-run.json";
 
 /**
 Where the qualification journal lives under the AutoDev state home.
 */
-export function qualificationDirectory(stateHome: string): string {
+function qualificationDirectory(stateHome: string): string {
     return path.join(stateHome, "qualification");
 }
 

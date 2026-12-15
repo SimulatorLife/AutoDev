@@ -87,7 +87,6 @@ const recoverySchema = z.strictObject({
     lastError: reasonSchema.nullable(),
     confirmedClosedAt: isoSchema.optional()
 });
-export type BrowserEnrollmentRecovery = z.infer<typeof recoverySchema>;
 
 // The challenge itself is an extra native turn. Link it to the exact goal
 // and previously completed turn before sending, and retain that link when
@@ -145,7 +144,7 @@ const pendingIdentitySchema = z.strictObject({
     )
 });
 type PendingIdentity = z.infer<typeof pendingIdentitySchema>;
-export type HeldGoalEnrollment = Pick<BrowserTabEnrollment, "id" | "activation"> & { readonly identityWaitDetail?: string };
+type HeldGoalEnrollment = Pick<BrowserTabEnrollment, "id" | "activation"> & { readonly identityWaitDetail?: string };
 export interface HeldGoalEnrollmentResult {
     readonly enrollment: HeldGoalEnrollment;
     readonly reused: boolean;

@@ -198,7 +198,7 @@ export function auditOperatorMutation(options: OperatorMutationAuditOptions): vo
     });
 }
 
-export interface AppliedMutationReconciliationAudit {
+interface AppliedMutationReconciliationAudit {
     readonly desiredGeneration: string | null;
     readonly observedGeneration: string | null;
     readonly restartRequired: false;

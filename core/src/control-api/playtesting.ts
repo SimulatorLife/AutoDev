@@ -79,6 +79,7 @@ import {
     CONTROL_API_PLAYTESTING_RUN_STATES,
     CONTROL_API_PLAYTESTING_RUN_STATUS_SCHEMA_ID,
     CONTROL_API_PLAYTESTING_RUNS_SCHEMA_ID,
+    PLAYTEST_CAPABILITY_REVISION_PATTERN,
     PLAYTEST_ENTITY_ID_PATTERN,
     PLAYTEST_REQUEST_ID_PATTERN,
     PLAYTEST_RUN_ID_PATTERN,
@@ -89,7 +90,6 @@ import {
 } from "./playtesting-constants.ts";
 
 export type { PlaytestVisualPolicyId } from "../playtesting/visual-decision.ts";
-export const PLAYTEST_CAPABILITY_REVISION_PATTERN = /^[a-f\d]{64}$/u;
 const PLAYTEST_ASSIGNMENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const PLAYTEST_EPISODE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 

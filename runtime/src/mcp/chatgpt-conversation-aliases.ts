@@ -62,7 +62,7 @@ export const verifiedAliasSchema = z.strictObject({
     role: roleSchema.nullable(),
     verifiedAt: isoSchema
 });
-export type VerifiedChatgptConversationAlias = z.infer<typeof verifiedAliasSchema>;
+type VerifiedChatgptConversationAlias = z.infer<typeof verifiedAliasSchema>;
 
 const pendingVerificationSchema = z.strictObject({
     id: uuidSchema,

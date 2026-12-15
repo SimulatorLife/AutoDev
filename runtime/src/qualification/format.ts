@@ -5,7 +5,7 @@ The renderer lives beside the run rather than in the CLI so that every
 consumer of a run reads the same verdicts the same way. A status is a fact
 about the installation, and the words that state it are part of that fact.
 */
-import type { QualificationEvidence, QualificationRun } from "@simulatorlife/autodev-core";
+import type { QualificationRun } from "@simulatorlife/autodev-core";
 
 /**
 Render a run as the lines an operator reads.
@@ -25,11 +25,4 @@ export function formatQualificationRun(run: QualificationRun): string[] {
         `Summary: ${String(run.counts.passed)} passed, ${String(run.counts.failed)} failed, ${String(run.counts.blocked)} blocked, ${String(run.counts.unsupported)} unsupported, ${String(run.counts.untested)} untested`
     );
     return lines;
-}
-
-/**
-The evidence of one check, or null when the run does not carry it.
-*/
-export function qualificationEvidence(run: QualificationRun, id: string): QualificationEvidence | null {
-    return run.checks.find((evidence) => evidence.id === id) ?? null;
 }

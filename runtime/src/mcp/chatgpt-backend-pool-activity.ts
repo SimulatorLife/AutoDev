@@ -39,7 +39,7 @@ const TOOL_CALL_METHOD = "tools/call";
 /**
 Send a bounded orchestration request to an isolated workspace XACPX coordinator socket.
 */
-export function requestWorkspaceCoordinator(
+function requestWorkspaceCoordinator(
     socketPath: string,
     request: {
         readonly method: typeof XACPX_WORKSPACE_RETIRE_METHOD | "task.list";

@@ -34,7 +34,7 @@ The bounded set of phases a turn reports. A phase the service does not know
 is dropped rather than stored: the record is evidence an operator reads, and
 an unbounded vocabulary turns it into noise.
 */
-export const OPENCLI_DIAGNOSTIC_PHASES = [
+const OPENCLI_DIAGNOSTIC_PHASES = [
     "browser_ready",
     "tab_acquired",
     "conversation_ready",
@@ -47,13 +47,12 @@ export const OPENCLI_DIAGNOSTIC_PHASES = [
     "settled",
     "rejected"
 ] as const;
-export type OpencliDiagnosticPhase = (typeof OPENCLI_DIAGNOSTIC_PHASES)[number];
 
 /**
 The number of phases one execution keeps. A turn reports a handful; the bound
 is what keeps a long, noisy turn from growing the record without limit.
 */
-export const MAX_EXECUTION_DIAGNOSTICS = 64;
+const MAX_EXECUTION_DIAGNOSTICS = 64;
 
 const opencliDiagnosticValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 const opencliExecutionDiagnosticSchema = z.strictObject({

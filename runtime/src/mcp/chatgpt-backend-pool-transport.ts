@@ -32,7 +32,6 @@ import { createWorkspaceControlOperations, type InspectWorkspaceScopeActivity, t
 export { observeCurrentOwnerStart } from "./command-task-store.ts";
 
 type JsonRecord = Record<string, unknown>;
-type JsonRpcId = string | number;
 
 const PROCESS_KILL_GRACE_MS = 5000;
 
@@ -108,7 +107,7 @@ export async function flushSharedPoolTelemetry(timeoutMs = 400): Promise<void> {
 /**
 Wrap an MCP SDK {@link Transport} into a pooled {@link PooledLiveBackend}.
 */
-export async function connectSdkTransportBackend(
+async function connectSdkTransportBackend(
     host: Pick<ConnectPooledTransportHost, "assignTransportCallbacks" | "handleBackendMessage" | "handleBackendExit">,
     client: Transport,
     closeServer: () => Promise<void>,
@@ -432,10 +431,6 @@ export function connectStdioPooledBackend(
         host.handleBackendExit(live, `External MCP backend "${host.name}" exited (code=${code}, signal=${signal})${startupFailure}`);
     });
     return live;
-}
-
-export function formatErrorResponse(id: JsonRpcId, message: string, code = -32_601): JsonRecord {
-    return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
 /**

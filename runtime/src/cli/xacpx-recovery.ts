@@ -19,17 +19,17 @@ import {
 import { requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
 import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 
-export type XacpxRecoveryTarget = {
+type XacpxRecoveryTarget = {
     readonly coordinatorSession: string;
     readonly workspace: string;
 };
 
-export type XacpxRecoveryReconciliation = XacpxRecoveryTarget & {
+type XacpxRecoveryReconciliation = XacpxRecoveryTarget & {
     readonly checkpointDigest: string;
     readonly evidence: string;
 };
 
-export type XacpxRecoveryMode = "automatic" | "live" | "offline";
+type XacpxRecoveryMode = "automatic" | "live" | "offline";
 
 /**
 The recovery effects used by the canonical Incur command definitions. A

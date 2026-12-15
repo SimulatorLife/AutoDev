@@ -66,7 +66,7 @@ const COUNT_FORMATTER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 
 /**
 One count in a diff.
 */
-export interface DiffCountPart {
+interface DiffCountPart {
     /**
   The count itself.
   */

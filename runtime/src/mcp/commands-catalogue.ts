@@ -59,7 +59,7 @@ never absolute, `~` or `..`; exactly `.` is the whole home.
 /**
 Whether the broker could start a settled command's post-settle action.
 */
-export const postSettleStatuses = ["scheduled", "failed"] as const;
+const postSettleStatuses = ["scheduled", "failed"] as const;
 export type PostSettleStatus = (typeof postSettleStatuses)[number];
 
 const homeRelativeRootSchema = z.string().refine(isHomeRelativeRoot, { message: "A host write root must be a plain home-relative directory" });

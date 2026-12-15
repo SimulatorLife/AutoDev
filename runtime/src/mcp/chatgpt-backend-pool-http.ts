@@ -12,7 +12,7 @@ type JsonRecord = Record<string, unknown>;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MCP_BACKEND_PATH_PATTERN = /^\/mcp\/([a-zA-Z0-9_.-]+)$/u;
 
-export interface PoolHttpSession {
+interface PoolHttpSession {
     readonly id: string;
     sse?: ServerResponse | undefined;
     lastSeen: number;

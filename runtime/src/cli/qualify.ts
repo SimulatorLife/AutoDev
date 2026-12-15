@@ -12,7 +12,7 @@ import { type QualificationArea, type QualificationRun } from "@simulatorlife/au
 import { autodevStateHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
-import { runQualification } from "../qualification/index.ts";
+import { runQualification } from "../qualification/runner.ts";
 
 export interface QualifyCommandOptions {
     readonly areas?: readonly QualificationArea[];

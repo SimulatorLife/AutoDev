@@ -16,14 +16,14 @@ type PlaytestingEpisodeDetailRepository = Pick<
     "getEpisode" | "getBatch" | "getLatestReviewForEpisode" | "getLatestDiscoveryReviewForEpisode"
 >;
 
-export class PlaytestVisualAssignmentUnavailableError extends PlaytestSessionContextError {
+class PlaytestVisualAssignmentUnavailableError extends PlaytestSessionContextError {
     constructor(message: string) {
         super(503, "autodev_control_playtesting_visual_assignment_unavailable", message);
         this.name = "PlaytestVisualAssignmentUnavailableError";
     }
 }
 
-export class PlaytestVisualAssignmentMismatchError extends PlaytestSessionContextError {
+class PlaytestVisualAssignmentMismatchError extends PlaytestSessionContextError {
     constructor(message: string) {
         super(500, "autodev_control_playtesting_visual_assignment_mismatch", message);
         this.name = "PlaytestVisualAssignmentMismatchError";

@@ -14,7 +14,7 @@ import {
     scaffoldPlaytestIntegration
 } from "../../cli/playtest.ts";
 import { defaultQualifyBackend, type QualifyCommandBackend, type QualifyCommandOptions } from "../../cli/qualify.ts";
-import { formatQualificationRun } from "../../qualification/index.ts";
+import { formatQualificationRun } from "../../qualification/format.ts";
 
 function renderPlaytestMessages(result: PlaytestCommandResult): string {
     return result.messages.map((message) => message.text).join("\n");
@@ -169,7 +169,7 @@ export interface PlaytestCommandBackend {
     conformance(checkoutRoot: string): PlaytestCommandResult | Promise<PlaytestCommandResult>;
 }
 
-export const defaultPlaytestBackend: PlaytestCommandBackend = {
+const defaultPlaytestBackend: PlaytestCommandBackend = {
     init: (checkoutRoot, options) =>
         options.scaffold ? scaffoldPlaytestIntegration(checkoutRoot, options.scaffold, options.factory) : initPlaytestIntegration(checkoutRoot),
     check: runPlaytestCheck,

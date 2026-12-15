@@ -1,6 +1,6 @@
 import { Cli, z } from "incur";
 
-export interface AutoDevelopmentOperationAuditPolicyMetadata {
+interface AutoDevelopmentOperationAuditPolicyMetadata {
     readonly action?: string | ((input: unknown) => string | undefined);
     /**
   Computes audit changes from canonical input and successful Incur `data` output.

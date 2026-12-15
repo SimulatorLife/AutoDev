@@ -60,12 +60,8 @@ const usageFilterValuesSchema = z
     .default([])
     .transform((entries) => [...new Set(entries.map((value) => value.trim()).filter(Boolean))].slice(0, 32).map((value) => value.slice(0, 256)));
 const usageDateInputSchema = z.string().max(64).optional();
-const usageOperationRangeSchema = z
-    .preprocess(
-        (value) => (typeof value === "string" && (USAGE_OPERATION_RANGES as readonly string[]).includes(value) ? value : "24H"),
-        z.enum(USAGE_OPERATION_RANGES)
-    )
-    .default("24H");
+// eslint-disable-next-line unicorn/prefer-await -- Zod catch is a schema fallback, not a Promise method.
+const usageOperationRangeSchema = z.enum(USAGE_OPERATION_RANGES).catch("24H").default("24H");
 const usageSessionIdSchema = z
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u)
@@ -275,12 +271,11 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
     { readOnly: true }
 );
 
-export { type UsageOperationResponse, usageOperationResponseSchema } from "@simulatorlife/autodev-core";
-export type UsageOperationOptions = z.infer<typeof usageOperationOptionsSchema>;
+type UsageOperationOptions = z.infer<typeof usageOperationOptionsSchema>;
 
 export const USAGE_TELEMETRY_TTL_MS = DEFAULT_USAGE_TELEMETRY_TTL_MS;
 
-export function usageTelemetryCacheKey(selection: UsageFilterSelection): string {
+function usageTelemetryCacheKey(selection: UsageFilterSelection): string {
     const values: Record<string, readonly string[]> = {};
     for (const axis of Object.keys(selection.values).sort(compareStrings)) {
         const axisValues = selection.values[axis as keyof typeof selection.values];

@@ -332,7 +332,6 @@ export {
     type ControlApiPlaytestingVisualTargetReadiness,
     controlApiPlaytestingVisualTargetReadinessSchema,
     controlApiPlaytestingWindowReadOutputSchema,
-    PLAYTEST_CAPABILITY_REVISION_PATTERN,
     type PlaytestingReadWindowOutput
 } from "./playtesting.ts";
 export {

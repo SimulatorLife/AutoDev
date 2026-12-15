@@ -17,7 +17,7 @@ import { runtimeChecks } from "./runtime.ts";
 import { workspaceChecks } from "./workspaces.ts";
 import { xacpxChecks } from "./xacpx.ts";
 
-export const QUALIFICATION_CHECKS: readonly QualificationCheck[] = [
+const QUALIFICATION_CHECKS: readonly QualificationCheck[] = [
     ...runtimeChecks,
     ...configChecks,
     ...gatewayChecks,
