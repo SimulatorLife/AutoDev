@@ -567,7 +567,7 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
             commandId,
             {
                 description: operation.definition.description,
-                inputSchema: operation.definition.options.shape,
+                inputSchema: operation.definition.options,
                 outputSchema: operation.definition.output,
                 annotations: operation.definition.mcp.annotations,
                 execution: { taskSupport: "optional" }

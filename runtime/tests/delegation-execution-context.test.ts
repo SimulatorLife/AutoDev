@@ -21,6 +21,7 @@ import { goalBindingDigests } from "../src/mcp/chatgpt-goals.ts";
 import { readExternalWorkspaceState } from "../src/mcp/external-workspace-state.ts";
 import { createGatewayAdmission, ensureLocalAdmission, readGatewayGoalCoordinatorCheckpoint } from "../src/mcp/gateway-admission.ts";
 import { WORKSPACE_CONTROL_TOOLS } from "../src/mcp/workspace-control.ts";
+import { WORKSPACE_GOAL_TOOL_NAMES } from "../src/operations/workspace-goals.ts";
 import { EXECUTION_CONTEXT_META_KEY, issueDelegationContext, type XacpxTaskProvenance } from "../src/shared/execution-context.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../src/shared/short-temporary-directory.ts";
 import { openXacpxCoordinatorJournal, readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../src/xacpx/coordinator-journal.ts";
@@ -528,6 +529,12 @@ test(
                         role: "orchestrator",
                         tools: [...WORKSPACE_CONTROL_TOOLS]
                     },
+                    "orchestrator.workspace-goals": {
+                        kind: "workspace-goals",
+                        server: "workspace-goals",
+                        role: "orchestrator",
+                        tools: [...WORKSPACE_GOAL_TOOL_NAMES]
+                    },
                     "orchestrator.xacpx": {
                         kind: "external-admitted",
                         server: "xacpx",
@@ -558,11 +565,13 @@ test(
             return client;
         };
         const workspace = await connect("workspace");
+        const goals = await connect("workspace-goals");
         const xacpx = await connect("xacpx");
+        const goalTools = new Set<string>(WORKSPACE_GOAL_TOOL_NAMES);
         const meta = { "openai/session": "execution-context-conversation" };
         try {
             const call = async (name: string, arguments_: Record<string, unknown>) => {
-                const result = await workspace.callTool({ name, arguments: arguments_, _meta: meta });
+                const result = await (goalTools.has(name) ? goals : workspace).callTool({ name, arguments: arguments_, _meta: meta });
                 assert.notEqual(result.isError, true, JSON.stringify(result));
                 return result.structuredContent as Record<string, any>;
             };
@@ -688,6 +697,7 @@ test(
             assert.match(coordinator.coordinatorSession, /^chatgpt:orchestrator:AutoDev:/u);
         } finally {
             await workspace.close();
+            await goals.close();
             await xacpx.close();
             await pool.close();
             await ipc.close();

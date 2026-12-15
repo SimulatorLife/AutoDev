@@ -10,6 +10,7 @@ is true now.
 */
 
 import { existsSync } from "node:fs";
+import path from "node:path";
 
 import { skillScopeCandidates, type SkillScopeFacts, type SkillScopeRoots } from "@simulatorlife/autodev-core";
 
@@ -39,7 +40,7 @@ export function resolveSkillScopes(names: readonly string[], options: SkillScope
     const scopes = new Map<string, SkillScopeFacts>();
     const workspace = readRepositoryWorkspaceId(options.roots.repositoryRoot, options.workspaces);
     for (const name of names) {
-        const candidate = skillScopeCandidates(name, options.roots).find((scopeCandidate) => existsSync(scopeCandidate.directory));
+        const candidate = skillScopeCandidates(name, options.roots, path.join).find((scopeCandidate) => existsSync(scopeCandidate.directory));
         if (!candidate) continue;
         scopes.set(name, {
             scope: candidate.scope,

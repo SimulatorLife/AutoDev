@@ -18,6 +18,8 @@ import { PlaytestArtifactStore } from "../src/playtesting/artifact-store.ts";
 import { SmartDirectVisualPolicy } from "../src/playtesting/smart-direct-policy.ts";
 import { PlaytestVisualBrowserDriver } from "../src/playtesting/visual-browser-driver.ts";
 import { buildVisualCandidates } from "../src/playtesting/visual-candidates.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
 
 const WORKSPACE_ID = "fixture/visual-game";
 const EPISODE_ID = "visual-smart-episode";
@@ -89,7 +91,14 @@ test("[host] a Smart-direct response drives one admitted action through the isol
         if (first.status !== "observed") return;
 
         const policyRequests: string[] = [];
+        // An isolated policy that has observed the decision model, so the
+        // test does not depend on this host's live provider discovery.
+        const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+        routingPolicy.setDiscoveredProviderModels("codex", [{ id: "gpt-6-sol", displayName: "GPT-6 Sol", routeability: { status: "supported" } }], {
+            status: "observed"
+        });
         const policy = new SmartDirectVisualPolicy(target, {
+            routingPolicy,
             model: "gpt-6-sol",
             // The decision turn runs in a private, source-empty directory.
             workspacePath: policyWorkspace,

@@ -89,24 +89,28 @@ export interface SkillScopeCandidate {
 }
 
 /**
+Join path segments the way the host's filesystem does.
+
+The candidates name directories on the machine the Runtime reads, so the
+separator is that machine's: a Windows repository root joined with `/` names
+no directory the reader can find. Core stays platform-neutral and takes the
+host's join from the caller, which passes `node:path`'s.
+*/
+export type SkillScopePathJoin = (...segments: string[]) => string;
+
+/**
 The directories Codex looks in for a skill, in the order it prefers them.
 
 The order is the answer: the first candidate that holds the skill is the
 copy an agent gets, so a skill that exists in two places is one skill with
 one scope, and the Console reports the one that wins.
 */
-export function skillScopeCandidates(name: string, roots: SkillScopeRoots): readonly SkillScopeCandidate[] {
+export function skillScopeCandidates(name: string, roots: SkillScopeRoots, join: SkillScopePathJoin): readonly SkillScopeCandidate[] {
     return [
-        {
-            scope: "repo",
-            directory: `${roots.repositoryRoot}/.agents/skills/${name}`
-        },
-        { scope: "user", directory: `${roots.home}/.agents/skills/${name}` },
-        { scope: "user", directory: `${roots.codexHome}/skills/${name}` },
-        { scope: "admin", directory: `${ADMIN_SKILLS_DIRECTORY}/${name}` },
-        {
-            scope: "system",
-            directory: `${roots.codexHome}/skills/.system/${name}`
-        }
+        { scope: "repo", directory: join(roots.repositoryRoot, ".agents", "skills", name) },
+        { scope: "user", directory: join(roots.home, ".agents", "skills", name) },
+        { scope: "user", directory: join(roots.codexHome, "skills", name) },
+        { scope: "admin", directory: join(ADMIN_SKILLS_DIRECTORY, name) },
+        { scope: "system", directory: join(roots.codexHome, "skills", ".system", name) }
     ];
 }

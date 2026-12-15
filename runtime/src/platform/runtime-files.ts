@@ -502,7 +502,7 @@ export function materializeRuntimeContent(content: string, target: string, mode:
 }
 
 export function linkRuntimeSource(source: string, target: string): void {
-    if (!source.startsWith("/")) throw new Error(`refusing-relative-symlink-source ${source}`);
+    if (!path.isAbsolute(source)) throw new Error(`refusing-relative-symlink-source ${source}`);
     ensureParent(target);
     try {
         const stat = lstatSync(target);
@@ -533,17 +533,17 @@ export function linkRuntimeSource(source: string, target: string): void {
 
 export function doesRuntimeLinkMatch(source: string, target: string): boolean {
     try {
-        return source.startsWith("/") && lstatSync(target).isSymbolicLink() && readlinkSync(target) === source;
+        return path.isAbsolute(source) && lstatSync(target).isSymbolicLink() && readlinkSync(target) === source;
     } catch {
         return false;
     }
 }
 
 export function validateSkillSource(source: string): void {
-    if (!source.startsWith("/")) throw new Error(`refusing-relative-skill-source ${source}`);
+    if (!path.isAbsolute(source)) throw new Error(`refusing-relative-skill-source ${source}`);
     const directory = lstatSync(source);
     if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error(`invalid-skill-directory ${source}`);
-    const document = lstatSync(`${source}/SKILL.md`);
+    const document = lstatSync(path.join(source, "SKILL.md"));
     if (!document.isFile() || document.isSymbolicLink()) throw new Error(`invalid-skill-document ${source}/SKILL.md`);
 }
 
@@ -556,7 +556,7 @@ export function doesSkillLinkMatch(source: string, target: string): boolean {
     try {
         validateSkillSource(source);
         if (!doesRuntimeLinkMatch(source, target)) return false;
-        const skillDocument = lstatSync(`${target}/SKILL.md`);
+        const skillDocument = lstatSync(path.join(target, "SKILL.md"));
         return skillDocument.isFile() && !skillDocument.isSymbolicLink();
     } catch {
         return false;

@@ -5,6 +5,8 @@ sends the start message. Loss of the private IPC channel cancels execution.
 No agent-facing transport, catalogue or alternate confinement policy.
 */
 import { spawn } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
+import path from "node:path";
 
 import { isEntryPoint } from "../shared/entry-point.ts";
 import {
@@ -199,13 +201,50 @@ export interface SupervisedCommandResult {
 
 const LAUNCHER_FAILURE_PATTERN = /(?:Operation not permitted|Permission denied|No such file or directory|cannot execute binary file|not found)\b/u;
 
+/**
+The exit statuses a POSIX shell reserves for a program it could not launch:
+126 when the file was found but could not be executed, 127 when it was not
+found.
+*/
+const SHELL_LAUNCH_FAILURE_EXIT_CODES: ReadonlySet<number> = new Set([126, 127]);
+// A shell running a script prefixes its diagnostics with the script line.
+const SHELL_SCRIPT_LINE_PREFIX = /^line \d+: /u;
+
+/**
+Whether a shell-reported refusal is about launching a program.
+
+The shell names the path it was refused, and the same message shape reports
+both a program it could not run and a redirection the sandbox denied. A
+launch failure either carries the shell's launch status, or names a path
+that is an executable file: macOS `sh` reports an `exec` the sandbox refused
+with status 1. A refused redirection names a data path, and is the started
+command's own failure.
+*/
+function isShellLaunchFailure(prepared: PreparedCommand, exitCode: number, message: string): boolean {
+    if (SHELL_LAUNCH_FAILURE_EXIT_CODES.has(exitCode)) return true;
+    const lineEnd = message.indexOf("\n");
+    const line = lineEnd === -1 ? message : message.slice(0, lineEnd);
+    const separator = line.lastIndexOf(": ");
+    if (separator <= 0) return false;
+    const subject = line.slice(0, separator).replace(SHELL_SCRIPT_LINE_PREFIX, "");
+    try {
+        const target = path.resolve(prepared.cwd, subject);
+        if (!statSync(target).isFile()) return false;
+        accessSync(target, constants.X_OK);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 function isSandboxOrLauncherStartupFailure(prepared: PreparedCommand, exitCode: number | null, stdoutBytes: number, rawStderr: string): boolean {
     if (exitCode === null || exitCode === 0 || stdoutBytes > 0) return false;
     const trimmed = rawStderr.trimStart();
     if (!trimmed) return false;
     if (trimmed.startsWith("sandbox-exec:")) return true;
     const targetExecutable = prepared.args[0] === "-p" ? prepared.args[2] : undefined;
-    return Boolean(targetExecutable && trimmed.startsWith(`${targetExecutable}:`) && LAUNCHER_FAILURE_PATTERN.test(trimmed));
+    if (!targetExecutable || !trimmed.startsWith(`${targetExecutable}:`) || !LAUNCHER_FAILURE_PATTERN.test(trimmed)) return false;
+    return isShellLaunchFailure(prepared, exitCode, trimmed.slice(targetExecutable.length + 1).trimStart());
 }
 
 function appendDiagnosticNotice(existing: string, notice: string): string {

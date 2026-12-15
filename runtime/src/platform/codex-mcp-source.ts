@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
@@ -22,7 +23,7 @@ export function createCodexMcpSource(repositoryRoot: string): {
     root: string;
     source: string;
 } {
-    const root = mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "autodev-codex-mcp-"));
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-codex-mcp-"));
     try {
         const rulesync = path.join(repositoryRoot, "node_modules", ".bin", "rulesync");
         if (!existsSync(rulesync)) throw new ConfigError(`missing-rulesync ${rulesync}; run pnpm install --frozen-lockfile`);

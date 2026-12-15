@@ -1547,7 +1547,15 @@ test("[host] openlit patch set applies cleanly to pinned commit", { timeout: 180
     // agent/role variables at Span scope via a widget-level override:
     // the shared gateway serves every role from one process, so the
     // verified role and workspace are facts about the call's span.
-    const g10Titles = ["MCP tool calls", "P95 tool-call duration", "MCP tool-call errors", "MCP tool calls by tool name", "MCP tool calls by server"];
+    const g10Titles = [
+        "MCP tool calls",
+        "P95 tool-call duration",
+        "MCP tool-call errors",
+        "MCP tool calls by tool name",
+        "MCP tool calls by server",
+        "MCP tool calls by server and tool",
+        "MCP tool errors by server and tool"
+    ];
     const g10Widgets = g10Titles
         .map((title) => Object.values(usageDashboard.widgets).find((candidate) => candidate.title === title))
         .filter((widget): widget is NonNullable<typeof widget> => widget !== undefined);

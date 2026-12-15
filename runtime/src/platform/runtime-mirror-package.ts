@@ -67,7 +67,7 @@ export function renderRuntimeMirrorPackage(input: RuntimeMirrorPackageInput): st
     const exports: Record<string, string> = {};
     for (const [subpath, target] of Object.entries(manifest.exports)) {
         if (!target.startsWith(RUNTIME_SOURCE_PREFIX)) throw new Error(`runtime-package-export-outside-source ${subpath}`);
-        const repositoryPath = path.join("runtime", target.slice(2));
+        const repositoryPath = path.posix.join("runtime", target.slice(2));
         if (!input.materialized.has(repositoryPath)) continue;
         exports[subpath] = `./${target.slice(RUNTIME_SOURCE_PREFIX.length)}`;
     }

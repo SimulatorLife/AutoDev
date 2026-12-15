@@ -9,6 +9,7 @@ import { mkdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { autodevRunDirectory } from "../shared/autodev-home.ts";
+import { hasModeBits } from "../shared/posix-file-mode.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import { runCommand } from "../shared/subprocess.ts";
 import type { CommandInputObservation } from "./command-scheduler.ts";
@@ -196,7 +197,6 @@ import {
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import path from "node:path";
-import { hasModeBits } from "../shared/posix-file-mode.ts";
 
 const [maxEntriesText, maxBytesText, deadlineText, cacheFile, readRootsJson, excludedJson, ...roots] = process.argv.slice(1);
 const maxEntries = Number(maxEntriesText);

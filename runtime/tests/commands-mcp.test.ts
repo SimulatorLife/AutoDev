@@ -3162,7 +3162,7 @@ test(
             };
             const definition = { ...fixture, executable: "pnpm", args: ["test"] } satisfies CommandDefinition;
             const result = await runApprovedCommand("pnpm_broken", definition, definition.args, brokenScope, AbortSignal.timeout(15_000));
-            assert.equal(result.status, "startup_failure", result.stderr);
+            assert.equal(result.status, "startup_failure", JSON.stringify(result));
             assert.equal(result.exitCode, null);
             assert.match(result.stderr, /Operation not permitted/u);
             assert.match(result.stderr, /Command executable or sandbox failed to start/u);

@@ -424,40 +424,43 @@ test("the MCP declaration a write targets is the one the runtime applies", async
 
 const HEADER_SECRET = "Bearer FIXTURE_SECRET";
 
-test("a canonical MCP write preserves header values and publishes only header names", async () => {
-    // A server no role uses, so the role renderer is not asked to carry the
-    // header value this test is about. Its registration is the gateway-facing
-    // adapter and its backend is the one the gateway reaches.
-    const adapter = (indent: string): string =>
-        [
-            '"headerProbe": {',
-            '  "command": "bash",',
-            '  "args": ["-lc", "exec \\"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\\" headerProbe"]',
-            "},"
-        ]
-            .map((line) => indent + line)
-            .join("\n");
-    const backend = (indent: string): string =>
-        ['"headerProbe": {', '  "url": "https://probe.example.test/mcp",', '  "headers": { "Authorization": "' + HEADER_SECRET + '" }', "},"]
-            .map((line) => indent + line)
-            .join("\n");
-    const declaration = DECLARATION.replaceAll(/("mcpServers": \{\n)/gu, (opening: string) => opening + adapter(" ".repeat(4)) + "\n").replaceAll(
-        /("gatewayBackends": \{\n)/gu,
-        (opening: string) => opening + backend(" ".repeat(4)) + "\n"
-    );
-    const options = fixture(declaration);
-    const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
-    const result = await call("PATCH", `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
-        name: "headerProbe",
-        expectedRevision: String(catalog.body?.revision),
-        launch: { url: "https://probe.example.test/changed" }
-    });
-    assert.equal(result.statusCode, 200);
-    assert.deepEqual((result.body?.launch as { httpHeaderNames: string[] }).httpHeaderNames, ["Authorization"]);
-    assert.equal(JSON.stringify(result.body).includes("FIXTURE_SECRET"), false);
+for (const [lineEnding, newline] of [["LF", "\n"], ["CRLF", "\r\n"]] as const) {
+    test(`a canonical MCP write preserves header values and publishes only header names (${lineEnding})`, async () => {
+        // A server no role uses, so the role renderer is not asked to carry the
+        // header value this test is about. Its registration is the gateway-facing
+        // adapter and its backend is the one the gateway reaches.
+        const adapter = (indent: string): string =>
+            [
+                '"headerProbe": {',
+                '  "command": "bash",',
+                '  "args": ["-lc", "exec \\"${AUTODEV_HOME:-$HOME/.autodev}/hooks/run-autodev-mcp.sh\\" headerProbe"]',
+                "},"
+            ]
+                .map((line) => indent + line)
+                .join("\n");
+        const backend = (indent: string): string =>
+            ['"headerProbe": {', '  "url": "https://probe.example.test/mcp",', '  "headers": { "Authorization": "' + HEADER_SECRET + '" }', "},"]
+                .map((line) => indent + line)
+                .join("\n");
+        const declaration = DECLARATION.replaceAll(/\r?\n/gu, "\n")
+            .replaceAll(/("mcpServers": \{\n)/gu, (opening: string) => opening + adapter(" ".repeat(4)) + "\n")
+            .replaceAll(/("gatewayBackends": \{\n)/gu, (opening: string) => opening + backend(" ".repeat(4)) + "\n")
+            .replaceAll("\n", newline);
+        assert.ok(declaration.includes(HEADER_SECRET), "the fixture must contain its credential before exercising the mutation");
+        const options = fixture(declaration);
+        const catalog = await call("GET", `/control/operations/${CONTROL_API_MCP_CATALOG_OPERATION_NAME}`, options);
+        const result = await call("PATCH", `/control/operations/${CONTROL_API_MCP_SERVER_PATCH_OPERATION_NAME}`, options, {
+            name: "headerProbe",
+            expectedRevision: String(catalog.body?.revision),
+            launch: { url: "https://probe.example.test/changed" }
+        });
+        assert.equal(result.statusCode, 200);
+        assert.deepEqual((result.body?.launch as { httpHeaderNames: string[] }).httpHeaderNames, ["Authorization"]);
+        assert.equal(JSON.stringify(result.body).includes("FIXTURE_SECRET"), false);
 
-    // The canonical source keeps the raw value.
-    const written = readFileSync(path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"), "utf8");
-    assert.ok(written.includes(HEADER_SECRET));
-    assert.match(written, /changed/u);
-});
+        // The canonical source keeps the raw value.
+        const written = readFileSync(path.join(options.repositoryRoot, ".rulesync", "mcp.jsonc"), "utf8");
+        assert.ok(written.includes(HEADER_SECRET));
+        assert.match(written, /changed/u);
+    });
+}

@@ -28,7 +28,7 @@ import {
     unlinkSync,
     writeFileSync
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -933,7 +933,9 @@ export function releaseCommandLease(
     };
 }
 
-const COMMAND_SCRATCH_PARENT = "/tmp";
+// POSIX uses `/tmp` rather than `TMPDIR` (see below). Windows has no `/tmp`:
+// its per-user temporary directory is the host's, and is already short.
+const COMMAND_SCRATCH_PARENT = process.platform === "win32" ? tmpdir() : "/tmp";
 const COMMAND_SCRATCH_DIGEST_LENGTH = 12;
 const COMMAND_SCRATCH_OWNER_FILE = "owner";
 
