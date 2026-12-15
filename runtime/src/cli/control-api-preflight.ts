@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -18,6 +17,7 @@ import {
     isRecord,
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
+import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 
 const CONTROL_API_CONTRACT_OPERATION_PATH = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONTRACT_OPERATION_NAME}`;
@@ -34,29 +34,11 @@ const CONTROL_API_MIN_PROBE_BUDGET_MS = 1000;
 const DEV_PROBE_WORKSPACE_ID = "autodev-dev-probe/not-configured";
 const DEFAULT_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
 const CONTROL_API_BASE_URL_DEFAULT_PATTERN = /^\$\{AUTODEV_CONTROL_API_BASE_URL:-([^{}]+)\}$/u;
-const NEWLINE_SPLIT_REGEX = /\r?\n/u;
 const TRAILING_SLASHES = /\/+$/u;
 
 export interface ControlApiCompatibilityConfig {
     readonly baseUrl: string;
     readonly serviceToken: string;
-}
-
-export function parseEnvironmentFileToken(filePath: string, key: string): string | null {
-    try {
-        const content = readFileSync(filePath, "utf8");
-        for (const line of content.split(NEWLINE_SPLIT_REGEX)) {
-            const trimmed = line.trim();
-            if (trimmed.startsWith(`${key}=`)) {
-                const value = trimmed.slice(key.length + 1).trim();
-                const quote = value[0];
-                return value.length >= 2 && (quote === '"' || quote === "'") && value.at(-1) === quote ? value.slice(1, -1) : value;
-            }
-        }
-    } catch {
-        return null;
-    }
-    return null;
 }
 
 function controlApiBaseUrlFromEnvironmentFile(value: string | null): string | null {
@@ -70,14 +52,14 @@ export function readControlApiConfig(
     environment: NodeJS.ProcessEnv = process.env
 ): ControlApiCompatibilityConfig {
     const consoleEnvironment = path.join(root, "console", ".env.local");
-    const serviceToken = environment.AUTODEV_CONTROL_API_TOKEN?.trim() || parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_CONTROL_API_TOKEN");
+    const serviceToken = environment.AUTODEV_CONTROL_API_TOKEN?.trim() || readEnvironmentFileValue(consoleEnvironment, "AUTODEV_CONTROL_API_TOKEN");
     if (!serviceToken) {
         throw new Error("Console Control API credentials are missing. Run the Console secret bootstrap before starting the dev server.");
     }
 
     const baseUrl =
         environment.AUTODEV_CONTROL_API_BASE_URL?.trim() ||
-        controlApiBaseUrlFromEnvironmentFile(parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_CONTROL_API_BASE_URL")) ||
+        controlApiBaseUrlFromEnvironmentFile(readEnvironmentFileValue(consoleEnvironment, "AUTODEV_CONTROL_API_BASE_URL")) ||
         DEFAULT_CONTROL_API_BASE_URL;
     return { baseUrl: baseUrl.replace(TRAILING_SLASHES, ""), serviceToken };
 }

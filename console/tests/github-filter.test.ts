@@ -383,5 +383,39 @@ test("the state facet is not offered when the runtime facts were never read", ()
     // observed would claim a fact it does not have.
     assert.doesNotMatch(markup, /data-workflow-state/u);
     assert.doesNotMatch(markup, /Active/u);
+    assert.doesNotMatch(markup, /Observed across all workflow definitions/u);
     assert.doesNotMatch(markup, /Disabled/u);
+});
+
+test("managed jobs show their local source path without repeating a per-row local checkout tag", () => {
+    const markup = renderToStaticMarkup(
+        React.createElement(GithubView, {
+            workflows: WORKFLOWS,
+            scheduling: {
+                status: "valid",
+                source: ".github/workflows/weights.json",
+                revision: "rev-1",
+                message: null,
+                sharedScheduler: null,
+                agents: [],
+                repositories: [],
+                managedJobs: [
+                    {
+                        id: "scheduler:plan-and-dispatch",
+                        workflowId: "_scheduler.yml",
+                        jobId: "plan-and-dispatch",
+                        name: "Weighted Prompt Planner",
+                        description: "Plans and dispatches weighted prompt runs.",
+                        enabled: true,
+                        source: ".github/workflows/weights.json",
+                        policyScope: "local_checkout"
+                    }
+                ]
+            }
+        })
+    );
+
+    assert.match(markup, /Local Policy Source/u);
+    assert.match(markup, /\.github\/workflows\/weights\.json/u);
+    assert.doesNotMatch(markup, /Local checkout \(not pushed\)/u);
 });

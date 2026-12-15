@@ -45,7 +45,7 @@ export function ToolUsagePanel({
     readonly startDate: string;
     readonly endDate: string;
 }): React.JSX.Element {
-    const telemetry = useUsageTelemetry("tool-usage", { startDate, endDate });
+    const telemetry = useUsageTelemetry({ scope: "tool-usage", startDate, endDate });
     return toolUsageView({
         state: stateFor(telemetry, tool),
         usageLink

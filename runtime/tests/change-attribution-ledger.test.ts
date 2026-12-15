@@ -264,3 +264,68 @@ test("ledger persistence rejects symlinks/hardlinks and rotates privately while 
         cleanupHome();
     }
 });
+
+test("append_file and write_file attribution preserve no-op, measured, and cross-process race transitions", async () => {
+    resetChangeAttributionCacheForTest();
+    const { repository, cleanup } = initGitRepository();
+    try {
+        const target = path.join(repository, "base.txt");
+
+        // Empty append on an existing file produces no attribution record.
+        const emptyAppend = await snapshotFilesystemMutation(repository, "append_file", {
+            path: "base.txt",
+            content: ""
+        });
+        assert.ok(emptyAppend);
+        assert.deepEqual(confirmFilesystemMutation(emptyAppend, baseContext({ operationId: "op-empty-append" }), true), []);
+
+        // Matching append produces measured line counts and digest transition.
+        const validAppend = await snapshotFilesystemMutation(repository, "append_file", {
+            path: "base.txt",
+            content: "appended-line\n"
+        });
+        assert.ok(validAppend);
+        writeFileSync(target, "line1\nline2\nappended-line\n", "utf8");
+        const appendedRecords = confirmFilesystemMutation(validAppend, baseContext({ operationId: "op-append" }), true);
+        assert.equal(appendedRecords.length, 1);
+        assert.equal(appendedRecords[0]?.operation, "modified");
+        assert.equal(appendedRecords[0]?.lineStatus, "measured");
+        assert.equal(appendedRecords[0]?.linesAdded, 1);
+        assert.equal(appendedRecords[0]?.linesRemoved, 0);
+
+        // Cross-process race after append downgrades lineStatus to unavailable.
+        const racedAppend = await snapshotFilesystemMutation(repository, "append_file", {
+            path: "base.txt",
+            content: "mine\n"
+        });
+        assert.ok(racedAppend);
+        writeFileSync(target, "line1\nline2\nappended-line\nother-process\n", "utf8");
+        const racedRecords = confirmFilesystemMutation(racedAppend, baseContext({ operationId: "op-race-append" }), true);
+        assert.equal(racedRecords.length, 1);
+        assert.equal(racedRecords[0]?.lineStatus, "unavailable");
+        assert.equal(racedRecords[0]?.linesAdded, null);
+    } finally {
+        cleanup();
+    }
+});
+
+test("attribution resolves double-dot prefixed in-repo filenames via shared path containment", async () => {
+    resetChangeAttributionCacheForTest();
+    const { repository, cleanup } = initGitRepository();
+    try {
+        const snapshot = await snapshotFilesystemMutation(repository, "write_file", {
+            path: "..notes.txt",
+            content: "inside repo\n"
+        });
+        assert.ok(snapshot);
+        assert.equal(snapshot.before[0]?.repoRelativePath, "..notes.txt");
+        writeFileSync(path.join(repository, "..notes.txt"), "inside repo\n", "utf8");
+
+        const records = confirmFilesystemMutation(snapshot, baseContext({ operationId: "op-dotdot-name" }), true);
+        assert.equal(records.length, 1);
+        assert.equal(records[0]?.path, "..notes.txt");
+        assert.equal(records[0]?.lineStatus, "measured");
+    } finally {
+        cleanup();
+    }
+});

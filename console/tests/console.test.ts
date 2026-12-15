@@ -8390,7 +8390,10 @@ test("every link whose destination is the history table names an element that is
         ["unavailable", { kind: "unavailable" }]
     ];
 
-    const idsPerState = (href: string): Map<string, Set<string>> => {
+    const knownRowIds = new Set(rows.map((row) => row.id));
+    const statesByDestinationKey = new Map<string, Map<string, Set<string>>>();
+
+    const idsPerState = (href: string, fragment: string): Map<string, Set<string>> => {
         // The fragment comes off first: a link to the bare list carries no `?`, so
         // splitting on that alone leaves `#evaluation-history` glued to the path and
         // every such link reports as leaving the resource.
@@ -8400,11 +8403,24 @@ test("every link whose destination is the history table names an element that is
         const parameters: Record<string, string> = Object.fromEntries(new URLSearchParams(query ?? ""));
         const selection = singleQueryValue(parameters[EVALUATION_RESULT_PARAM]);
         const requestedSpan = singleQueryValue(parameters[EVALUATION_SPAN_PARAM]);
+        const filters = parseEvaluationsFilters(parameters);
+        const tab = resolveEvaluationsTab(parameters.tab);
+        const page = resolveEvaluationsPage(parameters[EVALUATIONS_PAGE_PARAM]);
+
+        // All fixture rows share identical fields apart from `id`, so valid row
+        // links on the same `(tab, page, filters, spanId)` produce the exact same
+        // set of target element IDs. Deduplicating them avoids hundreds of redundant
+        // full-table SSR renders while still verifying every href's row ID exists.
+        const selectionKey = selection === undefined ? "" : knownRowIds.has(selection) && !fragment.includes(selection) ? "__known_row__" : selection;
+        const cacheKey = JSON.stringify([tab, page, filters, requestedSpan ?? "", selectionKey]);
+        const cached = statesByDestinationKey.get(cacheKey);
+        if (cached !== undefined) return cached;
+
         const shape = {
             evaluations: rows,
-            filters: parseEvaluationsFilters(parameters),
-            tab: resolveEvaluationsTab(parameters.tab),
-            page: resolveEvaluationsPage(parameters[EVALUATIONS_PAGE_PARAM]),
+            filters,
+            tab,
+            page,
             ...(selection !== undefined && { selection })
         };
 
@@ -8416,17 +8432,19 @@ test("every link whose destination is the history table names an element that is
 
         if (requestedSpan === undefined) {
             collect("no trace", {});
+            statesByDestinationKey.set(cacheKey, byState);
             return byState;
         }
         for (const [label, lookup] of [["observed", observedTrace(requestedSpan)] as const, ...UNAVAILABLE_TRACE_LOOKUPS]) {
             collect(label, { spanId: requestedSpan, traceLookup: lookup });
         }
+        statesByDestinationKey.set(cacheKey, byState);
         return byState;
     };
 
     for (const { href, fragment } of fragments) {
         assert.notEqual(fragment, "", `the link ${href} names no element`);
-        for (const [label, ids] of idsPerState(href)) {
+        for (const [label, ids] of idsPerState(href, fragment)) {
             assert.ok(ids.has(fragment), `${href} names id="${fragment}", which the page does not carry in its ${label} state`);
         }
     }

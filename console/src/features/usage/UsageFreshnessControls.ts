@@ -11,13 +11,7 @@ import { ResourceUnavailable } from "../../components/status/ResourceUnavailable
 import { NOT_OBSERVED_STATUS, StatusBadge, type StatusBadgeVariant } from "../../components/status/StatusBadge.ts";
 import { InstantDisplay } from "../../components/ui/InstantDisplay.ts";
 import { MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
-import {
-    ACTIVE_SESSIONS_REFRESH_SCOPE,
-    DASHBOARD_READ_SCOPE,
-    parseUsageRefreshPayload,
-    type UsageRefreshScope,
-    usageRefreshUrl
-} from "./usage-api.ts";
+import { usageApiUrl, type UsageRefreshPayload, type UsageRefreshQuery } from "./usage-contract.ts";
 import { ACTIVE_SESSIONS_REFRESH_INTERVAL_MS, HISTORICAL_USAGE_REFRESH_INTERVAL_MS, startUsageRefreshLoop } from "./usage-refresh.ts";
 
 /**
@@ -33,8 +27,7 @@ What the page rendered for the scope this bar refreshes.
 type UsageFreshnessSnapshot = "observed" | "pending" | "unavailable";
 
 export interface UsageFreshnessProperties {
-    readonly scope: UsageRefreshScope;
-    readonly queryString: string;
+    readonly query: UsageRefreshQuery;
     readonly initialObservedAt: string;
     readonly initialLastSuccessAt: string | null;
     readonly snapshot: UsageFreshnessSnapshot;
@@ -50,12 +43,12 @@ interface RefreshFailure {
 
 const UNREADABLE_TITLE = "Usage telemetry could not be read";
 
-function cadenceText(scope: UsageRefreshScope, isPaused: boolean, intervalMs: number, scheduledDelayMs: number): string {
+function cadenceText(scope: UsageRefreshQuery["scope"], isPaused: boolean, intervalMs: number, scheduledDelayMs: number): string {
     if (isPaused) return "Auto-refresh paused";
     if (scheduledDelayMs > intervalMs) {
         return `Auto-refresh backed off (${Math.round(scheduledDelayMs / 1000)}s)`;
     }
-    return scope === ACTIVE_SESSIONS_REFRESH_SCOPE ? "Auto-refreshes every 5s while visible" : "Auto-refreshes every 60s while visible";
+    return scope === "active-sessions-refresh" ? "Auto-refreshes every 5s while visible" : "Auto-refreshes every 60s while visible";
 }
 
 function freshnessBadge(
@@ -197,21 +190,22 @@ server renders the answer from its cache. A failed read is rendered here as
 the unavailable state, because the page's render never saw it.
 */
 export function UsageFreshnessControls({
-    scope,
-    queryString,
+    query,
     initialObservedAt,
     initialLastSuccessAt,
     snapshot,
     intervalMs
 }: UsageFreshnessProperties): React.JSX.Element {
+    const scope = query.scope;
     const hasSnapshot = snapshot === "observed";
     const isPending = snapshot === "pending";
-    // A pending page has no rendered snapshot to bypass, so its read takes a
-    // cached answer -- the read the page started may already have landed.
-    const readScope = isPending ? DASHBOARD_READ_SCOPE : scope;
+    // A pending historical page has no rendered snapshot to bypass, so its
+    // read takes the cached answer the server page already started.
+    const readScope = isPending && scope !== "active-sessions-refresh" ? "dashboard-read" : scope;
     const baseIntervalMs =
-        intervalMs ?? (scope === ACTIVE_SESSIONS_REFRESH_SCOPE ? ACTIVE_SESSIONS_REFRESH_INTERVAL_MS : HISTORICAL_USAGE_REFRESH_INTERVAL_MS);
-    const scopeKey = `${scope}:${queryString}`;
+        intervalMs ?? (scope === "active-sessions-refresh" ? ACTIVE_SESSIONS_REFRESH_INTERVAL_MS : HISTORICAL_USAGE_REFRESH_INTERVAL_MS);
+    const scopeKey = usageApiUrl(query);
+    const refreshUrl = usageApiUrl({ ...query, scope: readScope });
 
     const [observedAt, setObservedAt] = React.useState(initialObservedAt);
     const [lastSuccessAt, setLastSuccessAt] = React.useState<string | null>(initialLastSuccessAt);
@@ -245,17 +239,18 @@ export function UsageFreshnessControls({
     const performRefresh = React.useCallback(async (): Promise<boolean> => {
         setIsRefreshing(true);
         try {
-            const response = await fetch(usageRefreshUrl(readScope, queryString), {
+            const response = await fetch(refreshUrl, {
                 headers: { accept: "application/json" },
                 cache: "no-store"
             });
-            let json: unknown = null;
-            try {
-                json = await response.json();
-            } catch {
-                json = null;
+            let parsed: UsageRefreshPayload | null = null;
+            if (response.ok) {
+                try {
+                    parsed = (await response.json()) as UsageRefreshPayload;
+                } catch {
+                    parsed = null;
+                }
             }
-            const parsed = response.ok ? parseUsageRefreshPayload(json) : null;
             if (parsed === null) {
                 setObservedAt(new Date().toISOString());
                 setFailure({
@@ -299,7 +294,7 @@ export function UsageFreshnessControls({
         } finally {
             setIsRefreshing(false);
         }
-    }, [baseIntervalMs, hasSnapshot, queryString, readScope]);
+    }, [baseIntervalMs, hasSnapshot, refreshUrl]);
 
     React.useEffect(() => {
         const loop = startUsageRefreshLoop({

@@ -8,12 +8,12 @@ logging or exposing secret values.
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
+import { parseEnv } from "node:util";
 
 import { hasControlCharacters } from "@simulatorlife/autodev-core";
 
 import { runCheckedCommandSync } from "./subprocess.ts";
 
-const LINE_BREAK = /\r?\n/u;
 const WHITESPACE = /\s/u;
 const SECURITY_CLI = "/usr/bin/security";
 const SECURITY_TIMEOUT_MS = 5000;
@@ -241,21 +241,16 @@ export function secureDeleteFile(filePath: string): void {
     rmSync(filePath, { force: true });
 }
 
-function valueFor(content: string, name: string): string | null {
-    for (const rawLine of content.split(LINE_BREAK)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith("#")) continue;
-        const assignment = line.startsWith("export ") ? line.slice(7).trim() : line;
-        const separator = assignment.indexOf("=");
-        if (separator < 1 || assignment.slice(0, separator).trim() !== name) continue;
-        const raw = assignment.slice(separator + 1).trim();
-        const first = raw[0];
-        const last = raw.at(-1);
-        const isQuoted = raw.length >= 2 && ((first === '"' && last === '"') || (first === "'" && last === "'"));
-        const value = isQuoted ? raw.slice(1, -1) : raw;
-        return value || null;
+/**
+Read an exact variable value from a dotenv file using Node's built-in `parseEnv`.
+Returns `null` when the file is unreadable or the variable is empty or unset.
+*/
+export function readEnvironmentFileValue(filePath: string, name: string): string | null {
+    try {
+        return parseEnv(readFileSync(filePath, "utf8"))[name]?.trim() || null;
+    } catch {
+        return null;
     }
-    return null;
 }
 
 /**
@@ -269,9 +264,5 @@ export function readRuntimeSecret(name: string, environment: NodeJS.ProcessEnv =
     const home = environment.HOME?.trim() || homedir();
     const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
     const secretFile = environment.AUTODEV_OPENLIT_SECRET_FILE?.trim() || path.join(codexHome, "openlit-secrets.env");
-    try {
-        return valueFor(readFileSync(secretFile, "utf8"), name);
-    } catch {
-        return null;
-    }
+    return readEnvironmentFileValue(secretFile, name);
 }

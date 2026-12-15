@@ -35,7 +35,7 @@ import {
     type SessionLinkedGoalMcpUsageSummary
 } from "../../src/features/usage/SessionDiagnosticsView.ts";
 import { windowedSpanEvidence } from "../../src/features/usage/task-window.ts";
-import { ACTIVE_SESSIONS_REFRESH_SCOPE, DASHBOARD_REFRESH_SCOPE } from "../../src/features/usage/usage-api.ts";
+import { usageOperationQueryForSelection, type UsageRefreshQuery } from "../../src/features/usage/usage-contract.ts";
 import { UsageFleetDiagnosticsView, type UsageFleetFailure } from "../../src/features/usage/UsageFleetDiagnosticsView.ts";
 import { type UsageMcpInventory, type UsageTraceLookup, UsageView, type UsageViewProperties } from "../../src/features/usage/UsageView.ts";
 import type { CanonicalNavSection } from "../../src/lib/navigation.ts";
@@ -53,7 +53,8 @@ import {
     fetchMcpRuntime,
     fetchMcps,
     fetchSearch,
-    fetchSessionDiagnostics
+    fetchSessionDiagnostics,
+    fetchUsageOperation
 } from "../../src/lib/server/control-api.ts";
 import {
     changeAttributionWindowForSelection,
@@ -66,7 +67,6 @@ import {
     usageViewStateFromSearchParameters
 } from "../../src/lib/server/openlit-usage.ts";
 import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
-import { peekUsageTelemetry } from "../../src/lib/server/usage-telemetry.ts";
 import { ConsolePageShell, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -637,7 +637,7 @@ for it would request a window that does not exist.
 async function renderLiveUsagePage(
     section: CanonicalNavSection,
     selection: UsageFilterSelection,
-    queryString: string,
+    query: UsageRefreshQuery,
     config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
     const [live, mcpRuntimeResult] = await Promise.all([
@@ -658,8 +658,7 @@ async function renderLiveUsagePage(
             React.createElement(UsageView, {
                 selection,
                 freshness: {
-                    scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
-                    queryString,
+                    query,
                     initialObservedAt: liveObservedAt,
                     initialLastSuccessAt: null,
                     snapshot: "unavailable"
@@ -680,8 +679,7 @@ async function renderLiveUsagePage(
             React.createElement(UsageView, {
                 selection,
                 freshness: {
-                    scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
-                    queryString,
+                    query,
                     initialObservedAt: liveObservedAt,
                     initialLastSuccessAt: null,
                     snapshot: "unavailable"
@@ -699,8 +697,7 @@ async function renderLiveUsagePage(
             activeSessions: live.activeSessions,
             activeMcpRuntime: mcpRuntimeResult?.kind === "ok" ? mcpRuntimeResult.data : null,
             freshness: {
-                scope: ACTIVE_SESSIONS_REFRESH_SCOPE,
-                queryString,
+                query,
                 initialObservedAt: liveObservedAt,
                 initialLastSuccessAt: liveObservedAt,
                 snapshot: "observed"
@@ -724,13 +721,23 @@ async function renderHistoricalUsagePage(
     section: CanonicalNavSection,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
     selection: UsageFilterSelection,
-    queryString: string,
+    query: UsageRefreshQuery,
     parameters: UsageSearchParameters,
     config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
     const selectedSpanId = selectedUsageSpanId(parameters);
     const breadcrumbs = usageDetailBreadcrumbs(null, state, selectedSpanId);
-    const snapshot = peekUsageTelemetry(selection);
+    const snapshotResult =
+        config === null
+            ? null
+            : await fetchUsageOperation(
+                  { ...usageOperationQueryForSelection(selection, "snapshot"), waitForResult: false },
+                  config
+              );
+    const snapshot =
+        snapshotResult?.kind === "ok" && snapshotResult.data.scope === "snapshot" && snapshotResult.data.status === "ok"
+            ? { data: snapshotResult.data.data, observedAt: snapshotResult.data.observedAt }
+            : null;
     const [traceResult, fleetView, mcpInventory, changeAttribution] = await Promise.all([
         selectedSpanId === undefined ? Promise.resolve(undefined) : loadOpenLITTrace(selectedSpanId),
         renderFleetView(state, config ?? null),
@@ -758,8 +765,7 @@ async function renderHistoricalUsagePage(
             selection,
             fleetView,
             freshness: {
-                scope: DASHBOARD_REFRESH_SCOPE,
-                queryString,
+                query,
                 initialObservedAt: snapshot?.observedAt ?? new Date().toISOString(),
                 initialLastSuccessAt: snapshot?.observedAt ?? null,
                 snapshot: snapshot === null ? "pending" : "observed"
@@ -808,11 +814,11 @@ export default async function UsagePage({ searchParams }: UsagePageProperties): 
         return renderSessionScopedUsagePage(section, state, parameters, goalLookup, config);
     }
     const selection: UsageFilterSelection = state.selection;
-    const queryString = selectionQueryString(selection);
     if (!isHistoricalUsageSelection(selection)) {
-        return renderLiveUsagePage(section, selection, queryString, config);
+        return renderLiveUsagePage(section, selection, { scope: "active-sessions-refresh" }, config);
     }
-    return renderHistoricalUsagePage(section, state, selection, queryString, parameters, config);
+    const query = usageOperationQueryForSelection(selection, "dashboard-refresh");
+    return renderHistoricalUsagePage(section, state, selection, query, parameters, config);
 }
 /**
 MCP server inventory and Runtime usage observations for the Usage page.

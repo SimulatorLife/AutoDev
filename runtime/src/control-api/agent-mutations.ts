@@ -1,16 +1,15 @@
 import {
-    buildReconciliationView,
     CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
     type ControlApiAgentEnablementPatchResponse,
     controlApiAgentEnablementPatchResponseSchema,
     type ControlApiAgentEnablementUpdateOptions
 } from "@simulatorlife/autodev-core";
 
+import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/persistence/index.ts";
 import { ROUTING_POLICY } from "../router/routing-state.ts";
-import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
 import { getDefaultExecutionContract } from "../shared/execution-contract.ts";
 import { AGENT_ENABLEMENT_AUDIT_ACTION, agentAuditResource, agentEnablementRevision, agentEnablementView } from "./agents-catalog.ts";
-import { auditMutation, historyForResource } from "./operation-audit.ts";
+import { auditOperatorMutation, buildAppliedMutationReconciliation } from "./operation-audit.ts";
 
 export class AgentEnablementMutationError extends Error {
     readonly code: string;
@@ -20,33 +19,6 @@ export class AgentEnablementMutationError extends Error {
         this.name = "AgentEnablementMutationError";
         this.code = code;
     }
-}
-
-function auditAgentEnablement(
-    actor: string,
-    role: string,
-    outcome: "ok" | "error",
-    changes: Record<string, unknown>,
-    reason?: string,
-    response?: ControlApiAgentEnablementPatchResponse
-): void {
-    const desiredGeneration = response?.reconciliation.status.desiredGeneration;
-    const observedGeneration = response?.reconciliation.status.observedGeneration;
-    auditMutation({
-        actor,
-        actorVerified: true,
-        role: "operator",
-        action: AGENT_ENABLEMENT_AUDIT_ACTION,
-        resource: agentAuditResource(role),
-        outcome,
-        changes,
-        ...(reason !== undefined && { reason }),
-        ...(typeof desiredGeneration === "string" && {
-            desiredGeneration,
-            observedGeneration: typeof observedGeneration === "string" ? observedGeneration : null,
-            restartRequired: false
-        })
-    });
 }
 
 function mutationFailure(code: string, message: string): AgentEnablementMutationError {
@@ -79,18 +51,33 @@ export function updateAgentEnablement(
             const message = isUnavailableAlias
                 ? "This Agent has no configured AutoDev routing alias, so Runtime cannot enforce enablement."
                 : "Unknown agent role.";
-            auditAgentEnablement(actor, role, "error", { enabled: options.enabled }, reason);
+            auditOperatorMutation({
+                actor,
+                action: AGENT_ENABLEMENT_AUDIT_ACTION,
+                resource,
+                outcome: "error",
+                changes: { enabled: options.enabled },
+                reason
+            });
             throw mutationFailure(code, message);
         }
 
         const current = agentEnablementView(role);
         if (current.kind !== "observed" || current.revision !== options.expectedRevision) {
-            auditAgentEnablement(actor, role, "error", { enabled: options.enabled }, "revision_conflict");
+            auditOperatorMutation({
+                actor,
+                action: AGENT_ENABLEMENT_AUDIT_ACTION,
+                resource,
+                outcome: "error",
+                changes: { enabled: options.enabled },
+                reason: "revision_conflict"
+            });
             throw mutationFailure("autodev_control_api_agent_enablement_conflict", "Agent state changed after it was read; reload and retry.");
         }
 
         const isPrevious = enabled === true;
         let response: ControlApiAgentEnablementPatchResponse;
+        let auditReconciliation: ReturnType<typeof buildAppliedMutationReconciliation>["audit"];
         try {
             if (!ROUTING_POLICY.setAgentEnabled(role, options.enabled)) throw new Error("Agent has no configured router alias.");
             const next = ROUTING_POLICY.isAgentEnabled(role);
@@ -103,27 +90,17 @@ export function updateAgentEnablement(
             const revision = agentEnablementRevision(role, currentAlias, next, generation);
             const desiredGeneration = `enabled=${options.enabled ? "true" : "false"}`;
             const observedGeneration = next === options.enabled ? desiredGeneration : null;
-            const appliedAt = new Date().toISOString();
-            const result = {
+            const reconciliation = buildAppliedMutationReconciliation(resource, desiredGeneration, observedGeneration);
+            auditReconciliation = reconciliation.audit;
+            response = controlApiAgentEnablementPatchResponseSchema.parse({
                 schema: CONTROL_API_AGENT_ENABLEMENT_SCHEMA_ID,
                 role,
                 enabled: options.enabled,
                 previous: isPrevious,
                 revision,
                 actor,
-                reconciliation: buildReconciliationView({
-                    evidence: {
-                        desiredGeneration,
-                        observedGeneration,
-                        lastApplyAt: appliedAt,
-                        lastObservationAt: observedGeneration === null ? null : appliedAt,
-                        lastError: null
-                    },
-                    history: historyForResource(resource),
-                    hasObservation: observedGeneration !== null
-                })
-            };
-            response = controlApiAgentEnablementPatchResponseSchema.parse(result);
+                reconciliation: reconciliation.view
+            });
             await persistRoutingPolicy();
         } catch {
             try {
@@ -131,11 +108,25 @@ export function updateAgentEnablement(
             } catch {
                 // Preserve the original failure; the audit record below captures it.
             }
-            auditAgentEnablement(actor, role, "error", { enabled: options.enabled, previous: isPrevious }, "persistence_failed");
+            auditOperatorMutation({
+                actor,
+                action: AGENT_ENABLEMENT_AUDIT_ACTION,
+                resource,
+                outcome: "error",
+                changes: { enabled: options.enabled, previous: isPrevious },
+                reason: "persistence_failed"
+            });
             throw mutationFailure("autodev_control_api_persistence_failed", "Agent change could not be persisted.");
         }
 
-        auditAgentEnablement(actor, role, "ok", { enabled: options.enabled, previous: isPrevious }, undefined, response);
+        auditOperatorMutation({
+            actor,
+            action: AGENT_ENABLEMENT_AUDIT_ACTION,
+            resource,
+            outcome: "ok",
+            changes: { enabled: options.enabled, previous: isPrevious },
+            reconciliation: auditReconciliation
+        });
         return response;
     });
 }

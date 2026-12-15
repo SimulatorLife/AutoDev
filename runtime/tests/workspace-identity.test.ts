@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { workspaceTelemetryKey } from "../src/telemetry/workspace-identity.ts";
+import { workspaceTelemetryKey } from "../src/telemetry/otel-resource-context.ts";
 
 const unavailableCatalog = {
     status: "unavailable" as const,

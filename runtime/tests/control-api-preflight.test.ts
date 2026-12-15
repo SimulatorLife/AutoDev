@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -11,7 +14,7 @@ import {
     LOCAL_CONTROL_API_ACTOR
 } from "@simulatorlife/autodev-core";
 
-import { verifyControlApiCompatibility } from "../src/cli/control-api-preflight.ts";
+import { readControlApiConfig, verifyControlApiCompatibility } from "../src/cli/control-api-preflight.ts";
 
 const config = {
     baseUrl: "http://control-api.test",
@@ -309,4 +312,25 @@ test("startup wait does not retry authorization or contract mismatch errors", as
         /rejected the Console service credential/u
     );
     assert.equal(calls, 1);
+});
+
+test("readControlApiConfig reads exported, quoted, and default-expression values from console/.env.local", () => {
+    const root = mkdtempSync(join(tmpdir(), "autodev-preflight-env-"));
+    try {
+        mkdirSync(join(root, "console"), { recursive: true });
+        writeFileSync(
+            join(root, "console", ".env.local"),
+            [
+                "# comment",
+                'export AUTODEV_CONTROL_API_TOKEN="quoted-preflight-token"',
+                "AUTODEV_CONTROL_API_BASE_URL=${AUTODEV_CONTROL_API_BASE_URL:-http://127.0.0.1:4299} # comment"
+            ].join("\n") + "\n"
+        );
+        assert.deepEqual(readControlApiConfig(root, {}), {
+            baseUrl: "http://127.0.0.1:4299",
+            serviceToken: "quoted-preflight-token"
+        });
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });

@@ -1,10 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { parseEnv } from "node:util";
 
 import { DEFAULT_CLICKHOUSE_URL } from "../clickhouse/clickhouse-client.ts";
-
-const DATABASE_PASSWORD_LINE = /^OPENLIT_DB_PASSWORD=(.*)$/mu;
 
 export interface OpenLitClickHouseOptions {
     readonly codexHome?: string;
@@ -22,8 +21,7 @@ export interface OpenLitClickHouseConnection {
 function readDatabasePassword(codexHome: string): string {
     const secretFile = path.join(codexHome, "openlit-secrets.env");
     if (!existsSync(secretFile)) return "";
-    const match = readFileSync(secretFile, "utf8").match(DATABASE_PASSWORD_LINE);
-    return match?.[1]?.trim() ?? "";
+    return parseEnv(readFileSync(secretFile, "utf8")).OPENLIT_DB_PASSWORD?.trim() ?? "";
 }
 
 /**

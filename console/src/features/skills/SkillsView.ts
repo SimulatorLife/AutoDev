@@ -1,4 +1,4 @@
-import type { RuleSyncValidationIssue, ScopedSkillDefinition, SkillEligibility } from "@simulatorlife/autodev-core";
+import type { ControlApiSkillsResponse, RuleSyncValidationIssue, ScopedSkillDefinition, SkillEligibility } from "@simulatorlife/autodev-core";
 import { type ColumnDef } from "@tanstack/react-table";
 import React from "react";
 
@@ -18,8 +18,35 @@ import { PathText } from "../../components/tables/PathText.ts";
 import { ACTION_LINK_CLASS, MUTED_META_CLASS } from "../../components/ui/text-classes.ts";
 import { agentDetailHref, skillDetailHref } from "../../lib/routes.ts";
 import { NOT_INSTALLED_LABEL, SKILL_SCOPE_LABEL, skillScopePlace } from "./skill-scope.ts";
-import type { SkillObservation, SkillTelemetry } from "./skill-telemetry.ts";
 import { filterSkills, SKILLS_LIST_PATH, type SkillsListFilters } from "./skills-list-url.ts";
+
+/**
+What the Runtime observed about one skill.
+
+`null` is "nothing has been observed for this skill" and `0` is "observed,
+and it never happened". The two are different facts, so they stay apart: a
+page that turns "no evidence" into "zero" claims to know something it does
+not.
+*/
+type SkillObservation = Pick<ControlApiSkillsResponse["skills"][number], "observedUse" | "observedError">;
+
+/**
+The Runtime's skill telemetry.
+
+The collection-level fact is here as well as the per-skill one, because
+"the Runtime has observed no skill telemetry at all" and "this skill has
+never been seen" are different questions with different answers.
+*/
+export interface SkillTelemetry {
+    /**
+  Whether the Runtime has observed any skill telemetry at all.
+  */
+    readonly observed: boolean;
+    /**
+  What was observed for each skill, by name.
+  */
+    readonly bySkill: ReadonlyMap<string, SkillObservation>;
+}
 
 /**
 Skills resource view.

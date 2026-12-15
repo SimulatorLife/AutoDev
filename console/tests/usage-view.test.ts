@@ -1017,6 +1017,9 @@ test("UsageView renders MCP servers with the durable per-server evidence beside 
     );
 
     assert.match(markup, /Calls by server and backend tool/u);
+    assert.match(markup, /MCP Tool Calls/u);
+    assert.doesNotMatch(markup, /MCP tool-call round trip/u);
+    assert.doesNotMatch(markup, /Errored MCP tool calls/u);
     assert.match(markup, /data-mcp-tool-breakdown="observed"/u);
     assert.match(markup, /browser_snapshot/u);
     assert.match(markup, /data-mcp-inventory-status="observed"/u);

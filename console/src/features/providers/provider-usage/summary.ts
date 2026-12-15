@@ -1,5 +1,8 @@
 import { NOT_OBSERVED_STATUS } from "../../../components/status/StatusBadge.ts";
-import { isNonNegativeSafeInteger, type UsageProviderAttemptSource } from "../../usage/usage-api.ts";
+import type { UsageScopedPanelResponse } from "../../usage/usage-contract.ts";
+
+type ProviderUsageSource = Extract<UsageScopedPanelResponse, { readonly scope: "provider-usage" }>["source"];
+type AvailableProviderUsageSource = Extract<ProviderUsageSource, { readonly kind: "available" }>;
 
 export type ProviderUsageSummary =
     | { readonly status: "not-configured" }
@@ -23,6 +26,10 @@ about a read that has not happened.
 */
 export type ProviderUsageReading = ProviderUsageSummary | { readonly status: "pending" };
 
+function isNonNegativeSafeInteger(value: unknown): value is number {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function countForProvider(rows: readonly { readonly provider: string; readonly count: number }[] | null, provider: string): number | null {
     if (rows === null) return null;
     let count = 0;
@@ -40,7 +47,7 @@ Provider detail may show only provider-attempt telemetry. Logical requests
 can span multiple providers, so their totals must remain in the shared Usage
 view instead of being attributed to this provider.
 */
-export function summarizeProviderUsage(source: UsageProviderAttemptSource, provider: string): ProviderUsageSummary {
+export function summarizeProviderUsage(source: ProviderUsageSource, provider: string): ProviderUsageSummary {
     if (source.kind === "not-configured") return { status: "not-configured" };
     if (source.kind === "unavailable") return { status: "unavailable" };
     const attempts = countForProvider(source.attemptsByProvider, provider);

@@ -2470,18 +2470,15 @@ function renderMcpToolActivity(metrics: UsageMetricsData, mcpInventory: UsageMcp
     const heading = React.createElement("h2", { className: SECTION_HEADING_CLASS }, "MCP tool activity");
     const calls = React.createElement(StatCard, {
         title: "MCP Tool Calls",
-        value: formatCount(metrics.mcpCalls),
-        subtitle: "MCP tool-call round trips"
+        value: formatCount(metrics.mcpCalls)
     });
     const duration = React.createElement(StatCard, {
         title: "P95 Tool-call Duration",
-        value: formatLatency(metrics.p95McpDurationMs),
-        subtitle: "MCP tool-call round trip"
+        value: formatLatency(metrics.p95McpDurationMs)
     });
     const errors = React.createElement(StatCard, {
         title: "MCP Tool Errors",
-        value: formatCount(metrics.mcpErrors),
-        subtitle: "Errored MCP tool calls"
+        value: formatCount(metrics.mcpErrors)
     });
     const summary = React.createElement(StatGrid, { columns: 3 }, calls, duration, errors);
     const toolBreakdown = renderMcpToolBreakdown(metrics);

@@ -6,8 +6,8 @@ with Node's constant-time primitive after their byte lengths are checked.
 */
 import { createHash, timingSafeEqual } from "node:crypto";
 
-export function sha256Hex(value: string): string {
-    return createHash("sha256").update(value, "utf8").digest("hex");
+export function sha256Hex(value: string | Uint8Array): string {
+    return typeof value === "string" ? createHash("sha256").update(value, "utf8").digest("hex") : createHash("sha256").update(value).digest("hex");
 }
 
 export function isSha256DigestMatch(expectedHex: string, candidate: string): boolean {

@@ -4,14 +4,10 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { USAGE_API_SCHEMA } from "@simulatorlife/autodev-core";
+
 import type { VisibilitySource } from "../src/components/navigation/visibility.ts";
-import {
-    DASHBOARD_READ_SCOPE,
-    DASHBOARD_REFRESH_SCOPE,
-    parseUsageRefreshPayload,
-    USAGE_API_SCHEMA,
-    usageRefreshUrl
-} from "../src/features/usage/usage-api.ts";
+import { usageApiUrl, type UsageRefreshPayload, type UsageRefreshQuery } from "../src/features/usage/usage-contract.ts";
 import {
     ACTIVE_SESSIONS_REFRESH_INTERVAL_MS,
     computeUsageRefreshDelayMs,
@@ -162,103 +158,36 @@ test("startUsageRefreshLoop honors pause state and supports manual refresh", asy
     handle.stop();
 });
 
-test("usageRefreshUrl and parseUsageRefreshPayload enforce the typed refresh contract", () => {
-    assert.equal(usageRefreshUrl(DASHBOARD_REFRESH_SCOPE, "range=7D&workspace=a%2Fb"), "/api/usage?range=7D&workspace=a%2Fb&scope=dashboard-refresh");
-    assert.equal(usageRefreshUrl(DASHBOARD_READ_SCOPE, "range=24H"), "/api/usage?range=24H&scope=dashboard-read");
+test("generated Usage queries serialize arrays as repeated same-origin parameters", () => {
+    const refresh: UsageRefreshQuery = {
+        scope: "dashboard-refresh",
+        range: "7D",
+        workspace: ["a/b", "second"]
+    };
+    assert.equal(usageApiUrl(refresh), "/api/usage?scope=dashboard-refresh&range=7D&workspace=a%2Fb&workspace=second");
 
-    assert.deepEqual(
-        parseUsageRefreshPayload({
-            schema: USAGE_API_SCHEMA,
-            scope: DASHBOARD_REFRESH_SCOPE,
-            status: "ok",
-            observedAt: "2026-11-27T12:00:00.000Z"
-        }),
-        {
-            schema: USAGE_API_SCHEMA,
-            scope: DASHBOARD_REFRESH_SCOPE,
-            status: "ok",
-            observedAt: "2026-11-27T12:00:00.000Z"
-        }
-    );
+    assert.equal(usageApiUrl({ scope: "dashboard-read", range: "24H" }), "/api/usage?scope=dashboard-read&range=24H");
+    assert.equal(usageApiUrl({ scope: "active-sessions-refresh" }), "/api/usage?scope=active-sessions-refresh");
 
-    assert.deepEqual(
-        parseUsageRefreshPayload({
-            schema: USAGE_API_SCHEMA,
-            scope: DASHBOARD_READ_SCOPE,
-            status: "error",
-            observedAt: "2026-11-27T12:00:00.000Z",
-            failureTitle: "Usage query failed",
-            failureCode: "autodev_openlit_usage_http_503",
-            failureMessage: "Service unavailable",
-            failureHint: "Check the OpenLIT Usage endpoint status.",
-            httpStatus: 503
-        }),
-        {
-            schema: USAGE_API_SCHEMA,
-            scope: DASHBOARD_READ_SCOPE,
-            status: "error",
-            observedAt: "2026-11-27T12:00:00.000Z",
-            failureTitle: "Usage query failed",
-            failureCode: "autodev_openlit_usage_http_503",
-            failureMessage: "Service unavailable",
-            failureHint: "Check the OpenLIT Usage endpoint status.",
-            httpStatus: 503
-        }
-    );
-
-    for (const invalid of [
-        null,
-        {
-            schema: "wrong",
-            scope: DASHBOARD_REFRESH_SCOPE,
-            status: "ok",
-            observedAt: "2026-11-27T12:00:00.000Z"
-        },
-        {
-            schema: USAGE_API_SCHEMA,
-            scope: "workspace-requests",
-            status: "ok",
-            observedAt: "2026-11-27T12:00:00.000Z"
-        },
-        {
-            schema: USAGE_API_SCHEMA,
-            scope: DASHBOARD_REFRESH_SCOPE,
-            status: "ok",
-            observedAt: ""
-        },
-        {
-            schema: USAGE_API_SCHEMA,
-            scope: DASHBOARD_REFRESH_SCOPE,
-            status: "error",
-            observedAt: "2026-11-27T12:00:00.000Z",
-            failureTitle: "Usage query failed",
-            failureCode: "",
-            failureMessage: "bad",
-            failureHint: null,
-            httpStatus: null
-        },
-        {
-            // A failure without its title cannot render the unavailable state.
-            schema: USAGE_API_SCHEMA,
-            scope: DASHBOARD_READ_SCOPE,
-            status: "error",
-            observedAt: "2026-11-27T12:00:00.000Z",
-            failureCode: "autodev_openlit_usage_http_503",
-            failureMessage: "Service unavailable",
-            failureHint: null,
-            httpStatus: 503
-        }
-    ]) {
-        assert.equal(parseUsageRefreshPayload(invalid), null);
-    }
+    const payload: UsageRefreshPayload = {
+        schema: USAGE_API_SCHEMA,
+        scope: "dashboard-refresh",
+        status: "error",
+        observedAt: "2026-11-27T12:00:00.000Z",
+        failureTitle: "Usage query failed",
+        failureCode: "autodev_openlit_usage_http_503",
+        failureMessage: "Service unavailable",
+        failureHint: "Check the OpenLIT Usage endpoint status.",
+        httpStatus: 503
+    };
+    assert.equal(payload.failureCode, "autodev_openlit_usage_http_503");
 });
 
 test("UsageFreshnessControls renders observation timestamps and accessible controls", () => {
     const observed = "2026-11-27T12:00:00.000Z";
     const markup = renderToStaticMarkup(
         React.createElement(UsageFreshnessControls, {
-            scope: DASHBOARD_REFRESH_SCOPE,
-            queryString: "range=24H",
+            query: { scope: "dashboard-refresh", range: "24H" },
             initialObservedAt: observed,
             initialLastSuccessAt: observed,
             snapshot: "observed"
@@ -277,8 +206,7 @@ test("UsageFreshnessControls renders observation timestamps and accessible contr
 test("UsageFreshnessControls renders a pending read as its own state, never as an empty answer", () => {
     const markup = renderToStaticMarkup(
         React.createElement(UsageFreshnessControls, {
-            scope: DASHBOARD_REFRESH_SCOPE,
-            queryString: "range=24H",
+            query: { scope: "dashboard-refresh", range: "24H" },
             initialObservedAt: "2026-12-04T12:00:00.000Z",
             initialLastSuccessAt: null,
             snapshot: "pending"

@@ -165,17 +165,23 @@ function recordedScalar(value: unknown): string | null {
     return null;
 }
 
+function readRecordField(record: TraceRecord | null, keys: readonly string[]): string | null {
+    if (record === null) return null;
+    for (const key of keys) {
+        if (!Object.hasOwn(record, key)) continue;
+        const text = recordedScalar(record[key]);
+        if (text !== null) return text;
+    }
+    return null;
+}
+
 /**
 First recorded value for these keys, scanning the given records in order.
 */
 function readRecorded(records: readonly (TraceRecord | null)[], keys: readonly string[]): string | null {
     for (const record of records) {
-        if (record === null) continue;
-        for (const key of keys) {
-            if (!Object.hasOwn(record, key)) continue;
-            const text = recordedScalar(record[key]);
-            if (text !== null) return text;
-        }
+        const text = readRecordField(record, keys);
+        if (text !== null) return text;
     }
     return null;
 }
@@ -237,9 +243,14 @@ function recordedCount(value: unknown): number | null {
 }
 
 function recordedValues(records: readonly (TraceRecord | null)[], keys: readonly string[]): string | null {
-    const values = records.map((record) => readRecorded([record], keys)).filter((value): value is string => value !== null);
-    const unique = [...new Set(values)];
-    return unique.length > 0 ? unique.join(", ") : null;
+    if (records.length === 0) return null;
+    if (records.length === 1) return readRecordField(records[0]!, keys);
+    const seen = new Set<string>();
+    for (const record of records) {
+        const value = readRecordField(record, keys);
+        if (value !== null) seen.add(value);
+    }
+    return seen.size > 0 ? [...seen].join(", ") : null;
 }
 
 function traceStepFacts(entry: PlaytestJsonValue): TraceStepFacts {
@@ -252,43 +263,50 @@ function traceStepFacts(entry: PlaytestJsonValue): TraceStepFacts {
     const preActionPrediction = asTraceRecord(top?.preActionPrediction);
     const authoritativeOutcome = asTraceRecord(top?.authoritativeOutcome);
     const offer = asTraceRecord(authoritativeOutcome?.offer);
-    const visibleControls = Array.isArray(visibleObservation?.controls)
-        ? (visibleObservation.controls as readonly unknown[])
-              .map((c) => {
-                  const rec = asTraceRecord(c);
-                  return recordedScalar(rec?.name) ?? recordedScalar(rec?.controlId);
-              })
-              .filter((name): name is string => name !== null)
-        : [];
-    const visibleWarnings = Array.isArray(visibleObservation?.warnings)
-        ? (visibleObservation.warnings as readonly unknown[]).map(recordedScalar).filter((w): w is string => w !== null)
-        : [];
-    const frameReferences = Array.isArray(top?.frameRefs) ? top.frameRefs : [];
-    const frameId = readRecorded(frameReferences.map(asTraceRecord), ["id", "artifactId"]) ?? readRecorded([top], ["frameId"]);
+    const visibleControls: string[] = [];
+    if (Array.isArray(visibleObservation?.controls)) {
+        for (const control of visibleObservation.controls as readonly unknown[]) {
+            const rec = asTraceRecord(control);
+            const name = recordedScalar(rec?.name) ?? recordedScalar(rec?.controlId);
+            if (name !== null) visibleControls.push(name);
+        }
+    }
+    const visibleWarnings: string[] = [];
+    if (Array.isArray(visibleObservation?.warnings)) {
+        for (const rawWarning of visibleObservation.warnings as readonly unknown[]) {
+            const warning = recordedScalar(rawWarning);
+            if (warning !== null) visibleWarnings.push(warning);
+        }
+    }
+    const frameReferences = Array.isArray(top?.frameRefs) ? top.frameRefs : null;
+    let frameId = frameReferences === null ? null : readRecorded(frameReferences.map(asTraceRecord), ["id", "artifactId"]);
+    if (frameId === null) {
+        frameId = readRecordField(top, ["frameId"]);
+    }
 
     return {
         step: stepFor(entry),
-        lineKind: readRecorded([top], ["type", "kind", "recordType"]),
+        lineKind: readRecordField(top, ["type", "kind", "recordType"]),
         // Game traces commonly record an ordered `events` array rather than one
         // nested event. Summarize only names and IDs that are actually present.
-        eventType: recordedValues(events, ["type", "name", "eventType"]) ?? readRecorded([top], ["eventType", "eventName", "eventKind"]),
-        eventId: recordedValues(events, ["eventId", "id"]) ?? readRecorded([top], ["eventId"]),
-        actionId: readRecorded([action], ["actionId", "name", "id"]) ?? readRecorded([top], ["selectedActionId", "actionId", "action"]),
+        eventType: recordedValues(events, ["type", "name", "eventType"]) ?? readRecordField(top, ["eventType", "eventName", "eventKind"]),
+        eventId: recordedValues(events, ["eventId", "id"]) ?? readRecordField(top, ["eventId"]),
+        actionId: readRecordField(action, ["actionId", "name", "id"]) ?? readRecordField(top, ["selectedActionId", "actionId", "action"]),
         phase:
-            readRecorded([phase], ["phaseId", "name", "id"]) ??
-            readRecorded([top], ["phaseId", "phase", "stage"]) ??
-            readRecorded([visibleObservation], ["phaseId", "phase"]),
-        tick: readRecorded([top], ["tick", "tickIndex", "logicalTick"]) ?? recordedValues(events, ["tick", "tickIndex"]),
-        severity: readRecorded([top], ["severity", "level"]) ?? recordedValues(events, ["severity", "level"]),
-        intention: readRecorded([preActionPrediction], ["intention", "intent", "goal"]),
-        predictedVisibleEffect: readRecorded([preActionPrediction], ["predictedVisibleEffect", "prediction", "effect"]),
-        reasonCode: readRecorded([preActionPrediction], ["reasonCode", "tacticalReason", "reason"]),
+            readRecordField(phase, ["phaseId", "name", "id"]) ??
+            readRecordField(top, ["phaseId", "phase", "stage"]) ??
+            readRecordField(visibleObservation, ["phaseId", "phase"]),
+        tick: readRecordField(top, ["tick", "tickIndex", "logicalTick"]) ?? recordedValues(events, ["tick", "tickIndex"]),
+        severity: readRecordField(top, ["severity", "level"]) ?? recordedValues(events, ["severity", "level"]),
+        intention: readRecordField(preActionPrediction, ["intention", "intent", "goal"]),
+        predictedVisibleEffect: readRecordField(preActionPrediction, ["predictedVisibleEffect", "prediction", "effect"]),
+        reasonCode: readRecordField(preActionPrediction, ["reasonCode", "tacticalReason", "reason"]),
         visibleControls,
         visibleWarnings,
-        visiblePhase: readRecorded([visibleObservation], ["phase", "phaseId"]),
-        visibleProgress: readRecorded([visibleObservation], ["progress"]),
+        visiblePhase: readRecordField(visibleObservation, ["phase", "phaseId"]),
+        visibleProgress: readRecordField(visibleObservation, ["progress"]),
         frameId,
-        runtimeFailureCode: readRecorded([authoritativeOutcome], ["runtimeFailureCode", "failureCode"]),
+        runtimeFailureCode: readRecordField(authoritativeOutcome, ["runtimeFailureCode", "failureCode"]),
         offeredCandidates: recordedCount(offer?.candidatesOffered),
         actionableControls: recordedCount(offer?.actionableControls),
         controlsNotOffered: recordedCount(offer?.controlsNotOffered)
@@ -361,27 +379,65 @@ function metricTable(episode: ControlApiPlaytestingEpisodeDetailResponse["record
     });
 }
 
-/**
-Decode the bounded NDJSON returned by the canonical read operation for display.
-*/
-function windowEntries(window: PlaytestingReadWindowOutput): readonly PlaytestJsonValue[] {
-    return Buffer.from(window.bytesBase64, "base64")
-        .toString("utf8")
-        .split("\n")
-        .filter((line) => line.length > 0)
-        .map((line) => JSON.parse(line) as PlaytestJsonValue);
+interface DecodedTraceWindow {
+    readonly window: PlaytestingReadWindowOutput;
+    readonly entries: readonly PlaytestJsonValue[];
+    readonly facts: readonly TraceStepFacts[];
+    readonly steps: readonly number[];
+    readonly factsByStep: ReadonlyMap<number, TraceStepFacts>;
+    readonly firstRuntimeFailure: TraceStepFacts | null;
+}
+
+function parseNdjsonEntries(bytesBase64: string): PlaytestJsonValue[] {
+    const text = Buffer.from(bytesBase64, "base64").toString("utf8");
+    const entries: PlaytestJsonValue[] = [];
+    let lineStart = 0;
+    while (lineStart < text.length) {
+        const newline = text.indexOf("\n", lineStart);
+        const lineEnd = newline === -1 ? text.length : newline;
+        if (lineEnd > lineStart) {
+            entries.push(JSON.parse(text.slice(lineStart, lineEnd)) as PlaytestJsonValue);
+        }
+        lineStart = lineEnd + 1;
+    }
+    return entries;
 }
 
 /**
-The distinct step indexes the fetched window actually indexes.
+Decode the bounded NDJSON window once per render and extract per-entry facts,
+sorted distinct steps, and step/failure indices in a single pass.
 */
-function windowStepList(window: PlaytestingReadWindowOutput): readonly number[] {
-    const steps = new Set<number>();
-    for (const entry of windowEntries(window)) {
-        const step = stepFor(entry);
-        if (step !== null) steps.add(step);
+function decodeTraceWindow(window: PlaytestingReadWindowOutput | null): DecodedTraceWindow | null {
+    if (window === null) return null;
+    const entries = parseNdjsonEntries(window.bytesBase64);
+    const facts: TraceStepFacts[] = [];
+    const factsByStep = new Map<number, TraceStepFacts>();
+    const steps: number[] = [];
+    let isSorted = true;
+    let previousStep = -1;
+    let firstRuntimeFailure: TraceStepFacts | null = null;
+
+    for (const entry of entries) {
+        const stepFacts = traceStepFacts(entry);
+        facts.push(stepFacts);
+
+        const step = stepFacts.step;
+        if (step !== null && !factsByStep.has(step)) {
+            factsByStep.set(step, stepFacts);
+            steps.push(step);
+            if (step < previousStep) isSorted = false;
+            previousStep = step;
+        }
+        if (firstRuntimeFailure === null && stepFacts.runtimeFailureCode !== null) {
+            firstRuntimeFailure = stepFacts;
+        }
     }
-    return [...steps].sort((left, right) => left - right);
+
+    if (!isSorted) {
+        steps.sort((left, right) => left - right);
+    }
+
+    return { window, entries, facts, steps, factsByStep, firstRuntimeFailure };
 }
 
 /**
@@ -392,8 +448,8 @@ a shared URL still reproduces the step an analyst was reading. Navigation
 never leaves the fetched window: a step outside it is not a step this page
 has evidence for.
 */
-function stepNavigation(scope: PlaytestingScope, episodeId: string, window: PlaytestingReadWindowOutput): React.JSX.Element {
-    const steps = windowStepList(window);
+function stepNavigation(scope: PlaytestingScope, episodeId: string, decoded: DecodedTraceWindow): React.JSX.Element {
+    const { window, steps } = decoded;
     const current = scope.step;
     const previous = current === null ? null : (steps.findLast((step) => step < current) ?? null);
     const next = current === null ? (steps[0] ?? null) : (steps.find((step) => step > current) ?? null);
@@ -553,8 +609,13 @@ function episodeStepDetails(entry: PlaytestJsonValue, facts: TraceStepFacts, isS
     );
 }
 
-function episodeStepRow(entry: PlaytestJsonValue, index: number, episodeId: string, scope: PlaytestingScope): React.JSX.Element {
-    const facts = traceStepFacts(entry);
+function episodeStepRow(
+    entry: PlaytestJsonValue,
+    facts: TraceStepFacts,
+    index: number,
+    episodeId: string,
+    scope: PlaytestingScope
+): React.JSX.Element {
     const step = facts.step;
     const isSelected = step !== null && scope.step === step;
     const header = episodeStepHeader(facts, isSelected, scope, episodeId);
@@ -576,7 +637,7 @@ function episodeStepRow(entry: PlaytestJsonValue, index: number, episodeId: stri
 function episodeSteps(
     detail: ControlApiPlaytestingEpisodeDetailResponse,
     scope: PlaytestingScope,
-    window: PlaytestingReadWindowOutput | null,
+    decoded: DecodedTraceWindow | null,
     unavailable: string | undefined
 ): React.JSX.Element {
     const episode = detail.record;
@@ -590,20 +651,20 @@ function episodeSteps(
             message: `Trace window unavailable: ${unavailable}`
         });
     }
-    if (window === null) {
+    if (decoded === null) {
         return React.createElement(EmptyState, {
             message: "The selected trace window has not been loaded. No event or frame content is inferred."
         });
     }
-    const entries = windowEntries(window);
+    const { entries, facts, window } = decoded;
     if (entries.length === 0) {
         return React.createElement(EmptyState, {
             message: `No trace entries were returned for steps ${window.fromStep}–${window.toStep}.`
         });
     }
 
-    const rows = entries.map((entry, index) => episodeStepRow(entry, index, episode.episodeId, scope));
-    const navigation = stepNavigation(scope, episode.episodeId, window);
+    const rows = entries.map((entry, index) => episodeStepRow(entry, facts[index]!, index, episode.episodeId, scope));
+    const navigation = stepNavigation(scope, episode.episodeId, decoded);
     const stepList = React.createElement(
         "ol",
         {
@@ -954,18 +1015,12 @@ than guessing at a cause.
 function runtimeFailureExplanation(
     episode: ControlApiPlaytestingEpisodeDetailResponse["record"],
     scope: PlaytestingScope,
-    window: PlaytestingReadWindowOutput | null
+    decoded: DecodedTraceWindow | null
 ): React.ReactNode {
     if (episode.termination.reason !== RUNTIME_FAILURE_TERMINATION_REASON) {
         return null;
     }
-    const recorded =
-        window === null
-            ? []
-            : windowEntries(window)
-                  .map((entry) => traceStepFacts(entry))
-                  .filter((facts) => facts.runtimeFailureCode !== null);
-    const failure = recorded[0] ?? null;
+    const failure = decoded?.firstRuntimeFailure ?? null;
     const explanation = failure === null ? null : runtimeFailureSentence(failure.runtimeFailureCode);
     const step = failure?.step ?? episode.termination.step;
     const body =
@@ -1120,9 +1175,8 @@ The steps the spectator can move between.
 A recorded window names its own steps; an episode with no window yet has
 only the steps it has run.
 */
-function spectatorAvailableSteps(window: PlaytestingReadWindowOutput | null, totalSteps: number): readonly number[] {
-    const windowSteps = window ? windowStepList(window) : [];
-    if (windowSteps.length > 0) return windowSteps;
+function spectatorAvailableSteps(decoded: DecodedTraceWindow | null, totalSteps: number): readonly number[] {
+    if (decoded !== null && decoded.steps.length > 0) return decoded.steps;
     return Array.from({ length: Math.max(totalSteps, 1) }, (_, index) => index);
 }
 
@@ -1331,15 +1385,13 @@ function spectatorTelemetryStrip(episode: PlaytestEpisode, executedAction: strin
         spectatorTelemetryCard("Decision Policy", policyContent),
         spectatorTelemetryCard("Game Phase", phaseContent),
         bankrollContent === null ? null : spectatorTelemetryCard("Purse / Bankroll", bankrollContent),
-        spectatorTelemetryCard("Execution Speed", executionContent)
+        spectatorTelemetryCard("Execution Duration", executionContent)
     );
 }
 
 interface SpectatorStageHeaderProperties {
     readonly episode: PlaytestEpisode;
     readonly traceScope: PlaytestingScope;
-    readonly currentStep: number;
-    readonly totalSteps: number;
     readonly isNonTerminal: boolean;
     readonly isFollowingLive: boolean;
     readonly workspaceId?: string | null | undefined;
@@ -1348,23 +1400,13 @@ interface SpectatorStageHeaderProperties {
 function spectatorStageHeader({
     episode,
     traceScope,
-    currentStep,
-    totalSteps,
     isNonTerminal,
     isFollowingLive,
     workspaceId
 }: SpectatorStageHeaderProperties): React.JSX.Element {
-    const scenarioAndStep =
-        (episode.identity.scenarioId ?? "Visual Exploration") +
-        " · Step " +
-        String(currentStep) +
-        " of " +
-        String(Math.max(totalSteps - 1, 0)) +
-        " · " +
-        executionModeLabel(episode.executionProvenance.mode);
     const identityIcon = React.createElement(Icon, { name: "flag", size: 24, className: "text-accent" });
     const title = React.createElement("h3", { className: "text-base font-semibold text-fg" }, "Game Spectator Cockpit");
-    const episodeSummary = React.createElement("p", { className: MUTED_BODY_CLASS }, scenarioAndStep);
+    const episodeSummary = React.createElement("p", { className: MUTED_BODY_CLASS }, episode.identity.scenarioId ?? "Visual Exploration");
     const identityText = React.createElement("div", null, title, episodeSummary);
     const identity = React.createElement("div", { className: "flex items-center gap-3" }, identityIcon, identityText);
 
@@ -1628,7 +1670,7 @@ function spectatorIntentionCallout(
 function visualGameSpectatorStage(
     episode: PlaytestEpisode,
     traceScope: PlaytestingScope,
-    window: PlaytestingReadWindowOutput | null,
+    decoded: DecodedTraceWindow | null,
     workspaceId?: string | null
 ): React.JSX.Element {
     const isNonTerminal = episode.status === "assigned" || episode.status === "started";
@@ -1637,23 +1679,16 @@ function visualGameSpectatorStage(
     const latestStep = spectatorLatestStep(totalSteps, lastFrame);
     const isFollowingLive = traceScope.step === null || traceScope.step === latestStep;
     const currentStep = traceScope.step ?? latestStep;
-    const currentEntry =
-        window === null
-            ? undefined
-            : windowEntries(window).find((entry) => {
-                  const facts = traceStepFacts(entry);
-                  return facts.step === currentStep;
-              });
-    const currentFacts = currentEntry ? traceStepFacts(currentEntry) : null;
+    const currentFacts = decoded?.factsByStep.get(currentStep) ?? null;
     const executedAction = currentFacts?.actionId ?? null;
     const phaseText = currentFacts?.visiblePhase ?? currentFacts?.phase ?? null;
     const indexedFrame = episode.frames[currentStep];
-    const frameId =
-        currentFacts?.frameId ??
-        episode.frames.find((frame) => frame.step === currentStep || frame.frameIndex === currentStep)?.id ??
-        indexedFrame?.id ??
-        null;
-    const availableSteps = spectatorAvailableSteps(window, totalSteps);
+    const matchingFrame =
+        indexedFrame !== undefined && (indexedFrame.step === currentStep || indexedFrame.frameIndex === currentStep)
+            ? indexedFrame
+            : episode.frames.find((frame) => frame.step === currentStep || frame.frameIndex === currentStep);
+    const frameId = currentFacts?.frameId ?? matchingFrame?.id ?? indexedFrame?.id ?? null;
+    const availableSteps = spectatorAvailableSteps(decoded, totalSteps);
     const firstStep = availableSteps[0] ?? 0;
     const lastStep = availableSteps.at(-1) ?? 0;
     const previousStep = availableSteps.findLast((step) => step < currentStep) ?? null;
@@ -1663,8 +1698,6 @@ function visualGameSpectatorStage(
     const header = spectatorStageHeader({
         episode,
         traceScope,
-        currentStep,
-        totalSteps,
         isNonTerminal,
         isFollowingLive,
         workspaceId
@@ -2122,7 +2155,7 @@ function playtestingSessionNavigation(episode: PlaytestEpisode, scope: Playtesti
     return React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-3" }, backLink, analyzeLink);
 }
 
-function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingScope, window: PlaytestingReadWindowOutput | null): React.JSX.Element {
+function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingScope, decoded: DecodedTraceWindow | null): React.JSX.Element {
     const title = React.createElement("h2", { className: `${MONO_ID_CLASS} break-all`, "data-episode-title": episode.episodeId }, episode.episodeId);
     const executionSummary =
         `${executionModeLabel(episode.executionProvenance.mode)} · ${executionSourceSummary(episode.executionProvenance)}` +
@@ -2152,7 +2185,7 @@ function playtestingSessionHeader(episode: PlaytestEpisode, scope: PlaytestingSc
     const statuses = recordedStatusValues(episode);
     const truncation = truncationExplanation(episode, scope);
     const refusal = refusalExplanation(episode, scope);
-    const runtimeFailure = runtimeFailureExplanation(episode, scope, window);
+    const runtimeFailure = runtimeFailureExplanation(episode, scope, decoded);
     const missingReasons =
         episode.missingReasons.length === 0
             ? null
@@ -2203,9 +2236,10 @@ function episodeMetricsPanel(episode: PlaytestEpisode): React.JSX.Element {
 function recordedTraceWindowPanel(
     detail: ControlApiPlaytestingEpisodeDetailResponse,
     scope: PlaytestingScope,
-    window: PlaytestingReadWindowOutput | null,
+    decoded: DecodedTraceWindow | null,
     windowUnavailable?: string | undefined
 ): React.JSX.Element {
+    const window = decoded?.window ?? null;
     const title = heading("episode-trace-heading", "Recorded trace window");
     const artifact = detail.record.trace
         ? React.createElement("p", { className: MUTED_META_CLASS }, `Artifact ${detail.record.trace.id} · requested step ${scope.step ?? 0}`)
@@ -2223,7 +2257,7 @@ function recordedTraceWindowPanel(
               ` · ${window.lineCount} lines · ${window.bytes} bytes`
           )
         : null;
-    const steps = episodeSteps(detail, scope, window, windowUnavailable);
+    const steps = episodeSteps(detail, scope, decoded, windowUnavailable);
     return React.createElement("section", { className: LIST_PANEL_CLASS }, title, artifact, integrity, steps);
 }
 
@@ -2336,6 +2370,7 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
     const episode = detail.record;
     const defaultStep = defaultEpisodeInspectionStep(episode);
     const traceScope = defaultStep !== null && scope.step === null ? { ...scope, step: defaultStep } : scope;
+    const decodedWindow = decodeTraceWindow(window);
     const pageProperties = {
         feature: "playtesting-session" as const,
         as: "article" as const,
@@ -2345,14 +2380,14 @@ export function PlaytestingSessionView({ detail, scope, window, windowUnavailabl
         }
     };
     const navigation = playtestingSessionNavigation(episode, scope);
-    const header = playtestingSessionHeader(episode, scope, window);
+    const header = playtestingSessionHeader(episode, scope, decodedWindow);
     const measurements = playtestingSessionMeasurements(episode);
     const debrief = playerDebriefPanel(episode, detail.visualAssignment, detail.workspaceId, traceScope);
-    const spectator = visualGameSpectatorStage(episode, traceScope, window, detail.workspaceId);
+    const spectator = visualGameSpectatorStage(episode, traceScope, decodedWindow, detail.workspaceId);
     const scorecard = aiGameplayCriticScorecard(episode, detail.latestReview, scope);
     const discoveryReview = discoveryAnalystReview(detail.latestDiscoveryReview, scope);
     const metrics = episodeMetricsPanel(episode);
-    const trace = recordedTraceWindowPanel(detail, traceScope, window, windowUnavailable);
+    const trace = recordedTraceWindowPanel(detail, traceScope, decodedWindow, windowUnavailable);
     const review = analystReviewPanel(detail, scope);
     const highlights = highlightClipsPanel(episode, detail.workspaceId, traceScope);
     const frames = recordedFramesPanel(episode, detail.workspaceId);

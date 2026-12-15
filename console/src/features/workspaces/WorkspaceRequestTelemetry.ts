@@ -77,7 +77,7 @@ export function WorkspaceRequestTelemetryProvider({
     readonly workspaceIds: readonly string[];
     readonly children: React.ReactNode;
 }): React.JSX.Element {
-    const state = useUsageTelemetry("workspace-requests");
+    const state = useUsageTelemetry({ scope: "workspace-requests" });
     const readings = workspaceRequestReadings(state, workspaceIds);
     return React.createElement(WorkspaceRequestTelemetryContext.Provider, { value: { readings } }, children);
 }

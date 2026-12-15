@@ -33,6 +33,7 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         "get-delegated-task-lookup",
         "get-chatgpt-conversation-lookup",
         "get-change-attribution",
+        "get-usage",
         "search"
     ],
     "workspace catalog and config import": [

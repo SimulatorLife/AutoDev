@@ -12,8 +12,11 @@ rule from the shared layer instead of keeping a copy of it: two copies of a
 role rule are two answers to the same question.
 */
 
+import path from "node:path";
+
 import { safeAutoDevelopmentAgentRole } from "@simulatorlife/autodev-runtime/shared/execution-contract";
 
+import { resolveWorkspaceIdentity, type WorkspaceIdentityOptions } from "../shared/resolve-workspace.ts";
 import { OTEL_RESOURCE_ATTRIBUTES_ENV, safeAutoDevelopmentWorkspaceKey } from "./resource-context/index.ts";
 
 const AUTODEV_WORKSPACE_ATTRIBUTE = "autodev.workspace";
@@ -86,4 +89,14 @@ export function validatedAutoDevelopmentOtelResourceAttributes(environment: Node
             })
             .join(",") || null
     );
+}
+
+/**
+Return a validated canonical workspace ID, or a bounded repository label.
+*/
+export function workspaceTelemetryKey(workspacePath: string, options: WorkspaceIdentityOptions = {}): string | null {
+    const identity = resolveWorkspaceIdentity(workspacePath, options);
+    const canonicalKey = identity.workspaceId === null ? null : safeAutoDevelopmentWorkspaceKey(identity.workspaceId);
+    if (canonicalKey) return canonicalKey;
+    return safeAutoDevelopmentWorkspaceKey(path.basename(identity.repositoryRoot));
 }

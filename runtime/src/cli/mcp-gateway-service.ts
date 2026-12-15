@@ -24,6 +24,7 @@ import { isEntryPoint } from "../shared/entry-point.ts";
 if (isEntryPoint(import.meta.url)) {
     const [mode, repositoryRoot, home, codexHome] = process.argv.slice(2);
     if (!repositoryRoot || !home || !codexHome) throw new Error("Expected gateway mode and install paths");
+    if (!process.env.AUTODEV_REPO_ROOT) process.env.AUTODEV_REPO_ROOT = repositoryRoot;
     const paths: ServicePaths = { repositoryRoot, home, codexHome };
     const dependencies = { ...defaultMcpGatewayDependencies(), discoveryProbe: withXacpxDiscoveryProbe };
     if (mode === "run") {

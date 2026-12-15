@@ -296,8 +296,7 @@ export function WorkspacesView({
             }),
             React.createElement(StatCard, {
                 title: "Tenancy Model",
-                value: "Single-user",
-                subtitle: "Workspaces, not Projects"
+                value: "Single-user"
             })
         ),
         React.createElement(

@@ -3,7 +3,7 @@ import React from "react";
 import { LoadingSpinner } from "../../components/status/LoadingSpinner.ts";
 import { NOT_OBSERVED_VALUE } from "../../components/status/StatusBadge.ts";
 import { MUTED_META_CLASS, NUMERIC_VALUE_CLASS } from "../../components/ui/text-classes.ts";
-import type { UsageWorkspaceRequestSource } from "../usage/usage-api.ts";
+import type { UsageWorkspaceRequestSource } from "../usage/usage-contract.ts";
 
 /**
 What the Usage telemetry says about one workspace's logical requests.

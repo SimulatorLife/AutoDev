@@ -35,7 +35,7 @@ import {
     startAttemptSpan,
     startLogicalRequestSpan
 } from "../router/telemetry.ts";
-import { workspaceTelemetryKey } from "../telemetry/workspace-identity.ts";
+import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
 import { AcpPinLedgerPublisher, acpPinsFile } from "./pin-ledger.ts";
 
 const MAX_BODY_BYTES = 1_048_576;

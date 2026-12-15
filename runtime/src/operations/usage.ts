@@ -13,8 +13,8 @@ import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 
 const DEFAULT_OPENLIT_USAGE_BASE_URL = "http://127.0.0.1:3000";
-const USAGE_TELEMETRY_TTL_MS = 300_000;
-const DATE_ONLY_PATTERN = /^\\d{4}-\\d{2}-\\d{2}$/u;
+const DEFAULT_USAGE_TELEMETRY_TTL_MS = 300_000;
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
 const USAGE_RANGES = ["24H", "7D", "1M", "3M", "CUSTOM", "ACTIVE_SESSIONS"] as const;
 const USAGE_SCOPES = [
@@ -49,42 +49,50 @@ type CachedUsageTelemetry = {
 const usageFilterValuesSchema = z.array(z.string().max(256)).max(32).default([]);
 const usageDateInputSchema = z.string().max(64).optional();
 
-export const usageOperationOptionsSchema = z
-    .strictObject({
-        scope: z.enum(USAGE_SCOPES).describe("The Usage view or scoped read to return."),
-        range: z.enum(USAGE_RANGES).catch("24H").default("24H").describe("Historical window for the dashboard snapshot."),
-        workspace: usageFilterValuesSchema.describe("Workspace filter values; repeat the option to select several."),
-        provider: usageFilterValuesSchema.describe("Provider filter values; repeat the option to select several."),
-        model: usageFilterValuesSchema.describe("Model filter values; repeat the option to select several."),
-        agent: usageFilterValuesSchema.describe("Agent filter values; repeat the option to select several."),
-        skill: usageFilterValuesSchema.describe("Skill filter values; repeat the option to select several."),
-        startDate: usageDateInputSchema.describe("Inclusive custom-range start date in YYYY-MM-DD form."),
-        endDate: usageDateInputSchema.describe("Inclusive custom-range end date in YYYY-MM-DD form."),
-        waitForResult: z.boolean().default(true).describe("Wait for a cache miss to finish; set false to read the current snapshot without waiting.")
-    })
-    .superRefine((options, context) => {
-        if (options.scope === "provider-usage") {
-            const provider = options.provider[0];
-            if (options.provider.length !== 1 || provider === undefined || !PROVIDER_ID_PATTERN.test(provider)) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["provider"],
-                    message: "A provider scope must name exactly one valid provider id."
-                });
-            }
-        }
-        if (options.scope === "tool-usage") {
-            for (const [name, value] of [["startDate", options.startDate], ["endDate", options.endDate]] as const) {
-                if (value !== undefined && value !== "" && !DATE_ONLY_PATTERN.test(value)) {
+export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolicy(
+    z
+        .strictObject({
+            scope: z.enum(USAGE_SCOPES).describe("The Usage view or scoped read to return."),
+            range: z.enum(USAGE_RANGES).catch("24H").default("24H").describe("Historical window for the dashboard snapshot; missing or invalid values default to 24H."),
+            workspace: usageFilterValuesSchema.describe("Workspace filter values; repeat the option to select several."),
+            provider: usageFilterValuesSchema.describe("Provider filter values; repeat the option to select several."),
+            model: usageFilterValuesSchema.describe("Model filter values; repeat the option to select several."),
+            agent: usageFilterValuesSchema.describe("Agent filter values; repeat the option to select several."),
+            skill: usageFilterValuesSchema.describe("Skill filter values; repeat the option to select several."),
+            startDate: usageDateInputSchema.describe("Inclusive custom-range start date in YYYY-MM-DD form."),
+            endDate: usageDateInputSchema.describe("Inclusive custom-range end date in YYYY-MM-DD form."),
+            waitForResult: z.boolean().default(true).describe("Wait for a cache miss to finish; set false to read the current snapshot without waiting.")
+        })
+        .superRefine((options, context) => {
+            if (options.scope === "provider-usage") {
+                const provider = options.provider[0];
+                if (
+                    options.provider.length !== 1 ||
+                    provider === undefined ||
+                    provider.length > 128 ||
+                    !PROVIDER_ID_PATTERN.test(provider)
+                ) {
                     context.addIssue({
                         code: "custom",
-                        path: [name],
-                        message: "A tool Usage window must use YYYY-MM-DD dates."
+                        path: ["provider"],
+                        message: "A provider scope must name exactly one valid provider id."
                     });
                 }
             }
-        }
-    });
+            if (options.scope === "tool-usage") {
+                for (const [name, value] of [["startDate", options.startDate], ["endDate", options.endDate]] as const) {
+                    if (value !== undefined && value !== "" && !DATE_ONLY_PATTERN.test(value)) {
+                        context.addIssue({
+                            code: "custom",
+                            path: [name],
+                            message: "A tool Usage window must use YYYY-MM-DD dates."
+                        });
+                    }
+                }
+            }
+        }),
+    { readOnly: true }
+);
 
 const usageFailureFieldsSchema = {
     failureTitle: z.string(),
@@ -196,7 +204,7 @@ export const usageOperationResponseSchema = z.union([
 export type UsageOperationOptions = z.infer<typeof usageOperationOptionsSchema>;
 export type UsageOperationResponse = z.infer<typeof usageOperationResponseSchema>;
 
-export const USAGE_TELEMETRY_TTL_MS = USAGE_TELEMETRY_TTL_MS;
+export const USAGE_TELEMETRY_TTL_MS = DEFAULT_USAGE_TELEMETRY_TTL_MS;
 
 export function usageTelemetryCacheKey(selection: UsageFilterSelection): string {
     const values: Record<string, readonly string[]> = {};
@@ -214,15 +222,23 @@ export function usageTelemetryCacheKey(selection: UsageFilterSelection): string 
 
 export class UsageTelemetryReader {
     private readonly cache = new Map<string, CachedUsageTelemetry>();
-    private readonly inFlight = new Map<string, Promise<UsageTelemetrySnapshot>>();
+    private readonly inFlight = new Map<string, InFlightUsageTelemetryRead>();
+    private readonly load: (selection: UsageFilterSelection, signal: AbortSignal) => Promise<UsageLoadResult>;
+    private readonly now: () => number;
+    private readonly ttlMs: number;
 
     constructor(
-        private readonly load: (selection: UsageFilterSelection) => Promise<UsageLoadResult>,
-        private readonly now: () => number = Date.now,
-        private readonly ttlMs = USAGE_TELEMETRY_TTL_MS
-    ) {}
+        load: (selection: UsageFilterSelection, signal: AbortSignal) => Promise<UsageLoadResult>,
+        now: () => number = Date.now,
+        ttlMs = DEFAULT_USAGE_TELEMETRY_TTL_MS
+    ) {
+        this.load = load;
+        this.now = now;
+        this.ttlMs = ttlMs;
+    }
 
-    read(selection: UsageFilterSelection, forceRefresh = false): Promise<UsageTelemetrySnapshot> {
+    read(selection: UsageFilterSelection, forceRefresh = false, signal?: AbortSignal): Promise<UsageTelemetrySnapshot> {
+        if (signal?.aborted) return Promise.reject(abortError(signal));
         const key = usageTelemetryCacheKey(selection);
         if (!forceRefresh) {
             const cached = this.cache.get(key);
@@ -233,26 +249,35 @@ export class UsageTelemetryReader {
                 this.cache.delete(key);
             }
         }
-        const inFlight = this.inFlight.get(key);
-        if (inFlight !== undefined) return inFlight;
 
-        const read = (async (): Promise<UsageTelemetrySnapshot> => {
-            try {
-                const result = await this.load(selection);
-                this.inFlight.delete(key);
-                const completedAt = this.now();
-                const observedAt = new Date(completedAt).toISOString();
-                if (result.kind === "ok") {
-                    this.cache.set(key, { result, observedAt, expiresAt: completedAt + this.ttlMs });
-                }
-                return { result, observedAt };
-            } catch (error) {
-                this.inFlight.delete(key);
-                throw error;
-            }
-        })();
-        this.inFlight.set(key, read);
-        return read;
+        let shared = this.inFlight.get(key);
+        if (shared === undefined) {
+            const controller = new AbortController();
+            const nextShared: InFlightUsageTelemetryRead = {
+                key,
+                controller,
+                promise: Promise.resolve({ result: { kind: "not-configured" }, observedAt: "" }),
+                waiters: 0,
+                settled: false
+            };
+            nextShared.promise = Promise.resolve()
+                .then(async () => {
+                    const result = await this.load(selection, controller.signal);
+                    const completedAt = this.now();
+                    const observedAt = new Date(completedAt).toISOString();
+                    if (result.kind === "ok") {
+                        this.cache.set(key, { result, observedAt, expiresAt: completedAt + this.ttlMs });
+                    }
+                    return { result, observedAt };
+                })
+                .finally(() => {
+                    nextShared.settled = true;
+                    if (this.inFlight.get(key) === nextShared) this.inFlight.delete(key);
+                });
+            this.inFlight.set(key, nextShared);
+            shared = nextShared;
+        }
+        return this.waitFor(shared, signal);
     }
 
     peek(selection: UsageFilterSelection): { readonly data: UsageSnapshot; readonly observedAt: string } | null {
@@ -266,8 +291,51 @@ export class UsageTelemetryReader {
 
     clear(): void {
         this.cache.clear();
+        for (const shared of this.inFlight.values()) shared.controller.abort();
         this.inFlight.clear();
     }
+
+    private waitFor(shared: InFlightUsageTelemetryRead, signal?: AbortSignal): Promise<UsageTelemetrySnapshot> {
+        shared.waiters += 1;
+        return new Promise((resolve, reject) => {
+            let complete = false;
+            const finish = (callback: () => void): void => {
+                if (complete) return;
+                complete = true;
+                signal?.removeEventListener("abort", onAbort);
+                shared.waiters -= 1;
+                if (shared.waiters === 0 && !shared.settled) {
+                    if (this.inFlight.get(shared.key) === shared) this.inFlight.delete(shared.key);
+                    shared.controller.abort();
+                }
+                callback();
+            };
+            const onAbort = (): void => finish(() => reject(abortError(signal)));
+            if (signal !== undefined) {
+                if (signal.aborted) {
+                    onAbort();
+                    return;
+                }
+                signal.addEventListener("abort", onAbort, { once: true });
+            }
+            shared.promise.then(
+                (snapshot) => finish(() => resolve(snapshot)),
+                (error: unknown) => finish(() => reject(error))
+            );
+        });
+    }
+}
+
+type InFlightUsageTelemetryRead = {
+    readonly key: string;
+    readonly controller: AbortController;
+    promise: Promise<UsageTelemetrySnapshot>;
+    waiters: number;
+    settled: boolean;
+};
+
+function abortError(signal?: AbortSignal): unknown {
+    return signal?.reason ?? Object.assign(new Error("The Usage read was cancelled."), { name: "AbortError" });
 }
 
 function calendarDate(now: Date, daysBefore: number): string {
@@ -313,65 +381,82 @@ function usageFailure(
     switch (result.kind) {
         case "not-configured":
             return {
-                title: "Usage telemetry credential is not configured",
-                code: "autodev_usage_credentials_disabled",
-                message: "Set AUTODEV_OPENLIT_USAGE_TOKEN in the Next.js server environment to read telemetry.",
-                hint: "The Usage token is server-only and is never sent to the browser.",
+                failureTitle: "Usage telemetry credential is not configured",
+                failureCode: "autodev_usage_credentials_disabled",
+                failureMessage: "Set AUTODEV_OPENLIT_USAGE_TOKEN in the Runtime environment or provide it through the Runtime secret file to read telemetry.",
+                failureHint: "The Usage token stays server-side and is never part of operation inputs, outputs, or logs.",
                 httpStatus: null
             };
         case "unreachable":
             return {
-                title: "Usage telemetry service could not be reached",
-                code: "autodev_openlit_usage_unreachable",
-                message: "The Console could not connect to the configured OpenLIT Usage endpoint.",
-                hint: "Check that OpenLIT is running and AUTODEV_OPENLIT_USAGE_URL points to its HTTP service. No sample telemetry is substituted.",
+                failureTitle: "Usage telemetry service could not be reached",
+                failureCode: "autodev_openlit_usage_unreachable",
+                failureMessage: "The Runtime could not connect to the configured OpenLIT Usage endpoint.",
+                failureHint: "Check that OpenLIT is running and AUTODEV_OPENLIT_USAGE_URL points to its HTTP service. No sample telemetry is substituted.",
                 httpStatus: null
             };
         case "invalid-response":
             return {
-                title: "Usage telemetry response was invalid",
-                code: "autodev_openlit_usage_invalid_response",
-                message: "OpenLIT returned data that does not match the validated AutoDev Usage response schema.",
-                hint: "Confirm OpenLIT serves the required AutoDev Usage v6 contract. After an upgrade, rebuild and restart the managed Console; metric panels stay hidden until validation succeeds.",
+                failureTitle: "Usage telemetry response was invalid",
+                failureCode: "autodev_openlit_usage_invalid_response",
+                failureMessage: "OpenLIT returned data that does not match the validated AutoDev Usage response schema.",
+                failureHint: "Confirm OpenLIT serves the required AutoDev Usage v6 contract. After an upgrade, rebuild and restart the managed Runtime; metric panels stay hidden until validation succeeds.",
                 httpStatus: null
             };
         case "unauthorized":
             return {
-                title: "Usage telemetry service rejected the server credential",
-                code: "autodev_openlit_usage_unauthorized",
-                message: `The Usage endpoint returned HTTP ${result.status}.`,
-                hint: "Verify the dedicated server-side Usage credential; it is never sent to the browser.",
+                failureTitle: "Usage telemetry service rejected the server credential",
+                failureCode: "autodev_openlit_usage_unauthorized",
+                failureMessage: `The Usage endpoint returned HTTP ${result.status}.`,
+                failureHint: "Verify the dedicated server-side Usage credential; it is never sent to the browser.",
                 httpStatus: result.status
             };
         case "http-error":
             return {
-                title: "Usage query failed",
-                code: `autodev_openlit_usage_http_${result.status}`,
-                message: `The Usage endpoint returned HTTP ${result.status}.`,
-                hint: "Check the OpenLIT Usage endpoint status and keep telemetry unavailable until the read succeeds.",
+                failureTitle: "Usage query failed",
+                failureCode: `autodev_openlit_usage_http_${result.status}`,
+                failureMessage: `The Usage endpoint returned HTTP ${result.status}.`,
+                failureHint: "Check the OpenLIT Usage endpoint status and keep telemetry unavailable until the read succeeds.",
                 httpStatus: result.status
             };
         default:
             return {
-                title: "Usage query failed",
-                code: "autodev_openlit_usage_unknown_failure",
-                message: "The Usage read failed for a reason the Console does not recognise.",
-                hint: "Check that the Console and the OpenLIT Usage service run the documented contract, then retry the read.",
+                failureTitle: "Usage query failed",
+                failureCode: "autodev_openlit_usage_unknown_failure",
+                failureMessage: "The Usage read failed for a reason the Runtime does not recognise.",
+                failureHint: "Check that the Runtime and the OpenLIT Usage service run the documented contract, then retry the read.",
                 httpStatus: null
             };
     }
 }
 
+const usageReadersByEnvironment = new WeakMap<NodeJS.ProcessEnv, WeakMap<() => number, UsageTelemetryReader>>();
+
 function createUsageTelemetryReader(environment: NodeJS.ProcessEnv, now: () => number): UsageTelemetryReader {
-    return new UsageTelemetryReader(async (selection) => {
+    return new UsageTelemetryReader(async (selection, signal) => {
         const serviceToken = readRuntimeSecret("AUTODEV_OPENLIT_USAGE_TOKEN", environment)?.trim();
         if (!serviceToken) return { kind: "not-configured" };
         const baseUrl = environment.AUTODEV_OPENLIT_USAGE_URL?.trim() || DEFAULT_OPENLIT_USAGE_BASE_URL;
         const runtimeSignals = readControlApiRuntimeStatus(now()).telemetry ?? null;
         return new OpenLITUsageClient({ baseUrl, serviceToken }).query(selection, {
+            signal,
             observationSignals: runtimeSignals
         });
     }, now);
+}
+
+function usageTelemetryReaderFor(environment: NodeJS.ProcessEnv, now: () => number): UsageTelemetryReader {
+    let readersByClock = usageReadersByEnvironment.get(environment);
+    if (readersByClock === undefined) {
+        readersByClock = new WeakMap();
+        usageReadersByEnvironment.set(environment, readersByClock);
+    }
+    let reader = readersByClock.get(now);
+    if (reader === undefined) {
+        reader = createUsageTelemetryReader(environment, now);
+        readersByClock.set(now, reader);
+    }
+    return reader;
 }
 
 function operationResponse(
@@ -393,7 +478,7 @@ function operationResponse(
         return {
             schema: USAGE_API_SCHEMA,
             scope: options.scope,
-            source: breakdown === null ? { kind: "not-observed" } : { kind: "observed", breakdown }
+            source: breakdown === null ? { kind: "not-observed" } : { kind: "observed", breakdown: { rows: [...breakdown.rows], partial: breakdown.partial } }
         };
     }
     if (options.scope === "provider-usage") {
@@ -410,8 +495,8 @@ function operationResponse(
             provider,
             source: {
                 kind: "available",
-                attemptsByProvider: result.data.metrics.attemptsByProvider,
-                attemptErrorsByProvider: result.data.metrics.attemptErrorsByProvider
+                attemptsByProvider: result.data.metrics.attemptsByProvider === null ? null : [...result.data.metrics.attemptsByProvider],
+                attemptErrorsByProvider: result.data.metrics.attemptErrorsByProvider === null ? null : [...result.data.metrics.attemptErrorsByProvider]
             }
         };
     }
@@ -425,9 +510,9 @@ function operationResponse(
             scope: options.scope,
             source: {
                 kind: "available",
-                callsByServerAndTool: result.data.metrics.mcpToolCallsByServerAndTool,
+                callsByServerAndTool: result.data.metrics.mcpToolCallsByServerAndTool === null ? null : [...result.data.metrics.mcpToolCallsByServerAndTool],
                 callsPartial: result.data.metrics.mcpToolCallsByServerAndToolPartial,
-                errorsByServerAndTool: result.data.metrics.mcpToolErrorsByServerAndTool,
+                errorsByServerAndTool: result.data.metrics.mcpToolErrorsByServerAndTool === null ? null : [...result.data.metrics.mcpToolErrorsByServerAndTool],
                 errorsPartial: result.data.metrics.mcpToolErrorsByServerAndToolPartial
             }
         };
@@ -446,25 +531,40 @@ function activeSessionsRefreshResponse(now: number): UsageOperationResponse {
             scope: "active-sessions-refresh",
             status: "error",
             observedAt,
-            title: "Live session state could not be read",
-            code: "autodev_control_api_runtime_unavailable",
-            message: "The AutoDev Runtime could not read its live session state.",
-            hint: null,
+            failureTitle: "Live session state could not be read",
+            failureCode: "autodev_control_api_runtime_unavailable",
+            failureMessage: "The AutoDev Runtime could not read its live session state.",
+            failureHint: null,
             httpStatus: null
         };
     }
 }
 
-export function createUsageOperationCli(options: {
+export type UsageOperationDefinition = {
+    readonly description: string;
+    readonly options: typeof usageOperationOptionsSchema;
+    readonly output: typeof usageOperationResponseSchema;
+    readonly mcp: {
+        readonly title: string;
+        readonly annotations: typeof READ_ONLY_MCP_ANNOTATIONS;
+    };
+    readonly run: (context: {
+        readonly options: UsageOperationOptions;
+        readonly request?: Request | undefined;
+        readonly mcp?: { readonly signal?: AbortSignal | undefined } | undefined;
+    }) => Promise<UsageOperationResponse>;
+};
+
+export function createUsageOperationDefinition(options: {
     readonly environment?: NodeJS.ProcessEnv;
     readonly now?: () => number;
     readonly reader?: UsageTelemetryReader;
-} = {}) {
+} = {}): UsageOperationDefinition {
     const environment = options.environment ?? process.env;
     const now = options.now ?? Date.now;
-    const reader = options.reader ?? createUsageTelemetryReader(environment, now);
+    const reader = options.reader ?? usageTelemetryReaderFor(environment, now);
 
-    return Cli.create("get-usage", {
+    return {
         description: "Read the canonical AutoDev Usage telemetry snapshot or one scoped Usage view.",
         options: usageOperationOptionsSchema,
         output: usageOperationResponseSchema,
@@ -472,7 +572,7 @@ export function createUsageOperationCli(options: {
             title: "Get AutoDev Usage",
             annotations: READ_ONLY_MCP_ANNOTATIONS
         },
-        run: async ({ options: input }) => {
+        run: async ({ options: input, request, mcp }) => {
             if (input.scope === "active-sessions-refresh") return activeSessionsRefreshResponse(now());
             const selection = selectionForScope(input, new Date(now()));
             if (input.scope === "snapshot" && !input.waitForResult) {
@@ -481,8 +581,12 @@ export function createUsageOperationCli(options: {
                     ? { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "pending", observedAt: new Date(now()).toISOString() }
                     : { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "ok", observedAt: cached.observedAt, data: cached.data };
             }
-            const snapshot = await reader.read(selection, input.scope === "dashboard-refresh");
+            const snapshot = await reader.read(
+                selection,
+                input.scope === "dashboard-refresh",
+                request?.signal ?? mcp?.signal
+            );
             return operationResponse(input, snapshot);
         }
-    });
+    };
 }

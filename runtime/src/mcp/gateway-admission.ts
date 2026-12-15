@@ -27,7 +27,7 @@ import { roleContract } from "../shared/execution-contract.ts";
 import { localAdmissionPaths, mcpGatewayDirectory, readLocalAdmission, readLocalAdmissionKey } from "../shared/local-admission.ts";
 import { assertPrivateDirectory, ensurePrivateDirectory, privateRead } from "../shared/private-service-files.ts";
 import { MCP_FILESYSTEM_READ_ONLY_ENV, MCP_SERVER_AUTODEV, MCP_SERVER_XACPX } from "../shared/tool-names.ts";
-import { workspaceTelemetryKey } from "../telemetry/workspace-identity.ts";
+import { workspaceTelemetryKey } from "../telemetry/otel-resource-context.ts";
 import { readXacpxCoordinatorCheckpoint, xacpxCoordinatorJournalDirectory } from "../xacpx/coordinator-journal.ts";
 import type { GatewayAdmission } from "./chatgpt-backend-pool.ts";
 import { createBrowserEnrollmentStore } from "./chatgpt-browser-enrollments.ts";

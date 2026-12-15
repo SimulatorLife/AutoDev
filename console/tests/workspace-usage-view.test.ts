@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import type { UsageWorkspaceRequestBreakdown } from "@simulatorlife/autodev-core";
+import { USAGE_API_SCHEMA } from "@simulatorlife/autodev-core";
+import type { UsageWorkspaceRequestSource } from "../src/features/usage/usage-contract.ts";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { USAGE_API_SCHEMA } from "../src/features/usage/usage-api.ts";
 import { type WorkspaceRequestLookup, workspaceRequestLookup, workspaceRequestValue } from "../src/features/workspaces/workspace-usage.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
 import { workspaceRequestReadings } from "../src/features/workspaces/WorkspaceRequestTelemetry.ts";
@@ -15,7 +15,9 @@ import { WorkspacesView } from "../src/features/workspaces/WorkspacesView.ts";
 const WORKSPACE_ID = "SimulatorLife/FixtureGame";
 const OTHER_WORKSPACE_ID = "SimulatorLife/OtherGame";
 
-function breakdown(rows: UsageWorkspaceRequestBreakdown["rows"], isPartial = false): UsageWorkspaceRequestBreakdown {
+type ObservedWorkspaceRequestBreakdown = Extract<UsageWorkspaceRequestSource, { readonly kind: "observed" }>["breakdown"];
+
+function breakdown(rows: ObservedWorkspaceRequestBreakdown["rows"], isPartial = false): ObservedWorkspaceRequestBreakdown {
     return { rows, partial: isPartial };
 }
 

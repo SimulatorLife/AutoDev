@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { parseUsageApiPayload, type UsageApiPayload, type UsageApiScope, usageApiUrl } from "./usage-api.ts";
+import { type UsageScopedPanelResponse, type UsageOperationQuery, usageApiUrl } from "./usage-contract.ts";
 
 /**
 What the browser knows about a scoped telemetry read.
@@ -15,7 +15,9 @@ because a telemetry panel that has not been told anything yet is not a
 panel that has been told there was nothing.
 */
 export type UsageTelemetryState =
-    { readonly status: "pending" } | { readonly status: "ready"; readonly payload: UsageApiPayload } | { readonly status: "unavailable" };
+    | { readonly status: "pending" }
+    | { readonly status: "ready"; readonly payload: UsageScopedPanelResponse }
+    | { readonly status: "unavailable" };
 
 /**
 Read one scoped Usage telemetry answer.
@@ -30,8 +32,8 @@ A read that fails -- a refused request, a body the Console cannot read, a
 connection that died -- is reported as unavailable. It is never reported
 as an empty answer, because an empty answer is a measurement.
 */
-export function useUsageTelemetry(scope: UsageApiScope, parameters: Readonly<Record<string, string>> = {}): UsageTelemetryState {
-    const url = usageApiUrl(scope, parameters);
+export function useUsageTelemetry(query: UsageOperationQuery): UsageTelemetryState {
+    const url = usageApiUrl(query);
     const [state, setState] = useState<UsageTelemetryState>({
         status: "pending"
     });
@@ -48,9 +50,9 @@ export function useUsageTelemetry(scope: UsageApiScope, parameters: Readonly<Rec
                     if (!isCancelled) setState({ status: "unavailable" });
                     return;
                 }
-                const payload = parseUsageApiPayload(await response.json());
+                const payload = (await response.json()) as UsageScopedPanelResponse;
                 if (isCancelled) return;
-                setState(payload === null ? { status: "unavailable" } : { status: "ready", payload });
+                setState({ status: "ready", payload });
             } catch {
                 // The read failed in transport, or the panel was unmounted before it
                 // answered. Either way there is no answer to render, and an answer

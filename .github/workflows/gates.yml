@@ -176,6 +176,7 @@ jobs:
                   tests/playtesting-operation-definitions.test.ts
                   tests/control-api-operations.test.ts
                   tests/host-admin-operation-parity.test.ts
+                  tests/usage-operation.test.ts
                   tests/control-api-permission-policy.test.ts
                   tests/control-api-workspace-mutation.test.ts
                   tests/control-api-mcp-tools.test.ts
@@ -297,6 +298,7 @@ jobs:
                   tests/playtesting-operation-definitions.test.ts
                   tests/control-api-operations.test.ts
                   tests/host-admin-operation-parity.test.ts
+                  tests/usage-operation.test.ts
                   tests/control-api-permission-policy.test.ts
                   tests/control-api-workspace-mutation.test.ts
                   tests/control-api-mcp-tools.test.ts
@@ -414,6 +416,7 @@ jobs:
                   tests/control-api-diagnostics.test.ts
                   tests/control-api-operations.test.ts
                   tests/host-admin-operation-parity.test.ts
+                  tests/usage-operation.test.ts
                   tests/control-api-mcp-tools.test.ts
                   tests/model-enablement-operation.test.ts
                   tests/chatgpt-tunnel-operations.test.ts

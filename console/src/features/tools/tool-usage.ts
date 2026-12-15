@@ -1,8 +1,9 @@
 import type { ToolCatalogItem, ToolUsageEvidence } from "@simulatorlife/autodev-core";
 
-import type { UsageToolCallSource } from "../usage/usage-api.ts";
+import type { UsageScopedPanelResponse } from "../usage/usage-contract.ts";
 
-type AvailableToolUsageSource = Extract<UsageToolCallSource, { readonly kind: "available" }>;
+type ToolUsageSource = Extract<UsageScopedPanelResponse, { readonly scope: "tool-usage" }>["source"];
+type AvailableToolUsageSource = Extract<ToolUsageSource, { readonly kind: "available" }>;
 
 /**
 Resolve use, failure, and latency evidence through the exact backend identity

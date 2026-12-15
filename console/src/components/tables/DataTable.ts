@@ -188,18 +188,6 @@ plus its cell padding.
 */
 const DEFAULT_COLUMN_WEIGHT = 100;
 
-/**
-Minimum width for the table, derived from the weights this table declares.
-
-The shared Console contract treats declared widths as a content budget, not
-a preference: when the viewport is narrower than that budget, the table
-keeps its column proportions and its wrapper scrolls. Capping the sum made
-controls and values spill across their own cells before scrolling began.
-*/
-function tableMinWidthPx<T extends RowData>(columns: readonly Column<DataTableFeatures, T, unknown>[]): number {
-    return columns.reduce((sum, column) => sum + columnWeight(column.columnDef.meta), 0);
-}
-
 function cellClassName(meta: LayoutMeta): string {
     const align = meta?.align ?? "prose";
     // `tokens` and `prose` both wrap; they differ in what they are for, not in
@@ -293,14 +281,39 @@ So the text is read out of the node tree instead of requiring the caller to
 hand over a string. Flattening is what makes the rule true for every cell
 rather than for the cells that happened to be simple.
 */
-function truncatingCellTitle(meta: LayoutMeta, content: React.ReactNode): string | undefined {
-    // A wrapping cell is not truncated, so a title would be claiming something
-    // false about a value that is fully visible. An empty cell needs no title
-    // either: `title=""` is a tooltip with nothing in it. Both collapse to the
-    // same "no title" answer.
-    const isTruncates = (meta?.align ?? "prose") === "truncate";
-    const text = isTruncates ? nodeText(content).replaceAll(/\s+/g, " ").trim() : "";
-    return text === "" ? undefined : text;
+/**
+Check whether normalized hover text needs whitespace collapsing or trimming so
+already-clean single-line strings skip regex replacement in the cell loop.
+*/
+const COLLAPSIBLE_WHITESPACE_PATTERN = /^\s|\s$|\s{2}|[\r\n\t]/;
+
+/**
+The hover text for a truncating cell.
+
+`truncate` is `white-space: nowrap` plus `overflow: hidden`, so a cell that
+cannot fit its value shows the first few characters and nothing else. Every
+such cell therefore has to keep the whole value somewhere, and for a long time
+this only happened when the cell's content was a plain string. Everything else
+was assumed to carry its own recovery -- on the reasoning that a chip titles
+itself and a link holds the value in its destination.
+
+Measured against the live router, that assumption was false for the majority of
+the cells it covered, because most cells are not a chip and not a link. A
+column of plain `<span>`s (the GitHub cron schedule, cut to "No schedule
+trig…"), a column of `<div>` chip rows (GitHub trigger events, cut after the
+first chip), and a column of styled `<a>`s (/tools EDIT, cut to "Provider rol…")
+all had no title anywhere and no href that carried what was hidden. The
+ellipsis was the only copy.
+
+So the text is read out of the node tree instead of requiring the caller to
+hand over a string. Flattening is what makes the rule true for every cell
+rather than for the cells that happened to be simple.
+*/
+function truncatingCellTitleFromNode(content: React.ReactNode): string | undefined {
+    // Empty cells collapse to "no title" because `title=""` is a tooltip with nothing in it.
+    const raw = nodeText(content);
+    const normalized = raw !== "" && COLLAPSIBLE_WHITESPACE_PATTERN.test(raw) ? raw.replaceAll(/\s+/g, " ").trim() : raw;
+    return normalized === "" ? undefined : normalized;
 }
 
 /**
@@ -323,7 +336,16 @@ and `Chip` use for it, and a general prop scan would eventually pick up a
 function nodeText(node: React.ReactNode): string {
     if (typeof node === "string") return node;
     if (typeof node === "number") return String(node);
-    if (Array.isArray(node)) return node.map(nodeText).join(" ");
+    if (Array.isArray(node)) {
+        let joined = "";
+        for (const item of node) {
+            const text = nodeText(item);
+            if (text !== "") {
+                joined = joined === "" ? text : `${joined} ${text}`;
+            }
+        }
+        return joined;
+    }
     if (React.isValidElement(node)) {
         const properties = node.props as {
             children?: React.ReactNode;
@@ -336,21 +358,88 @@ function nodeText(node: React.ReactNode): string {
     return "";
 }
 
+interface ColumnRenderSpec<T extends RowData> {
+    readonly id: string;
+    readonly widthStyle: { readonly width: string };
+    readonly headerText: string;
+    readonly headerHelp: string | undefined;
+    readonly isRowHeader: boolean;
+    readonly cellTag: "th" | "td";
+    readonly cellClassName: string;
+    readonly clampClassName: string | null;
+    readonly isTruncated: boolean;
+    readonly cellTitle: ((row: T) => string | undefined) | undefined;
+    readonly cellTemplate: Column<DataTableFeatures, T, unknown>["columnDef"]["cell"];
+    readonly isFunctionCell: boolean;
+}
+
 /**
-Resolve every column to a percentage of the table width. Percentages keep
-their declared ratios as the table fills wider containers; below the sum of
-those weights, the wrapper scrolls instead of shrinking columns under their
-authored content budget.
+Resolve every column's percentage width, header metadata, and body cell layout
+once per render so the cell loop performs O(1) array lookups without repeating
+class, width, or metadata computation per cell. Minimum width is the sum of
+those weights, so the wrapper scrolls instead of shrinking columns below budget.
 */
-function columnWidths<T extends RowData>(columns: readonly Column<DataTableFeatures, T, unknown>[]): string[] {
-    const weights = columns.map((column) => columnWeight(column.columnDef.meta));
-    const total = weights.reduce((sum, weight) => sum + weight, 0);
+function resolveColumnRenderSpecs<T extends RowData>(
+    columns: readonly Column<DataTableFeatures, T, unknown>[]
+): {
+    readonly specs: readonly ColumnRenderSpec<T>[];
+    readonly minWidthPx: number;
+} {
+    const count = columns.length;
+    const weights: number[] = [];
+    let totalWeight = 0;
+
+    for (const column of columns) {
+        const weight = columnWeight(column.columnDef.meta);
+        weights.push(weight);
+        totalWeight += weight;
+    }
+
     // Rounded so the emitted markup stays readable and stable; the last column
     // absorbs the rounding remainder so the shares still total 100%.
-    const rounded = weights.map((weight) => Math.round((weight / total) * 10_000) / 100);
-    const last = rounded.length - 1;
-    rounded[last] = Math.round((100 - rounded.slice(0, last).reduce((sum, value) => sum + value, 0)) * 100) / 100;
-    return rounded.map((value) => `${value}%`);
+    const specs: ColumnRenderSpec<T>[] = [];
+    let precedingPercentageSum = 0;
+
+    for (const [index, column] of columns.entries()) {
+        const meta = column.columnDef.meta;
+        const headerText = headerLabel(column);
+        const weight = weights[index]!;
+        const rawScaledPercentage = index === count - 1 ? (100 - precedingPercentageSum) * 100 : (weight / totalWeight) * 10_000;
+        const percentage = Math.round(rawScaledPercentage) / 100;
+        precedingPercentageSum += percentage;
+
+        const isRowHeader = meta?.rowHeader === true;
+        const clamp = proseClampClass(meta);
+        const template = column.columnDef.cell;
+
+        specs.push({
+            id: column.id,
+            widthStyle: { width: `${percentage}%` },
+            headerText,
+            headerHelp: meta?.headerHelp,
+            isRowHeader,
+            cellTag: isRowHeader ? "th" : "td",
+            cellClassName: `px-4 py-3 align-top ${cellClassName(meta)}${isRowHeader ? " font-medium" : ""}`,
+            clampClassName: clamp === null ? null : `${clamp} p-1.5 -m-1.5`,
+            isTruncated: (meta?.align ?? "prose") === "truncate",
+            cellTitle: meta?.cellTitle,
+            cellTemplate: template,
+            isFunctionCell: typeof template === "function"
+        });
+    }
+
+    return { specs, minWidthPx: totalWeight };
+}
+
+function buildBodyCellProperties<T extends RowData>(key: string, spec: ColumnRenderSpec<T>, title: string | undefined) {
+    if (spec.isRowHeader) {
+        return title === undefined
+            ? { key, scope: "row" as const, className: spec.cellClassName, style: spec.widthStyle }
+            : { key, scope: "row" as const, className: spec.cellClassName, style: spec.widthStyle, title };
+    }
+    return title === undefined
+        ? { key, className: spec.cellClassName, style: spec.widthStyle }
+        : { key, className: spec.cellClassName, style: spec.widthStyle, title };
 }
 
 /**
@@ -387,9 +476,13 @@ the shared table always evaluated a cell. Cells are plain functions of their
 row, never components with state, so nothing is lost by resolving them
 eagerly. Every other template (a string) goes through `flexRender`.
 */
-function cellContent<T extends RowData>(cell: Cell<DataTableFeatures, T, unknown>): React.ReactNode {
-    const template = cell.column.columnDef.cell;
-    return presentValue(typeof template === "function" ? (template(cell.getContext()) as React.ReactNode) : flexRender(template, cell.getContext()));
+function cellContent<T extends RowData>(cell: Cell<DataTableFeatures, T, unknown>, spec: ColumnRenderSpec<T>): React.ReactNode {
+    const context = cell.getContext();
+    return presentValue(
+        spec.isFunctionCell
+            ? (spec.cellTemplate as (cellContext: typeof context) => React.ReactNode)(context)
+            : flexRender(spec.cellTemplate, context)
+    );
 }
 
 /**
@@ -415,7 +508,11 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
 
     const table = buildTable(data, columns, keyExtractor);
     const leafColumns = table.getAllLeafColumns();
-    const widths = new Map(columnWidths(leafColumns).map((width, index) => [leafColumns[index]!.id, width]));
+    const { specs, minWidthPx } = resolveColumnRenderSpecs(leafColumns);
+    const specById = new Map<string, ColumnRenderSpec<T>>();
+    for (const spec of specs) {
+        specById.set(spec.id, spec);
+    }
 
     const tableRegionProperties = {
         className: "overflow-x-auto rounded-lg border border-border bg-surface/50 shadow",
@@ -428,7 +525,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
         // and named, so the arrow keys scroll it and a screen reader says which
         // table it is.
         role: "region",
-        "aria-label": label ?? leafColumns.map(headerLabel).join(", "),
+        "aria-label": label ?? specs.map((spec) => spec.headerText).join(", "),
         tabIndex: 0
     };
     const tableElement = React.createElement(
@@ -439,7 +536,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
             // scrolls when the viewport cannot provide the full content budget.
             className: "w-full table-fixed divide-y divide-border text-left text-sm",
             style: {
-                minWidth: `${tableMinWidthPx(leafColumns)}px`
+                minWidth: `${minWidthPx}px`
             }
         },
         React.createElement(
@@ -451,8 +548,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
                     { key: headerGroup.id },
                     headerGroup.headers.map((header) => {
                         const col = header.column;
-                        const meta = col.columnDef.meta;
-                        const text = headerLabel(col);
+                        const spec = specById.get(col.id)!;
                         const headerContent = flexRender(col.columnDef.header, header.getContext());
                         return React.createElement(
                             "th",
@@ -487,7 +583,7 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
                                 // output today; it decides what happens when a column is
                                 // rebalanced into a header too wide for its share.
                                 className: "px-4 py-2.5 text-xs uppercase leading-tight tracking-wider break-words",
-                                style: { width: widths.get(col.id) }
+                                style: spec.widthStyle
                             },
                             // The label and its help marker are one group.
                             //
@@ -538,15 +634,15 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
                                     },
                                     headerContent
                                 ),
-                                meta?.headerHelp === undefined
+                                spec.headerHelp === undefined
                                     ? null
                                     : React.createElement(
                                           "span",
                                           {
                                               className:
                                                   "inline-flex shrink-0 cursor-help items-center justify-center rounded-full border border-border-strong px-1 text-micro normal-case leading-none text-fg-muted",
-                                              title: meta.headerHelp,
-                                              "aria-label": `${text}: ${meta.headerHelp}`,
+                                              title: spec.headerHelp,
+                                              "aria-label": `${spec.headerText}: ${spec.headerHelp}`,
                                               "data-column-help": col.id
                                           },
                                           "?"
@@ -560,39 +656,42 @@ export function DataTable<T extends RowData>({ data, columns, keyExtractor, empt
         React.createElement(
             "tbody",
             { className: "divide-y divide-border text-fg" },
-            table.getRowModel().rows.map((row) =>
-                React.createElement(
+            table.getRowModel().rows.map((row) => {
+                const cells = row.getAllCells();
+                const cellElements: React.JSX.Element[] = [];
+                let cellIndex = 0;
+                for (const cell of cells) {
+                    const candidate = specs[cellIndex];
+                    cellIndex += 1;
+                    const spec = candidate?.id === cell.column.id ? candidate : specById.get(cell.column.id)!;
+                    const content = cellContent(cell, spec);
+                    // Truncation removes information, so a truncating cell keeps
+                    // the whole value on its hover title. Without this the
+                    // operator's only copy of a 60-character scope is the first
+                    // 20 pixels of it. The text is derived from the cell's own
+                    // nodes, so a cell built from spans, chips or links is covered
+                    // by the same rule as one holding a bare string.
+                    let hover = spec.cellTitle?.(row.original);
+                    if (hover === undefined && spec.isTruncated) {
+                        hover = truncatingCellTitleFromNode(content);
+                    }
+                    cellElements.push(
+                        React.createElement(
+                            spec.cellTag,
+                            buildBodyCellProperties(cell.id, spec, hover),
+                            spec.clampClassName === null ? content : React.createElement("div", { className: spec.clampClassName }, content)
+                        )
+                    );
+                }
+                return React.createElement(
                     "tr",
                     {
                         key: row.id,
                         className: "transition-colors"
                     },
-                    row.getAllCells().map((cell) => {
-                        const meta = cell.column.columnDef.meta;
-                        const content = cellContent(cell);
-                        const isRowHeader = meta?.rowHeader === true;
-                        const clamp = proseClampClass(meta);
-                        const hover = meta?.cellTitle?.(row.original) ?? truncatingCellTitle(meta, content);
-                        return React.createElement(
-                            isRowHeader ? "th" : "td",
-                            {
-                                key: cell.id,
-                                ...(isRowHeader && { scope: "row" as const }),
-                                className: `px-4 py-3 align-top ${cellClassName(meta)}${isRowHeader ? " font-medium" : ""}`,
-                                style: { width: widths.get(cell.column.id) },
-                                // Truncation removes information, so a truncating cell keeps
-                                // the whole value on its hover title. Without this the
-                                // operator's only copy of a 60-character scope is the first
-                                // 20 pixels of it. The text is derived from the cell's own
-                                // nodes, so a cell built from spans, chips or links is covered
-                                // by the same rule as one holding a bare string.
-                                ...(hover !== undefined && { title: hover })
-                            },
-                            clamp === null ? content : React.createElement("div", { className: `${clamp} p-1.5 -m-1.5` }, content)
-                        );
-                    })
-                )
-            )
+                    cellElements
+                );
+            })
         )
     );
     return React.createElement("div", tableRegionProperties, tableElement);

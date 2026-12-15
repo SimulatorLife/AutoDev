@@ -1191,6 +1191,9 @@ test("visualGameSpectatorStage renders live game screen, AI intentions, scrubber
 
     assert.match(html, /data-testid="visual-spectator-stage"/u);
     assert.match(html, /Game Spectator Cockpit/u);
+    assert.match(html, /Execution Duration/u);
+    assert.doesNotMatch(html, /Execution Speed/u);
+    assert.doesNotMatch(html, /tutorial · Step/u);
     assert.match(html, /Autonomous Visual AI Player/u);
     assert.match(html, /data-testid="spectator-game-screen"/u);
     assert.match(html, /frame-step-0/u);
@@ -2124,4 +2127,42 @@ test("session detail and session list render recorded highlight GIFs and thumbna
     assert.match(detailHtml, /Stuck loop around step 4/u);
     assert.match(detailHtml, /Steps 2–5 · 4 frames · 2\.6s/u);
     assert.match(detailHtml, /Inspect step 2/u);
+});
+
+test("single-pass trace window decoding handles out-of-order duplicate steps, failure links, and sparse frames", () => {
+    const window = traceWindow(
+        [
+            { type: "event", event: { step: 4, eventId: "e-4", type: "tick" }, phase: { phaseId: "late" } },
+            {
+                type: "event",
+                event: { step: 2, eventId: "e-2a", type: "start" },
+                action: { actionId: "dash" },
+                authoritativeOutcome: { runtimeFailureCode: "adapter_timeout" }
+            },
+            { type: "event", event: { step: 2, eventId: "e-2b", type: "dup" }, action: { actionId: "other" } }
+        ],
+        { fromStep: 2, toStep: 4 }
+    );
+    const failedEpisode: PlaytestEpisode = {
+        ...episode(),
+        status: "crashed",
+        termination: { reason: "runtime-failure", step: 2 },
+        stepCount: 5,
+        frames: [{ kind: "frame", id: "sparse-frame-2", step: 2 }]
+    };
+
+    const html = renderToStaticMarkup(
+        React.createElement(PlaytestingSessionView, {
+            detail: detail(failedEpisode),
+            scope: scope({ step: "2" }),
+            window
+        })
+    );
+    assert.match(html, /data-playtesting-failed-step="2"/u);
+    assert.match(html, /Inspect the failed step 2/u);
+    assert.match(html, /2 indexed steps/u);
+    assert.match(html, /data-playtest-step-next="4"/u);
+    assert.match(html, /Selected action/u);
+    assert.match(html, /dash/u);
+    assert.match(html, /media\/sparse-frame-2\?/u);
 });

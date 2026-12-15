@@ -3,6 +3,8 @@ import { z } from "zod";
 import { OBSERVATION_SIGNAL_IDS } from "./observation-signals.ts";
 import { USAGE_VARIABLE_IDS, type UsageSnapshot } from "./types.ts";
 
+export const USAGE_API_SCHEMA = "autodev-console-usage-v2" as const;
+
 const nullableNumberSchema = z.number().nullable();
 const countSchema = z.number().nonnegative();
 const breakdownCountSchema = z.strictObject({

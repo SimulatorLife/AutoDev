@@ -13,8 +13,11 @@ import { ROUTING_POLICY } from "@simulatorlife/autodev-runtime/router/routing-st
 import { didHandleAcpRoute, SHARED_XACPX_SESSION_MANAGER } from "@simulatorlife/autodev-runtime/xacpx/http";
 import { XacpxSessionManager } from "@simulatorlife/autodev-runtime/xacpx/manager";
 
+import { readControlApiLiveAgentCounts } from "../../runtime/src/control-api/live-agent-source.ts";
 import { readControlApiModelCatalog } from "../../runtime/src/control-api/model-catalog.ts";
 import { readControlApiProviderCatalogSnapshot } from "../../runtime/src/control-api/provider-catalog.ts";
+import { controlApiProviderHealth } from "../../runtime/src/control-api/provider-health.ts";
+import { installControlApiSources, removeControlApiSources } from "../../runtime/src/router/control-api-sources.ts";
 import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../../runtime/src/shared/short-temporary-directory.ts";
 import { startXacpxOrchestrationIpcServer } from "../../runtime/src/xacpx/orchestration-ipc.ts";
 
@@ -135,6 +138,14 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
     const previousSocket = process.env.XACPX_ORCHESTRATION_SOCKET;
     const socketDirectory = createShortTemporaryDirectory("http-ctrl-", DAEMON_SOCKET_RESERVED_BYTES);
     const socketPath = path.join(socketDirectory, "xacpx.sock");
+    assert.equal(controlApiProviderHealth(Date.now()), null);
+    assert.equal(readControlApiLiveAgentCounts(Date.now()), null);
+    installControlApiSources({
+        modelDiscovery: null,
+        modelDiscoveryRefresh: null,
+        cliVersions: null,
+        quotaReport: null
+    });
     const orchestration = await startXacpxOrchestrationIpcServer({
         socketPath,
         discoveryOnly: true,
@@ -193,6 +204,9 @@ test("HTTP endpoint routing keeps health, status, models, control, and response 
         assert.equal(acpResponse.statusCode, 400);
         assert.match(JSON.parse(acpResponse.body).error, /Fields `role`, `cwd`, and `promptOrTask` are required/);
     } finally {
+        removeControlApiSources();
+        assert.equal(controlApiProviderHealth(Date.now()), null);
+        assert.equal(readControlApiLiveAgentCounts(Date.now()), null);
         if (previousSocket === undefined) delete process.env.XACPX_ORCHESTRATION_SOCKET;
         else process.env.XACPX_ORCHESTRATION_SOCKET = previousSocket;
         await orchestration.close();

@@ -37,9 +37,10 @@ import {
     findingSeverityLabel,
     findingStatusLabel,
     missingReasonLabel,
-    reviewClaimStatusLabel
+    reviewClaimStatusLabel,
+    reviewHeadlineText,
+    reviewSummaryLine
 } from "./playtesting-labels.ts";
-import { reviewHeadlineText, reviewSummaryLine } from "./playtesting-review-presentation.ts";
 import {
     PLAYTESTING_PAGE_SIZES,
     PLAYTESTING_REVIEW_DETAIL_ANCHOR_ID,

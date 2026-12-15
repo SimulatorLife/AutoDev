@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { compareStrings, type RuleSyncMcpState } from "@simulatorlife/autodev-core";
-import { ToolCatalogAdapter } from "@simulatorlife/autodev-data";
+import { projectToolsFromMcpState, readRuleSyncToolCatalog, RuleSyncRepository } from "@simulatorlife/autodev-data";
 
 const MCP_FIXTURE = `{
   "mcpServers": {
@@ -46,15 +46,14 @@ async function withFixture(body: (repositoryRoot: string) => Promise<void>): Pro
     }
 }
 
-test("ToolCatalogAdapter publishes the source's state when the RuleSync MCP source is absent", async () => {
+test("readRuleSyncToolCatalog publishes the source's state when the RuleSync MCP source is absent", async () => {
     const repositoryRoot = await mkdtemp(path.join(tmpdir(), "autodev-tool-catalog-empty-"));
     try {
-        const adapter = new ToolCatalogAdapter({ repositoryRoot });
-        const result = adapter.load();
+        const result = readRuleSyncToolCatalog(repositoryRoot);
         assert.equal(result.validity, "not-observed");
         assert.equal(result.source, ".rulesync/mcp.jsonc");
         assert.equal(result.tools.length, 0);
-        // The adapter publishes what it read, not the composite's coverage: the
+        // The data layer publishes what it read, not the composite's coverage: the
         // coverage belongs to whoever merges this projection with the execution
         // contract's, and a second derivation of the same word is how the two
         // drift apart.
@@ -64,13 +63,12 @@ test("ToolCatalogAdapter publishes the source's state when the RuleSync MCP sour
     }
 });
 
-test("ToolCatalogAdapter reports invalid when the RuleSync MCP source cannot be parsed", async () => {
+test("readRuleSyncToolCatalog reports invalid when the RuleSync MCP source cannot be parsed", async () => {
     const repositoryRoot = await mkdtemp(path.join(tmpdir(), "autodev-tool-catalog-invalid-"));
     try {
         await mkdir(path.join(repositoryRoot, ".rulesync"), { recursive: true });
         await writeFile(path.join(repositoryRoot, ".rulesync", "mcp.jsonc"), "{", "utf8");
-        const adapter = new ToolCatalogAdapter({ repositoryRoot });
-        const result = adapter.load();
+        const result = readRuleSyncToolCatalog(repositoryRoot);
         assert.equal(result.validity, "invalid");
         assert.equal(result.tools.length, 0);
     } finally {
@@ -78,10 +76,9 @@ test("ToolCatalogAdapter reports invalid when the RuleSync MCP source cannot be 
     }
 });
 
-test("ToolCatalogAdapter joins declared MCP/plugin tools with execution-contract role exposure", async () => {
+test("projectToolsFromMcpState joins declared MCP/plugin tools with execution-contract role exposure", async () => {
     await withFixture(async (repositoryRoot) => {
-        const adapter = new ToolCatalogAdapter({ repositoryRoot });
-        const result = adapter.fromMcpState(new (await import("@simulatorlife/autodev-data")).RuleSyncRepository(repositoryRoot).loadMcpState(), {
+        const result = projectToolsFromMcpState(new RuleSyncRepository(repositoryRoot).loadMcpState(), {
             orchestrator: {
                 mcp: ["lsp", "codex_app"],
                 mcpTools: {
@@ -124,11 +121,10 @@ test("ToolCatalogAdapter joins declared MCP/plugin tools with execution-contract
     });
 });
 
-test("ToolCatalogAdapter preserves declared tools even when no role enumerates them", async () => {
+test("projectToolsFromMcpState preserves declared tools even when no role enumerates them", async () => {
     await withFixture(async (repositoryRoot) => {
-        const adapter = new ToolCatalogAdapter({ repositoryRoot });
-        const mcpState = new (await import("@simulatorlife/autodev-data")).RuleSyncRepository(repositoryRoot).loadMcpState();
-        const result = adapter.fromMcpState(mcpState, {});
+        const mcpState = new RuleSyncRepository(repositoryRoot).loadMcpState();
+        const result = projectToolsFromMcpState(mcpState, {});
         // No roles enumerated, but the rulesync declaration still has the
         // codex_app plugin tool. The catalog surfaces it without an exposed role.
         const requestUserInput = result.tools.find((t) => t.server === "codex_app" && t.name === "request_user_input");
@@ -138,8 +134,7 @@ test("ToolCatalogAdapter preserves declared tools even when no role enumerates t
     });
 });
 
-test("ToolCatalogAdapter handles the not-observed validity without dropping the available data", () => {
-    const adapter = new ToolCatalogAdapter({ repositoryRoot: "/nonexistent-autodev-root" });
+test("projectToolsFromMcpState handles the not-observed validity without dropping the available data", () => {
     const mcpState: RuleSyncMcpState = {
         source: ".rulesync/mcp.jsonc",
         valid: null,
@@ -147,8 +142,32 @@ test("ToolCatalogAdapter handles the not-observed validity without dropping the 
         issues: [],
         servers: []
     };
-    const result = adapter.fromMcpState(mcpState);
+    const result = projectToolsFromMcpState(mcpState);
     assert.equal(result.validity, "not-observed");
     assert.equal(result.source, ".rulesync/mcp.jsonc");
     assert.deepEqual(result.tools, []);
+});
+
+test("projectToolsFromMcpState preserves server and tool names containing double colons", () => {
+    const mcpState: RuleSyncMcpState = {
+        source: ".rulesync/mcp.jsonc",
+        valid: true,
+        issues: [],
+        servers: [
+            {
+                name: "ns::server",
+                enabled: true,
+                transport: "stdio",
+                targetOverrides: [{ target: "codexcli", enabled: true, enabledTools: ["scope::tool"] }]
+            }
+        ]
+    };
+    const result = projectToolsFromMcpState(mcpState, {
+        orchestrator: { mcp: ["ns::server"] }
+    });
+    assert.equal(result.validity, "valid");
+    assert.equal(result.tools.length, 1);
+    assert.equal(result.tools[0]?.server, "ns::server");
+    assert.equal(result.tools[0]?.name, "scope::tool");
+    assert.deepEqual(result.tools[0]?.exposedRoles, ["orchestrator"]);
 });

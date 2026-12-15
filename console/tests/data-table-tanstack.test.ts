@@ -96,3 +96,36 @@ test("DataTable carries header help from meta onto the marker and the label grou
 test("DataTable refuses a column whose header is not text", () => {
     assert.throws(() => render([{ id: "bad", header: () => "Bad", cell: () => "x" }]), /needs a string header/u);
 });
+
+test("DataTable precomputes truncate titles, prose clamps, and custom cell titles", () => {
+    const html = render([
+        {
+            id: "clean",
+            header: "Clean",
+            meta: { align: "truncate" },
+            cell: () => "Single line value"
+        },
+        {
+            id: "nested",
+            header: "Nested",
+            meta: { align: "truncate" },
+            cell: () => React.createElement("span", null, ["Alpha", "  Beta\nGamma  "])
+        },
+        {
+            id: "clamped",
+            header: "Clamped",
+            meta: { align: "prose", clampLines: 2 },
+            cell: () => "Paragraph body"
+        },
+        {
+            id: "custom",
+            header: "Custom",
+            meta: { align: "tokens", cellTitle: (row) => `Hint ${row.id}` },
+            cell: () => "Chip"
+        }
+    ]);
+    assert.match(html, /title="Single line value"/u);
+    assert.match(html, /title="Alpha Beta Gamma"/u);
+    assert.match(html, /class="line-clamp-2 p-1\.5 -m-1\.5">Paragraph body<\/div>/u);
+    assert.match(html, /title="Hint a"/u);
+});

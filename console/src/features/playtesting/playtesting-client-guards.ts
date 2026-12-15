@@ -24,11 +24,11 @@ export function isNonEmptyString(value: unknown): value is string {
     return typeof value === "string" && value.trim().length > 0;
 }
 
-export function isNonNegativeInt(value: unknown): value is number {
+function isNonNegativeInt(value: unknown): value is number {
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-export function isPlaytestJsonValue(value: unknown, depth = 0, ancestors = new WeakSet<object>()): value is PlaytestJsonValue {
+function isPlaytestJsonValue(value: unknown, depth = 0, ancestors = new WeakSet<object>()): value is PlaytestJsonValue {
     if (depth > MAX_JSON_VALUE_DEPTH) return false;
     if (value === null || typeof value === "boolean" || typeof value === "string") return true;
     if (typeof value === "number") return Number.isFinite(value);

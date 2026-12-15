@@ -181,8 +181,10 @@ import {
     type SessionHookDenialsResponse
 } from "@simulatorlife/autodev-core";
 import { DelegateBackoff, handleWhen, retry, TaskCancelledError, timeout, TimeoutStrategy, wrap } from "cockatiel";
+import { REQUEST_TIMEOUT_MS } from "@simulatorlife/autodev-data/usage";
 import createClient from "openapi-fetch";
 
+import type { UsageOperationQuery, UsageOperationResponse } from "../../features/usage/usage-contract.ts";
 import type { operations as AutoDevelopmentOperations, paths as AutoDevelopmentOperationPaths } from "./operations-openapi.ts";
 import { readSecretFromFile } from "./secret-file.ts";
 
@@ -228,6 +230,7 @@ export type ControlApiResult<T> =
 
 const DEFAULT_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
 const CONTROL_API_TIMEOUT_MS = 5000;
+const CONTROL_API_USAGE_TIMEOUT_MS = REQUEST_TIMEOUT_MS + 20_000;
 const GITHUB_CONTROL_API_TIMEOUT_MS = 20_000;
 /**
 Playtesting reads and writes are answered by the Control API's
@@ -2218,6 +2221,18 @@ export async function fetchRuntime(
         code: "autodev_control_api_invalid_runtime_response",
         message: "AutoDev Control API returned an incompatible Runtime response; the Console requires the v3 runtime contract."
     };
+}
+
+export function fetchUsageOperation(
+    query: UsageOperationQuery,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions = {}
+): Promise<ControlApiResult<UsageOperationResponse>> {
+    return fetchIncurOperation<UsageOperationResponse>(
+        (client, signal) => client.GET("/get-usage", { params: { query }, signal }),
+        config,
+        { ...options, timeoutMs: options.timeoutMs ?? CONTROL_API_USAGE_TIMEOUT_MS }
+    );
 }
 
 export async function fetchEvaluations(

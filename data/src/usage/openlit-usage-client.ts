@@ -220,6 +220,7 @@ export interface OpenLITUsageClientConfig {
 
 export interface OpenLITUsageRequestOptions {
     readonly timeoutMs?: number | undefined;
+    readonly signal?: AbortSignal | undefined;
     /**
   What the Runtime declares it observes.
 
@@ -232,6 +233,10 @@ export interface OpenLITUsageRequestOptions {
   in, so the two travel together instead of one waiting for the other.
   */
     readonly observationSignals?: ObservationSignalInventory | null | Promise<ObservationSignalInventory | null> | undefined;
+}
+
+function abortError(signal?: AbortSignal): unknown {
+    return signal?.reason ?? Object.assign(new Error("The Usage read was cancelled."), { name: "AbortError" });
 }
 
 export type OpenLITUsageResult =
@@ -298,6 +303,15 @@ export class OpenLITUsageClient {
 
     private async fetchWithTimeout(url: string, init: Omit<RequestInit, "signal">, options?: OpenLITUsageRequestOptions): Promise<Response> {
         const controller = new AbortController();
+        const callerSignal = options?.signal;
+        const abortFromCaller = (): void => {
+            controller.abort(callerSignal?.reason ?? Object.assign(new Error("The Usage read was cancelled."), { name: "AbortError" }));
+        };
+        if (callerSignal?.aborted) {
+            abortFromCaller();
+        } else {
+            callerSignal?.addEventListener("abort", abortFromCaller, { once: true });
+        }
         const timer = setTimeout(() => controller.abort(), this.resolveTimeoutMs(options));
         try {
             return await this.fetchImpl(url, {
@@ -306,6 +320,7 @@ export class OpenLITUsageClient {
             });
         } finally {
             clearTimeout(timer);
+            callerSignal?.removeEventListener("abort", abortFromCaller);
         }
     }
 
@@ -464,13 +479,15 @@ export class OpenLITUsageClient {
             try {
                 body = await response.json();
             } catch {
+                if (options?.signal?.aborted) throw abortError(options.signal);
                 return { kind: OPENLIT_INVALID_RESPONSE_KIND };
             }
             const parsed = parseOpenLITUsageResponse(body);
             if (!parsed) return { kind: OPENLIT_INVALID_RESPONSE_KIND };
             const observationSignals = await (options?.observationSignals ?? null);
             return { kind: "ok", data: toUsageSnapshot(parsed, selection, observationSignals) };
-        } catch {
+        } catch (error) {
+            if (options?.signal?.aborted) throw error;
             return { kind: OPENLIT_UNREACHABLE_KIND };
         }
     }

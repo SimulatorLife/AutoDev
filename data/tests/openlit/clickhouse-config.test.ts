@@ -45,3 +45,18 @@ test("explicit ClickHouse options override environment defaults", () => {
     assert.equal(endpoint.searchParams.get("password"), "adapter-secret");
     assert.equal(endpoint.searchParams.get("database"), "adapter-db");
 });
+
+test("OpenLIT ClickHouse connection parses exported and quoted password entries in secret files", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "autodev-openlit-data-quoted-"));
+    const codexHome = path.join(home, "codex");
+    try {
+        const secret = "quoted-clickhouse-password";
+        mkdirSync(codexHome, { recursive: true });
+        writeFileSync(path.join(codexHome, "openlit-secrets.env"), `# Commented line\nexport OPENLIT_DB_PASSWORD="${secret}"\n`);
+        const connection = resolveOpenLitClickHouseConnection({ codexHome }, { HOME: home });
+        const endpoint = new URL(connection.endpoint);
+        assert.equal(endpoint.searchParams.get("password"), secret);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});

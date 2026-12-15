@@ -27,8 +27,8 @@ import { type Browser, type BrowserContext, chromium, type Page } from "playwrig
 
 import { didSettleWithin, rejectAfter } from "../shared/bounded-wait.ts";
 import { PLAYESTS_ARTIFACT_MAX_WINDOW_STEPS, type PlaytestArtifactStore, PLAYTESTS_ARTIFACT_MAX_BYTES } from "./artifact-store.ts";
-import { withoutControlCharacters } from "./control-character-sanitization.ts";
 import { hasPageRenderedInBrowser, pageReadInBrowser, type PageReadInput, type RawControl, type RawPageReport } from "./visual-browser-page.ts";
+import { withoutControlCharacters } from "./visual-candidates.ts";
 
 /**
 The Chromium revision the pinned `playwright-core` launches, or null when it

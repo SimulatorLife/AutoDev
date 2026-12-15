@@ -67,7 +67,7 @@ const DURATION = /^\d/u;
 /**
 Commands that execute a wrapped command and arguments that follow.
 */
-export const DEFAULT_COMMAND_WRAPPERS: ReadonlySet<string> = new Set([
+const DEFAULT_COMMAND_WRAPPERS: ReadonlySet<string> = new Set([
     "builtin",
     "command",
     "env",

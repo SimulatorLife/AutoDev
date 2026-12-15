@@ -1,5 +1,4 @@
 import {
-    buildReconciliationView,
     CONTROL_API_CONCURRENCY_SCHEMA_ID,
     CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME,
     CONTROL_API_OPERATIONS_PATH,
@@ -9,8 +8,8 @@ import {
 } from "@simulatorlife/autodev-core";
 import { getDefaultConcurrencyManager } from "@simulatorlife/autodev-runtime/router/concurrency";
 
-import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
-import { auditMutation, historyForResource } from "./operation-audit.ts";
+import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/persistence/index.ts";
+import { auditOperatorMutation, buildAppliedMutationReconciliation } from "./operation-audit.ts";
 
 export const CONCURRENCY_UPDATE_AUDIT_ACTION = "patch_runtime_concurrency";
 export const CONCURRENCY_UPDATE_AUDIT_RESOURCE = `${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`;
@@ -61,10 +60,8 @@ export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOpt
 
         if (!mutationResult.ok) {
             if ("conflict" in mutationResult && mutationResult.conflict) {
-                auditMutation({
+                auditOperatorMutation({
                     actor,
-                    actorVerified: true,
-                    role: "operator",
                     action: CONCURRENCY_UPDATE_AUDIT_ACTION,
                     resource: CONCURRENCY_UPDATE_AUDIT_RESOURCE,
                     outcome: "error",
@@ -76,10 +73,8 @@ export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOpt
                     "Concurrency limit configuration was changed by another operator. Reload to see current state."
                 );
             }
-            auditMutation({
+            auditOperatorMutation({
                 actor,
-                actorVerified: true,
-                role: "operator",
                 action: CONCURRENCY_UPDATE_AUDIT_ACTION,
                 resource: CONCURRENCY_UPDATE_AUDIT_RESOURCE,
                 outcome: "error",
@@ -100,10 +95,8 @@ export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOpt
                 } else {
                     manager.clearStoredLimit();
                 }
-                auditMutation({
+                auditOperatorMutation({
                     actor,
-                    actorVerified: true,
-                    role: "operator",
                     action: CONCURRENCY_UPDATE_AUDIT_ACTION,
                     resource: CONCURRENCY_UPDATE_AUDIT_RESOURCE,
                     outcome: "error",
@@ -120,33 +113,15 @@ export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOpt
         const configuredLimit = updatedStatus.maxConcurrentThreadsPerSession;
         const desiredGeneration = concurrencyDesiredGeneration(nextLimit, configuredLimit);
         const observedGeneration = concurrencyLimitGeneration(updatedStatus.effectivePerSessionLimit);
-        const appliedAt = new Date().toISOString();
-        const auditReconciliation = {
-            desiredGeneration,
-            observedGeneration,
-            restartRequired: false
-        } as const;
-        const reconciliation = buildReconciliationView({
-            evidence: {
-                desiredGeneration,
-                observedGeneration,
-                lastApplyAt: appliedAt,
-                lastObservationAt: observedGeneration === null ? null : appliedAt,
-                lastError: null
-            },
-            history: historyForResource(CONCURRENCY_UPDATE_AUDIT_RESOURCE),
-            hasObservation: observedGeneration !== null
-        });
+        const reconciliation = buildAppliedMutationReconciliation(CONCURRENCY_UPDATE_AUDIT_RESOURCE, desiredGeneration, observedGeneration);
         const response = controlApiConcurrencyUpdateResponseSchema.parse({
             schema: CONTROL_API_CONCURRENCY_SCHEMA_ID,
             concurrency: updatedStatus,
-            reconciliation
+            reconciliation: reconciliation.view
         });
 
-        auditMutation({
+        auditOperatorMutation({
             actor,
-            actorVerified: true,
-            role: "operator",
             action: CONCURRENCY_UPDATE_AUDIT_ACTION,
             resource: CONCURRENCY_UPDATE_AUDIT_RESOURCE,
             outcome: "ok",
@@ -155,7 +130,7 @@ export function updateRuntimeConcurrency(options: ControlApiConcurrencyUpdateOpt
                 previous: previousLimit,
                 revision: updatedStatus.revision
             },
-            ...auditReconciliation
+            reconciliation: reconciliation.audit
         });
         return response;
     });

@@ -1,7 +1,8 @@
 /**
-The in-process sources the Control API reads: the live session counts, the
-provider model and CLI-version catalogues, the quota report, the provider
-health check, and the router status the diagnostics report quotes.
+The in-process sources the Control API reads: the live agent counts and session
+counts, the provider model and CLI-version catalogues, the quota report, the
+provider health check and live health projection, and the router status the
+diagnostics report quotes.
 
 The worker installs the sources once its services exist and removes them when
 it retires, so a Control API request never reads a source the worker no
@@ -10,12 +11,13 @@ longer owns.
 import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
 import { getDefaultUsageTracker } from "@simulatorlife/autodev-runtime/router/usage";
 
-import { setControlApiLiveSessionsSource } from "../control-api/live-agent-source.ts";
+import { setControlApiLiveAgentCountsSource, setControlApiLiveSessionsSource } from "../control-api/live-agent-source.ts";
 import { setControlApiProviderModelDiscoverySource } from "../control-api/model-catalog.ts";
 import { setControlApiProviderCliVersionSource, setControlApiProviderQuotaAxiSource } from "../control-api/provider-catalog.ts";
+import { setControlApiProviderHealthSource } from "../control-api/provider-health.ts";
 import { setControlApiProviderCheckSource } from "../control-api/provider-routing-mutations.ts";
 import { setAutoDevelopmentDiagnosticsRouterStatusSource } from "../operations/autodev-diagnostics.ts";
-import { checkProvider, getRouterStatus } from "./http.ts";
+import { checkProvider, controlApiLiveAgentCounts, controlApiProviderHealth, getRouterStatus } from "./http.ts";
 
 export interface ControlApiSourceBindings {
     readonly modelDiscovery: Parameters<typeof setControlApiProviderModelDiscoverySource>[0];
@@ -33,6 +35,8 @@ export function installControlApiSources(bindings: ControlApiSourceBindings): vo
     if (bindings.cliVersions) setControlApiProviderCliVersionSource(bindings.cliVersions);
     if (bindings.quotaReport) setControlApiProviderQuotaAxiSource(bindings.quotaReport);
     setControlApiProviderCheckSource((provider) => checkProvider(provider, bindings.modelDiscoveryRefresh));
+    setControlApiProviderHealthSource(controlApiProviderHealth);
+    setControlApiLiveAgentCountsSource(controlApiLiveAgentCounts);
     setControlApiLiveSessionsSource((now) => getDefaultUsageTracker().listLiveSessions(now, agentActivity)!);
     setAutoDevelopmentDiagnosticsRouterStatusSource(getRouterStatus);
 }
@@ -46,6 +50,8 @@ export function removeControlApiSources(): void {
     setControlApiProviderCliVersionSource(null);
     setControlApiProviderQuotaAxiSource(null);
     setControlApiProviderCheckSource(null);
+    setControlApiProviderHealthSource(null);
+    setControlApiLiveAgentCountsSource(null);
     setControlApiLiveSessionsSource(null);
     setAutoDevelopmentDiagnosticsRouterStatusSource(null);
 }

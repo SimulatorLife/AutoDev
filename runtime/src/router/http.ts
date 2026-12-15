@@ -58,8 +58,6 @@ import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point"
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { isDirectory, parseTurnMetadataJson, WORKSPACE_KEYS } from "@simulatorlife/autodev-runtime/shared/resolve-workspace";
 
-import { setControlApiLiveAgentCountsSource } from "../control-api/live-agent-source.ts";
-import { setControlApiProviderHealthSource } from "../control-api/provider-health.ts";
 import { didHandleControlApiRequest } from "../control-api/request-handler.ts";
 import { didRestoreProviderModelDiscoveryPersistence, providerModelDiscoveryPersistenceSnapshot } from "../providers/model-discovery.ts";
 import { providerCapabilities } from "../shared/execution-contract.ts";
@@ -573,7 +571,7 @@ export function agentsStatus(at = Date.now()): Record<string, unknown> {
     };
 }
 
-function controlApiLiveAgentCounts(now: number): ControlApiLiveAgentCounts {
+export function controlApiLiveAgentCounts(now: number): ControlApiLiveAgentCounts {
     const projection = getDefaultUsageTracker().projectLiveAgents(now);
     return {
         count: projection.canonicalTotal,
@@ -755,11 +753,10 @@ function routerProviderStatus(
 /**
 Typed live provider evidence the Control API serves to the Console.
 */
-function controlApiProviderHealth(now: number): Record<string, ControlApiProviderHealth> {
+export function controlApiProviderHealth(now: number): Record<string, ControlApiProviderHealth> {
     const projection = getDefaultUsageTracker().projectLiveAgents(now);
     return Object.fromEntries(ROUTES.map((route) => [route.provider, buildProviderHealth(route.provider, now, projection)]));
 }
-setControlApiProviderHealthSource(controlApiProviderHealth);
 
 /**
 Re-read one provider's model listing, for a check; null when nothing lists models.
@@ -890,7 +887,6 @@ export async function checkProvider(
         models: listing
     };
 }
-setControlApiLiveAgentCountsSource(controlApiLiveAgentCounts);
 
 export function getRouterStatus(now = Date.now()) {
     const projection = getDefaultUsageTracker().projectLiveAgents(now);

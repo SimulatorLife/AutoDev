@@ -9,7 +9,7 @@ socket of its own.
 It is a statement about ownership, never a path: a process that reads it must
 not hand it to a client as the endpoint to connect to.
 */
-export const XACPX_SOCKET_DISABLED = "none";
+const XACPX_SOCKET_DISABLED = "none";
 
 const UNIX_SOCKET_MAX_BYTES = 96;
 const WINDOWS_PIPE_ROOT = "\\\\.\\pipe\\";

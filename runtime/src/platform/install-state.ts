@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { parseEnv } from "node:util";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
@@ -159,18 +160,17 @@ export function ensureBridgeRouterAuth(filePath: string): Record<keyof typeof BR
     return tokens;
 }
 
-function parseEnvironmentAssignment(rawLine: string): { key: string; value: string } | null {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith("#")) return null;
-    const assignment = trimmed.startsWith("export ") ? trimmed.slice(7).trim() : trimmed;
-    const separator = assignment.indexOf("=");
-    if (separator < 1) return null;
-    const key = assignment.slice(0, separator).trim();
-    let value = assignment.slice(separator + 1).trim();
-    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
-        value = value.slice(1, -1);
+function extractEnvironmentSecrets(lines: readonly string[], targets: ReadonlySet<string>): Map<KeychainSecretName, string> {
+    const extracted = new Map<KeychainSecretName, string>();
+    for (const line of lines) {
+        const entries = Object.entries(parseEnv(line));
+        for (const [key, rawValue] of entries) {
+            if (typeof rawValue !== "string" || !targets.has(key)) continue;
+            const value = rawValue.trim();
+            if (value) extracted.set(key as KeychainSecretName, value);
+        }
     }
-    return { key, value };
+    return extracted;
 }
 
 /**
@@ -178,15 +178,8 @@ Return the list of Keychain-managed secret names present in an env file.
 */
 export function findPlaintextKeychainSecrets(filePath: string, targets: readonly KeychainSecretName[] = KEYCHAIN_SECRET_NAMES): KeychainSecretName[] {
     if (!existsSync(filePath)) return [];
-    const targetSet = new Set<string>(targets);
-    const found = new Set<KeychainSecretName>();
-    for (const line of readFileSync(filePath, "utf8").split(LINE_SPLIT_PATTERN)) {
-        const parsed = parseEnvironmentAssignment(line);
-        if (parsed && targetSet.has(parsed.key) && parsed.value.trim()) {
-            found.add(parsed.key as KeychainSecretName);
-        }
-    }
-    return [...found];
+    const lines = readFileSync(filePath, "utf8").split(LINE_SPLIT_PATTERN);
+    return extractEnvironmentSecrets(lines, new Set<string>(targets)).keys().toArray();
 }
 
 /**
@@ -206,15 +199,8 @@ export function migrateEnvironmentSecretsToKeychain(
     const dependencies = options.deps ?? {};
     if (!isKeychainAvailable(environment, dependencies)) return [];
     const targets = new Set<string>(options.secrets ?? KEYCHAIN_SECRET_NAMES);
-    const rawContent = readFileSync(filePath, "utf8");
-    const lines = rawContent.split(LINE_SPLIT_PATTERN);
-    const extracted = new Map<KeychainSecretName, string>();
-    for (const line of lines) {
-        const parsed = parseEnvironmentAssignment(line);
-        if (!parsed || !targets.has(parsed.key)) continue;
-        const value = parsed.value.trim();
-        if (value) extracted.set(parsed.key as KeychainSecretName, value);
-    }
+    const lines = readFileSync(filePath, "utf8").split(LINE_SPLIT_PATTERN);
+    const extracted = extractEnvironmentSecrets(lines, targets);
     if (extracted.size === 0) return [];
     const migrated: KeychainSecretName[] = [];
     for (const [name, value] of extracted) {
@@ -226,10 +212,7 @@ export function migrateEnvironmentSecretsToKeychain(
         writeErrorLine(`migrated ${name} from ${filePath} to macOS Keychain`);
     }
     const migratedSet = new Set<string>(migrated);
-    const remaining = lines.filter((line) => {
-        const parsed = parseEnvironmentAssignment(line);
-        return !parsed || !migratedSet.has(parsed.key);
-    });
+    const remaining = lines.filter((line) => Object.keys(parseEnv(line)).every((key) => !migratedSet.has(key)));
     const nextContent =
         remaining.length === 0 || (remaining.length === 1 && remaining[0] === "")
             ? ""

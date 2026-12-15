@@ -13,7 +13,6 @@ import {
     type ControlApiQualificationResponse,
     exhaustedQuotaByProvider,
     quotaExhaustionEvidence,
-    type UsageFilterSelection,
     type UsageMetricsData
 } from "@simulatorlife/autodev-core";
 
@@ -32,19 +31,11 @@ import {
     fetchFleetSessionScan,
     fetchProviders,
     fetchQualification,
-    fetchRuntime
+    fetchRuntime,
+    fetchUsageOperation
 } from "../../src/lib/server/control-api.ts";
-import type { ConsoleUsageResult } from "../../src/lib/server/openlit-usage.ts";
+import type { UsageOperationResponse } from "../../src/features/usage/usage-contract.ts";
 import { activeSessionsFromRuntime } from "../../src/lib/server/usage-active-sessions.ts";
-import { readUsageTelemetry } from "../../src/lib/server/usage-telemetry.ts";
-
-/**
-The fixed telemetry window; the shared telemetry cache may be up to 5 minutes old.
-*/
-const OVERVIEW_TELEMETRY_SELECTION: UsageFilterSelection = {
-    range: "24H",
-    values: {}
-};
 
 /**
 How many of the newest sessions the failure scan reads.
@@ -123,25 +114,20 @@ function telemetryFailure(code: string, message: string): OverviewRead<never> {
     return { status: "unavailable", code, message };
 }
 
-function telemetryRead(result: ConsoleUsageResult): OverviewRead<UsageMetricsData> {
-    if (result.kind === "ok") return { status: "ok", data: result.data.metrics };
-    if (result.kind === "not-configured") {
-        return {
-            status: "not-configured",
-            code: "autodev_usage_credentials_disabled",
-            message: "The Usage telemetry credential is not configured."
-        };
+function telemetryRead(result: ControlApiResult<UsageOperationResponse>): OverviewRead<UsageMetricsData> {
+    if (result.kind !== "ok") return telemetryFailure(controlApiFailureCode(result), result.message);
+    const response = result.data;
+    if (response.scope !== "snapshot") {
+        return telemetryFailure("autodev_usage_operation_invalid_scope", "The Usage operation returned an unexpected scope.");
     }
-    if (result.kind === "unauthorized") {
-        return telemetryFailure("autodev_openlit_usage_unauthorized", `The Usage endpoint returned HTTP ${result.status}.`);
+    if (response.status === "ok") return { status: "ok", data: response.data.metrics };
+    if (response.status === "pending") {
+        return telemetryFailure("autodev_usage_operation_pending", "The Usage telemetry read did not complete.");
     }
-    if (result.kind === "http-error") {
-        return telemetryFailure(`autodev_openlit_usage_http_${result.status}`, `The Usage endpoint returned HTTP ${result.status}.`);
+    if (response.failureCode === "autodev_usage_credentials_disabled") {
+        return { status: "not-configured", code: response.failureCode, message: response.failureMessage };
     }
-    if (result.kind === "invalid-response") {
-        return telemetryFailure("autodev_openlit_usage_invalid_response", "OpenLIT returned an invalid Usage response.");
-    }
-    return telemetryFailure("autodev_openlit_usage_unreachable", "The Usage telemetry service could not be reached.");
+    return telemetryFailure(response.failureCode, response.failureMessage);
 }
 
 /**
@@ -151,7 +137,7 @@ export interface OverviewReaders {
     readonly runtime: typeof fetchRuntime;
     readonly providers: typeof fetchProviders;
     readonly fleetScan: typeof fetchFleetSessionScan;
-    readonly telemetry: typeof readUsageTelemetry;
+    readonly telemetry: typeof fetchUsageOperation;
     readonly qualification: typeof fetchQualification;
 }
 
@@ -159,7 +145,7 @@ const DEFAULT_OVERVIEW_READERS: OverviewReaders = {
     runtime: fetchRuntime,
     providers: fetchProviders,
     fleetScan: fetchFleetSessionScan,
-    telemetry: readUsageTelemetry,
+    telemetry: fetchUsageOperation,
     qualification: fetchQualification
 };
 
@@ -210,7 +196,10 @@ export async function readOverview(config: ControlApiConfig | null, readers: Ove
                 }
             };
         }),
-        settle<UsageMetricsData>(async () => telemetryRead(await readers.telemetry(OVERVIEW_TELEMETRY_SELECTION))),
+        settle<UsageMetricsData>(async () => {
+            if (config === null) return notConfigured();
+            return telemetryRead(await readers.telemetry({ scope: "snapshot", range: "24H" }, config));
+        }),
         settle<ControlApiQualificationResponse>(async () => {
             if (config === null) return notConfigured();
             const result = await readers.qualification(config);

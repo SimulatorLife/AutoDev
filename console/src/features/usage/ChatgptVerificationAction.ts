@@ -16,7 +16,7 @@ client component that reads that route's JSON payload. The feature layer does
 not depend on the server layer, so the panel states the challenge fields it
 renders here instead of reaching for the Control API's server-side types.
 */
-export interface ChatgptVerificationChallenge {
+interface ChatgptVerificationChallenge {
     readonly browserConversationId: string;
     readonly expiresAt: string;
     readonly prompt: string;

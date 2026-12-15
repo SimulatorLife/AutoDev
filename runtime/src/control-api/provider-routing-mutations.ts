@@ -1,5 +1,4 @@
 import {
-    buildReconciliationView,
     CONTROL_API_OPERATIONS_PATH,
     CONTROL_API_PROVIDER_AGENT_MODEL_PATCH_SCHEMA_ID,
     CONTROL_API_PROVIDER_ENABLED_PATCH_SCHEMA_ID,
@@ -35,8 +34,8 @@ import {
     type ProviderRoleAssignment
 } from "@simulatorlife/autodev-core";
 
+import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/persistence/index.ts";
 import { ROUTES, ROUTING_POLICY } from "../router/routing-state.ts";
-import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
 import { hasRoleContract } from "../shared/execution-contract.ts";
 import {
     classifyProviderRoutingUpdate,
@@ -48,7 +47,7 @@ import {
 } from "../shared/provider-routing-contract.ts";
 import { createSourceSlot } from "../shared/source-slot.ts";
 import { catalogReasoning, getControlApiProviderModelDiscoverySnapshot, modelEffort, providerReasoningLevels } from "./model-catalog.ts";
-import { auditMutation, historyForResource } from "./operation-audit.ts";
+import { auditOperatorMutation, buildAppliedMutationReconciliation, type OperatorMutationReconciliation } from "./operation-audit.ts";
 import { CONTROL_API_PROVIDERS_PATH, modelApiView } from "./provider-catalog.ts";
 
 export { ProviderRoutingMutationError } from "../shared/provider-routing-contract.ts";
@@ -136,65 +135,7 @@ applied change, the reconciliation evidence.
 */
 interface ProviderRoutingAuditOptions {
     readonly reason?: string;
-    readonly reconciliation?: {
-        readonly desiredGeneration: string;
-        readonly observedGeneration: string | null;
-        readonly restartRequired: false;
-    };
-}
-
-function providerMutationReconciliation(
-    resource: string,
-    desiredGeneration: string,
-    isObserved: boolean
-): {
-    audit: {
-        readonly desiredGeneration: string;
-        readonly observedGeneration: string | null;
-        readonly restartRequired: false;
-    };
-    view: ReturnType<typeof buildReconciliationView>;
-} {
-    const evidence = {
-        desiredGeneration,
-        observedGeneration: isObserved ? desiredGeneration : null,
-        lastApplyAt: new Date().toISOString(),
-        lastObservationAt: isObserved ? new Date().toISOString() : null,
-        lastError: null
-    };
-    return {
-        audit: {
-            desiredGeneration,
-            observedGeneration: evidence.observedGeneration,
-            restartRequired: false
-        },
-        view: buildReconciliationView({
-            evidence,
-            history: historyForResource(resource),
-            hasObservation: isObserved
-        })
-    };
-}
-
-function recordMutation(
-    actor: string,
-    action: string,
-    resource: string,
-    outcome: "ok" | "denied" | "error",
-    changes: Record<string, unknown> | null,
-    options: ProviderRoutingAuditOptions = {}
-): void {
-    auditMutation({
-        actor,
-        actorVerified: true,
-        role: "operator",
-        action,
-        resource,
-        outcome,
-        changes,
-        ...(options.reason !== undefined && { reason: options.reason }),
-        ...options.reconciliation
-    });
+    readonly reconciliation?: OperatorMutationReconciliation;
 }
 
 function isProviderRoleRequest(update: ProviderRoutingRequest): update is ProviderRoutingRequest & {
@@ -319,11 +260,8 @@ async function updateProviderRole<T>(
     const supportedReasoningLevels = modelInfo?.supportedLevels ?? [];
     const isReasoningEffortValid = hasValidReasoningEffort(reasoningEffort, model, modelInfo);
 
-    const audit = (outcome: "ok" | "denied" | "error", changes: Record<string, unknown> | null, options?: ProviderRoutingAuditOptions) =>
-        recordMutation(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.role, resource, outcome, changes, {
-            ...(options?.reason && { reason: options.reason }),
-            ...(options?.reconciliation && { reconciliation: options.reconciliation })
-        });
+    const audit: ProviderRoutingAudit = (outcome, changes, options) =>
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.role, resource, outcome, changes, ...options });
 
     const previous = ROUTING_POLICY.assignmentFor(provider, role) ?? null;
     assertProviderRoleChangeAllowed(
@@ -374,24 +312,8 @@ async function updateProviderRole<T>(
         (observed?.priority ?? "auto") === priority && (observed?.model ?? null) === model && (observed?.reasoningEffort ?? null) === reasoningEffort
             ? desiredGeneration
             : null;
-    const appliedAt = new Date().toISOString();
-    const auditReconciliation = {
-        desiredGeneration,
-        observedGeneration,
-        restartRequired: false as const
-    };
-    const reconciliation = buildReconciliationView({
-        evidence: {
-            desiredGeneration,
-            observedGeneration,
-            lastApplyAt: appliedAt,
-            lastObservationAt: observedGeneration === null ? null : appliedAt,
-            lastError: null
-        },
-        history: historyForResource(resource),
-        hasObservation: observedGeneration !== null
-    });
-    audit("ok", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }), previous }, { reconciliation: auditReconciliation });
+    const reconciliation = buildAppliedMutationReconciliation(resource, desiredGeneration, observedGeneration);
+    audit("ok", { priority, model, ...(rawEffort !== undefined && { reasoningEffort }), previous }, { reconciliation: reconciliation.audit });
 
     return {
         kind: "provider-role",
@@ -407,7 +329,7 @@ async function updateProviderRole<T>(
             supportedReasoningLevels,
             previous,
             actor,
-            reconciliation
+            reconciliation: reconciliation.view
         })
     };
 }
@@ -421,11 +343,8 @@ async function updateProviderAgentModel<T>(
     const role = request.agentRole.trim().toLowerCase();
     const model = request.model;
     const resource = providerResource(request.provider, "agents", role);
-    const audit = (outcome: "ok" | "denied" | "error", changes: Record<string, unknown> | null, options?: ProviderRoutingAuditOptions) =>
-        recordMutation(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.agentModel, resource, outcome, changes, {
-            ...(options?.reason && { reason: options.reason }),
-            ...(options?.reconciliation && { reconciliation: options.reconciliation })
-        });
+    const audit: ProviderRoutingAudit = (outcome, changes, options) =>
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.agentModel, resource, outcome, changes, ...options });
 
     if (!isProviderKnown(provider)) {
         audit("error", null, { reason: "unknown_provider" });
@@ -469,7 +388,8 @@ async function updateProviderAgentModel<T>(
         throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Agent model was persisted but live Router state could not be updated.");
     }
     const applied = ROUTING_POLICY.agentModelFor(provider, role) ?? null;
-    const reconciliation = providerMutationReconciliation(resource, role + "=" + (model ?? "tier"), applied === model);
+    const desiredGeneration = role + "=" + (model ?? "tier");
+    const reconciliation = buildAppliedMutationReconciliation(resource, desiredGeneration, applied === model ? desiredGeneration : null);
     audit("ok", { model, previous }, { reconciliation: reconciliation.audit });
 
     return {
@@ -494,11 +414,8 @@ async function updateProviderEnabled<T>(
     const provider = request.provider.toLowerCase();
     const resource = providerResource(request.provider);
     const isDisabled = !request.enabled;
-    const audit = (outcome: "ok" | "denied" | "error", changes: Record<string, unknown> | null, options?: ProviderRoutingAuditOptions) =>
-        recordMutation(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.enabled, resource, outcome, changes, {
-            ...(options?.reason && { reason: options.reason }),
-            ...(options?.reconciliation && { reconciliation: options.reconciliation })
-        });
+    const audit: ProviderRoutingAudit = (outcome, changes, options) =>
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.enabled, resource, outcome, changes, ...options });
 
     if (!isProviderKnown(provider)) {
         audit("error", null, { reason: "unknown_provider" });
@@ -526,7 +443,8 @@ async function updateProviderEnabled<T>(
         throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider enablement was persisted but live Router state could not be updated.");
     }
     const isObserved = ROUTING_POLICY.isProviderDisabled(provider) === isDisabled;
-    const reconciliation = providerMutationReconciliation(resource, "disabled=" + (isDisabled ? "true" : "false"), isObserved);
+    const desiredGeneration = "disabled=" + (isDisabled ? "true" : "false");
+    const reconciliation = buildAppliedMutationReconciliation(resource, desiredGeneration, isObserved ? desiredGeneration : null);
     audit("ok", { disabled: isDisabled, previous }, { reconciliation: reconciliation.audit });
 
     return {
@@ -585,7 +503,11 @@ export function updateProviderRoutingControl<T>(
         const normalizedProvider = provider.toLowerCase();
         if (!isProviderKnown(normalizedProvider)) {
             if (actor) {
-                recordMutation(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.routing, providerResource(provider), "error", null, {
+                auditOperatorMutation({
+                    actor,
+                    action: PROVIDER_CONTROL_AUDIT_ACTIONS.routing,
+                    resource: providerResource(provider),
+                    outcome: "error",
                     reason: "unknown_provider"
                 });
             }
@@ -595,7 +517,13 @@ export function updateProviderRoutingControl<T>(
         const snapshot = ROUTING_POLICY.runtimeState();
         if (!ROUTING_POLICY.updateProviderSettings(normalizedProvider, update)) {
             if (actor) {
-                recordMutation(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.routing, providerResource(provider), "error", null, { reason: "invalid_body" });
+                auditOperatorMutation({
+                    actor,
+                    action: PROVIDER_CONTROL_AUDIT_ACTIONS.routing,
+                    resource: providerResource(provider),
+                    outcome: "error",
+                    reason: "invalid_body"
+                });
             }
             throw new ProviderRoutingMutationError(BAD_BODY_ERROR, "Provider routing update is invalid.");
         }
@@ -604,14 +532,14 @@ export function updateProviderRoutingControl<T>(
         } catch {
             restorePolicy(snapshot);
             if (actor) {
-                recordMutation(
+                auditOperatorMutation({
                     actor,
-                    PROVIDER_CONTROL_AUDIT_ACTIONS.routing,
-                    providerResource(provider),
-                    "error",
-                    { ...update },
-                    { reason: "persistence_failed" }
-                );
+                    action: PROVIDER_CONTROL_AUDIT_ACTIONS.routing,
+                    resource: providerResource(provider),
+                    outcome: "error",
+                    changes: { ...update },
+                    reason: "persistence_failed"
+                });
             }
             throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider routing change could not be persisted.");
         }
@@ -621,19 +549,25 @@ export function updateProviderRoutingControl<T>(
             data = await updateLiveRouting();
         } catch {
             if (actor) {
-                recordMutation(
+                auditOperatorMutation({
                     actor,
-                    "update_provider_routing",
-                    providerResource(provider),
-                    "error",
-                    { ...update },
-                    { reason: "live_routing_update_failed" }
-                );
+                    action: PROVIDER_CONTROL_AUDIT_ACTIONS.routing,
+                    resource: providerResource(provider),
+                    outcome: "error",
+                    changes: { ...update },
+                    reason: "live_routing_update_failed"
+                });
             }
             throw new ProviderRoutingMutationError(ROUTING_SYNC_ERROR, "Provider routing was persisted but live Router state could not be updated.");
         }
         if (actor) {
-            recordMutation(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.routing, providerResource(provider), "ok", { ...update });
+            auditOperatorMutation({
+                actor,
+                action: PROVIDER_CONTROL_AUDIT_ACTIONS.routing,
+                resource: providerResource(provider),
+                outcome: "ok",
+                changes: { ...update }
+            });
         }
         return { kind: "inventory", data };
     });
@@ -641,20 +575,6 @@ export function updateProviderRoutingControl<T>(
 
 export function providerControlOperationAuditResource(operation: string, provider?: string): string {
     return provider === undefined ? CONTROL_API_OPERATIONS_PATH + "/" + operation : providerResource(provider, "operations", operation);
-}
-
-function auditProviderControl(
-    actor: string,
-    action: string,
-    resource: string,
-    outcome: "ok" | "denied" | "error",
-    changes: Record<string, unknown> | null,
-    options?: ProviderRoutingAuditOptions
-): void {
-    recordMutation(actor, action, resource, outcome, changes, {
-        ...(options?.reason !== undefined && { reason: options.reason }),
-        ...(options?.reconciliation !== undefined && { reconciliation: options.reconciliation })
-    });
 }
 
 const providerCheckSource = createSourceSlot<(provider: string) => Promise<ControlApiProviderCheckResponse>>();
@@ -682,12 +602,27 @@ export function resetProviderSettings(_request: ControlApiProvidersResetRequest,
             } catch {
                 // Keep the persistence error as the recorded failure.
             }
-            auditProviderControl(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.reset, resource, "error", { cleared }, { reason: "persistence_failed" });
+            auditOperatorMutation({
+                actor,
+                action: PROVIDER_CONTROL_AUDIT_ACTIONS.reset,
+                resource,
+                outcome: "error",
+                changes: { cleared },
+                reason: "persistence_failed"
+            });
             throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider reset could not be persisted.");
         }
 
-        const reconciliation = providerMutationReconciliation(resource, `cleared=${JSON.stringify(cleared)}`, true);
-        auditProviderControl(actor, "reset_providers", resource, "ok", { cleared }, { reconciliation: reconciliation.audit });
+        const desiredGeneration = `cleared=${JSON.stringify(cleared)}`;
+        const reconciliation = buildAppliedMutationReconciliation(resource, desiredGeneration, desiredGeneration);
+        auditOperatorMutation({
+            actor,
+            action: PROVIDER_CONTROL_AUDIT_ACTIONS.reset,
+            resource,
+            outcome: "ok",
+            changes: { cleared },
+            reconciliation: reconciliation.audit
+        });
         return controlApiProvidersResetResponseSchema.parse({
             schema: CONTROL_API_PROVIDERS_RESET_SCHEMA_ID,
             actor,
@@ -704,7 +639,7 @@ export function updateProviderLimits(request: ControlApiProviderLimitsUpdateOpti
     const provider = request.provider.toLowerCase();
     const resource = providerControlOperationAuditResource(CONTROL_API_PROVIDER_LIMITS_UPDATE_OPERATION_NAME, provider);
     if (!isProviderKnown(provider)) {
-        auditProviderControl(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.limits, resource, "error", null, { reason: "unknown_provider" });
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.limits, resource, outcome: "error", reason: "unknown_provider" });
         throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
 
@@ -721,14 +656,29 @@ export function updateProviderLimits(request: ControlApiProviderLimitsUpdateOpti
             } catch {
                 // Preserve the original failure; the audit record captures it.
             }
-            auditProviderControl(actor, "patch_provider_limits", resource, "error", { ...next, previous }, { reason: "persistence_failed" });
+            auditOperatorMutation({
+                actor,
+                action: PROVIDER_CONTROL_AUDIT_ACTIONS.limits,
+                resource,
+                outcome: "error",
+                changes: { ...next, previous },
+                reason: "persistence_failed"
+            });
             throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider agent limits change could not be persisted.");
         }
 
         const applied = ROUTING_POLICY.limitsFor(provider) ?? null;
         const isObserved = applied?.perSession === next.perSession && applied?.acrossSessions === next.acrossSessions;
-        const reconciliation = providerMutationReconciliation(resource, `limits=${JSON.stringify(next)}`, isObserved);
-        auditProviderControl(actor, "patch_provider_limits", resource, "ok", { ...next, previous }, { reconciliation: reconciliation.audit });
+        const desiredGeneration = `limits=${JSON.stringify(next)}`;
+        const reconciliation = buildAppliedMutationReconciliation(resource, desiredGeneration, isObserved ? desiredGeneration : null);
+        auditOperatorMutation({
+            actor,
+            action: PROVIDER_CONTROL_AUDIT_ACTIONS.limits,
+            resource,
+            outcome: "ok",
+            changes: { ...next, previous },
+            reconciliation: reconciliation.audit
+        });
         return controlApiProviderLimitsPatchResponseSchema.parse({
             schema: CONTROL_API_PROVIDER_LIMITS_PATCH_SCHEMA_ID,
             provider,
@@ -748,20 +698,27 @@ export function updateProviderHost(request: ControlApiProviderHostUpdateOptions,
     const host = request.host;
     const resource = providerControlOperationAuditResource(CONTROL_API_PROVIDER_HOST_UPDATE_OPERATION_NAME, provider);
     if (!isProviderKnown(provider)) {
-        auditProviderControl(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.host, resource, "error", null, { reason: "unknown_provider" });
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.host, resource, outcome: "error", reason: "unknown_provider" });
         throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
 
     const modelApi = ROUTING_POLICY.modelApiFor(provider);
     if (!modelApi) {
-        auditProviderControl(actor, "patch_provider_host", resource, "error", null, { reason: "not_model_api_provider" });
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.host, resource, outcome: "error", reason: "not_model_api_provider" });
         throw new ProviderRoutingMutationError(
             "autodev_control_api_not_model_api_provider",
             "This provider runs in its own agent harness; only a model-API provider has a host."
         );
     }
     if (host !== null && modelApiView(provider)?.hosts.every((candidate) => candidate.id !== host)) {
-        auditProviderControl(actor, "patch_provider_host", resource, "error", { host }, { reason: "unknown_host" });
+        auditOperatorMutation({
+            actor,
+            action: PROVIDER_CONTROL_AUDIT_ACTIONS.host,
+            resource,
+            outcome: "error",
+            changes: { host },
+            reason: "unknown_host"
+        });
         throw new ProviderRoutingMutationError("autodev_control_api_unknown_host", `'${host}' is not a registered ${modelApi.api} host.`);
     }
 
@@ -776,13 +733,28 @@ export function updateProviderHost(request: ControlApiProviderHostUpdateOptions,
             } catch {
                 // Preserve the original failure; the audit record captures it.
             }
-            auditProviderControl(actor, "patch_provider_host", resource, "error", { host, previous }, { reason: "persistence_failed" });
+            auditOperatorMutation({
+                actor,
+                action: PROVIDER_CONTROL_AUDIT_ACTIONS.host,
+                resource,
+                outcome: "error",
+                changes: { host, previous },
+                reason: "persistence_failed"
+            });
             throw new ProviderRoutingMutationError(PERSISTENCE_ERROR, "Provider host change could not be persisted.");
         }
 
         const view = modelApiView(provider)!;
-        const reconciliation = providerMutationReconciliation(resource, `host=${String(host)}`, view.chosenHost === host);
-        auditProviderControl(actor, "patch_provider_host", resource, "ok", { host, previous }, { reconciliation: reconciliation.audit });
+        const desiredGeneration = `host=${String(host)}`;
+        const reconciliation = buildAppliedMutationReconciliation(resource, desiredGeneration, view.chosenHost === host ? desiredGeneration : null);
+        auditOperatorMutation({
+            actor,
+            action: PROVIDER_CONTROL_AUDIT_ACTIONS.host,
+            resource,
+            outcome: "ok",
+            changes: { host, previous },
+            reconciliation: reconciliation.audit
+        });
         return controlApiProviderHostPatchResponseSchema.parse({
             schema: CONTROL_API_PROVIDER_HOST_PATCH_SCHEMA_ID,
             provider,
@@ -801,25 +773,31 @@ export async function runProviderCheck(request: ControlApiProviderCheckOptions, 
     const provider = request.provider.toLowerCase();
     const resource = providerControlOperationAuditResource(CONTROL_API_PROVIDER_REFRESH_OPERATION_NAME, provider);
     if (!isProviderKnown(provider)) {
-        auditProviderControl(actor, PROVIDER_CONTROL_AUDIT_ACTIONS.check, resource, "error", null, { reason: "unknown_provider" });
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.check, resource, outcome: "error", reason: "unknown_provider" });
         throw new ProviderRoutingMutationError(UNKNOWN_PROVIDER_ERROR, UNKNOWN_PROVIDER_MESSAGE);
     }
     const source = providerCheckSource.current;
     if (source === null) {
-        auditProviderControl(actor, "check_provider", resource, "error", null, { reason: "check_unavailable" });
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.check, resource, outcome: "error", reason: "check_unavailable" });
         throw new ProviderRoutingMutationError("autodev_control_api_provider_check_unavailable", "No router is running to check this provider with.");
     }
 
     try {
         const result = await source(provider);
-        auditProviderControl(actor, "check_provider", resource, "ok", {
-            ok: result.check.ok,
-            failureClass: result.check.failureClass
+        auditOperatorMutation({
+            actor,
+            action: PROVIDER_CONTROL_AUDIT_ACTIONS.check,
+            resource,
+            outcome: "ok",
+            changes: {
+                ok: result.check.ok,
+                failureClass: result.check.failureClass
+            }
         });
         return controlApiProviderCheckResponseSchema.parse(result);
     } catch (error) {
         if (error instanceof ProviderRoutingMutationError) throw error;
-        auditProviderControl(actor, "check_provider", resource, "error", null, { reason: "check_failed" });
+        auditOperatorMutation({ actor, action: PROVIDER_CONTROL_AUDIT_ACTIONS.check, resource, outcome: "error", reason: "check_failed" });
         throw new ProviderRoutingMutationError("autodev_control_api_provider_check_failed", "The provider check could not be run.");
     }
 }

@@ -7,11 +7,12 @@ import { didWaitForProbe } from "@simulatorlife/autodev-runtime/shared/bounded-w
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine, writeLine } from "@simulatorlife/autodev-runtime/shared/output";
+import { readEnvironmentFileValue } from "@simulatorlife/autodev-runtime/shared/runtime-secrets";
 import { resolveRuntimeSourceRoot } from "@simulatorlife/autodev-runtime/shared/runtime-source-root";
 import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 import { execa } from "execa";
 
-import { parseEnvironmentFileToken, readControlApiConfig, verifyControlApiCompatibility } from "./control-api-preflight.ts";
+import { readControlApiConfig, verifyControlApiCompatibility } from "./control-api-preflight.ts";
 
 export const IS_MAIN = isEntryPoint(import.meta.url);
 
@@ -43,12 +44,12 @@ export function ensureConsoleSecrets(root = repositoryRoot): void {
 
     // Canonical secrets and console/.env.local both exist; verify they stay synchronized.
 
-    const canonicalControlToken = parseEnvironmentFileToken(canonicalSecrets, "AUTODEV_CONTROL_API_TOKEN");
-    const canonicalUsageToken = parseEnvironmentFileToken(canonicalSecrets, "AUTODEV_OPENLIT_USAGE_TOKEN");
-    const canonicalPlaytestRunnerToken = parseEnvironmentFileToken(canonicalSecrets, "AUTODEV_PLAYTEST_CONTROL_API_TOKEN");
-    const consoleControlToken = parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_CONTROL_API_TOKEN");
-    const consoleUsageToken = parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_TOKEN");
-    const consolePlaytestRunnerToken = parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_PLAYTEST_CONTROL_API_TOKEN");
+    const canonicalControlToken = readEnvironmentFileValue(canonicalSecrets, "AUTODEV_CONTROL_API_TOKEN");
+    const canonicalUsageToken = readEnvironmentFileValue(canonicalSecrets, "AUTODEV_OPENLIT_USAGE_TOKEN");
+    const canonicalPlaytestRunnerToken = readEnvironmentFileValue(canonicalSecrets, "AUTODEV_PLAYTEST_CONTROL_API_TOKEN");
+    const consoleControlToken = readEnvironmentFileValue(consoleEnvironment, "AUTODEV_CONTROL_API_TOKEN");
+    const consoleUsageToken = readEnvironmentFileValue(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_TOKEN");
+    const consolePlaytestRunnerToken = readEnvironmentFileValue(consoleEnvironment, "AUTODEV_PLAYTEST_CONTROL_API_TOKEN");
 
     const isSecretsInSync =
         consoleControlToken === canonicalControlToken &&
@@ -87,13 +88,13 @@ export function readDevelopmentOpenLITUsageConfig(
 ): DevelopmentOpenLITUsageConfig {
     const consoleEnvironment = path.join(root, "console", ".env.local");
     const serviceToken =
-        environment.AUTODEV_OPENLIT_USAGE_TOKEN?.trim() || parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_TOKEN");
+        environment.AUTODEV_OPENLIT_USAGE_TOKEN?.trim() || readEnvironmentFileValue(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_TOKEN");
     if (!serviceToken) {
         throw new Error("OpenLIT Usage credentials are missing. Run the Console secret bootstrap before starting the dev server.");
     }
 
     const configuredBaseUrl =
-        environment.AUTODEV_OPENLIT_USAGE_URL?.trim() || parseEnvironmentFileToken(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_URL");
+        environment.AUTODEV_OPENLIT_USAGE_URL?.trim() || readEnvironmentFileValue(consoleEnvironment, "AUTODEV_OPENLIT_USAGE_URL");
     const defaultExpression = configuredBaseUrl ? OPENLIT_USAGE_BASE_URL_DEFAULT_PATTERN.exec(configuredBaseUrl) : null;
     const baseUrl = defaultExpression?.[1] ?? configuredBaseUrl ?? DEFAULT_OPENLIT_USAGE_BASE_URL;
     return { baseUrl: baseUrl.replace(TRAILING_SLASHES, ""), serviceToken };

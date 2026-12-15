@@ -1429,6 +1429,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/get-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+        Read the canonical AutoDev Usage telemetry snapshot or one scoped Usage view.
+        */
+        get: operations["getGetUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/playtesting/readDataReadiness": {
         parameters: {
             query?: never;
@@ -21709,6 +21728,638 @@ export interface operations {
                                 updatedAt: string;
                             }[];
                         };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Validation error.
+            */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+            /**
+            @description Command failed.
+            */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: false;
+                        error: {
+                            code: string;
+                            message: string;
+                            hint?: string;
+                            retryable?: boolean;
+                        };
+                        meta: {
+                            command: string;
+                            duration: string;
+                        };
+                    };
+                };
+            };
+        };
+    };
+    getGetUsage: {
+        parameters: {
+            query: {
+                scope:
+                    | "snapshot"
+                    | "dashboard-read"
+                    | "dashboard-refresh"
+                    | "active-sessions-refresh"
+                    | "workspace-requests"
+                    | "provider-usage"
+                    | "tool-usage";
+                range?: "24H" | "7D" | "1M" | "3M" | "CUSTOM" | "ACTIVE_SESSIONS";
+                workspace?: string[];
+                provider?: string[];
+                model?: string[];
+                agent?: string[];
+                skill?: string[];
+                startDate?: string;
+                endDate?: string;
+                waitForResult?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+            @description Command completed successfully.
+            */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                        @constant
+                        */
+                        ok: true;
+                        data:
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "snapshot";
+                                  /**
+                            @constant
+                            */
+                                  status: "pending";
+                                  observedAt: string;
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "snapshot";
+                                  /**
+                            @constant
+                            */
+                                  status: "ok";
+                                  observedAt: string;
+                                  data: {
+                                      metrics: {
+                                          logicalRequests: number | null;
+                                          unobservedSignals: {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              signal:
+                                                  | "logical-request"
+                                                  | "provider-attempt"
+                                                  | "agent-launch"
+                                                  | "git-commit"
+                                                  | "skill-event"
+                                                  | "context-compaction"
+                                                  | "provider-hop"
+                                                  | "provider-latency"
+                                                  | "served-model";
+                                              reason: string;
+                                          }[];
+                                          totalInputTokens: number | null;
+                                          totalOutputTokens: number | null;
+                                          cacheReadRate: number | null;
+                                          p95LatencyMs: number | null;
+                                          p95ProviderQueueMs: number | null;
+                                          p95ProviderSiteMs: number | null;
+                                          estimatedCostUsd: number | null;
+                                          physicalAttempts: number | null;
+                                          mcpCalls: number | null;
+                                          p95McpDurationMs: number | null;
+                                          mcpErrors: number | null;
+                                          mcpCallsByServer:
+                                              | {
+                                                    server: string;
+                                                    role: string | null;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          mcpCallsByServerPartial: boolean;
+                                          mcpToolCallsByServerAndTool:
+                                              | {
+                                                    server: string;
+                                                    tool: string;
+                                                    calls: number;
+                                                    p95DurationMs: number | null;
+                                                }[]
+                                              | null;
+                                          mcpToolCallsByServerAndToolPartial: boolean;
+                                          mcpToolErrorsByServerAndTool:
+                                              | {
+                                                    server: string;
+                                                    tool: string;
+                                                    errors: number;
+                                                }[]
+                                              | null;
+                                          mcpToolErrorsByServerAndToolPartial: boolean;
+                                          failedAttempts: number | null;
+                                          attemptErrorsByProvider:
+                                              | {
+                                                    provider: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          contextCompactions: number | null;
+                                          contextCompactionRatePercent: number | null;
+                                          contextCompactionsOverTime:
+                                              | {
+                                                    bucket: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          contextCompactionsByWorkspace:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          contextCompactionsByModel:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          contextCompactionsByAgent:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          contextCompactionsByProvider:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          contextCompactionsUnsupportedFilters: ("provider" | "skill")[];
+                                          contextCompactionsBreakdownsPartial: boolean;
+                                          gitChanges: {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "observed" | "not-observed" | "unavailable" | "not-applicable";
+                                              notApplicableReason: ("active-sessions" | "unsupported-filter") | null;
+                                              unsupportedFilters: ("model" | "skill")[];
+                                              partial: boolean | null;
+                                              breakdownsPartial: boolean;
+                                              commitsOverTime:
+                                                  | {
+                                                        bucket: string;
+                                                        count: number;
+                                                    }[]
+                                                  | null;
+                                              commitsOverTimePartial: boolean;
+                                              commits: number | null;
+                                              filesChanged: number | null;
+                                              filesAdded: number | null;
+                                              filesDeleted: number | null;
+                                              linesAdded: number | null;
+                                              linesRemoved: number | null;
+                                              partialCommits: number | null;
+                                              commitsByWorkspace:
+                                                  | {
+                                                        name: string;
+                                                        count: number;
+                                                    }[]
+                                                  | null;
+                                              commitsByProvider:
+                                                  | {
+                                                        name: string;
+                                                        count: number;
+                                                    }[]
+                                                  | null;
+                                              commitsByAgent:
+                                                  | {
+                                                        name: string;
+                                                        count: number;
+                                                    }[]
+                                                  | null;
+                                          };
+                                          providerHops: number | null;
+                                          providerHopRatePercent: number | null;
+                                          providerHopsOverTime:
+                                              | {
+                                                    bucket: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          providerHopsByRoute:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          providerHopsByProvider:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          providerHopsByRole:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          providerHopsByWorkspace:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          providerHopsByReason:
+                                              | {
+                                                    name: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          providerHopsUnsupportedFilters: ("provider" | "model" | "skill")[];
+                                          providerHopsBreakdownsPartial: boolean;
+                                          skillEventsByEvent:
+                                              | {
+                                                    event: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          requestsByRole:
+                                              | {
+                                                    role: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          requestsByModel:
+                                              | {
+                                                    model: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          requestsByWorkspace: {
+                                              rows: {
+                                                  workspace: string | null;
+                                                  count: number;
+                                              }[];
+                                              partial: boolean;
+                                          } | null;
+                                          agentLaunches: {
+                                              /**
+                                        @enum {string}
+                                        */
+                                              status: "observed" | "not-observed" | "unavailable" | "not-applicable";
+                                              notApplicableReason: ("active-sessions" | "unsupported-filter") | null;
+                                              unsupportedFilters: "skill"[];
+                                              preSelectionApplicable: boolean;
+                                              preSelectionUnsupportedFilters: ("provider" | "model")[];
+                                              breakdownsPartial: boolean;
+                                              root: {
+                                                  attempted: number | null;
+                                                  admitted: number | null;
+                                                  rejected: number | null;
+                                                  started: number | null;
+                                                  failedBeforeStart: number | null;
+                                                  resolved: number | null;
+                                                  unresolvedInRange: number | null;
+                                                  launchSuccessRatePercent: number | null;
+                                                  succeeded: number | null;
+                                                  failed: number | null;
+                                                  cancelled: number | null;
+                                                  rejectionReasons:
+                                                      | {
+                                                            name: string;
+                                                            count: number;
+                                                        }[]
+                                                      | null;
+                                              };
+                                              child: {
+                                                  attempted: number | null;
+                                                  admitted: number | null;
+                                                  rejected: number | null;
+                                                  started: number | null;
+                                                  failedBeforeStart: number | null;
+                                                  resolved: number | null;
+                                                  unresolvedInRange: number | null;
+                                                  launchSuccessRatePercent: number | null;
+                                                  succeeded: number | null;
+                                                  failed: number | null;
+                                                  cancelled: number | null;
+                                                  rejectionReasons:
+                                                      | {
+                                                            name: string;
+                                                            count: number;
+                                                        }[]
+                                                      | null;
+                                              };
+                                              failedBeforeStartByProvider:
+                                                  | {
+                                                        name: string;
+                                                        count: number;
+                                                    }[]
+                                                  | null;
+                                              attemptsByRole:
+                                                  | {
+                                                        name: string;
+                                                        count: number;
+                                                    }[]
+                                                  | null;
+                                          };
+                                          attemptsByProvider:
+                                              | {
+                                                    provider: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                          attemptsByModel:
+                                              | {
+                                                    model: string;
+                                                    count: number;
+                                                }[]
+                                              | null;
+                                      };
+                                      filterOptions: {
+                                          workspace: string[] | null;
+                                          provider: string[] | null;
+                                          model: string[] | null;
+                                          agent: string[] | null;
+                                          skill: string[] | null;
+                                      };
+                                      traceList:
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                kind: "unavailable";
+                                            }
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                kind: "not-applicable";
+                                                /**
+                                    @enum {string}
+                                    */
+                                                reason: "skill-filter" | "unsupported-filter";
+                                            }
+                                          | {
+                                                /**
+                                    @constant
+                                    */
+                                                kind: "observed";
+                                                attempts: {
+                                                    spanId: string;
+                                                    timestamp: string;
+                                                    durationNs: number;
+                                                    /**
+                                        @enum {string}
+                                        */
+                                                    statusCode: "OK" | "ERROR" | "UNSET" | "UNKNOWN";
+                                                    provider: string | null;
+                                                    model: string | null;
+                                                    role: string | null;
+                                                }[];
+                                                partial: boolean;
+                                            };
+                                  };
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "snapshot";
+                                  /**
+                            @constant
+                            */
+                                  status: "error";
+                                  observedAt: string;
+                                  failureTitle: string;
+                                  failureCode: string;
+                                  failureMessage: string;
+                                  failureHint: string | null;
+                                  httpStatus: number | null;
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @enum {string}
+                            */
+                                  scope: "dashboard-read" | "dashboard-refresh" | "active-sessions-refresh";
+                                  /**
+                            @constant
+                            */
+                                  status: "ok";
+                                  observedAt: string;
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @enum {string}
+                            */
+                                  scope: "dashboard-read" | "dashboard-refresh" | "active-sessions-refresh";
+                                  /**
+                            @constant
+                            */
+                                  status: "error";
+                                  observedAt: string;
+                                  failureTitle: string;
+                                  failureCode: string;
+                                  failureMessage: string;
+                                  failureHint: string | null;
+                                  httpStatus: number | null;
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "workspace-requests";
+                                  source:
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unavailable";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "not-observed";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "observed";
+                                            breakdown: {
+                                                rows: {
+                                                    workspace: string | null;
+                                                    count: number;
+                                                }[];
+                                                partial: boolean;
+                                            };
+                                        };
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "provider-usage";
+                                  provider: string;
+                                  source:
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "not-configured";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unavailable";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "available";
+                                            attemptsByProvider:
+                                                | {
+                                                      provider: string;
+                                                      count: number;
+                                                  }[]
+                                                | null;
+                                            attemptErrorsByProvider:
+                                                | {
+                                                      provider: string;
+                                                      count: number;
+                                                  }[]
+                                                | null;
+                                        };
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "tool-usage";
+                                  source:
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "not-configured";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unavailable";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "available";
+                                            callsByServerAndTool:
+                                                | {
+                                                      server: string;
+                                                      tool: string;
+                                                      calls: number;
+                                                      p95DurationMs: number | null;
+                                                  }[]
+                                                | null;
+                                            callsPartial: boolean;
+                                            errorsByServerAndTool:
+                                                | {
+                                                      server: string;
+                                                      tool: string;
+                                                      errors: number;
+                                                  }[]
+                                                | null;
+                                            errorsPartial: boolean;
+                                        };
+                              };
                         meta: {
                             command: string;
                             duration: string;

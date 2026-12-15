@@ -5,9 +5,8 @@ import type { ScopedSkillDefinition } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import type { SkillTelemetry } from "../src/features/skills/skill-telemetry.ts";
 import { SkillDetailView } from "../src/features/skills/SkillDetailView.ts";
-import { SkillsView } from "../src/features/skills/SkillsView.ts";
+import { SkillsView, type SkillTelemetry } from "../src/features/skills/SkillsView.ts";
 import { skillsFromControlApi, skillTelemetryFromControlApi } from "../src/lib/server/views.ts";
 
 /**

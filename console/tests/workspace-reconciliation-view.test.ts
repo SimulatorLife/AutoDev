@@ -64,6 +64,7 @@ test("the workspaces list renders the Runtime's verdict on the canonical catalog
 
     assert.match(markup, /data-feature="reconciliation"/u, "the list renders the shared reconciliation panel");
     assert.match(markup, />Converged</u);
+    assert.doesNotMatch(markup, /Workspaces, not Projects/u);
 });
 
 test("a catalog the runtime has not observed is not rendered as converged", () => {

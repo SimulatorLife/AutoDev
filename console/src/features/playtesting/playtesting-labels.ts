@@ -18,6 +18,7 @@ Every operator-facing string is derived here, from the code, once.
 */
 
 import {
+    type ControlApiPlaytestingReview,
     PLAYTEST_REVIEW_SECTION_NOT_RECORDED,
     type PlaytestEpisode,
     type PlaytestExecutionProvenance,
@@ -803,4 +804,28 @@ export function playtestingSessionFailureHint(failure: PlaytestingSessionFailure
     return failure.notFound
         ? "This workspace has no playtest session with this id. Open a session from the Playtesting list for this workspace."
         : null;
+}
+
+const NO_CONCLUSION_LABEL = "The analyst recorded no written conclusion for this session.";
+
+/**
+The review's conclusion, or the sentence that stands in for one.
+*/
+export function reviewHeadlineText(review: ControlApiPlaytestingReview): string {
+    return review.headline.length > 0 ? review.headline : NO_CONCLUSION_LABEL;
+}
+
+/**
+One line of counts for a review.
+
+The counts are how a reader tells a review that asserted one hypothesis
+from one that asserted six, so they are stated in words rather than as bare
+digits. Every surface that shows a review says them this way.
+*/
+export function reviewSummaryLine(review: ControlApiPlaytestingReview): string {
+    return [
+        `${review.kind === "discovery" ? "Discovery" : "Confirmatory"} review`,
+        `${String(review.interpretationCount)} ${review.interpretationCount === 1 ? "hypothesis" : "hypotheses"}`,
+        `${String(review.observationCount)} ${review.observationCount === 1 ? "observation" : "observations"}`
+    ].join(" · ");
 }

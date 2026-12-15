@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,6 +11,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
+import { runtimeModules } from "../src/platform/install-materializer.ts";
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { probeEmptyXacpxPeerList } from "../src/shared/xacpx-peer-listing.ts";
 
@@ -198,4 +200,34 @@ test("[host] isolated XACPX discovery lists real vendor tools without altering l
     } finally {
         rmSync(home, { recursive: true, force: true });
     }
+});
+
+test("gateway entrypoint imports cleanly without providers.jsonc while retaining discovery closure", () => {
+    const emptyRoot = mkdtempSync(path.join(tmpdir(), "xacpx-discovery-import-"));
+    try {
+        const result = spawnSync(
+            process.execPath,
+            ["--input-type=module", "-e", `await import(${JSON.stringify(path.join(repositoryRoot, "runtime/src/cli/mcp-gateway-service.ts"))});`],
+            {
+                cwd: emptyRoot,
+                env: {
+                    ...process.env,
+                    AUTODEV_REPO_ROOT: emptyRoot,
+                    CODEX_HOME: path.join(emptyRoot, ".codex"),
+                    HOME: emptyRoot
+                },
+                encoding: "utf8",
+                timeout: 15_000
+            }
+        );
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr);
+    } finally {
+        rmSync(emptyRoot, { recursive: true, force: true });
+    }
+
+    const modules = new Set(runtimeModules(repositoryRoot));
+    assert.equal(modules.has("runtime/src/control-api/model-catalog.ts"), true);
+    assert.equal(modules.has("runtime/src/control-api/provider-catalog.ts"), true);
+    assert.equal(modules.has("runtime/src/xacpx/discovery-probe.ts"), true);
 });

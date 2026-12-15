@@ -32,107 +32,78 @@ codex-native entrypoints below.
 */
 
 const PLUGIN_MCP_SERVERS = new Set(["codex_app"]);
-const RULESYNC_MCP_AUTHORITY = "rulesync-mcp" as const;
 const RULESYNC_PLUGIN_AUTHORITY = "rulesync-plugin" as const;
 const EXECUTION_CONTRACT_AUTHORITY = "execution-contract" as const;
 const CODEX_NATIVE_AUTHORITY = "codex-native" as const;
 const CODEX_NATIVE_TOOLS = new Set(["web_search", "web_fetch", "exec", "request_user_input"]);
 const COLLATOR = new Intl.Collator();
 
-export interface ToolCatalogAdapterConfig {
-    readonly repositoryRoot: string;
-}
-
-/**
-What the adapter read.
-
-The adapter publishes the source's state and the entries it produced, and
-nothing else: the catalogue's coverage belongs to whoever owns the
-composite. The Runtime merges this projection with the execution contract's
-role projection, and the coverage it publishes describes that composite --
-which is a different question from the one this projection can answer. A
-second derivation of the same word, over a narrower scope, is how the two
-drift apart: this one called an invalid source "unavailable" while the
-composite called it "unknown".
-*/
-export interface ToolCatalogAdapterResult {
+export interface ToolCatalogReadResult {
     readonly validity: ToolCatalogValidity;
     readonly source: string;
     readonly tools: readonly ToolCatalogItem[];
 }
 
-export class ToolCatalogAdapter {
-    readonly repositoryRoot: string;
-
-    constructor(config: ToolCatalogAdapterConfig) {
-        this.repositoryRoot = config.repositoryRoot;
-    }
-
-    load(): ToolCatalogAdapterResult {
-        const repository = new RuleSyncRepository(this.repositoryRoot);
-        const mcpState = repository.loadMcpState();
-        return this.fromMcpState(mcpState);
-    }
-
-    /**
-  Build the composite catalog straight from a parsed RuleSync MCP state
-  plus the execution-contract role projection. This is the lower-level
-  entry point used by the Console `/control/tools` adapter and the
-  targeted tests that want to drive the catalog with synthetic state.
-  */
-    fromMcpState(
-        mcpState: RuleSyncMcpState,
-        executionContract: Readonly<
-            Record<
-                string,
-                {
-                    readonly mcp?: readonly string[];
-                    readonly mcpTools?: Readonly<Record<string, readonly string[]>>;
-                    readonly webResearch?: {
-                        readonly search?: boolean;
-                        readonly fetch?: boolean;
-                    };
-                }
-            >
-        > = {}
-    ): ToolCatalogAdapterResult {
-        if (mcpState.valid === null) {
-            return unavailableResult(mcpState, "not-observed");
-        }
-        if (mcpState.valid === false) {
-            return unavailableResult(mcpState, "invalid");
-        }
-        const declaredByName = indexDeclaredServers(mcpState);
-        const roleByTool = collectRoleAttribution(declaredByName, executionContract);
-        ensureCodexAppPluginTool(roleByTool, declaredByName);
-        const tools = projectCatalogItems(roleByTool, declaredByName);
-        return {
-            validity: "valid",
-            source: mcpState.source,
-            tools
-        };
-    }
+export interface ExecutionContractRoleTools {
+    readonly mcp?: readonly string[];
+    readonly mcpTools?: Readonly<Record<string, readonly string[]>>;
+    readonly webResearch?: {
+        readonly search?: boolean;
+        readonly fetch?: boolean;
+    };
 }
 
-export function toolCatalogAdapter(config: ToolCatalogAdapterConfig): ToolCatalogAdapter {
-    return new ToolCatalogAdapter(config);
+/**
+Load `.rulesync/mcp.jsonc` from `repositoryRoot` and project its declared
+MCP/plugin tools joined with execution-contract role exposure.
+*/
+export function readRuleSyncToolCatalog(
+    repositoryRoot: string,
+    executionContract: Readonly<Record<string, ExecutionContractRoleTools>> = {}
+): ToolCatalogReadResult {
+    const mcpState = new RuleSyncRepository(repositoryRoot).loadMcpState();
+    return projectToolsFromMcpState(mcpState, executionContract);
+}
+
+/**
+Build the composite tool catalog directly from a parsed RuleSync MCP state
+and execution-contract role projection.
+*/
+export function projectToolsFromMcpState(
+    mcpState: RuleSyncMcpState,
+    executionContract: Readonly<Record<string, ExecutionContractRoleTools>> = {}
+): ToolCatalogReadResult {
+    if (mcpState.valid === null) {
+        return unavailableResult(mcpState, "not-observed");
+    }
+    if (mcpState.valid === false) {
+        return unavailableResult(mcpState, "invalid");
+    }
+    const declaredByName = indexDeclaredServers(mcpState);
+    const roleByTool = collectRoleAttribution(declaredByName, executionContract);
+    ensureCodexAppPluginTool(roleByTool, declaredByName);
+    return {
+        validity: "valid",
+        source: mcpState.source,
+        tools: projectCatalogItems(roleByTool, declaredByName)
+    };
 }
 
 interface DeclaredServer {
     readonly source: ToolSource;
-    readonly sourceAuthority: ToolSourceAuthority;
     readonly tools: Set<string>;
     readonly declared: boolean;
-    readonly transport: string;
 }
 
 interface RoleEntry {
-    source: ToolSource;
-    sourceAuthority: ToolSourceAuthority;
-    roles: Set<string>;
+    readonly name: string;
+    readonly server?: string | undefined;
+    readonly source: ToolSource;
+    readonly sourceAuthority: ToolSourceAuthority;
+    readonly roles: Set<string>;
 }
 
-function unavailableResult(mcpState: RuleSyncMcpState, validity: ToolCatalogValidity): ToolCatalogAdapterResult {
+function unavailableResult(mcpState: RuleSyncMcpState, validity: ToolCatalogValidity): ToolCatalogReadResult {
     return { validity, source: mcpState.source, tools: [] };
 }
 
@@ -149,13 +120,10 @@ function indexDeclaredServers(mcpState: RuleSyncMcpState): Map<string, DeclaredS
 }
 
 function projectDeclaredServer(server: RuleSyncMcpState["servers"][number]): DeclaredServer {
-    const isPlugin = isPluginServer(server.name);
     return {
-        source: isPlugin ? "plugin" : "mcp",
-        sourceAuthority: isPlugin ? RULESYNC_PLUGIN_AUTHORITY : RULESYNC_MCP_AUTHORITY,
+        source: isPluginServer(server.name) ? "plugin" : "mcp",
         tools: collectEnabledTools(server),
-        declared: server.targetOverrides.length > 0,
-        transport: server.transport
+        declared: server.targetOverrides.length > 0
     };
 }
 
@@ -172,46 +140,36 @@ function sourceAuthorityFor(server: string): ToolSourceAuthority {
     return isPluginServer(server) ? RULESYNC_PLUGIN_AUTHORITY : EXECUTION_CONTRACT_AUTHORITY;
 }
 
-function addRoleToTool(roleByTool: Map<string, RoleEntry>, declared: DeclaredServer, server: string, name: string, role: string): void {
-    const key = `${declared.source}::${server}::${name}`;
+function recordToolRole(
+    roleByTool: Map<string, RoleEntry>,
+    tool: {
+        readonly name: string;
+        readonly server?: string | undefined;
+        readonly source: ToolSource;
+        readonly sourceAuthority: ToolSourceAuthority;
+    },
+    role: string | null
+): void {
+    const key = `${tool.source}\0${tool.server ?? ""}\0${tool.name}`;
     let entry = roleByTool.get(key);
     if (!entry) {
         entry = {
-            source: declared.source,
-            sourceAuthority: sourceAuthorityFor(server),
+            name: tool.name,
+            ...(tool.server !== undefined && { server: tool.server }),
+            source: tool.source,
+            sourceAuthority: tool.sourceAuthority,
             roles: new Set<string>()
         };
         roleByTool.set(key, entry);
     }
-    entry.roles.add(role);
-}
-
-function addNativeTool(roleByTool: Map<string, RoleEntry>, name: string, role: string): void {
-    const key = `native::${name}`;
-    let entry = roleByTool.get(key);
-    if (!entry) {
-        entry = {
-            source: "native",
-            sourceAuthority: CODEX_NATIVE_AUTHORITY,
-            roles: new Set<string>()
-        };
-        roleByTool.set(key, entry);
+    if (role !== null) {
+        entry.roles.add(role);
     }
-    entry.roles.add(role);
-}
-
-interface ExecutionContractRole {
-    readonly mcp?: readonly string[];
-    readonly mcpTools?: Readonly<Record<string, readonly string[]>>;
-    readonly webResearch?: {
-        readonly search?: boolean;
-        readonly fetch?: boolean;
-    };
 }
 
 function collectRoleAttribution(
     declaredByName: Map<string, DeclaredServer>,
-    executionContract: Readonly<Record<string, ExecutionContractRole>>
+    executionContract: Readonly<Record<string, ExecutionContractRoleTools>>
 ): Map<string, RoleEntry> {
     const roleByTool = new Map<string, RoleEntry>();
     for (const [role, contract] of Object.entries(executionContract)) {
@@ -225,7 +183,7 @@ function collectRoleAttribution(
 function applyRoleToolAllowlist(
     roleByTool: Map<string, RoleEntry>,
     declaredByName: Map<string, DeclaredServer>,
-    contract: ExecutionContractRole,
+    contract: ExecutionContractRoleTools,
     role: string
 ): void {
     const serverTools = contract.mcpTools ?? {};
@@ -233,7 +191,7 @@ function applyRoleToolAllowlist(
         const declared = declaredByName.get(server);
         if (!declared) continue;
         for (const name of names) {
-            addRoleToTool(roleByTool, declared, server, name, role);
+            recordToolRole(roleByTool, { name, server, source: declared.source, sourceAuthority: sourceAuthorityFor(server) }, role);
         }
     }
 }
@@ -241,7 +199,7 @@ function applyRoleToolAllowlist(
 function applyRoleMcpList(
     roleByTool: Map<string, RoleEntry>,
     declaredByName: Map<string, DeclaredServer>,
-    contract: ExecutionContractRole,
+    contract: ExecutionContractRoleTools,
     role: string
 ): void {
     const serverNames = contract.mcp ?? [];
@@ -249,17 +207,17 @@ function applyRoleMcpList(
         const declared = declaredByName.get(server);
         if (!declared) continue;
         for (const name of declared.tools) {
-            addRoleToTool(roleByTool, declared, server, name, role);
+            recordToolRole(roleByTool, { name, server, source: declared.source, sourceAuthority: sourceAuthorityFor(server) }, role);
         }
     }
 }
 
-function applyRoleWebResearch(roleByTool: Map<string, RoleEntry>, contract: ExecutionContractRole, role: string): void {
+function applyRoleWebResearch(roleByTool: Map<string, RoleEntry>, contract: ExecutionContractRoleTools, role: string): void {
     if (contract.webResearch?.search === true) {
-        addNativeTool(roleByTool, "web_search", role);
+        recordToolRole(roleByTool, { name: "web_search", source: "native", sourceAuthority: CODEX_NATIVE_AUTHORITY }, role);
     }
     if (contract.webResearch?.fetch === true) {
-        addNativeTool(roleByTool, "web_fetch", role);
+        recordToolRole(roleByTool, { name: "web_fetch", source: "native", sourceAuthority: CODEX_NATIVE_AUTHORITY }, role);
     }
 }
 
@@ -270,64 +228,57 @@ function ensureCodexAppPluginTool(roleByTool: Map<string, RoleEntry>, declaredBy
     // authority for this tool.
     const plugin = declaredByName.get("codex_app");
     if (!plugin || !plugin.tools.has("request_user_input")) return;
-    const key = "plugin::codex_app::request_user_input";
-    if (roleByTool.has(key)) return;
-    roleByTool.set(key, {
-        source: "plugin",
-        sourceAuthority: RULESYNC_PLUGIN_AUTHORITY,
-        roles: new Set<string>()
-    });
+    recordToolRole(
+        roleByTool,
+        {
+            name: "request_user_input",
+            server: "codex_app",
+            source: "plugin",
+            sourceAuthority: RULESYNC_PLUGIN_AUTHORITY
+        },
+        null
+    );
 }
 
-function projectNativeItem(name: string, entry: RoleEntry): ToolCatalogItem {
-    return {
-        name,
-        source: entry.source,
-        sourceAuthority: entry.sourceAuthority,
-        exposedRoles: Array.from(entry.roles).sort(COLLATOR.compare),
-        availability: CODEX_NATIVE_TOOLS.has(name) ? "configured" : "not-observed",
-        ...(entry.sourceAuthority === CODEX_NATIVE_AUTHORITY && {
-            canonicalEditSurface: {
-                section: "agents",
-                identifier: "any",
-                label: "Provider role exposure"
-            }
-        })
-    };
-}
+function projectCatalogItem(entry: RoleEntry, declared: DeclaredServer | undefined): ToolCatalogItem {
+    const exposedRoles = Array.from(entry.roles).sort(COLLATOR.compare);
+    if (entry.server === undefined) {
+        return {
+            name: entry.name,
+            source: entry.source,
+            sourceAuthority: entry.sourceAuthority,
+            exposedRoles,
+            availability: CODEX_NATIVE_TOOLS.has(entry.name) ? "configured" : "not-observed",
+            ...(entry.sourceAuthority === CODEX_NATIVE_AUTHORITY && {
+                canonicalEditSurface: {
+                    section: "agents",
+                    identifier: "any",
+                    label: "Provider role exposure"
+                }
+            })
+        };
+    }
 
-function projectMcpItem(source: string, server: string, name: string, entry: RoleEntry, declared: DeclaredServer | undefined): ToolCatalogItem {
     const availability: ToolAvailability = declared?.declared ? "configured" : declared ? "not-observed" : "invalid";
     return {
-        name,
-        source: source as ToolSource,
+        name: entry.name,
+        source: entry.source,
         sourceAuthority: entry.sourceAuthority,
-        server,
-        exposedRoles: Array.from(entry.roles).sort(COLLATOR.compare),
+        server: entry.server,
+        exposedRoles,
         availability,
         canonicalEditSurface: {
             section: "mcps",
-            identifier: server,
-            label: `MCP ${server}`
+            identifier: entry.server,
+            label: `MCP ${entry.server}`
         }
     };
 }
 
 function projectCatalogItems(roleByTool: Map<string, RoleEntry>, declaredByName: Map<string, DeclaredServer>): readonly ToolCatalogItem[] {
-    const items: ToolCatalogItem[] = [];
-    for (const [key, entry] of roleByTool) {
-        const parts = key.split("::");
-        if (parts.length === 2) {
-            const [, name] = parts;
-            if (typeof name !== "string") continue;
-            items.push(projectNativeItem(name, entry));
-            continue;
-        }
-        const [source, server, name] = parts;
-        if (typeof source !== "string" || typeof server !== "string" || typeof name !== "string") continue;
-        items.push(projectMcpItem(source, server, name, entry, declaredByName.get(server)));
-    }
-    return items.sort((left, right) =>
+    return Array.from(roleByTool.values(), (entry) =>
+        projectCatalogItem(entry, entry.server === undefined ? undefined : declaredByName.get(entry.server))
+    ).sort((left, right) =>
         COLLATOR.compare(`${left.source}:${left.server ?? ""}:${left.name}`, `${right.source}:${right.server ?? ""}:${right.name}`)
     );
 }

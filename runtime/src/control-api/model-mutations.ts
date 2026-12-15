@@ -1,17 +1,16 @@
 import {
-    buildReconciliationView,
     CONTROL_API_MODEL_PATCH_SCHEMA_ID,
     type ControlApiModelEnablementUpdateOptions,
     type ControlApiModelPatchResponse,
     controlApiModelPatchResponseSchema,
     isSelectableProviderModelDiscovery
 } from "@simulatorlife/autodev-core";
-import { auditEnvelopesToHistory, boundReconciliationError } from "@simulatorlife/autodev-data";
+import { auditEnvelopesToHistory } from "@simulatorlife/autodev-data";
 
+import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/persistence/index.ts";
 import { ROUTING_POLICY } from "../router/routing-state.ts";
-import { persistRoutingPolicy, serializeRouterStateMutation } from "../router/state-mutation.ts";
 import { getControlApiProviderModelDiscoverySnapshot, MODEL_ENABLEMENT_AUDIT_ACTION, modelAuditEnvelopes, modelResource } from "./model-catalog.ts";
-import { auditMutation } from "./operation-audit.ts";
+import { auditOperatorMutation, buildAppliedMutationReconciliation } from "./operation-audit.ts";
 
 export class ModelEnablementMutationError extends Error {
     readonly code: string;
@@ -21,33 +20,6 @@ export class ModelEnablementMutationError extends Error {
         this.name = "ModelEnablementMutationError";
         this.code = code;
     }
-}
-
-function auditModelEnablement(
-    actor: string,
-    resource: string,
-    outcome: "ok" | "error",
-    changes: Record<string, unknown>,
-    reason?: string,
-    response?: ControlApiModelPatchResponse
-): void {
-    const desiredGeneration = response?.reconciliation.status.desiredGeneration;
-    const observedGeneration = response?.reconciliation.status.observedGeneration;
-    auditMutation({
-        actor,
-        actorVerified: true,
-        role: "operator",
-        action: MODEL_ENABLEMENT_AUDIT_ACTION,
-        resource,
-        outcome,
-        changes,
-        ...(reason !== undefined && { reason }),
-        ...(typeof desiredGeneration === "string" && {
-            desiredGeneration,
-            observedGeneration: typeof observedGeneration === "string" ? observedGeneration : null,
-            restartRequired: false
-        })
-    });
 }
 
 function discoveryFor(provider: string) {
@@ -69,19 +41,34 @@ export function updateModelEnablement(options: ControlApiModelEnablementUpdateOp
         if (!isAvailable || !isSelectableProviderModelDiscovery(discovery) || reported?.routeability.status !== "supported") {
             const isRouteableId = ROUTING_POLICY.modelRouteability(provider, model).status === "supported";
             if (isAvailable || reported || (isRouteableId && discovery !== null && !isSelectableProviderModelDiscovery(discovery))) {
-                auditModelEnablement(actor, resource, "error", { enabled }, "model_not_currently_routeable");
+                auditOperatorMutation({
+                    actor,
+                    action: MODEL_ENABLEMENT_AUDIT_ACTION,
+                    resource,
+                    outcome: "error",
+                    changes: { enabled },
+                    reason: "model_not_currently_routeable"
+                });
                 throw new ModelEnablementMutationError(
                     "autodev_control_api_model_not_currently_routeable",
                     "Model enablement requires a routeable model with a current provider listing or documented declaration."
                 );
             }
-            auditModelEnablement(actor, resource, "error", { enabled }, "unknown_model");
+            auditOperatorMutation({
+                actor,
+                action: MODEL_ENABLEMENT_AUDIT_ACTION,
+                resource,
+                outcome: "error",
+                changes: { enabled },
+                reason: "unknown_model"
+            });
             throw new ModelEnablementMutationError("autodev_control_api_unknown_model", "Unknown model for this provider.");
         }
 
         const previous = ROUTING_POLICY.isModelEnabled(provider, model);
         let undo: (() => void) | undefined;
         let response: ControlApiModelPatchResponse;
+        let auditReconciliation: ReturnType<typeof buildAppliedMutationReconciliation>["audit"];
         try {
             const rollback = ROUTING_POLICY.setModelEnabled(provider, model, enabled);
             if (!rollback) throw new Error("Provider model is unavailable.");
@@ -90,8 +77,9 @@ export function updateModelEnablement(options: ControlApiModelEnablementUpdateOp
             const observed = ROUTING_POLICY.isModelEnabled(provider, model);
             const desiredGeneration = `enabled=${enabled}`;
             const observedGeneration = observed === enabled ? desiredGeneration : null;
-            const appliedAt = new Date().toISOString();
             const modelAuditHistory = auditEnvelopesToHistory(modelAuditEnvelopes(resource));
+            const reconciliation = buildAppliedMutationReconciliation(resource, desiredGeneration, observedGeneration, modelAuditHistory);
+            auditReconciliation = reconciliation.audit;
             response = controlApiModelPatchResponseSchema.parse({
                 schema: CONTROL_API_MODEL_PATCH_SCHEMA_ID,
                 provider,
@@ -99,17 +87,7 @@ export function updateModelEnablement(options: ControlApiModelEnablementUpdateOp
                 enabled,
                 previous,
                 actor,
-                reconciliation: buildReconciliationView({
-                    evidence: {
-                        desiredGeneration,
-                        observedGeneration,
-                        lastApplyAt: appliedAt,
-                        lastObservationAt: observedGeneration === null ? null : appliedAt,
-                        lastError: boundReconciliationError(null)
-                    },
-                    history: modelAuditHistory,
-                    hasObservation: observed === enabled
-                })
+                reconciliation: reconciliation.view
             });
             await persistRoutingPolicy();
         } catch {
@@ -119,11 +97,25 @@ export function updateModelEnablement(options: ControlApiModelEnablementUpdateOp
             } catch {
                 // Preserve the persistence failure while recording the failed mutation.
             }
-            auditModelEnablement(actor, resource, "error", { enabled, previous }, "persistence_failed");
+            auditOperatorMutation({
+                actor,
+                action: MODEL_ENABLEMENT_AUDIT_ACTION,
+                resource,
+                outcome: "error",
+                changes: { enabled, previous },
+                reason: "persistence_failed"
+            });
             throw new ModelEnablementMutationError("autodev_control_api_persistence_failed", "Model change could not be persisted.");
         }
 
-        auditModelEnablement(actor, resource, "ok", { enabled, previous }, undefined, response);
+        auditOperatorMutation({
+            actor,
+            action: MODEL_ENABLEMENT_AUDIT_ACTION,
+            resource,
+            outcome: "ok",
+            changes: { enabled, previous },
+            reconciliation: auditReconciliation
+        });
         return response;
     });
 }

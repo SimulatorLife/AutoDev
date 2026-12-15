@@ -1,4 +1,5 @@
 import { SpanStatusCode } from "@opentelemetry/api";
+import { buildReconciliationView } from "@simulatorlife/autodev-core";
 import { auditEnvelopesToHistory } from "@simulatorlife/autodev-data";
 
 import { ROUTER_INSTANCE_ID } from "../router/proxy.ts";
@@ -162,4 +163,80 @@ export function findLatestAuditFor(resourceFilter: string): {
 
 export function historyForResource(resource: string) {
     return auditEnvelopesToHistory(getOperationHistory(resource));
+}
+
+export interface OperatorMutationReconciliation {
+    readonly desiredGeneration?: string | null;
+    readonly observedGeneration?: string | null;
+    readonly restartRequired?: boolean;
+}
+
+export interface OperatorMutationAuditOptions {
+    readonly actor: string;
+    readonly action: string;
+    readonly resource: string;
+    readonly outcome: ControlApiMutationRecord["outcome"];
+    readonly changes?: Record<string, unknown> | null;
+    readonly reason?: string;
+    readonly reconciliation?: OperatorMutationReconciliation;
+}
+
+/**
+Record one operator-initiated Control API mutation audit envelope.
+*/
+export function auditOperatorMutation(options: OperatorMutationAuditOptions): void {
+    auditMutation({
+        actor: options.actor,
+        actorVerified: true,
+        role: "operator",
+        action: options.action,
+        resource: options.resource,
+        outcome: options.outcome,
+        changes: options.changes ?? null,
+        ...(options.reason !== undefined && { reason: options.reason }),
+        ...options.reconciliation
+    });
+}
+
+export interface AppliedMutationReconciliationAudit {
+    readonly desiredGeneration: string | null;
+    readonly observedGeneration: string | null;
+    readonly restartRequired: false;
+}
+
+export interface AppliedMutationReconciliation {
+    readonly audit: AppliedMutationReconciliationAudit;
+    readonly view: ReturnType<typeof buildReconciliationView>;
+}
+
+/**
+Build both the persisted audit generation fields and the Control API
+reconciliation view for a freshly applied operator mutation.
+*/
+export function buildAppliedMutationReconciliation(
+    resource: string,
+    desiredGeneration: string | null,
+    observedGeneration: string | null,
+    history: ReturnType<typeof historyForResource> = historyForResource(resource)
+): AppliedMutationReconciliation {
+    const appliedAt = new Date().toISOString();
+    const hasObservation = observedGeneration !== null;
+    return {
+        audit: {
+            desiredGeneration,
+            observedGeneration,
+            restartRequired: false
+        },
+        view: buildReconciliationView({
+            evidence: {
+                desiredGeneration,
+                observedGeneration,
+                lastApplyAt: appliedAt,
+                lastObservationAt: hasObservation ? appliedAt : null,
+                lastError: null
+            },
+            history,
+            hasObservation
+        })
+    };
 }

@@ -441,16 +441,7 @@ function managedJobsSection({
         {
             id: "policySource",
             header: "Local Policy Source",
-            cell: ({ row: { original: job } }) =>
-                React.createElement(
-                    "div",
-                    { className: "flex flex-col items-start gap-1" },
-                    React.createElement("span", { className: MONO_META_CLASS }, job.source),
-                    React.createElement(Tag, {
-                        className: `${CHIP_TONE_CLASS} font-mono`,
-                        children: "Local checkout (not pushed)"
-                    })
-                ),
+            cell: ({ row: { original: job } }) => React.createElement("span", { className: MONO_META_CLASS }, job.source),
             meta: { align: "tokens", weight: 160 }
         },
         {
@@ -1060,8 +1051,7 @@ export function GithubView({
             }),
             React.createElement(StatCard, {
                 title: "Distinct Trigger Events",
-                value: uniqueEvents.size,
-                subtitle: "Observed across all workflow definitions"
+                value: uniqueEvents.size
             })
         ),
         runtimeStatsGrid,

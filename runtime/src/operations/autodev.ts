@@ -258,6 +258,7 @@ import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external
 import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
 import { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
+import { createUsageOperationDefinition } from "./usage.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
@@ -3579,6 +3580,7 @@ export function createAutoDevelopmentCli({
                     })
                 )
         });
-    if (!workspaceGoalOperations) return operations.command(playtestingOperations);
-    return operations.command(workspaceGoalOperations!).command(playtestingOperations);
+    const operationsWithUsage = operations.command("get-usage", createUsageOperationDefinition({ environment }));
+    if (!workspaceGoalOperations) return operationsWithUsage.command(playtestingOperations);
+    return operationsWithUsage.command(workspaceGoalOperations).command(playtestingOperations);
 }

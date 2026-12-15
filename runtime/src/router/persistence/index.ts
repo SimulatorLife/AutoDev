@@ -6,6 +6,8 @@ import { atomicWrite } from "@simulatorlife/autodev-data/files";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 
+import { createSerialQueue } from "../../shared/serial-queue.ts";
+
 export const PERSISTED_STATE_SCHEMA = "autodev-router-persisted-state";
 export const PERSISTED_STATE_VERSION = "v4";
 
@@ -378,4 +380,18 @@ export async function persistRouterStateNow(file?: string): Promise<void> {
 
 export function scheduleRouterStatePersist(file?: string): void {
     getDefaultPersistenceManager().schedulePersist(file);
+}
+
+/**
+Serializes every Runtime-owned mutation of persisted Router state so a
+rollback can never overwrite a concurrent update.
+*/
+export const serializeRouterStateMutation = createSerialQueue();
+
+/**
+Persist the current Router policy before a mutation reports success.
+*/
+export async function persistRoutingPolicy(): Promise<void> {
+    const persisted = await getDefaultPersistenceManager().persistNow();
+    if (!persisted) throw new Error("Routing policy persistence failed.");
 }

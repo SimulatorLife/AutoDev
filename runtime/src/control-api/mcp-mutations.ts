@@ -11,7 +11,7 @@ import { RuleSyncMcpConflictError, RuleSyncMcpValidationError, RuleSyncRepositor
 import { ensureMcpGateway, materializeCurrentMcpConfig, readMcpGatewayState } from "@simulatorlife/autodev-runtime/platform";
 
 import { MCP_APPLIED_TARGET, mcpAppliedState, publicMcpLaunch } from "./mcp-applied.ts";
-import { auditMutation } from "./operation-audit.ts";
+import { auditOperatorMutation } from "./operation-audit.ts";
 
 export const MCP_SERVER_MUTATION_AUDIT_RESOURCE = "/control/mcps";
 export const MCP_SERVER_MUTATION_AUDIT_ACTION = "update_rule_sync_mcp_declaration";
@@ -28,31 +28,6 @@ export class McpServerMutationError extends Error {
         this.name = "McpServerMutationError";
         this.code = code;
     }
-}
-
-function auditMcpMutation(
-    actor: string,
-    resource: string,
-    outcome: "ok" | "error",
-    details: {
-        readonly changes?: Readonly<Record<string, unknown>> | null;
-        readonly reason?: string;
-        readonly desiredGeneration?: string | null;
-        readonly observedGeneration?: string | null;
-    } = {}
-): void {
-    auditMutation({
-        actor,
-        actorVerified: true,
-        role: "operator",
-        action: MCP_SERVER_MUTATION_AUDIT_ACTION,
-        resource,
-        outcome,
-        changes: details.changes ?? null,
-        ...(details.reason !== undefined && { reason: details.reason }),
-        ...(details.desiredGeneration !== undefined && { desiredGeneration: details.desiredGeneration }),
-        ...(details.observedGeneration !== undefined && { observedGeneration: details.observedGeneration })
-    });
 }
 
 async function shouldReconcileGatewayAfterMcpWrite(options: {
@@ -96,11 +71,23 @@ export async function updateMcpServer(options: {
         });
     } catch (error) {
         if (error instanceof RuleSyncMcpConflictError) {
-            auditMcpMutation(options.actor, resource, "error", { reason: "revision_conflict" });
+            auditOperatorMutation({
+                actor: options.actor,
+                action: MCP_SERVER_MUTATION_AUDIT_ACTION,
+                resource,
+                outcome: "error",
+                reason: "revision_conflict"
+            });
             throw new McpServerMutationError("autodev_control_mcp_revision_conflict", error.message);
         }
         if (error instanceof RuleSyncMcpValidationError) {
-            auditMcpMutation(options.actor, resource, "error", { reason: "invalid_declaration" });
+            auditOperatorMutation({
+                actor: options.actor,
+                action: MCP_SERVER_MUTATION_AUDIT_ACTION,
+                resource,
+                outcome: "error",
+                reason: "invalid_declaration"
+            });
             throw new McpServerMutationError("autodev_control_mcp_invalid_declaration", error.message);
         }
         throw error;
@@ -109,7 +96,11 @@ export async function updateMcpServer(options: {
     try {
         materializeCurrentMcpConfig({ repositoryRoot: options.repositoryRoot, codexHome: options.codexHome });
     } catch {
-        auditMcpMutation(options.actor, resource, "error", {
+        auditOperatorMutation({
+            actor: options.actor,
+            action: MCP_SERVER_MUTATION_AUDIT_ACTION,
+            resource,
+            outcome: "error",
             changes: { name, revision: updated.revision },
             reason: "projection_apply_failed"
         });
@@ -126,7 +117,11 @@ export async function updateMcpServer(options: {
         home
     });
     if (!gatewayReconciled) {
-        auditMcpMutation(options.actor, resource, "error", {
+        auditOperatorMutation({
+            actor: options.actor,
+            action: MCP_SERVER_MUTATION_AUDIT_ACTION,
+            resource,
+            outcome: "error",
             changes: { name, revision: updated.revision },
             reason: "gateway_reconcile_failed"
         });
@@ -136,10 +131,16 @@ export async function updateMcpServer(options: {
         );
     }
 
-    auditMcpMutation(options.actor, resource, "ok", {
+    auditOperatorMutation({
+        actor: options.actor,
+        action: MCP_SERVER_MUTATION_AUDIT_ACTION,
+        resource,
+        outcome: "ok",
         changes: { name, revision: updated.revision, target: MCP_APPLIED_TARGET },
-        desiredGeneration: applied.desiredGeneration,
-        observedGeneration: applied.observedGeneration
+        reconciliation: {
+            desiredGeneration: applied.desiredGeneration,
+            observedGeneration: applied.observedGeneration
+        }
     });
 
     return controlApiMcpServerPatchResponseSchema.parse({

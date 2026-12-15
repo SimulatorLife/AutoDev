@@ -34,8 +34,9 @@ evidence is on its way. A pending panel is not a panel that measured
 nothing, and it never renders a zero.
 */
 export function ProviderUsagePanel({ provider }: { readonly provider: ControlApiProviderRecord }): React.JSX.Element {
-    const state = useUsageTelemetry("provider-usage", {
-        provider: provider.id
+    const state = useUsageTelemetry({
+        scope: "provider-usage",
+        provider: [provider.id]
     });
     return providerUsageView({
         provider,

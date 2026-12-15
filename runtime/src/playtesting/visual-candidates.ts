@@ -16,7 +16,21 @@ import {
     type PlaytestVisualObservation
 } from "@simulatorlife/autodev-core";
 
-import { withoutControlCharacters } from "./control-character-sanitization.ts";
+/**
+The text with every control character replaced by a space.
+
+A control character is one of the codes below the space, or the delete
+code: none of them carry a glyph, so each one becomes the space a reader
+would have seen had the name been typed.
+*/
+export function withoutControlCharacters(text: string): string {
+    let cleaned = "";
+    for (const character of text) {
+        const code = character.codePointAt(0) ?? 0;
+        cleaned += code === 0x7f || code <= 0x1f ? " " : character;
+    }
+    return cleaned;
+}
 
 /**
 How many candidates one observation may offer.
