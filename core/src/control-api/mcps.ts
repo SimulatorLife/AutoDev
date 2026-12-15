@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { AgentRole } from "../agents/types.ts";
+import { jsonDocumentInput } from "./json-input.ts";
 import { controlApiRevisionSchema, reconciliationViewSchema, ruleSyncValidationIssueListSchema } from "./shared.ts";
 
 export const CONTROL_API_MCPS_SCHEMA_ID = "autodev-control-mcps-v3" as const;
@@ -440,20 +441,9 @@ const controlApiMcpServerNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._
 
 export const controlApiMcpServerPatchRequestSchema = z.object(controlApiMcpServerPatchFields).strict().readonly();
 
-const controlApiMcpServerPatchOperationLaunchSchema = z.union([
-    z.string().transform((value, context) => {
-        try {
-            return controlApiMcpServerPatchLaunchSchema.parse(JSON.parse(value));
-        } catch {
-            context.addIssue({
-                code: "custom",
-                message: "launch must be a valid JSON-encoded MCP launch configuration."
-            });
-            return z.NEVER;
-        }
-    }),
-    controlApiMcpServerPatchLaunchSchema
-]);
+const controlApiMcpServerPatchOperationLaunchSchema = jsonDocumentInput(controlApiMcpServerPatchLaunchSchema).describe(
+    "JSON document describing the MCP server launch configuration."
+);
 
 export const controlApiMcpServerPatchOperationOptionsSchema = z
     .object({

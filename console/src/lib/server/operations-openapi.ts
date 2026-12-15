@@ -13038,18 +13038,19 @@ export interface operations {
                 "application/json": {
                     name: string;
                     expectedRevision: string;
-                    launch:
-                        | string
-                        | {
-                              command?: string | null;
-                              args?: string[] | null;
-                              cwd?: string | null;
-                              url?: string | null;
-                              bearerTokenEnvVar?: string | null;
-                              httpHeaders?: {
-                                  [key: string]: string;
-                              } | null;
-                          };
+                    /**
+                    @description JSON document describing the MCP server launch configuration.
+                    */
+                    readonly launch: {
+                        command?: string | null;
+                        args?: string[] | null;
+                        cwd?: string | null;
+                        url?: string | null;
+                        bearerTokenEnvVar?: string | null;
+                        httpHeaders?: {
+                            [key: string]: string;
+                        } | null;
+                    };
                 };
             };
         };
