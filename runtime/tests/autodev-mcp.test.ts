@@ -1832,6 +1832,7 @@ async function withOperationParityGatewayAuthorization<T>(run: () => Promise<T>)
 }
 
 test("get-usage executes and validates through CLI, MCP, and the authenticated gateway", async (t) => {
+    assert.deepEqual(EXECUTION_PARITY_FIXTURE_GROUPS["Usage operation parity"], ["get-usage"]);
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-usage-operation-parity-"));
     t.after(() => {
         rmSync(codexHome, { recursive: true, force: true });

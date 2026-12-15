@@ -330,7 +330,11 @@ test("AutoDev Console target stays reduced, unified, and TypeScript-first", () =
         /`declared` with the documentation as their source[\s\S]*Declared, not discovered[\s\S]*no account observation timestamps[\s\S]*exact ID to the ACP executor using `--model`/u,
         "Copilot declarations preserve their evidence and select the actual ACP model"
     );
-    assert.match(target, /GET \/control\/provider-models/u, "provider model discovery must have a typed read-only Runtime boundary");
+    assert.match(
+        target,
+        /The authenticated, read-only `get-provider-models` Incur operation publishes/u,
+        "provider model discovery must have a typed read-only Runtime boundary"
+    );
     for (const removedColumn of ["Role Enablement", "Health", "Credential", "Available Models", "Tier Priority"]) {
         assert.doesNotMatch(
             target,
@@ -736,16 +740,13 @@ test("a page states its subject once and never narrates the search that reached 
 
 test("the repository-owned resources expose no write path at all", () => {
     const target = readFileSync(targetStatePath, "utf8");
-    const controlApi = /## 11\. Control API and authorization\n([\s\S]*?)(?=\n### )/u.exec(target)?.[1] ?? "";
+    const controlApi = /## 11\. Control API and authorization\n([\s\S]*?)(?=\n## )/u.exec(target)?.[1] ?? "";
     // The skill, hook, prompt and permission resources are repository-owned, so
     // the Control API reads them and writes nothing.
+    assert.match(controlApi, /Hooks, skills, prompts\/commands and permissions reads are authenticated and read-only\./u);
     assert.match(
         controlApi,
-        /Remove `PATCH \/control\/skills\/:name`, `PATCH \/control\/skills\/:name\/content`, `PATCH \/control\/prompts\/:name`, `PATCH \/control\/hooks\/:event`, `PATCH \/control\/permissions`/u
-    );
-    assert.match(
-        controlApi,
-        /Existing resource routes reject non-GET methods with HTTP 405 and `Allow: GET`; removed write-only routes must be absent\./u
+        /Keep Skills, Prompts\/Commands, Hooks, and Permissions read-only: do not add write or unsaved-preview operations or same-origin Console proxy\/actions for them\./u
     );
     // And no other route may become an alternate way to make the same change.
     assert.match(controlApi, /No alternate role-assignment or permission-grant mutation path may bypass this policy\./u);

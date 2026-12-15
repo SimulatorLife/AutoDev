@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { LOCAL_CONTROL_API_ACTOR, USAGE_API_SCHEMA } from "@simulatorlife/autodev-core";
+import { LOCAL_CONTROL_API_ACTOR, USAGE_API_SCHEMA, type UsageOperationResponse } from "@simulatorlife/autodev-core";
 import { NextRequest } from "next/server.js";
 
 import { GET as getUsageApi } from "../app/api/usage/route.ts";
-import type { UsageOperationResponse } from "../src/features/usage/usage-contract.ts";
 import { type ControlApiConfig, fetchUsageOperation } from "../src/lib/server/control-api.ts";
 
 const CONTROL_CONFIG: ControlApiConfig = {

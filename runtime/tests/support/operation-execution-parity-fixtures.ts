@@ -33,9 +33,9 @@ export const EXECUTION_PARITY_FIXTURE_GROUPS: Readonly<Record<string, readonly s
         "get-delegated-task-lookup",
         "get-chatgpt-conversation-lookup",
         "get-change-attribution",
-        "get-usage",
         "search"
     ],
+    "Usage operation parity": ["get-usage"],
     "workspace catalog and config import": [
         CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
         CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,

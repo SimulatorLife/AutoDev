@@ -25,6 +25,7 @@ const EXPECTED_SKILLS = Object.freeze([
     "lsp-mcp-server",
     "ccc",
     "orchestration",
+    "autodev-router-mcp",
     "code-simplification",
     "diagnosing-bugs",
     "doubt-driven-development",

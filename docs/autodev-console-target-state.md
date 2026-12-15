@@ -1404,6 +1404,8 @@ Deduplication and scope:
 
 Git Usage must show source-confirmed counts and time series, with bounded breakdowns only for dimensions its producer or authorized correlation proves. The commit observer supplies workspace, provider and agent role; requested model is currently absent from its commit identity, while skill, session, task and goal remain unavailable without a separate source-confirmed event/trace association. Those identifiers never become Git metric dimensions.
 
+This surface observes change output: it does not become a second Git, workspace, or GitHub authority, and it has no Git mutation path.
+
 ### File-change and execution attribution
 
 - Capture source-confirmed successful file creations, content modifications, deletions, renames/moves and other relevant mutations, including untracked, staged and unstaged changes, independently of commit creation. Distinguish actual changes from attempted/failed writes, reads, no-op writes and pre-existing changes. Track distinct files touched during work separately from net changes remaining at a selected boundary, committed file-diff counts and repeated mutation events. Report file-status counts and lines inserted/removed where measurable; binary/non-text or incomplete line measurements remain explicitly unavailable or partial.

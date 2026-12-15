@@ -41,7 +41,7 @@ export default {
                 presetConfig: conventionalCommitsPreset
             }
         ],
-        ["@semantic-release/npm", { npmPublish: false }],
+        ["./release-version.js", {}],
         [
             "@semantic-release/git",
             {

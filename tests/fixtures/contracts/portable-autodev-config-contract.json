@@ -85,6 +85,10 @@
           "enabled": true
         },
         {
+          "name": "autodev-router-mcp",
+          "enabled": true
+        },
+        {
           "name": "code-simplification",
           "enabled": false
         },
@@ -307,6 +311,7 @@
     }
   },
   "skillsConfigNames": [
+    "autodev-router-mcp",
     "ccc",
     "cloud-environment:cloud-desktop",
     "cloud-environment:cloud-environment-runtime",
@@ -348,6 +353,7 @@
     "writing-agent-skills"
   ],
   "skillsConfigNamesRequired": [
+    "autodev-router-mcp",
     "ccc",
     "cloud-environment:cloud-desktop",
     "cloud-environment:cloud-environment-runtime",

@@ -1075,16 +1075,33 @@ export class RestrictedHumanResponseRepository {
             retainedParticipants: participants < this.threshold ? null : participants
         };
     }
-    private resolveQuarantineLocked(studyId: string, responseIdToKeep: string): void {
+    private resolveQuarantineEntry<Response extends { readonly responseId: string }, Quarantine extends { readonly responseIds: readonly string[] }>(
+        studyId: string,
+        responseIdToKeep: string,
+        label: string,
+        selectResponses: (state: StudyState) => readonly Response[],
+        assignResponses: (state: StudyState, next: Response[]) => void,
+        selectQuarantines: (state: StudyState) => readonly Quarantine[],
+        assignQuarantines: (state: StudyState, next: Quarantine[]) => void
+    ): void {
         const state = this.requireState(studyId);
-        const group = state.quarantines.find((entry) => entry.responseIds.includes(responseIdToKeep));
-        if (!group) throw new TypeError("Response is not in a pending quarantine.");
-        if (state.responses.every((response) => response.responseId !== responseIdToKeep)) {
-            throw new TypeError("Selected quarantined response is not retained in restricted storage.");
+        const group = selectQuarantines(state).find((entry) => entry.responseIds.includes(responseIdToKeep));
+        if (!group) {
+            throw new TypeError(`${label} is not in a pending quarantine.`);
+        }
+        const responses = selectResponses(state);
+        if (responses.every((response) => response.responseId !== responseIdToKeep)) {
+            throw new TypeError(`Selected ${label.toLowerCase()} is not retained in restricted storage.`);
         }
         const discarded = new Set(group.responseIds.filter((id) => id !== responseIdToKeep));
-        state.responses = state.responses.filter((response) => !discarded.has(response.responseId));
-        state.quarantines = state.quarantines.filter((entry) => entry !== group);
+        assignResponses(
+            state,
+            responses.filter((response) => !discarded.has(response.responseId))
+        );
+        assignQuarantines(
+            state,
+            selectQuarantines(state).filter((entry) => entry !== group)
+        );
         if (state.revision > 0) {
             state.tombstones.push({
                 revision: state.revision,
@@ -1094,6 +1111,22 @@ export class RestrictedHumanResponseRepository {
         }
         state.revision += 1;
         this.writeState(state);
+    }
+
+    private resolveQuarantineLocked(studyId: string, responseIdToKeep: string): void {
+        this.resolveQuarantineEntry(
+            studyId,
+            responseIdToKeep,
+            "Response",
+            (state) => state.responses,
+            (state, next) => {
+                state.responses = next;
+            },
+            (state) => state.quarantines,
+            (state, next) => {
+                state.quarantines = next;
+            }
+        );
     }
     private withdrawParticipantLocked(
         studyId: string,
@@ -1236,26 +1269,19 @@ export class RestrictedHumanResponseRepository {
 
     resolvePreferenceQuarantine(studyId: string, responseIdToKeep: string): void {
         this.withWriterLock(() => {
-            const state = this.requireState(studyId);
-            const group = state.preferenceQuarantines.find((entry) => entry.responseIds.includes(responseIdToKeep));
-            if (!group) {
-                throw new TypeError("Preference response is not in a pending quarantine.");
-            }
-            if (state.preferenceResponses.every((response) => response.responseId !== responseIdToKeep)) {
-                throw new TypeError("Selected preference response is not retained in restricted storage.");
-            }
-            const discarded = new Set(group.responseIds.filter((id) => id !== responseIdToKeep));
-            state.preferenceResponses = state.preferenceResponses.filter((response) => !discarded.has(response.responseId));
-            state.preferenceQuarantines = state.preferenceQuarantines.filter((entry) => entry !== group);
-            if (state.revision > 0) {
-                state.tombstones.push({
-                    revision: state.revision,
-                    status: "stale",
-                    recordedAt: new Date().toISOString()
-                });
-            }
-            state.revision += 1;
-            this.writeState(state);
+            this.resolveQuarantineEntry(
+                studyId,
+                responseIdToKeep,
+                "Preference response",
+                (state) => state.preferenceResponses,
+                (state, next) => {
+                    state.preferenceResponses = next;
+                },
+                (state) => state.preferenceQuarantines,
+                (state, next) => {
+                    state.preferenceQuarantines = next;
+                }
+            );
         });
     }
 

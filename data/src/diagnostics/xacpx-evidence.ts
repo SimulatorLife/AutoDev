@@ -217,27 +217,48 @@ function didDiscoverChild(state: XacpxTraversalState, sessionId: string | null):
     return true;
 }
 
+function collectCheckpointEntries<Entry extends { readonly provenanceConversation: string | null }, Evidence>(
+    entries: readonly Entry[],
+    isCoordinatorOwned: boolean,
+    state: XacpxTraversalState,
+    entryId: (entry: Entry) => string,
+    childSession: (entry: Entry) => string | null,
+    targetMap: Map<string, Evidence>,
+    toEvidence: (entry: Entry) => Evidence
+): { readonly hasChanged: boolean; readonly hasProvenanceMatch: boolean } {
+    let hasChanged = false;
+    let hasProvenanceMatch = false;
+    for (const entry of entries) {
+        const isProvenanceMatch =
+            state.expectedProvenanceConversation !== null && entry.provenanceConversation === state.expectedProvenanceConversation;
+        const child = childSession(entry);
+        const isMatched = isCoordinatorOwned || isProvenanceMatch || (child !== null && state.knownSessions.has(child));
+        if (!isMatched) continue;
+        if (isProvenanceMatch) hasProvenanceMatch = true;
+        const id = entryId(entry);
+        if (!targetMap.has(id)) {
+            targetMap.set(id, toEvidence(entry));
+            hasChanged = true;
+        }
+        if (didDiscoverChild(state, child)) hasChanged = true;
+    }
+    return { hasChanged, hasProvenanceMatch };
+}
+
 function collectCheckpointTasks(
     tasks: ParsedCheckpoint["tasks"],
     isCoordinatorOwned: boolean,
     state: XacpxTraversalState
 ): { readonly hasChanged: boolean; readonly hasProvenanceMatch: boolean } {
-    let hasChanged = false;
-    let hasProvenanceMatch = false;
-    for (const task of tasks) {
-        const isProvenanceMatch =
-            state.expectedProvenanceConversation !== null && task.provenanceConversation === state.expectedProvenanceConversation;
-        const isMatched = isCoordinatorOwned || isProvenanceMatch || (task.workerSession !== null && state.knownSessions.has(task.workerSession));
-        if (!isMatched) continue;
-        if (isProvenanceMatch) hasProvenanceMatch = true;
-        if (!state.tasksById.has(task.taskId)) {
-            const { provenanceConversation: _conv, ...evidence } = task;
-            state.tasksById.set(task.taskId, evidence);
-            hasChanged = true;
-        }
-        if (didDiscoverChild(state, task.workerSession)) hasChanged = true;
-    }
-    return { hasChanged, hasProvenanceMatch };
+    return collectCheckpointEntries(
+        tasks,
+        isCoordinatorOwned,
+        state,
+        (task) => task.taskId,
+        (task) => task.workerSession,
+        state.tasksById,
+        ({ provenanceConversation: _conversation, ...evidence }) => evidence
+    );
 }
 
 function collectCheckpointPeers(
@@ -245,23 +266,15 @@ function collectCheckpointPeers(
     isCoordinatorOwned: boolean,
     state: XacpxTraversalState
 ): { readonly hasChanged: boolean; readonly hasProvenanceMatch: boolean } {
-    let hasChanged = false;
-    let hasProvenanceMatch = false;
-    for (const peer of peers) {
-        const isProvenanceMatch =
-            state.expectedProvenanceConversation !== null && peer.provenanceConversation === state.expectedProvenanceConversation;
-        const isMatched =
-            isCoordinatorOwned || isProvenanceMatch || (peer.targetTransportSession !== null && state.knownSessions.has(peer.targetTransportSession));
-        if (!isMatched) continue;
-        if (isProvenanceMatch) hasProvenanceMatch = true;
-        if (!state.peersById.has(peer.requestId)) {
-            const { provenanceConversation: _conv, ...evidence } = peer;
-            state.peersById.set(peer.requestId, evidence);
-            hasChanged = true;
-        }
-        if (didDiscoverChild(state, peer.targetTransportSession)) hasChanged = true;
-    }
-    return { hasChanged, hasProvenanceMatch };
+    return collectCheckpointEntries(
+        peers,
+        isCoordinatorOwned,
+        state,
+        (peer) => peer.requestId,
+        (peer) => peer.targetTransportSession,
+        state.peersById,
+        ({ provenanceConversation: _conversation, ...evidence }) => evidence
+    );
 }
 
 function didCollectCheckpointEvidence(checkpoint: ParsedCheckpoint, state: XacpxTraversalState): boolean {

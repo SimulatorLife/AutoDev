@@ -647,16 +647,16 @@ test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
     const runtimePackage = JSON.parse(readFileSync(join(repositoryRoot, "runtime/package.json"), "utf8")) as { exports: Record<string, string> };
     const cliFiles = [
         "autodev.ts",
-        "hook.ts",
+        "config.ts",
+        "control-api-preflight.ts",
+        "development.ts",
         "index.ts",
         "install.ts",
+        "opencli-version.ts",
         "provider-agent.ts",
-        "provider.ts",
         "repository.ts",
-        "router-status-client.ts",
-        "router-status.ts",
         "router.ts",
-        "runtime.ts"
+        "workspaces.ts"
     ];
     for (const filename of cliFiles) {
         assert.equal(existsSync(join(repositoryRoot, "runtime/src/cli", filename)), true);
@@ -664,8 +664,12 @@ test("CLI implementations are Runtime-owned behind workspace subpaths", () => {
     }
     assert.equal(runtimePackage.exports["./cli"], "./src/cli/index.ts");
     assert.equal(runtimePackage.exports["./cli/provider-agent"], "./src/cli/provider-agent.ts");
-    assert.equal((installedModules as readonly string[]).includes("runtime/src/cli/router-status.ts"), true);
-    assert.equal((installedModules as readonly string[]).includes("runtime/src/cli/router-status-client.ts"), true);
+    assert.equal(runtimePackage.exports["./cli/autodev"], "./src/cli/autodev.ts");
+    // The Router status readers are Runtime-owned behind the router subpath.
+    assert.equal(existsSync(join(repositoryRoot, "runtime/src/router/status.ts")), true);
+    assert.equal(existsSync(join(repositoryRoot, "runtime/src/router/status-client.ts")), true);
+    assert.equal((installedModules as readonly string[]).includes("runtime/src/router/status.ts"), true);
+    assert.equal((installedModules as readonly string[]).includes("runtime/src/router/status-client.ts"), true);
     assert.equal(existsSync(join(repositoryRoot, "src")), false);
 });
 

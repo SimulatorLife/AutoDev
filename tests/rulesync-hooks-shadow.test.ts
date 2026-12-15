@@ -184,8 +184,12 @@ test("portable config keeps hooks in Rulesync and install uses typed materializa
     assert.match(readFileSync(join(repositoryRoot, "rulesync.jsonc"), "utf8"), /"hooks"/);
     assert.match(readFileSync(join(repositoryRoot, "scripts", "install.sh"), "utf8"), /runtime\/src\/cli\/autodev\.ts/u);
     const materializer = readFileSync(join(repositoryRoot, "runtime/src/platform/install-materializer.ts"), "utf8");
-    assert.match(materializer, /config\.autodev\.toml/);
-    assert.match(materializer, /runCompose/);
+    const codexProjections = readFileSync(join(repositoryRoot, "runtime/src/platform/install-codex-projections.ts"), "utf8");
+    // The install composes the user's Codex config from the canonical portable
+    // config through the typed compose.
+    assert.match(materializer, /materializeCodexRulesAndMcp/);
+    assert.match(codexProjections, /composeUserConfigToFile\(/);
+    assert.match(codexProjections, /config\/config\.autodev\.toml/);
 });
 
 test("target projections preserve their documented command losses", () => {

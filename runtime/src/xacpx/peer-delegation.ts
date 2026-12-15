@@ -465,7 +465,16 @@ export class PeerDelegationController {
         return promise;
     }
 
-    private confirm(parameters: Record<string, unknown>): Promise<XacpxPeerRequestRecord> {
+    private updateOriginatorStatus(
+        parameters: Record<string, unknown>,
+        transition: {
+            readonly allowedStatuses: readonly XacpxPeerRequestStatus[];
+            readonly statusError: (status: XacpxPeerRequestStatus) => string;
+            readonly originatorError: string;
+            readonly nextStatus: "delivered" | "cancelled";
+            readonly timestampField: "deliveredAt" | "cancelledAt";
+        }
+    ): Promise<XacpxPeerRequestRecord> {
         const error = this.deps.createInvalidRequestError;
         requireOnlyKeys(parameters, ["requestId", "originatorAlias"], error);
         const requestId = requireNonEmptyString(parameters, "requestId", error);
@@ -473,43 +482,39 @@ export class PeerDelegationController {
 
         return this.withRequestLock(requestId, () => {
             const record = this.requireRecord(requestId);
-            if (record.status !== "completed") {
-                throw error(`only a completed peer request can be confirmed as delivered (status=${record.status})`);
+            if (!transition.allowedStatuses.includes(record.status)) {
+                throw error(transition.statusError(record.status));
             }
             if (record.originator.alias !== originatorAlias) {
-                throw error("only the originator can confirm delivery of a peer request");
+                throw error(transition.originatorError);
             }
             const now = this.now().toISOString();
             return this.upsert({
                 ...record,
-                status: "delivered",
-                deliveredAt: now,
+                status: transition.nextStatus,
+                [transition.timestampField]: now,
                 updatedAt: now
             });
         });
     }
 
-    private cancel(parameters: Record<string, unknown>): Promise<XacpxPeerRequestRecord> {
-        const error = this.deps.createInvalidRequestError;
-        requireOnlyKeys(parameters, ["requestId", "originatorAlias"], error);
-        const requestId = requireNonEmptyString(parameters, "requestId", error);
-        const originatorAlias = requireNonEmptyString(parameters, "originatorAlias", error);
+    private confirm(parameters: Record<string, unknown>): Promise<XacpxPeerRequestRecord> {
+        return this.updateOriginatorStatus(parameters, {
+            allowedStatuses: ["completed"],
+            statusError: (status) => `only a completed peer request can be confirmed as delivered (status=${status})`,
+            originatorError: "only the originator can confirm delivery of a peer request",
+            nextStatus: "delivered",
+            timestampField: "deliveredAt"
+        });
+    }
 
-        return this.withRequestLock(requestId, () => {
-            const record = this.requireRecord(requestId);
-            if (record.status !== "running" && record.status !== "needs_confirmation") {
-                throw error(`only a running or unapproved peer request can be cancelled (status=${record.status})`);
-            }
-            if (record.originator.alias !== originatorAlias) {
-                throw error("only the originator can cancel a peer request");
-            }
-            const now = this.now().toISOString();
-            return this.upsert({
-                ...record,
-                status: "cancelled",
-                cancelledAt: now,
-                updatedAt: now
-            });
+    private cancel(parameters: Record<string, unknown>): Promise<XacpxPeerRequestRecord> {
+        return this.updateOriginatorStatus(parameters, {
+            allowedStatuses: ["running", "needs_confirmation"],
+            statusError: (status) => `only a running or unapproved peer request can be cancelled (status=${status})`,
+            originatorError: "only the originator can cancel a peer request",
+            nextStatus: "cancelled",
+            timestampField: "cancelledAt"
         });
     }
 

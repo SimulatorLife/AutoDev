@@ -54,7 +54,6 @@
     "@opentelemetry/sdk-metrics": "catalog:",
     "@opentelemetry/sdk-trace": "catalog:",
     "@semantic-release/git": "12.0.0",
-    "@semantic-release/npm": "14.0.0",
     "@simulatorlife/autodev-core": "workspace:*",
     "@simulatorlife/autodev-data": "workspace:*",
     "@simulatorlife/autodev-runtime": "workspace:*",

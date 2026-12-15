@@ -105,12 +105,8 @@ const workspaceTools = [
     "set_workspace",
     "change_workspace",
     "bind_role",
-    "get_goal",
-    "set_goal",
-    "update_goal",
-    "clear_goal",
-    "request_goal_continuation",
     "goal_continuation_bridge",
+    "get_goal_enrollment_proof",
     "render_goal_probe",
     "claim_goal_probe",
     "get_goal_probe_status"
@@ -121,6 +117,16 @@ const workspaceMember = {
     oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
     toolPrefix: "workspace__",
     tools: workspaceTools
+};
+// The goal tools are published by their own server, so the goal surface and
+// the workspace-control surface are routed separately.
+const workspaceGoalsTools = ["get_goal", "set_goal", "update_goal", "clear_goal", "request_goal_continuation"];
+const workspaceGoalsMember = {
+    url: "http://127.0.0.1:${AUTODEV_MCP_POOL_PORT}/mcp/chatgpt.workspace-goals",
+    type: "streamableHttp",
+    oauth2Bearer: "${AUTODEV_MCP_POOL_TOKEN}",
+    toolPrefix: "workspace_goals__",
+    tools: workspaceGoalsTools
 };
 
 test("Supergateway config is generated from the canonical catalogue with loopback stateful Streamable HTTP", () => {
@@ -172,7 +178,8 @@ test("Supergateway config is generated from the canonical catalogue with loopbac
                         toolPrefix: "filesystem__",
                         tools: ["read_text_file"]
                     },
-                    workspace: workspaceMember
+                    workspace: workspaceMember,
+                    "workspace-goals": workspaceGoalsMember
                 }
             }
         }
@@ -654,6 +661,7 @@ test("one ChatGPT surface lists the union of the published roles' tools and rout
         servers: {
             filesystem: { orchestrator: "orchestrator.filesystem", explorer: "explorer.filesystem" },
             workspace: { orchestrator: "orchestrator.workspace", explorer: "explorer.workspace" },
+            "workspace-goals": { orchestrator: "orchestrator.workspace-goals", explorer: "explorer.workspace-goals" },
             lsp: { explorer: "explorer.lsp" }
         }
     });
@@ -694,7 +702,8 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
             toolPrefix: "context7__",
             tools: ["query-docs"]
         },
-        workspace: workspaceMember
+        workspace: workspaceMember,
+        "workspace-goals": workspaceGoalsMember
     });
 
     const poolManifest = JSON.parse(
@@ -708,7 +717,8 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
             servers: {
                 filesystem: { orchestrator: "orchestrator.filesystem" },
                 context7: { orchestrator: "orchestrator.context7" },
-                workspace: { orchestrator: "orchestrator.workspace" }
+                workspace: { orchestrator: "orchestrator.workspace" },
+                "workspace-goals": { orchestrator: "orchestrator.workspace-goals" }
             }
         },
         servers: {
@@ -731,6 +741,12 @@ test("pooled Supergateway config renders loopback Streamable HTTP upstreams pair
                 server: "workspace",
                 role: "orchestrator",
                 tools: workspaceTools
+            },
+            "orchestrator.workspace-goals": {
+                kind: "workspace-goals",
+                server: "workspace-goals",
+                role: "orchestrator",
+                tools: workspaceGoalsTools
             }
         }
     });

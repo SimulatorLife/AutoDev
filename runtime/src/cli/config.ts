@@ -350,6 +350,10 @@ export async function importConfigBundle(filePath: string): Promise<{ readonly f
         ensureConsumerConfigFile();
     }
     if (bundle.workspaces) {
+        // The import writes the consumer's catalogue, so it is created first:
+        // a catalogue that does not exist yet must not send the import to the
+        // repository's own catalogue.
+        ensureWorkspaceCatalogFile(writableWorkspaceCatalogFilePath());
         await importWorkspaceCatalog(bundle.workspaces);
     }
     if (bundle.weights) {

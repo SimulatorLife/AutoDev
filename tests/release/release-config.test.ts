@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -25,6 +29,85 @@ function pluginOptions(name: string): Record<string, unknown> {
 }
 
 const analyzerOptions = pluginOptions("@semantic-release/commit-analyzer");
+
+function git(cwd: string, ...gitArguments: readonly string[]): string {
+    return execFileSync("git", gitArguments, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+test("semantic-release creates and advances real local Git releases without publishing to npm", async (context) => {
+    type LocalReleaseResult = false | { nextRelease: { version: string; gitTag: string } };
+    const temporary = await mkdtemp(path.join(tmpdir(), "autodev-release-"));
+    context.after(async () => rm(temporary, { recursive: true, force: true }));
+    const repository = path.join(temporary, "work");
+    const remote = path.join(temporary, "remote.git");
+    await mkdir(repository);
+    git(temporary, "init", "--bare", "-b", "main", remote);
+    git(repository, "init", "-b", "main");
+    git(repository, "config", "user.name", "Release Test");
+    git(repository, "config", "user.email", "release-test@example.invalid");
+    git(repository, "config", "commit.gpgsign", "false");
+    git(repository, "remote", "add", "origin", remote);
+    const manifest = path.join(repository, "package.json");
+    await writeFile(manifest, JSON.stringify({ name: "autodev-release-test", private: true, version: "1.0.0" }) + "\n");
+    git(repository, "add", "package.json");
+    git(repository, "commit", "-m", "feat: initial release");
+    git(repository, "push", "-u", "origin", "main");
+
+    const { default: semanticRelease } = (await import(import.meta.resolve("semantic-release"))) as {
+        default: (options: Record<string, unknown>, config: { cwd: string; stdout: PassThrough; stderr: PassThrough }) => Promise<LocalReleaseResult>;
+    };
+    const rootRequire = createRequire(new URL("../../release.config.js", import.meta.url));
+    const plugins = releaseConfig.plugins
+        .filter(([name]) => name !== "@semantic-release/github")
+        .map(([name, options]) => [
+            name === "@semantic-release/git" || name.startsWith("./") ? rootRequire.resolve(name) : semanticReleaseRequire.resolve(name),
+            options
+        ]);
+    const release = async (): Promise<LocalReleaseResult> => {
+        const output = new PassThrough();
+        output.resume();
+        try {
+            return await semanticRelease(
+                {
+                    branches: ["main"],
+                    tagFormat: releaseConfig.tagFormat,
+                    repositoryUrl: pathToFileURL(remote).href,
+                    plugins,
+                    ci: false,
+                    dryRun: false
+                },
+                { cwd: repository, stdout: output, stderr: output }
+            );
+        } finally {
+            output.destroy();
+        }
+    };
+    const commit = (message: string): void => {
+        git(repository, "commit", "--allow-empty", "-m", message);
+        git(repository, "push", "origin", "main");
+    };
+    const verify = async (expected: string): Promise<void> => {
+        const result = await release();
+        assert.ok(result);
+        assert.equal(result.nextRelease.version, expected);
+        assert.equal(result.nextRelease.gitTag, "v" + expected);
+        const published = JSON.parse(git(remote, "show", "v" + expected + ":package.json")) as { version: string };
+        assert.equal(published.version, expected);
+        const local = JSON.parse(await readFile(manifest, "utf8")) as { version: string };
+        assert.equal(local.version, expected);
+        assert.equal(await release(), false, "repeated publication must not create another version");
+    };
+
+    await verify("1.0.0");
+    commit("docs: clarify installation");
+    assert.equal(await release(), false);
+    commit("fix: correct runtime");
+    await verify("1.0.1");
+    commit("feat: extend runtime");
+    await verify("1.1.0");
+    commit("feat!: replace runtime contract");
+    await verify("2.0.0");
+});
 
 async function analyze(messages: readonly string[]): Promise<string | null> {
     const commits = messages.map((message, index) => ({
@@ -101,7 +184,7 @@ test("release workflow requires both successful push workflows for the current m
 });
 
 test("release config writes only the root version and creates a quiet GitHub release", () => {
-    assert.equal(pluginOptions("@semantic-release/npm").npmPublish, false);
+    assert.deepEqual(pluginOptions("./release-version.js"), {});
     assert.deepEqual(pluginOptions("@semantic-release/git").assets, ["package.json"]);
     assert.equal(pluginOptions("@semantic-release/github").successComment, false);
     assert.equal(pluginOptions("@semantic-release/github").failComment, false);

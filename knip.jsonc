@@ -11,7 +11,7 @@
     "ignoreIssues": {
         // PLAYTESTS_MAX_ANALYSIS_SESSIONS names the analyst-dispatch bound, which
         // is defined as never exceeding the batch review ceiling it aliases.
-        "core/src/playtesting/batch-run.ts": ["duplicates"]
+        "core/src/playtesting/batch-identifiers.ts": ["duplicates"]
     },
     "workspaces": {
         ".": {
@@ -19,14 +19,15 @@
                 // Skill scripts are run directly by agents following the skill.
                 ".rulesync/skills/*/scripts/*.ts",
                 // Manually run benchmarks.
-                "scripts/*.ts"
+                "scripts/*.ts",
+                "release-version.js"
             ],
             // Repository tooling and tests only; nothing here ships.
             "project": ["*.{js,ts}", ".rulesync/**/*.ts", "scripts/*.ts", "tests/**/*.ts"],
             // Runtime-owned; tests/providers/opencli-upstream.test.ts resolves it
             // through runtime/package.json with createRequire.
-            // semantic-release loads the npm plugin and preset by runtime string.
-            "ignoreDependencies": ["@jackwener/opencli", "@semantic-release/npm", "conventional-changelog-conventionalcommits"],
+            // semantic-release loads the preset by runtime string.
+            "ignoreDependencies": ["@jackwener/opencli", "conventional-changelog-conventionalcommits"],
             // System tools installed outside pnpm.
             "ignoreBinaries": ["actionlint", "shellcheck"]
         },

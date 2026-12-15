@@ -500,15 +500,27 @@ test("dev Control API probe passes against the in-tree authenticated listener", 
     let orchestration: { close: () => Promise<void> } | undefined;
     let server: Server | undefined;
     try {
-        const [{ createControlApiServer }, { startXacpxOrchestrationIpcServer }] = await Promise.all([
+        const [
+            { createControlApiServer },
+            { startXacpxOrchestrationIpcServer },
+            { readControlApiProviderCatalogSnapshot },
+            { readControlApiModelCatalog }
+        ] = await Promise.all([
             import("@simulatorlife/autodev-runtime/router/server-api"),
-            import("@simulatorlife/autodev-runtime/xacpx/orchestration-ipc")
+            import("@simulatorlife/autodev-runtime/xacpx/orchestration-ipc"),
+            import("../../runtime/src/control-api/provider-catalog.ts"),
+            import("../../runtime/src/control-api/model-catalog.ts")
         ]);
         orchestration = await startXacpxOrchestrationIpcServer({
             socketPath,
             repositoryRoot,
             discoveryOnly: true,
-            manager: createScriptedAcpManager(async () => "unused")
+            manager: createScriptedAcpManager(async () => "unused"),
+            // The stand-in carries the same catalogue readers the Router's own
+            // orchestration server is started with, so the Control API's
+            // Providers read is answered by the catalogue the Runtime owns.
+            readProviderCatalogSnapshot: readControlApiProviderCatalogSnapshot,
+            readModelCatalog: readControlApiModelCatalog
         });
         process.env.XACPX_ORCHESTRATION_SOCKET = socketPath;
         server = createControlApiServer();

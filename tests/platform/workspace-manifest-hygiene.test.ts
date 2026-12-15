@@ -357,18 +357,21 @@ function catalogReferences(group: readonly DependencyDeclaration[]): string[] {
 
 /**
 One entry of the default catalog: an indented key and the version it states.
+
+The workspace file states its own indentation width, so an entry is matched
+by the indentation it carries, not by a fixed number of spaces.
 */
-const CATALOG_ENTRY = /^ {2}['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
+const CATALOG_ENTRY = /^[ \t]+['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
 
 /**
 One named catalog's own line: an indented name and nothing else.
 */
-const NAMED_CATALOG = /^ {2}([^:\s]+):[ \t]*$/u;
+const NAMED_CATALOG = /^[ \t]+([^:'"\s]+):[ \t]*$/u;
 
 /**
-One entry of a named catalog: a deeply indented key and its version.
+One entry of a named catalog: a deeper indented key and its version.
 */
-const NAMED_CATALOG_ENTRY = /^ {4}['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
+const NAMED_CATALOG_ENTRY = /^[ \t]+['"]?([^'":\s]+)['"]?:[ \t]*(\S+)[ \t]*$/u;
 
 /**
 The entries of the default catalog.
@@ -448,6 +451,18 @@ const DECLARED_CATALOG_SPLITS: Readonly<Record<string, readonly string[]>> = {
     typescript: ["catalog:", "catalog:typescript-api"]
 };
 
+/**
+The releases the catalog ties together.
+
+Two different packages can have to ship the same release without either of
+them being declared by more than one workspace. `@playwright/test` and
+`playwright-core` launch the one Chromium revision the installer
+provisions, so the catalog states both and the two entries must name the
+same release. This mirrors the note the workspace file carries beside the
+two entries.
+*/
+const CATALOG_RELEASE_TIES: readonly (readonly [string, string])[] = [["@playwright/test", "playwright-core"]];
+
 test("a dependency more than one workspace declares states its version once", () => {
     // Two manifests that each state a shared dependency's version can drift
     // apart, and nothing reports the drift until the two disagree at install
@@ -498,15 +513,27 @@ test("the catalog states only versions more than one workspace declares", () => 
         else workspacesByName.set(declaration.name, new Set([declaration.workspace]));
     }
     const offenders: string[] = [];
+    const tied = new Set(CATALOG_RELEASE_TIES.flat());
     for (const [catalogName, entries] of workspaceCatalogs()) {
         for (const name of entries.keys()) {
             const workspaces = workspacesByName.get(name);
-            if (!workspaces || workspaces.size < 2) {
+            if ((!workspaces || workspaces.size < 2) && !tied.has(name)) {
                 offenders.push(`catalog "${catalogName}" states "${name}", which ${workspaces?.size ?? 0} workspace(s) declare`);
             }
         }
     }
     assert.deepEqual(offenders, []);
+});
+
+test("a tied release names one version in the catalog", () => {
+    const catalogs = workspaceCatalogs();
+    for (const [first, second] of CATALOG_RELEASE_TIES) {
+        const firstVersion = catalogs.get("default")?.get(first);
+        const secondVersion = catalogs.get("default")?.get(second);
+        assert.ok(firstVersion, `the default catalog states "${first}"`);
+        assert.ok(secondVersion, `the default catalog states "${second}"`);
+        assert.equal(firstVersion, secondVersion, `"${first}" and "${second}" must name the same release`);
+    }
 });
 
 test("the TypeScript alias carries the compiler's version", () => {

@@ -43,8 +43,12 @@ export function resolveWorkspaceCatalogFilePath(
 ): string {
     const explicit = environment.AUTODEV_WORKSPACES_FILE?.trim();
     if (explicit) return path.resolve(explicit);
-    const consumerPath = path.join(resolveAutodevConfigDirectory(environment, home), "workspaces.json");
-    if (existsSync(consumerPath)) return consumerPath;
+    // The consumer's config directory owns the catalogue when the consumer
+    // has one, whether or not the catalogue file has been created yet. The
+    // repository's own catalogue belongs to the checkout the CLI runs from, so
+    // a consumer's read and write never fall back to it.
+    const consumerDirectory = resolveAutodevConfigDirectory(environment, home);
+    if (existsSync(consumerDirectory)) return path.join(consumerDirectory, "workspaces.json");
     return path.join(repositoryRoot, "config", "workspaces.json");
 }
 

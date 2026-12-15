@@ -14,16 +14,19 @@ import { applyCommandCatalogueApproval } from "../runtime/src/platform/command-c
 import { reconcileConsumerConfigHome } from "../runtime/src/platform/install-materializer.ts";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
-const configCliPath = path.join(repositoryRoot, "runtime", "src", "cli", "config.ts");
-const workspacesCliPath = path.join(repositoryRoot, "runtime", "src", "cli", "workspaces.ts");
 
-function runSubcommandCli(
-    cliFile: string,
+/**
+Run the canonical AutoDev CLI.
+
+Every consumer command lives in the one CLI entrypoint, so the consumer's
+own commands are the same operations the Runtime serves.
+*/
+function runAutodevCli(
     arguments_: readonly string[],
     environment: Record<string, string | undefined>,
     cwd?: string
 ): { status: number; stdout: string; stderr: string } {
-    const result = spawnSync(process.execPath, [cliFile, ...arguments_], {
+    const result = spawnSync(process.execPath, [path.join(repositoryRoot, "runtime", "src", "cli", "autodev.ts"), ...arguments_], {
         ...(cwd && { cwd }),
         env: { ...process.env, ...environment },
         encoding: "utf8"
@@ -34,17 +37,6 @@ function runSubcommandCli(
         stdout: result.stdout,
         stderr: result.stderr
     };
-}
-
-function runAutodevCli(
-    arguments_: readonly string[],
-    environment: Record<string, string | undefined>,
-    cwd?: string
-): { status: number; stdout: string; stderr: string } {
-    const [family, ...rest] = arguments_;
-    if (family === "config") return runSubcommandCli(configCliPath, rest, environment, cwd);
-    if (family === "workspaces") return runSubcommandCli(workspacesCliPath, rest, environment, cwd);
-    return runSubcommandCli(path.join(repositoryRoot, "runtime", "src", "cli", "autodev.ts"), arguments_, environment, cwd);
 }
 
 function initGitProject(directory: string, remoteUrl?: string): void {
@@ -116,8 +108,19 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
             cliEnvironment
         );
         assert.equal(initResult.status, 0, `${initResult.stdout}\n${initResult.stderr}`);
-        const discover = runAutodevCli(["workspaces", "discover", "--register", "--root", projectsRoot, "--json"], cliEnvironment);
+        // Discovery lists the candidates; registering them is a write to the
+        // canonical catalog, so the consumer confirms the bundle it imports.
+        const discover = runAutodevCli(["workspaces", "discover", "--root", projectsRoot, "--json"], cliEnvironment);
         assert.equal(discover.status, 0, discover.stderr);
+        const discovered = JSON.parse(discover.stdout) as { workspaces: Array<Record<string, unknown>> };
+        assert.deepEqual(
+            discovered.workspaces.map((entry) => entry.id),
+            ["acme-org/app", "alice/app", "local/scratch"]
+        );
+        const discoveredBundle = path.join(root, "discovered-workspaces.json");
+        writeFileSync(discoveredBundle, JSON.stringify({ workspaces: discovered.workspaces }), "utf8");
+        const registered = runAutodevCli(["config", "import", "--file", discoveredBundle], cliEnvironment);
+        assert.equal(registered.status, 0, `${registered.stdout}\n${registered.stderr}`);
 
         const listed = runAutodevCli(["operations", "list-workspace-catalog", "--json"], cliEnvironment, repositoryRoot);
         assert.equal(listed.status, 0, `${listed.stdout}\n${listed.stderr}`);

@@ -94,6 +94,41 @@ function hasInvalidCustomDates(startDate: string | undefined, endDate: string | 
     return [startDate, endDate].some((value) => value !== undefined && value.trim() !== "" && !DATE_ONLY_PATTERN.test(value.trim()));
 }
 
+function refineHistoricalIdScopedRead(
+    options: {
+        readonly range: string;
+        readonly startDate?: string | undefined;
+        readonly endDate?: string | undefined;
+        readonly waitForResult: boolean;
+    },
+    flags: UsageRefineFlags,
+    context: z.RefinementCtx,
+    spec: {
+        readonly hasRequiredId: boolean;
+        readonly idPath: "sessionId" | "goalId";
+        readonly idMessage: string;
+        readonly hasForbiddenOption: boolean;
+        readonly scopeMessage: string;
+        readonly customDateMessage: string;
+    }
+): void {
+    if (!spec.hasRequiredId) {
+        context.addIssue({ code: "custom", path: [spec.idPath], message: spec.idMessage });
+    }
+    if (
+        spec.hasForbiddenOption ||
+        flags.hasFilters ||
+        options.range === "ACTIVE_SESSIONS" ||
+        (flags.hasCustomDate && options.range !== "CUSTOM") ||
+        options.waitForResult === false
+    ) {
+        context.addIssue({ code: "custom", path: ["scope"], message: spec.scopeMessage });
+    }
+    if (options.range === "CUSTOM" && hasInvalidCustomDates(options.startDate, options.endDate)) {
+        context.addIssue({ code: "custom", path: ["startDate"], message: spec.customDateMessage });
+    }
+}
+
 function refineSessionSpansScope(
     options: {
         readonly range: string;
@@ -104,26 +139,14 @@ function refineSessionSpansScope(
     flags: UsageRefineFlags,
     context: z.RefinementCtx
 ): void {
-    if (!flags.hasSessionIdentity) {
-        context.addIssue({ code: "custom", path: ["sessionId"], message: "Session spans require a valid session id." });
-    }
-    if (
-        flags.hasGoalIdentity ||
-        flags.hasSpanIdentity ||
-        flags.hasFilters ||
-        options.range === "ACTIVE_SESSIONS" ||
-        (flags.hasCustomDate && options.range !== "CUSTOM") ||
-        options.waitForResult === false
-    ) {
-        context.addIssue({
-            code: "custom",
-            path: ["scope"],
-            message: "Session spans accept only a session id, historical range, and page options."
-        });
-    }
-    if (options.range === "CUSTOM" && hasInvalidCustomDates(options.startDate, options.endDate)) {
-        context.addIssue({ code: "custom", path: ["startDate"], message: "A custom session range must use YYYY-MM-DD dates." });
-    }
+    refineHistoricalIdScopedRead(options, flags, context, {
+        hasRequiredId: flags.hasSessionIdentity,
+        idPath: "sessionId",
+        idMessage: "Session spans require a valid session id.",
+        hasForbiddenOption: flags.hasGoalIdentity || flags.hasSpanIdentity,
+        scopeMessage: "Session spans accept only a session id, historical range, and page options.",
+        customDateMessage: "A custom session range must use YYYY-MM-DD dates."
+    });
 }
 
 function refineGoalUsageScope(
@@ -136,26 +159,14 @@ function refineGoalUsageScope(
     flags: UsageRefineFlags,
     context: z.RefinementCtx
 ): void {
-    if (!flags.hasGoalIdentity) {
-        context.addIssue({ code: "custom", path: ["goalId"], message: "Goal usage requires a valid goal id." });
-    }
-    if (
-        flags.hasSpanIdentity ||
-        flags.hasFilters ||
-        flags.hasNonDefaultPagination ||
-        options.range === "ACTIVE_SESSIONS" ||
-        (flags.hasCustomDate && options.range !== "CUSTOM") ||
-        options.waitForResult === false
-    ) {
-        context.addIssue({
-            code: "custom",
-            path: ["scope"],
-            message: "Goal usage accepts a goal id, optional session binding, and historical range."
-        });
-    }
-    if (options.range === "CUSTOM" && hasInvalidCustomDates(options.startDate, options.endDate)) {
-        context.addIssue({ code: "custom", path: ["startDate"], message: "A custom goal range must use YYYY-MM-DD dates." });
-    }
+    refineHistoricalIdScopedRead(options, flags, context, {
+        hasRequiredId: flags.hasGoalIdentity,
+        idPath: "goalId",
+        idMessage: "Goal usage requires a valid goal id.",
+        hasForbiddenOption: flags.hasSpanIdentity || flags.hasNonDefaultPagination,
+        scopeMessage: "Goal usage accepts a goal id, optional session binding, and historical range.",
+        customDateMessage: "A custom goal range must use YYYY-MM-DD dates."
+    });
 }
 
 function refineTraceOrGeneralScope(

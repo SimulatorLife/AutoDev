@@ -601,6 +601,7 @@ reports the missing grants and exits with a non-zero status.
 The installer links every skill whose frontmatter declares `targets` (plus any
 curated skill enabled by a role subagent) into `$HOME/.agents/skills/`; today that is:
 
+- `autodev-router-mcp`
 - `ccc`
 - `code-simplification`
 - `diagnosing-bugs`

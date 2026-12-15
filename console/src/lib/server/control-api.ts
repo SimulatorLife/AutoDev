@@ -2011,46 +2011,61 @@ export async function fetchWorkspacePlaytestApproval(
           };
 }
 
-export async function postWorkspacePlaytestApproval(
+const WORKSPACE_PLAYTEST_APPROVAL_INVALID_CODE = "autodev_control_api_invalid_workspace_playtest_approval";
+const WORKSPACE_PLAYTEST_APPROVAL_INVALID_MESSAGE = "AutoDev Control API returned an incompatible Workspace Playtesting approval response.";
+const WORKSPACE_VISUAL_TARGETS_INVALID_CODE = "autodev_control_api_invalid_workspace_visual_targets";
+const WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE = "AutoDev Control API returned an incompatible Workspace visual targets response.";
+
+async function postWorkspacePlaytestMutation<Result extends { readonly workspaceId: string }>(
+    workspaceId: string,
+    call: IncurOperationRequest<Result>,
+    invalidCode: string,
+    invalidMessage: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions
+): Promise<ControlApiResult<Result>> {
+    const result = await fetchIncurOperation<Result>(call, config, { ...options, maxRetries: 0 });
+    return result.kind !== "ok" || result.data.workspaceId === workspaceId
+        ? result
+        : {
+              kind: INVALID_RESPONSE_KIND,
+              code: invalidCode,
+              message: invalidMessage
+          };
+}
+
+export function postWorkspacePlaytestApproval(
     workspaceId: string,
     payload: WorkspacePlaytestApprovalApproveSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
     const body: WorkspacePlaytestApprovalApproveInput = { ...payload, workspaceId };
-    const result = await fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
+    return postWorkspacePlaytestMutation<WorkspacePlaytestApprovalResponse>(
+        workspaceId,
         (client, signal) => client.POST("/approve-workspace-playtest", { body, signal }),
+        WORKSPACE_PLAYTEST_APPROVAL_INVALID_CODE,
+        WORKSPACE_PLAYTEST_APPROVAL_INVALID_MESSAGE,
         config,
-        { ...options, maxRetries: 0 }
+        options
     );
-    return result.kind !== "ok" || result.data.workspaceId === workspaceId
-        ? result
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: "autodev_control_api_invalid_workspace_playtest_approval",
-              message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
-          };
 }
 
-export async function postWorkspacePlaytestRevocation(
+export function postWorkspacePlaytestRevocation(
     workspaceId: string,
     payload: WorkspacePlaytestApprovalRevokeSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspacePlaytestApprovalResponse>> {
     const body: WorkspacePlaytestApprovalRevokeInput = { ...payload, workspaceId };
-    const result = await fetchIncurOperation<WorkspacePlaytestApprovalResponse>(
+    return postWorkspacePlaytestMutation<WorkspacePlaytestApprovalResponse>(
+        workspaceId,
         (client, signal) => client.POST("/revoke-workspace-playtest", { body, signal }),
+        WORKSPACE_PLAYTEST_APPROVAL_INVALID_CODE,
+        WORKSPACE_PLAYTEST_APPROVAL_INVALID_MESSAGE,
         config,
-        { ...options, maxRetries: 0 }
+        options
     );
-    return result.kind !== "ok" || result.data.workspaceId === workspaceId
-        ? result
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: "autodev_control_api_invalid_workspace_playtest_approval",
-              message: "AutoDev Control API returned an incompatible Workspace Playtesting approval response."
-          };
 }
 
 export async function fetchWorkspaceVisualPlaytestTargets(
@@ -2068,51 +2083,43 @@ export async function fetchWorkspaceVisualPlaytestTargets(
         ? result
         : {
               kind: INVALID_RESPONSE_KIND,
-              code: "autodev_control_api_invalid_workspace_visual_targets",
-              message: "AutoDev Control API returned an incompatible Workspace visual targets response."
+              code: WORKSPACE_VISUAL_TARGETS_INVALID_CODE,
+              message: WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE
           };
 }
 
-export async function postWorkspaceVisualPlaytestTarget(
+export function postWorkspaceVisualPlaytestTarget(
     workspaceId: string,
     payload: WorkspaceVisualPlaytestTargetApproveSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
     const body: WorkspaceVisualPlaytestTargetApproveInput = { ...payload, workspaceId };
-    const result = await fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
+    return postWorkspacePlaytestMutation<WorkspaceVisualPlaytestTargetsResponse>(
+        workspaceId,
         (client, signal) => client.POST("/approve-workspace-visual-playtest-target", { body, signal }),
+        WORKSPACE_VISUAL_TARGETS_INVALID_CODE,
+        WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE,
         config,
-        { ...options, maxRetries: 0 }
+        options
     );
-    return result.kind !== "ok" || result.data.workspaceId === workspaceId
-        ? result
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: "autodev_control_api_invalid_workspace_visual_targets",
-              message: "AutoDev Control API returned an incompatible Workspace visual targets response."
-          };
 }
 
-export async function postWorkspaceVisualPlaytestTargetRevocation(
+export function postWorkspaceVisualPlaytestTargetRevocation(
     workspaceId: string,
     payload: WorkspaceVisualPlaytestTargetRevokeSubmission,
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<WorkspaceVisualPlaytestTargetsResponse>> {
     const body: WorkspaceVisualPlaytestTargetRevokeInput = { ...payload, workspaceId };
-    const result = await fetchIncurOperation<WorkspaceVisualPlaytestTargetsResponse>(
+    return postWorkspacePlaytestMutation<WorkspaceVisualPlaytestTargetsResponse>(
+        workspaceId,
         (client, signal) => client.POST("/revoke-workspace-visual-playtest-target", { body, signal }),
+        WORKSPACE_VISUAL_TARGETS_INVALID_CODE,
+        WORKSPACE_VISUAL_TARGETS_INVALID_MESSAGE,
         config,
-        { ...options, maxRetries: 0 }
+        options
     );
-    return result.kind !== "ok" || result.data.workspaceId === workspaceId
-        ? result
-        : {
-              kind: INVALID_RESPONSE_KIND,
-              code: "autodev_control_api_invalid_workspace_visual_targets",
-              message: "AutoDev Control API returned an incompatible Workspace visual targets response."
-          };
 }
 
 // GitHub workflows and managed-job configuration reads/mutations.
@@ -2138,10 +2145,29 @@ export async function fetchGithubWorkflows(
     return parsed.success ? { kind: "ok", data: parsed.data } : invalidResponse("GitHub", CONTROL_API_GITHUB_SCHEMA_ID);
 }
 
+async function patchGithubConfigMutation<RawResponse, Result>(
+    call: IncurOperationRequest<RawResponse>,
+    parse: (raw: unknown) => Result | null,
+    invalidWhat: string,
+    invalidSchema: string,
+    config: ControlApiConfig,
+    options: FetchControlApiOptions
+): Promise<ControlApiResult<Result>> {
+    const result = await fetchIncurOperation<RawResponse>(call, config, {
+        ...options,
+        timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS,
+        // A write is never retried: it runs under the Console's deadline alone.
+        maxRetries: 0
+    });
+    if (result.kind !== "ok") return result;
+    const parsed = parse(result.data);
+    return parsed === null ? invalidResponse(invalidWhat, invalidSchema) : { kind: "ok", data: parsed };
+}
+
 /**
 Server-only typed mutation for GitHub workflow enablement.
 */
-export async function patchGithubWorkflowEnablement(
+export function patchGithubWorkflowEnablement(
     workflowId: string,
     request: ControlApiGithubWorkflowEnablementPatchRequest,
     config: ControlApiConfig,
@@ -2154,28 +2180,23 @@ export async function patchGithubWorkflowEnablement(
         enabled: request.enabled,
         expectedState: request.expectedState
     };
-    const result = await fetchIncurOperation<ControlApiGithubWorkflowEnablementPatchResponse>(
+    return patchGithubConfigMutation(
         (client, signal) => client.PATCH("/update-github-workflow-enablement", { body, signal }),
+        (data) => {
+            const parsed = controlApiGithubWorkflowEnablementPatchResponseSchema.safeParse(data);
+            return parsed.success && parsed.data.workflowId === workflowId ? parsed.data : null;
+        },
+        "GitHub workflow enablement",
+        CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID,
         config,
-        {
-            ...options,
-            timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS,
-            // A write is never retried: it runs under the Console's deadline alone.
-            maxRetries: 0
-        }
+        options
     );
-    if (result.kind !== "ok") return result;
-    const parsed = controlApiGithubWorkflowEnablementPatchResponseSchema.safeParse(result.data);
-    if (parsed.success && parsed.data.workflowId === workflowId) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return invalidResponse("GitHub workflow enablement", CONTROL_API_GITHUB_WORKFLOW_ENABLEMENT_SCHEMA_ID);
 }
 
 /**
 Server-only typed mutation for AutoDev-managed job enablement in weights.json.
 */
-export async function patchGithubManagedJobEnablement(
+export function patchGithubManagedJobEnablement(
     jobId: string,
     request: ControlApiGithubManagedJobPatchRequest,
     config: ControlApiConfig,
@@ -2188,21 +2209,17 @@ export async function patchGithubManagedJobEnablement(
         enabled: request.enabled,
         expectedRevision: request.expectedRevision
     };
-    const result = await fetchIncurOperation<ControlApiGithubManagedJobPatchResponse>(
+    return patchGithubConfigMutation(
         (client, signal) => client.PATCH("/update-github-managed-job-enablement", { body, signal }),
+        (data) => {
+            const parsed = controlApiGithubManagedJobPatchResponseSchema.safeParse(data);
+            return parsed.success && parsed.data.jobId === jobId ? parsed.data : null;
+        },
+        "GitHub managed job enablement",
+        CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID,
         config,
-        {
-            ...options,
-            timeoutMs: options.timeoutMs ?? GITHUB_CONTROL_API_TIMEOUT_MS,
-            maxRetries: 0
-        }
+        options
     );
-    if (result.kind !== "ok") return result;
-    const parsed = controlApiGithubManagedJobPatchResponseSchema.safeParse(result.data);
-    if (parsed.success && parsed.data.jobId === jobId) {
-        return { kind: "ok", data: parsed.data };
-    }
-    return invalidResponse("GitHub managed job enablement", CONTROL_API_GITHUB_MANAGED_JOB_PATCH_SCHEMA_ID);
 }
 
 export async function fetchRuntime(
