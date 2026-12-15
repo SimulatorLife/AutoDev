@@ -884,6 +884,24 @@ const continuationPermitSchema = z.strictObject({
     expiresAt: z.number().int().nonnegative().safe()
 });
 
+const goalContinuationPermitEntrySchema = z.strictObject({
+    conversation: z.string().regex(RECORD_KEY_PATTERN),
+    expiresAt: z.number().int().nonnegative().safe()
+});
+
+/**
+The continuation permits that are live in the goal store, indexed by the
+conversation that holds them.
+
+The permit itself lives on the goal record. This index counts the live
+permits without reading every record, so a store that holds many
+conversations does not pay for a full scan on every continuation request.
+*/
+const goalContinuationPermitLedgerSchema = z.strictObject({
+    version: z.literal(1),
+    permits: z.array(goalContinuationPermitEntrySchema).max(MAX_SCOPES)
+});
+
 const storedGoalV2Schema = z
     .strictObject({
         version: z.literal(2),
@@ -1028,6 +1046,27 @@ type StoredGoalV1 = z.infer<typeof storedGoalV1Schema>;
 type StoredGoalV2 = z.infer<typeof storedGoalV2Schema>;
 type ReceiptV1 = z.infer<typeof receiptV1Schema>;
 type ReceiptV2 = z.infer<typeof receiptV2Schema>;
+
+/**
+The permit a record keeps when it is written, or undefined when the record
+does not hold a live permit.
+
+A permit is live while the goal is open, the record names its owning
+binding, and the pending dispatch it was issued for is still the one the
+record holds. Any other record keeps no permit at all.
+*/
+function liveContinuationPermit(record: StoredGoalV2): { readonly expiresAt: number } | undefined {
+    const permit = record.continuationPermit;
+    const isLive =
+        permit !== undefined &&
+        record.goal?.status === "open" &&
+        record.ownerScopeDigest !== null &&
+        record.revision === permit.revision &&
+        record.goal.inFlightDispatch?.status === "pending" &&
+        record.goal.inFlightDispatch.dispatchId === permit.dispatchId &&
+        record.goal.inFlightDispatch.revision === permit.revision;
+    return isLive && permit !== undefined ? permit : undefined;
+}
 export type MutationResponse = z.infer<typeof chatgptGoalMutationOutputSchema>;
 
 const CROSS_BINDING_GOAL_ERROR = "An active goal for this conversation belongs to a different role, workspace, or session binding.";
@@ -2528,6 +2567,7 @@ export function createChatgptGoalStore(
     const root = path.resolve(directory);
     const workspaceInvalidationsFile = path.join(root, "workspace-invalidations.json");
     const commandMutationsFile = path.join(root, "pending-workspace-commands.json");
+    const continuationPermitLedgerFile = path.join(root, "continuation-permits.json");
 
     function readCommandMutations(): PendingCommandMutation[] {
         const raw = privateRead(commandMutationsFile);
@@ -2689,6 +2729,7 @@ export function createChatgptGoalStore(
                 throw new Error("The goal store has reached its conversation-scope limit.");
             }
         }
+        const livePermit = record.version === 2 ? liveContinuationPermit(record) : undefined;
         const serialized = JSON.stringify(
             record.version === 2
                 ? {
@@ -2696,18 +2737,82 @@ export function createChatgptGoalStore(
                       ...(record.goal?.inFlightDispatch?.status !== "claimed" &&
                           record.goal?.inFlightDispatch?.lateReceiptEligible !== true && { settlementDigest: undefined }),
                       ...(record.goal === null && { settlementReceipts: undefined }),
-                      ...(record.continuationPermit &&
-                          (record.goal?.status !== "open" ||
-                              record.ownerScopeDigest === null ||
-                              record.revision !== record.continuationPermit.revision ||
-                              record.goal.inFlightDispatch?.status !== "pending" ||
-                              record.goal.inFlightDispatch.dispatchId !== record.continuationPermit.dispatchId ||
-                              record.goal.inFlightDispatch.revision !== record.continuationPermit.revision) && { continuationPermit: undefined })
+                      ...(livePermit === undefined && { continuationPermit: undefined })
                   }
                 : record
         );
         if (Buffer.byteLength(serialized, "utf8") > MAX_RECORD_BYTES) throw new Error("The goal record exceeds its size limit.");
+        if (record.version !== 2) {
+            privateWrite(file, serialized);
+            return;
+        }
+        const now = Date.now();
+        if (livePermit) {
+            // The index is written before the record. An index that counts a permit the
+            // record does not hold blocks one slot until the permit expires, while an
+            // index that misses one would let the pool exceed its limit.
+            const ledger = readContinuationPermitLedger(now);
+            ledger.set(record.conversationDigest, livePermit.expiresAt);
+            writeContinuationPermitLedger(ledger, now);
+            privateWrite(file, serialized);
+            return;
+        }
         privateWrite(file, serialized);
+        // The record no longer holds a live permit, so the index drops it after the
+        // record is written: an index that still counts it blocks one slot until it
+        // expires.
+        const ledger = readContinuationPermitLedger(now);
+        if (ledger.delete(record.conversationDigest)) writeContinuationPermitLedger(ledger, now);
+    }
+
+    /**
+    The live continuation permits, indexed by the conversation that holds them.
+
+    The index follows the records: a record that holds a live permit has an
+    entry here, and the entry is dropped as soon as the record drops its
+    permit. The goal store directory is private to this module, so the index
+    cannot fall behind the records it indexes.
+    */
+    function readContinuationPermitLedger(now: number): Map<string, number> {
+        const raw = privateRead(continuationPermitLedgerFile);
+        if (raw !== "") {
+            try {
+                const parsed = goalContinuationPermitLedgerSchema.parse(JSON.parse(raw));
+                const live = new Map<string, number>();
+                for (const permit of parsed.permits) {
+                    if (permit.expiresAt > now) live.set(permit.conversation, permit.expiresAt);
+                }
+                return live;
+            } catch {
+                // The index is derived from the records, so an index that cannot be read
+                // is rebuilt from them instead of being trusted or refused.
+            }
+        }
+        return rebuildContinuationPermitLedger(now);
+    }
+
+    /**
+    Index the live continuation permits from the records that hold them.
+
+    A store that was written before the index existed, or one whose index was
+    lost, is indexed from its records once and keeps the index from then on.
+    */
+    function rebuildContinuationPermitLedger(now: number): Map<string, number> {
+        const live = new Map<string, number>();
+        const records = listRecords({ includeLegacy: false });
+        for (const { key, record } of records) {
+            const expiresAt = record.version === 2 ? (record.continuationPermit?.expiresAt ?? 0) : 0;
+            if (expiresAt > now) live.set(key, expiresAt);
+        }
+        writeContinuationPermitLedger(live, now);
+        return live;
+    }
+
+    function writeContinuationPermitLedger(ledger: ReadonlyMap<string, number>, now: number): void {
+        const permits = Array.from(ledger, ([conversation, expiresAt]) => ({ conversation, expiresAt }))
+            .filter((permit) => permit.expiresAt > now)
+            .sort((left, right) => compareStrings(left.conversation, right.conversation));
+        privateWrite(continuationPermitLedgerFile, JSON.stringify({ version: 1, permits }));
     }
 
     function withWriteLock<T>(operation: () => T): T {
@@ -2968,10 +3073,7 @@ export function createChatgptGoalStore(
                     if (own?.version === 2 && own.ownerScopeDigest === scope && (own.continuationPermit?.expiresAt ?? 0) > now) {
                         return true;
                     }
-                    const activePermits = listRecords({ includeLegacy: false }).filter(
-                        ({ record }) => record.version === 2 && (record.continuationPermit?.expiresAt ?? 0) > now
-                    ).length;
-                    return activePermits < MAX_CONTINUATION_PERMITS;
+                    return readContinuationPermitLedger(now).size < MAX_CONTINUATION_PERMITS;
                 });
             },
 
@@ -3011,9 +3113,7 @@ export function createChatgptGoalStore(
                         throw new Error("Continuation permit is no longer valid for the active goal revision.");
                     }
                     const isExistingPermitIsCurrent = (record.continuationPermit?.expiresAt ?? 0) > now;
-                    const activePermits = listRecords({ includeLegacy: false }).filter(
-                        ({ record: candidate }) => candidate.version === 2 && (candidate.continuationPermit?.expiresAt ?? 0) > now
-                    ).length;
+                    const activePermits = readContinuationPermitLedger(now).size;
                     if (!isExistingPermitIsCurrent && activePermits >= MAX_CONTINUATION_PERMITS) {
                         throw new Error(GOAL_CONTINUATION_PERMIT_LIMIT);
                     }

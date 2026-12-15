@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+
+import { compareStrings } from "@simulatorlife/autodev-core";
 
 import {
     chatgptGoalSetInputSchema,
@@ -146,6 +148,50 @@ test("durable continuation permits expire at their stored TTL", () => {
         createChatgptGoalStore(root.path).continuationPermits.claim(BINDING_A, attempt.dispatchId, token, revision, now + CONTINUATION_PERMIT_TTL_MS),
         null
     );
+});
+
+test("the continuation permit index follows the permits the records hold", () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-goal-permit-index-"));
+    const store = createChatgptGoalStore(root.path);
+    const { revision } = store.set(BINDING_A, setInput);
+    const now = Date.now();
+    const attempt = store.beginContinuationDispatch(BINDING_A, {
+        expectedRevision: revision,
+        mode: "user_confirmed",
+        transportState: "user_confirmed_only",
+        now
+    });
+    assert.ok(attempt.dispatched);
+
+    const indexFile = path.join(root.path, "continuation-permits.json");
+    const { conversation } = goalBindingDigests(BINDING_A);
+    const readIndex = () =>
+        JSON.parse(readFileSync(indexFile, "utf8")) as {
+            version: number;
+            permits: Array<{ conversation: string; expiresAt: number }>;
+        };
+
+    // A conversation that holds no permit holds no index entry.
+    assert.deepEqual(readIndex().permits, []);
+
+    store.continuationPermits.issue(BINDING_A, attempt.dispatchId, revision, "Continue the goal.", now);
+    assert.deepEqual(
+        readIndex().permits.map((permit) => permit.conversation),
+        [conversation]
+    );
+
+    // A store that lost its index indexes the records that hold a permit again.
+    rmSync(indexFile);
+    const rebuilt = createChatgptGoalStore(root.path);
+    assert.equal(rebuilt.continuationPermits.hasCapacity(BINDING_B, now), true);
+    assert.deepEqual(
+        readIndex().permits.map((permit) => permit.conversation),
+        [conversation]
+    );
+
+    // Invalidating the permit releases the slot it held.
+    rebuilt.continuationPermits.invalidate(BINDING_A, { dispatchId: attempt.dispatchId });
+    assert.deepEqual(readIndex().permits, []);
 });
 
 test("probe receipts and continuation permits verify tokens through shared SHA-256 matching", () => {
@@ -684,10 +730,7 @@ test("settling a previously charged reservation does not consume a second turn",
     });
     assert.ok(attempt.dispatched);
 
-    const file = path.join(
-        root.path,
-        readdirSync(root.path).find((name) => name.endsWith(".json"))!
-    );
+    const file = path.join(root.path, `${goalBindingDigests(BINDING_A).conversation}.json`);
     const legacy = JSON.parse(readFileSync(file, "utf8"));
     delete legacy.goal.inFlightDispatch.progressFingerprint;
     legacy.goal.observedUsage.continuationsDispatched = 1;
@@ -1791,10 +1834,20 @@ test("durable goal lifecycle is conversation-and-workspace scoped and revision-i
         goal: null
     });
 
-    const records = readdirSync(directory).filter((entry) => entry.endsWith(".json"));
-    assert.equal(records.length, 2);
-    for (const recordFile of records) {
-        const stored = readFileSync(path.join(directory, recordFile), "utf8");
+    // The store holds one record per conversation and the indexes it keeps beside
+    // them. The rebound conversation's record replaced the one it was rebound away
+    // from, and no file in the store holds the other conversation's data.
+    const files = readdirSync(directory).sort(compareStrings);
+    assert.deepEqual(
+        files,
+        [
+            "continuation-permits.json",
+            `${goalBindingDigests(reboundBinding).conversation}.json`,
+            `${goalBindingDigests(BINDING_B).conversation}.json`
+        ].sort(compareStrings)
+    );
+    for (const file of files) {
+        const stored = readFileSync(path.join(directory, file), "utf8");
         assert.equal(stored.includes(CONVERSATION_A), false);
         assert.equal(stored.includes(WORKSPACE_A), false);
         assert.equal(stored.includes("Implement the API"), false);
@@ -1886,9 +1939,7 @@ test("legacy goal records retain idempotency and normalize stopped requests", ()
     const directory = path.join(root.path, "goals");
     const store = createChatgptGoalStore(directory);
     const original = store.set(BINDING_A, setInput);
-    const filename = readdirSync(directory).find((entry) => entry.endsWith(".json"));
-    assert.ok(filename);
-    const file = path.join(directory, filename);
+    const file = path.join(directory, `${goalBindingDigests(BINDING_A).conversation}.json`);
     const legacy = JSON.parse(readFileSync(file, "utf8"));
     delete legacy.goal.acceptanceCriteria;
     delete legacy.goal.remainingWork;
@@ -2553,7 +2604,12 @@ test("simultaneous writers across bindings of one conversation admit at most one
     assert.equal(store.get(winnerBinding).status, "set");
     assert.equal(store.get(winnerBinding).revision, 1);
     assert.throws(() => store.get(loserBinding), /different role, workspace, or session binding/u);
-    assert.equal(readdirSync(directory).filter((entry) => entry.endsWith(".json")).length, 1);
+    // The losing writer left no record of its own: the store holds the winner's
+    // record and the indexes it keeps beside it.
+    assert.deepEqual(
+        readdirSync(directory).sort(compareStrings),
+        ["continuation-permits.json", `${goalBindingDigests(winnerBinding).conversation}.json`].sort(compareStrings)
+    );
 });
 
 test("parseChatgptGoalCommand recognizes exact user commands and rejects quoted or generated prompts", () => {
