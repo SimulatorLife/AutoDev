@@ -572,9 +572,16 @@ jobs:
                   echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
             - name: Validate GitHub workflows
+              env:
+                  # This job validates workflows and shell scripts with system
+                  # binaries (actionlint, shellcheck) and does not install
+                  # node_modules.
+                  pnpm_config_verify_deps_before_run: "false"
               run: pnpm run validate:actionlint
 
             - name: Validate Shell scripts
+              env:
+                  pnpm_config_verify_deps_before_run: "false"
               run: pnpm run validate:shell
 
             - name: Validate provider scripts

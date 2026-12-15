@@ -217,6 +217,8 @@ export function materializeRuntimeDependencyClosure(
     return { nodeModules, deployed: true };
 }
 
+const DIRECTORY_SYMLINK_TYPE = process.platform === "win32" ? "dir" : undefined;
+
 /**
 Re-create `link` (an absolute-target symlink's location) at `location`,
 pointing at the same target with a relative path, so the tree stays
@@ -225,7 +227,7 @@ self-contained.
 function relinkBeside(link: string, location: string): void {
     const target = path.resolve(path.dirname(link), readlinkSync(link));
     mkdirSync(path.dirname(location), { recursive: true });
-    symlinkSync(path.relative(path.dirname(location), target), location);
+    symlinkSync(path.relative(path.dirname(location), target), location, DIRECTORY_SYMLINK_TYPE);
 }
 
 /**
@@ -250,25 +252,44 @@ function entryContents(modules: string): {
     return { packages, links };
 }
 
+function isWorkspaceStoreEntry(entry: string): boolean {
+    return entry.includes(INJECTED_ENTRY) || entry.includes("@file%3A") || entry.startsWith("@simulatorlife+");
+}
+
+function relocatePackageDirectory(closureRoot: string, placed: string, packageName: string, dependencyLinks: readonly string[], modules: string): void {
+    const relocated = path.join(closureRoot, WORKSPACE_DIRECTORY, packageName.replace("/", "+"));
+    if (doesExist(relocated)) return;
+    mkdirSync(path.dirname(relocated), { recursive: true });
+    renameSync(placed, relocated);
+    symlinkSync(path.relative(path.dirname(placed), relocated), placed, DIRECTORY_SYMLINK_TYPE);
+    // The package resolves its dependencies from its own node_modules now
+    // that the virtual-store directory is no longer above it.
+    for (const dependency of dependencyLinks) relinkBeside(path.join(modules, dependency), path.join(relocated, "node_modules", dependency));
+}
+
 /**
 Move every injected workspace package out of `node_modules` (see the module
 documentation) and link it back where pnpm placed it.
 */
 function relocateWorkspacePackages(closureRoot: string): void {
     const store = path.join(closureRoot, "node_modules", ".pnpm");
-    for (const entry of readdirSync(store)) {
-        if (!entry.includes(INJECTED_ENTRY)) continue;
-        const modules = path.join(store, entry, "node_modules");
-        const { packages, links } = entryContents(modules);
-        for (const packageName of packages) {
-            const placed = path.join(modules, packageName);
-            const relocated = path.join(closureRoot, WORKSPACE_DIRECTORY, packageName.replace("/", "+"));
-            mkdirSync(path.dirname(relocated), { recursive: true });
-            renameSync(placed, relocated);
-            symlinkSync(path.relative(path.dirname(placed), relocated), placed);
-            // The package resolves its dependencies from its own node_modules now
-            // that the virtual-store directory is no longer above it.
-            for (const dependency of links) relinkBeside(path.join(modules, dependency), path.join(relocated, "node_modules", dependency));
+    if (doesExist(store)) {
+        for (const entry of readdirSync(store)) {
+            if (!isWorkspaceStoreEntry(entry)) continue;
+            const modules = path.join(store, entry, "node_modules");
+            if (!doesExist(modules)) continue;
+            const { packages, links } = entryContents(modules);
+            for (const packageName of packages) {
+                relocatePackageDirectory(closureRoot, path.join(modules, packageName), packageName, links, modules);
+            }
+        }
+    }
+    const scopedRoot = path.join(closureRoot, "node_modules", "@simulatorlife");
+    if (doesExist(scopedRoot)) {
+        for (const name of readdirSync(scopedRoot)) {
+            const placed = path.join(scopedRoot, name);
+            if (lstatSync(placed).isSymbolicLink()) continue;
+            relocatePackageDirectory(closureRoot, placed, `@simulatorlife/${name}`, [], path.join(closureRoot, "node_modules"));
         }
     }
 }

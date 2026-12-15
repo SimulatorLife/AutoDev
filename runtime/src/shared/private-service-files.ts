@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 
+const HAS_POSIX_FILE_MODES = process.platform !== "win32";
+
 function privateFileStat(file: string) {
     try {
         return lstatSync(file);
@@ -41,7 +43,12 @@ export function privateRead(file: string, maxBytes = Infinity): string {
     }
     try {
         const stat = fstatSync(descriptor);
-        if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+        if (
+            !stat.isFile() ||
+            stat.nlink !== 1 ||
+            (HAS_POSIX_FILE_MODES && (stat.mode & 0o077) !== 0) ||
+            (process.getuid && stat.uid !== process.getuid())
+        ) {
             throw new Error("Service file must be a private regular file: " + file);
         }
         if (stat.size > maxBytes) throw new Error("Service file exceeds read capacity.");
@@ -53,7 +60,7 @@ export function privateRead(file: string, maxBytes = Infinity): string {
 
 export function assertPrivateDirectory(directory: string): void {
     const stat = lstatSync(directory);
-    if (!stat.isDirectory() || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
+    if (!stat.isDirectory() || (HAS_POSIX_FILE_MODES && (stat.mode & 0o077) !== 0) || (process.getuid && stat.uid !== process.getuid())) {
         throw new Error("Service directory must be private and owned: " + directory);
     }
 }
@@ -71,7 +78,12 @@ export function ensurePrivateDirectory(directory: string): void {
 }
 
 function assertPrivateOwnedFile(file: string, stat: Stats, label: string): void {
-    if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.()) {
+    if (
+        !stat.isFile() ||
+        stat.nlink !== 1 ||
+        (HAS_POSIX_FILE_MODES && (stat.mode & 0o077) !== 0) ||
+        (process.getuid && stat.uid !== process.getuid())
+    ) {
         throw new Error(label + " must be a private owned file: " + file);
     }
 }

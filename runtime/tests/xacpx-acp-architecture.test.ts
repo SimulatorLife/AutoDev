@@ -175,7 +175,10 @@ test("Antigravity PreToolUse payloads enforce file-surface, ccc block, and read-
 });
 
 test("[host] MCP launcher resolves newly added github and xacpx servers", () => {
-    const githubCommand = resolveMcpCommand("github");
+    const githubCommand = resolveMcpCommand("github", {
+        ...process.env,
+        AUTODEV_GITHUB_MCP_BIN: process.env.AUTODEV_GITHUB_MCP_BIN || process.execPath
+    });
     assert.equal(existsSync(githubCommand.binary), true);
     assert.deepEqual(githubCommand.args, ["stdio", "--toolsets", "context,repos,issues,pull_requests,users"]);
     const xacpxCommand = resolveMcpCommand("xacpx", {

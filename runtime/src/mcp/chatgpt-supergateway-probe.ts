@@ -18,6 +18,7 @@ import { WORKSPACE_GOAL_SERVER, WORKSPACE_GOAL_TOOL_NAMES } from "../operations/
 import { withXacpxDiscoveryProbe } from "../router/xacpx-discovery.ts";
 import { didStopChild, didWaitForProbe } from "../shared/bounded-wait.ts";
 import { isEntryPoint } from "../shared/entry-point.ts";
+import { supergatewaySpawnCommand } from "../shared/executable-path.ts";
 import { mapConcurrentOrdered } from "../shared/map-concurrent-ordered.ts";
 import { compareStrings } from "../shared/sorting.ts";
 import {
@@ -758,7 +759,8 @@ async function probeConfiguredSupergateway(
         [CHATGPT_MCP_POOL_TOKEN_ENV]: pool.token
     };
     reportPhase("start Supergateway and wait for readiness");
-    const child = spawn(executable, ["--config", configFile, "--port", String(probePort)], {
+    const launch = supergatewaySpawnCommand(executable, ["--config", configFile, "--port", String(probePort)]);
+    const child = spawn(launch.command, launch.args, {
         env: gatewayEnvironment,
         stdio: ["pipe", "ignore", "inherit"]
     });

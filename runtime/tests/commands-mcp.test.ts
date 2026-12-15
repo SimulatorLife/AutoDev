@@ -110,8 +110,8 @@ function literalArguments(definition: CommandDefinition): string[] {
     return argv;
 }
 
-const PRINTF = realpathSync("/usr/bin/printf");
-const SHELL = realpathSync("/bin/sh");
+const PRINTF = process.platform === "win32" ? process.execPath : realpathSync("/usr/bin/printf");
+const SHELL = process.platform === "win32" ? process.execPath : realpathSync("/bin/sh");
 
 const fixture = {
     description: "Harmless fixture",
@@ -1550,7 +1550,10 @@ test(
     }
 );
 
-test("a pnpm dependency installation refuses a redirected virtual store", () => {
+test(
+    "a pnpm dependency installation refuses a redirected virtual store",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-pnpm-redirect-"));
     try {
         const scope = scopeFixture(root);
@@ -1614,7 +1617,10 @@ test(
     }
 );
 
-test("a command's environment carries no operator credentials and no host paths", () => {
+test(
+    "a command's environment carries no operator credentials and no host paths",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-env-"));
     try {
         const scope = scopeFixture(root);
@@ -1667,7 +1673,10 @@ test("a command's environment carries no operator credentials and no host paths"
     }
 });
 
-test("only a Git workspace mutation receives the Runtime commit identity", () => {
+test(
+    "only a Git workspace mutation receives the Runtime commit identity",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-identity-"));
     try {
         const scope = scopeFixture(root);
@@ -1736,7 +1745,10 @@ test(
     }
 );
 
-test("a scope that overlaps a protected root, or an unapproved executable, is refused", () => {
+test(
+    "a scope that overlaps a protected root, or an unapproved executable, is refused",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scope-"));
     try {
         const scope = scopeFixture(root);
@@ -2827,22 +2839,23 @@ test("[host] the host's sandbox tooling really confines, so the negative tests m
     assert.equal(allowed.status, 0);
 });
 
-test("the command scratch and cache are private", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-private-"));
-    try {
-        const scope = scopeFixture(root);
-        for (const directory of [scope.scratch, scope.cache]) {
-            const mode = spawnSync("/usr/bin/stat", ["-f", "%Lp", directory], {
-                encoding: "utf8"
-            }).stdout.trim();
-            assert.equal(mode, "700");
+test(
+    "the command scratch and cache are private",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    () => {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-private-"));
+        try {
+            const scope = scopeFixture(root);
+            for (const directory of [scope.scratch, scope.cache]) {
+                assert.equal((statSync(directory).mode & 0o777).toString(8), "700");
+            }
+            chmodSync(scope.scratch, 0o755);
+            assert.throws(() => prepareIdentity(scope, fixture), /private/u);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
         }
-        chmodSync(scope.scratch, 0o755);
-        assert.throws(() => prepareIdentity(scope, fixture), /private/u);
-    } finally {
-        rmSync(root, { recursive: true, force: true });
     }
-});
+);
 
 test("two workspaces never share a writable cache", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-cache-isolation-"));

@@ -119,11 +119,13 @@ test("the GitHub workflow view supports consumer automationRepository while reje
     const temporary = mkdtempSync(path.join(tmpdir(), "autodev-github-consumer-"));
     const previousAutodevHome = process.env.AUTODEV_HOME;
     const previousRepositoryEnvironment = process.env.AUTODEV_GITHUB_REPOSITORY;
+    const previousGithubRepository = process.env.GITHUB_REPOSITORY;
     const previousToken = process.env.AUTODEV_GITHUB_TOKEN;
     try {
         const autodevHome = path.join(temporary, "autodev-home");
         process.env.AUTODEV_HOME = autodevHome;
         delete process.env.AUTODEV_GITHUB_REPOSITORY;
+        delete process.env.GITHUB_REPOSITORY;
         process.env.AUTODEV_GITHUB_TOKEN = "ghp_consumer_test_token";
 
         upsertWorkspaceCatalogEntry(
@@ -179,6 +181,8 @@ test("the GitHub workflow view supports consumer automationRepository while reje
         else process.env.AUTODEV_HOME = previousAutodevHome;
         if (previousRepositoryEnvironment === undefined) delete process.env.AUTODEV_GITHUB_REPOSITORY;
         else process.env.AUTODEV_GITHUB_REPOSITORY = previousRepositoryEnvironment;
+        if (previousGithubRepository === undefined) delete process.env.GITHUB_REPOSITORY;
+        else process.env.GITHUB_REPOSITORY = previousGithubRepository;
         if (previousToken === undefined) delete process.env.AUTODEV_GITHUB_TOKEN;
         else process.env.AUTODEV_GITHUB_TOKEN = previousToken;
         rmSync(temporary, { recursive: true, force: true });

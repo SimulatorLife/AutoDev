@@ -155,7 +155,8 @@ index 88b0d10..52b0da3 100644
 -        ...(hasInput ? { inputSchema: z.object(mergedShape) } : undefined),
 +        inputSchema,
          ...(tool.outputSchema
-             ? { outputSchema: options.fromJsonSchema(tool.outputSchema) }
+-            ? { outputSchema: options.fromJsonSchema(tool.outputSchema) }
++            ? { outputSchema: memoizedOutputSchema(tool, options.fromJsonSchema) }
              : undefined),
          ...(tool.annotations ? { annotations: tool.annotations } : undefined),
 -        ...(tool.instructions || tool.app
@@ -186,7 +187,7 @@ index 88b0d10..52b0da3 100644
      return {
          name,
          description: mcp?.description ?? entry.description,
-@@ -674,10 +695,30 @@ function toToolEntry(entry, path, middlewares, globals, config) {
+@@ -674,10 +695,53 @@ function toToolEntry(entry, path, middlewares, globals, config) {
          ...(mcp?.headers ? { headers: mcp.headers } : undefined),
          ...(mcp?.instructions ? { instructions: mcp.instructions } : undefined),
          ...(mcp?.app ? { app: mcp.app } : undefined),
@@ -195,6 +196,29 @@ index 88b0d10..52b0da3 100644
          ...(middlewares.length > 0 ? { middlewares } : undefined),
      };
  }
++const outputSchemaCaches = new WeakMap();
++function memoizedOutputSchema(tool, fromJsonSchema) {
++    let cache = outputSchemaCaches.get(fromJsonSchema);
++    if (!cache) {
++        cache = { bySource: new WeakMap(), byKey: new Map() };
++        outputSchemaCaches.set(fromJsonSchema, cache);
++    }
++    const source = tool.command.output;
++    if (source && typeof source === 'object') {
++        const cached = cache.bySource.get(source);
++        if (cached)
++            return cached;
++    }
++    const key = JSON.stringify(tool.outputSchema);
++    let wrapped = cache.byKey.get(key);
++    if (!wrapped) {
++        wrapped = fromJsonSchema(tool.outputSchema);
++        cache.byKey.set(key, wrapped);
++    }
++    if (source && typeof source === 'object')
++        cache.bySource.set(source, wrapped);
++    return wrapped;
++}
 +/** Validates and clones `_meta.ui.visibility` entries for a tool. */
 +function normalizeVisibility(name, visibility) {
 +    const fail = (reason) => {

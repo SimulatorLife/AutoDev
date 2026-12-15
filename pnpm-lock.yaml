@@ -231,7 +231,7 @@ overrides:
 patchedDependencies:
   '@ganglion/xacpx@0.24.10': befd3d0f9a73036d4b041b3bb65a0a7d9d08e96715b9ba14a27bb01ecc514d3d
   '@jackwener/opencli@2.0.3': e7e7525c7570bdc08b821cd98a775e146c11093238abba3411fc149548b80b65
-  incur@0.12.1: d5ca9608c2c8afe1f60c3d165c89b9c96f63e563e6d19f1befba7c39fd486f15
+  incur@0.12.1: 851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30
   quota-axi@0.1.74: dc3f33cd9a62efd1c0f02900932efdba90f16c5009f39cf938bb9c52b93eeb14
   supergateway@4.4.0: c691f92e17f3eba9a0265c8dbca589515810f33a418234c6c92ef95a45965856
   zod@3.25.76: cb9e5439444816fe787af573a161ccd944a7fc2fe530929493bae426c567139e
@@ -548,7 +548,7 @@ importers:
         version: 2.1.1
       incur:
         specifier: 0.12.1
-        version: 0.12.1(patch_hash=d5ca9608c2c8afe1f60c3d165c89b9c96f63e563e6d19f1befba7c39fd486f15)
+        version: 0.12.1(patch_hash=851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30)
       lsp-mcp-server:
         specifier: ^1.1.28
         version: 1.1.28(@cfworker/json-schema@4.1.8)(supports-color@7.2.0)
@@ -9539,7 +9539,7 @@ snapshots:
 
   imurmurhash@0.1.4: {}
 
-  incur@0.12.1(patch_hash=d5ca9608c2c8afe1f60c3d165c89b9c96f63e563e6d19f1befba7c39fd486f15):
+  incur@0.12.1(patch_hash=851da2ac6c44751c85ba17386827d991f7de6468b430ce7107477961bb096e30):
     dependencies:
       '@cfworker/json-schema': 4.1.8
       '@modelcontextprotocol/server': 2.4.0

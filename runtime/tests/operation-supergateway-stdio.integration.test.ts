@@ -32,6 +32,7 @@ import { resolveSupergateway } from "../src/platform/mcp-gateway-service.ts";
 import { materializeRuntimeDependencyClosure } from "../src/platform/runtime-dependency-closure.ts";
 import { runtimeTarget } from "../src/platform/runtime-files.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
+import { supergatewaySpawnCommand } from "../src/shared/executable-path.ts";
 import { MCP_SERVER_AUTODEV, MCP_SERVER_CONTEXT7 } from "../src/shared/tool-names.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -413,7 +414,8 @@ test("the production AutoDev MCP inventory is served through pinned Supergateway
 
     let logs = "";
     const executable = resolveSupergateway(path.join(REPOSITORY_ROOT, "runtime", "src"));
-    const gateway = spawn(executable, ["--config", configPath, "--exitWithProcess", String(process.pid)], {
+    const gatewayLaunch = supergatewaySpawnCommand(executable, ["--config", configPath, "--exitWithProcess", String(process.pid)]);
+    const gateway = spawn(gatewayLaunch.command, gatewayLaunch.args, {
         cwd: RUNTIME_ROOT,
         env: {
             ...environment,

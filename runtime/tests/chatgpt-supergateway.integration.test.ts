@@ -80,6 +80,7 @@ import {
 import { withXacpxDiscoveryProbe } from "../src/router/xacpx-discovery.ts";
 import { didStopChild } from "../src/shared/bounded-wait.ts";
 import { chatgptTunnelMutationSchema } from "../src/shared/core-contract.ts";
+import { supergatewaySpawnCommand } from "../src/shared/executable-path.ts";
 import { resolveCocoIndexBinary, resolveCommandOnPath } from "../src/shared/executables.ts";
 import { roleContract } from "../src/shared/execution-contract.ts";
 import { localAdmissionPaths } from "../src/shared/local-admission.ts";
@@ -88,6 +89,7 @@ import { resolveXacpxOrchestrationSocketPath } from "../src/shared/xacpx-socket-
 import { startXacpxDiscoveryProbe } from "../src/xacpx/discovery-probe.ts";
 import { XacpxSessionManager } from "../src/xacpx/manager.ts";
 import { startXacpxOrchestrationIpcServer } from "../src/xacpx/orchestration-ipc.ts";
+import { createSeededRoutingPolicy } from "./support/xacpx-ipc.ts";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const gatewayPoolCleanup = new WeakMap<ChildProcess, Promise<void>>();
@@ -266,7 +268,8 @@ async function startSupergatewayServer(
               }),
               ...(options?.admission && { admission: options.admission })
           });
-    const child = spawn(executable, ["--config", config, "--exitWithProcess", String(process.pid)], {
+    const launch = supergatewaySpawnCommand(executable, ["--config", config, "--exitWithProcess", String(process.pid)]);
+    const child = spawn(launch.command, launch.args, {
         cwd,
         env: pool
             ? {
@@ -3413,6 +3416,7 @@ test(
         };
 
         const manager = new XacpxSessionManager({
+            policy: createSeededRoutingPolicy({ HOME: home, CODEX_HOME: codexHome }),
             acpTransportFactory: (launch) => ({
                 target: createMockAgentForLaunch(launch)
             })
@@ -4408,6 +4412,7 @@ test(
                 JSON.stringify({
                     name: "command-deadline-fixture",
                     private: true,
+                    packageManager: "pnpm@12.29.0",
                     scripts: { test: "node fixture.mjs" }
                 })
             );
@@ -4667,7 +4672,7 @@ test(
             assert.notEqual(afterCancel, cancelledId, "a new call after result collection may start a new execution");
             writeFileSync(hostedRelease, "");
             assert.match(
-                JSON.stringify(await callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 })),
+                JSON.stringify(await settledRun(callPrimary({ name: "commands__test", arguments: {} }, undefined, { timeout: 30_000 }))),
                 /approved-command-completed/u
             );
             rmSync(hostedRelease);

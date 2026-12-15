@@ -32,6 +32,9 @@ const approvedLegacyFiles = new Set([
     "scripts/run-provider-agent.sh",
     "config/openlit/assets/clickhouse-init.sh",
     "eslint.config.js",
+    // Root release gate and semantic-release config (loaded directly by CI and semantic-release).
+    "release-gate.js",
+    "release.config.js",
     "scripts/openlit/apply-patches.sh",
     "scripts/openlit/bootstrap-otlp-key.sh",
     "scripts/openlit/bootstrap-secrets.sh",
