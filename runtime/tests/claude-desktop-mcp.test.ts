@@ -28,7 +28,15 @@ function withTemporaryHome(body: (home: string) => void): void {
 
 test("the desktop app's registrations are rendered from the canonical declaration", () => {
     const servers = renderClaudeDesktopMcpServers(repositoryRoot);
-    assert.deepEqual(Object.keys(servers).sort(compareStrings), ["cocoindex-code", "codegraphcontext", "commands", "filesystem", "lsp", "xacpx"]);
+    assert.deepEqual(Object.keys(servers).sort(compareStrings), [
+        "autodev",
+        "cocoindex-code",
+        "codegraphcontext",
+        "commands",
+        "filesystem",
+        "lsp",
+        "xacpx"
+    ]);
     // Non-orchestrator and run-scoped servers never reach a global root registration.
     for (const excluded of ["context7", "exa", "github", "googleDeveloperKnowledge", "openaiDeveloperDocs", "playtest", "playwright"]) {
         assert.equal(Object.hasOwn(servers, excluded), false, excluded);

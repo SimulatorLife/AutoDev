@@ -33,6 +33,8 @@ import type {
     PlaytestVisualDriverOpener,
     PlaytestVisualEpisodeDriver
 } from "../../src/playtesting/visual-browser-driver.ts";
+import { RoutingPolicy } from "../../src/router/routing.ts";
+import { ROUTING_POLICY } from "../../src/router/routing-state.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./playtesting-launch-intents.ts";
 
 const WORKSPACE_ID = "fixture/visual-episode";
@@ -456,11 +458,21 @@ export async function runVisualEpisode(options: {
             visualTargetRepository,
             readWorkspaceCatalog: enabledWorkspaceCatalog(),
             openVisualDriver,
-            createVisualPolicy: ({ target, workspacePath }) =>
-                new SmartDirectVisualPolicy(target, {
+            createVisualPolicy: ({ target, workspacePath }) => {
+                const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+                routingPolicy.setDiscoveredProviderModels(
+                    "codex",
+                    [{ id: "gpt-6-sol", displayName: "GPT-6 Sol", routeability: { status: "supported" } }],
+                    {
+                        status: "observed"
+                    }
+                );
+                return new SmartDirectVisualPolicy(target, {
+                    routingPolicy,
                     workspacePath,
                     runDecision: decisions.runDecision
-                })
+                });
+            }
         });
         const request: PlaytestLaunchRequest = {
             schema: PLAYTEST_LAUNCH_REQUEST_SCHEMA,

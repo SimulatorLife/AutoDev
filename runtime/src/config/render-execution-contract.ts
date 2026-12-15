@@ -20,7 +20,8 @@ const MCP_ORDER: Record<string, number> = {
     github: 9,
     xacpx: 10,
     playtest: 11,
-    commands: 12
+    autodev: 12,
+    commands: 13
 };
 const SKILL_ORDER: Record<string, number> = {
     orchestration: 0,

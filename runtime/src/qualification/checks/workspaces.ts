@@ -35,9 +35,7 @@ export const workspaceChecks: readonly QualificationCheck[] = [
                     firstLease = tryAcquireRuntimeDirectoryLease(first, "shared");
                     secondLease = tryAcquireRuntimeDirectoryLease(second, "shared");
                 } catch (error) {
-                    return unsupported(
-                        `This host does not support the directory leases concurrent workspaces rely on: ${errorMessage(error)}`
-                    );
+                    return unsupported(`This host does not support the directory leases concurrent workspaces rely on: ${errorMessage(error)}`);
                 }
                 if (firstLease === null || secondLease === null) {
                     return failed("Two workspaces could not hold a lease at the same time.");

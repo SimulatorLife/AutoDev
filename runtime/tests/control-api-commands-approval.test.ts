@@ -88,7 +88,8 @@ function harness(
         readonly approvedContent?: string;
     } = {}
 ): Harness {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "autodev-commands-approval-")));
+    const rawRoot = mkdtempSync(join(tmpdir(), "autodev-commands-approval-"));
+    const root = realpathSync(rawRoot);
     createdRoots.push(root);
     const repositoryRoot = join(root, "repo");
     const autodevHome = join(root, "autodev");

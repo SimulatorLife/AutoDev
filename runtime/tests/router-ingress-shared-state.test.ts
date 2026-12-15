@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { connect as connectUnixSocket, createServer as createUnixServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -26,6 +26,22 @@ import { createShortTemporaryDirectory, DAEMON_SOCKET_RESERVED_BYTES } from "../
 import { publishRouterWorker } from "./support/router-worker-release.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+
+async function removePublishedTree(directory: string): Promise<void> {
+    try {
+        const info = await lstat(directory);
+        if (info.isDirectory() && !info.isSymbolicLink()) {
+            await chmod(directory, 0o700);
+            const entries = await readdir(directory, { withFileTypes: true });
+            for (const entry of entries) {
+                if (entry.isDirectory()) await removePublishedTree(path.join(directory, entry.name));
+            }
+        }
+    } catch {
+        // Already removed before teardown.
+    }
+    await rm(directory, { recursive: true, force: true });
+}
 
 function managedTurnFixture() {
     const receipts = new Map<string, { id: string; fd: number; owner: SharedRouterStateClient }>();
@@ -261,12 +277,12 @@ function workerHarnessSource(options: { xacpxAnnouncement?: "missing" | "wrong" 
         "    res.end(JSON.stringify({ worker: id, cooled: cooldowns.isCooling('claude') }));",
         "    return;",
         "  }",
-        "  if (req.url === '/control/runtime/concurrency' && req.method === 'PATCH') {",
+        `  if (req.url === ${JSON.stringify(`${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`)} && req.method === 'PATCH') {`,
         "    const chunks = []; for await (const c of req) chunks.push(c);",
         "    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));",
         "    const result = await concurrency.setMaxConcurrentThreadsPerSessionShared(body.maxConcurrentThreadsPerSession, body.revision);",
         "    res.writeHead(result.ok ? 200 : 409, { 'content-type': 'application/json' });",
-        "    res.end(JSON.stringify({ worker: id, ...result, status: concurrency.concurrencyStatus() }));",
+        "    res.end(JSON.stringify({ worker: id, ...result, concurrency: concurrency.concurrencyStatus() }));",
         "    return;",
         "  }",
         "  if (req.url === '/status') {",
@@ -427,7 +443,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
 
         // Update the concurrency limit through the canonical operation on the
         // persistent Control API port.
-        const patchResponse = await fetch(`${controlBase}/${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`, {
+        const patchResponse = await fetch(`${controlBase}${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`, {
             method: "PATCH",
             headers: {
                 authorization: `Bearer ${token}`,
@@ -438,9 +454,9 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         });
         assert.equal(patchResponse.status, 200);
         const patchJson = (await patchResponse.json()) as {
-            data: { concurrency: { revision: number } };
+            concurrency: { revision: number };
         };
-        assert.equal(patchJson.data.concurrency.revision, 2);
+        assert.equal(patchJson.concurrency.revision, 2);
 
         // Acquire 1 slot via Generation A.
         const slot1 = (await (await fetch(`${routerBase}/acquire-slot`)).json()) as {
@@ -493,7 +509,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         assert.equal(slot3.status, 429);
 
         // Persistent Control API :4101 now routes to B and rejects stale revision 1.
-        const conflictResponse = await fetch(`${controlBase}/control/runtime/concurrency`, {
+        const conflictResponse = await fetch(`${controlBase}${CONTROL_API_OPERATIONS_PATH}/${CONTROL_API_CONCURRENCY_UPDATE_OPERATION_NAME}`, {
             method: "PATCH",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ maxConcurrentThreadsPerSession: 5, revision: 1 })
@@ -589,7 +605,7 @@ test("concurrent generations share concurrency limits, cooldowns, state persiste
         if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
         else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
         await handle.close();
-        await rm(root, { recursive: true, force: true });
+        await removePublishedTree(root);
         await rm(socketDirectory, { recursive: true, force: true });
     }
 });
@@ -649,7 +665,7 @@ test("a worker without its assigned listening XACPX endpoint cannot replace a he
         await handle?.close();
         if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
         else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
-        await rm(root, { recursive: true, force: true });
+        await removePublishedTree(root);
         await rm(socketDirectory, { recursive: true, force: true });
     }
 });
@@ -842,7 +858,7 @@ test("atomic cross-generation slot admission, explicit XACPX coordinator close, 
         if (previousStateFile === undefined) delete process.env.CODEX_ROUTER_STATE_FILE;
         else process.env.CODEX_ROUTER_STATE_FILE = previousStateFile;
         await handle.close();
-        await rm(root, { recursive: true, force: true });
+        await removePublishedTree(root);
         await rm(socketDirectory, { recursive: true, force: true });
     }
 });

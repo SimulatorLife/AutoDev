@@ -60,6 +60,7 @@ autodev:
         - format_fix
         - build
         - git_commit
+        - run_script
         - delete_directory
         - delete_file
 ---

@@ -26,10 +26,7 @@ export const routingChecks: readonly QualificationCheck[] = [
                 file = loaded.file;
                 providers = Object.keys(loaded.config.providers).length;
             } catch (error) {
-                return failed(
-                    `The provider registry did not load: ${errorMessage(error)}`,
-                    "Fix the provider registry, then qualify again."
-                );
+                return failed(`The provider registry did not load: ${errorMessage(error)}`, "Fix the provider registry, then qualify again.");
             }
             if (providers === 0) {
                 return failed(`The provider registry at ${file} registers no provider.`);

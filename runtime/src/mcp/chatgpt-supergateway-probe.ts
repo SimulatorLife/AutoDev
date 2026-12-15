@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { availableParallelism } from "node:os";
 import path from "node:path";
@@ -557,9 +558,9 @@ export async function probeSupergateway(
     reportPhase: (phase: string) => void = () => {}
 ): Promise<void> {
     reportPhase("read staged gateway configuration");
-    const config = supergatewayConfigSchema.parse(JSON.parse(readFileSync(configFile, "utf8")));
+    const config = supergatewayConfigSchema.parse(JSON.parse(await readFile(configFile, "utf8")));
     const poolConfigPath = path.join(path.dirname(configFile), "backend-pool.json");
-    const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(readFileSync(poolConfigPath, "utf8")));
+    const poolConfig = chatgptBackendPoolConfigSchema.parse(JSON.parse(await readFile(poolConfigPath, "utf8")));
     const run = (xacpxCatalogueSocket?: string) =>
         probeConfiguredSupergateway(executable, configFile, config, poolConfig, environment, reportPhase, xacpxCatalogueSocket);
     if (Object.values(poolConfig.servers).some((spec) => spec.kind !== "remote" && spec.server === MCP_SERVER_XACPX)) {

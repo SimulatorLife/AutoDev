@@ -22,9 +22,12 @@ import {
     type CodexDecisionRunner,
     type CodexDecisionUsage
 } from "../src/playtesting/codex-decision.ts";
+import { createPlaytestingOperationsCli } from "../src/playtesting/mcp.ts";
 import { createPlaytestRunControl, type PlaytestingRepositoryOps } from "../src/playtesting/run-control.ts";
 import { SmartDirectVisualPolicy } from "../src/playtesting/smart-direct-policy.ts";
-import { makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+import { RoutingPolicy } from "../src/router/routing.ts";
+import { ROUTING_POLICY } from "../src/router/routing-state.ts";
+import { makeRequest, responseRecorder } from "./support/control-api-harness.ts";
 import { inMemoryPlaytestLaunchIntentRepository } from "./support/playtesting-launch-intents.ts";
 
 const WORKSPACE = "SimulatorLife/RacingGame";
@@ -288,11 +291,21 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
             list: () => [target]
         } as unknown as NonNullable<Parameters<typeof createPlaytestRunControl>[0]["visualTargetRepository"]>,
         readWorkspaceCatalog: workspaceCatalog,
-        createVisualPolicy: ({ target: policyTarget, workspacePath }) =>
-            new SmartDirectVisualPolicy(policyTarget, {
+        createVisualPolicy: ({ target: policyTarget, workspacePath }) => {
+            const routingPolicy = new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} });
+            routingPolicy.setDiscoveredProviderModels(
+                "codex",
+                [{ id: "gpt-6-sol", displayName: "GPT-6 Sol", routeability: { status: "supported" } }],
+                {
+                    status: "observed"
+                }
+            );
+            return new SmartDirectVisualPolicy(policyTarget, {
+                routingPolicy,
                 workspacePath,
                 runDecision
-            })
+            });
+        }
     });
     const session = {
         workspaceId: WORKSPACE,
@@ -441,34 +454,51 @@ test("[host] visual reports persist checkpoints and cold-owner recovery preserve
             }
         ]);
         assert.equal(completedEpisode?.trace.kind, "replay-segment");
-        const tracePath =
-            "/control/playtesting/episodes/" + encodeURIComponent(episodeId) + "/windows/" + encodeURIComponent(completedEpisode.trace.id);
-        const traceResponse = responseRecorder();
-        await didHandlePlaytestingControlApiRequest(
-            makeRequest("GET", tracePath + "?workspaceId=" + encodeURIComponent(WORKSPACE) + "&startStep=0&endStep=1"),
-            traceResponse as unknown as ServerResponse,
-            tracePath,
-            { actor: "console-viewer", role: "viewer" },
-            {
-                repository: {
-                    getEpisode: async () => completedEpisode
-                } as never,
-                artifactStoreForWorkspace: () => artifacts,
-                readWorkspaceCatalog: workspaceCatalog
-            }
-        );
-        assert.equal(traceResponse.statusCode, 200);
-        const windowBody = responseBody(traceResponse);
-        assert.ok(Array.isArray(windowBody?.entries));
-        assert.equal(windowBody.entries.length, 2);
-        const traceEntry = windowBody.entries[0] as Record<string, unknown>;
+        const operationsCli = createPlaytestingOperationsCli({
+            artifactStoreForWorkspace: () => artifacts,
+            playtestRunControl: runControl,
+            sessionProvider: {
+                current: () => ({
+                    workspaceId: WORKSPACE,
+                    role: "operator",
+                    actor: "console-viewer"
+                })
+            },
+            playtestRepository: {
+                getEpisode: async () => completedEpisode
+            } as never
+        });
+        const traceQuery = new URLSearchParams({
+            workspaceId: WORKSPACE,
+            episodeId,
+            artifactId: completedEpisode.trace.id,
+            fromStep: "0",
+            toStep: "1"
+        });
+        const traceResponse = await operationsCli.fetch(new Request(`http://localhost/readWindow?${traceQuery.toString()}`, { method: "GET" }));
+        assert.equal(traceResponse.status, 200);
+        const tracePayload = (await traceResponse.json()) as {
+            readonly ok?: boolean;
+            readonly data?: { readonly bytesBase64: string };
+            readonly bytesBase64?: string;
+        };
+        const encodedWindow = tracePayload.data?.bytesBase64 ?? tracePayload.bytesBase64;
+        assert.equal(typeof encodedWindow, "string");
+        const windowEntries = Buffer.from(encodedWindow!, "base64")
+            .toString("utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as Record<string, unknown>);
+        assert.equal(windowEntries.length, 2);
+        const traceEntry = windowEntries[0]!;
         assert.equal(typeof (traceEntry.visibleObservation as Record<string, unknown>).capturedAt, "string");
         assert.equal(
             (traceEntry.authoritativeOutcome as Record<string, unknown>).actionKind,
             "activate-control",
             "the first admitted decision is recorded as an action"
         );
-        const stopEntry = windowBody.entries[1] as Record<string, unknown>;
+        const stopEntry = windowEntries[1]!;
         assert.equal((stopEntry.authoritativeOutcome as Record<string, unknown>).stopReason, "objective-achieved");
 
         const interruptedRun = await runControl.startRun(session, {

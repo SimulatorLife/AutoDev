@@ -146,7 +146,7 @@ test("the MiniMax Code profile instructions carry the user-level agent baseline"
     assert.ok(body, "the agent baseline body is present");
     // RuleSync's user-level projection carries the baseline body verbatim.
     assert.ok(artifacts.agentsMd.trimEnd().endsWith(body), "the profile instructions do not end with the agent baseline body");
-    assert.match(artifacts.agentsMd, /^# /u);
+    assert.match(artifacts.agentsMd, /^## Repository instructions$/mu);
 });
 
 test("the MiniMax Code profile hooks carry the canonical hook declarations", () => {

@@ -2716,7 +2716,7 @@ changes the tool reply.
         const listing = await preflight("list_indexed_repositories");
         if (listing.error || !didVerifyCodeGraphWorkspaceListing(graphWorkspace, listing.result))
             throw new Error("CodeGraphContext workspace is not indexed or its scope cannot be verified.");
-        if (toolName !== "get_repository_stats") return;
+        if (toolName === "get_repository_stats") return;
         const stats = await preflight("get_repository_stats");
         verifyCodeGraphWorkspaceStats(graphWorkspace, stats.result);
     }

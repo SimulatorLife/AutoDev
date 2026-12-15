@@ -2,7 +2,7 @@
 Role contract tool discovery, remote MCP transport inspection, and cached
 reviewed grant resolution for the AutoDev MCP gateway.
 */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -45,6 +45,7 @@ import {
     unavailableServers,
     unavailableServersMessage
 } from "./mcp-gateway-policy-review.ts";
+import { RUNTIME_SOURCE_LINK } from "./runtime-source-generation.ts";
 
 const REQUIRED_DISCOVERY_SERVERS = new Set<string>([MCP_SERVER_AUTODEV, MCP_SERVER_COMMANDS, MCP_SERVER_XACPX]);
 const DISCOVERY_STDERR_TAIL_CHARS = 2000;
@@ -360,6 +361,8 @@ export async function resolveReviewedFromRoleContract(
     const commandCatalogue = (dependencies.commandCatalogue ?? installedCommandCatalogueDigest)(paths.codexHome);
     const policyFile = canonicalPolicyPath(paths);
     const rawPolicy = readCanonicalPolicyRaw(paths);
+    const installedSourceLink = path.join(paths.codexHome, RUNTIME_SOURCE_LINK);
+    const runtimeGeneration = existsSync(installedSourceLink) ? realpathSync(installedSourceLink) : runtimeSource;
     const policyDigest = computePolicyDigest(
         role,
         readCanonicalContractRaw(paths),
@@ -367,7 +370,7 @@ export async function resolveReviewedFromRoleContract(
         catalogue,
         secretAvailability(catalogue, hasSecret, environment),
         commandCatalogue,
-        runtimeSource,
+        runtimeGeneration,
         workspace
     );
     const contract = roleContract(role);

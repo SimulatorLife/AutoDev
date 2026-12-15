@@ -1913,7 +1913,7 @@ test("XACPX role permissions, anti-escalation, workspace confinement, and orches
     const observedPrompts: string[] = [];
     const acpOnlyPolicy = seedTestDiscoveredModels(new RoutingPolicy(ROUTING_POLICY.config, ROUTING_POLICY.configFile, { environment: {} }));
     for (const provider of acpOnlyPolicy.providerIds()) {
-        if (provider.startsWith("opencli-")) {
+        if (provider === "lattice" || provider.startsWith("opencli-")) {
             acpOnlyPolicy.setProviderAssignment(provider, "subagent", { priority: "disabled", model: null });
         }
     }

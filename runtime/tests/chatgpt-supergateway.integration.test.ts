@@ -1976,6 +1976,10 @@ test("gateway rediscovery follows Runtime generation and workspace without widen
         assert.notEqual(upgraded.policyDigest, initial.policyDigest);
         assert.deepEqual(upgraded.grants.xacpx, xacpxTools);
 
+        // Align the installed generation link with this checkout before checking
+        // LaunchAgent runner readiness, mirroring a real upgrade running from it.
+        rmSync(link);
+        symlinkSync(path.join(repository, "runtime", "src"), link);
         const selection = {
             filesystem: ["read_text_file"],
             xacpx: ["delegate_request", "agent_send"]

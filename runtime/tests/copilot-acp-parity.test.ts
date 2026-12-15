@@ -245,7 +245,8 @@ test(
     "Copilot native ACP parity: session pinning, XACPX child lifecycle, in-host visibility, cancellation, and typed failure",
     { timeout: 15_000 },
     async () => {
-        const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-copilot-parity-")));
+        const rawRoot = mkdtempSync(path.join(tmpdir(), "autodev-copilot-parity-"));
+        const root = realpathSync(rawRoot);
         const workspace = path.join(root, "workspace");
         const outside = path.join(root, "outside");
         mkdirSync(workspace, { recursive: true });
@@ -370,7 +371,8 @@ test(
             }
         });
 
-        const socketPath = path.join(root, "xacpx-copilot.sock");
+        const socketDirectory = createShortTemporaryDirectory("adcp-", DAEMON_SOCKET_RESERVED_BYTES);
+        const socketPath = path.join(socketDirectory, "xacpx-copilot.sock");
         const ipc = await startXacpxOrchestrationIpcServer({
             socketPath,
             manager,
@@ -647,6 +649,7 @@ test(
             await ipc.close();
             await manager.closeAllSessions();
             COOLDOWNS.clearAfterSuccess("copilot", COPILOT_MODEL);
+            rmSync(socketDirectory, { recursive: true, force: true });
             rmSync(root, { recursive: true, force: true });
         }
     }
