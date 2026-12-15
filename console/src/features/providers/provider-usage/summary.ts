@@ -2,7 +2,6 @@ import { NOT_OBSERVED_STATUS } from "../../../components/status/StatusBadge.ts";
 import type { UsageScopedPanelResponse } from "../../usage/usage-contract.ts";
 
 type ProviderUsageSource = Extract<UsageScopedPanelResponse, { readonly scope: "provider-usage" }>["source"];
-type AvailableProviderUsageSource = Extract<ProviderUsageSource, { readonly kind: "available" }>;
 
 export type ProviderUsageSummary =
     | { readonly status: "not-configured" }

@@ -369,7 +369,7 @@ index 0000000000000000000000000000000000000000..6fd32ca4118d2a240e59aabdd6c06ea0
 +export declare function sendChatGPTMessage(page: IPage, text: string): Promise<boolean>;
 +export declare function parseChatGPTConversationId(value: string): string;
 diff --git a/clis/chatgpt/utils.js b/clis/chatgpt/utils.js
-index 05a28f7..52e285e 100644
+index 05a28f7..59a3b09 100644
 --- a/clis/chatgpt/utils.js
 +++ b/clis/chatgpt/utils.js
 @@ -92,6 +92,7 @@ const COMPOSER_SELECTORS = [
@@ -792,7 +792,7 @@ index 05a28f7..52e285e 100644
      const startTime = Date.now();
      let lastReport = '';
      let stableStartedAt = 0;
-@@ -2314,66 +2522,198 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
+@@ -2314,66 +2522,236 @@ export function getChatGPTResponsePairCounts(messages, prompt) {
      return counts;
  }
  
@@ -901,9 +901,8 @@ index 05a28f7..52e285e 100644
      }
 -    return '';
 +    return stored.promptId;
- }
- 
--export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
++}
++
 +/**
 + * ChatGPT stores an attached app as a leading "[$slug](app://<id>)" reference
 + * in front of the submitted text. The reference is the site's own record of
@@ -913,6 +912,45 @@ index 05a28f7..52e285e 100644
 +export function stripChatGPTAppReference(text) {
 +    const match = /^\[[^\]]*\]\(app:\/\/[^)]*\)\s*/u.exec(String(text ?? ''));
 +    return match ? String(text).slice(match[0].length) : String(text ?? '');
+ }
+ 
+-export async function waitForChatGPTResponse(page, baselineCount, prompt, timeoutSeconds, options = {}) {
++/**
++ * Whether the stored user message is the prompt that was submitted.
++ *
++ * The site stores a user message the way it renders it: the characters it
++ * treats as markdown syntax come back backslash-escaped, and which characters
++ * it escapes depends on their context (a backtick, a star, an underscore, a
++ * tilde, a tag-shaped token and a quoted word are escaped; a bare angle
++ * bracket is not). The stored prompt is therefore never byte-identical to the
++ * submitted one, and a prompt that names an MCP server in backticks can never
++ * equal its own stored turn.
++ *
++ * The stored text still is the submitted text: the only difference is the
++ * backslashes the site inserted. This accepts exactly that difference, and
++ * refuses every other one.
++ */
++export function chatgptStoredPromptMatches(storedText, submittedText) {
++    const stored = String(storedText ?? '');
++    const submitted = String(submittedText ?? '');
++    let index = 0;
++    // Both sides are indexed by UTF-16 code unit, so a character outside the
++    // basic plane compares as the two units it is stored as.
++    for (let position = 0; position < submitted.length; position += 1) {
++        const character = submitted[position];
++        if (index >= stored.length) return false;
++        if (stored[index] === character) {
++            index += 1;
++            continue;
++        }
++        // A backslash the site inserted before this character.
++        if (stored[index] === '\\' && stored[index + 1] === character) {
++            index += 2;
++            continue;
++        }
++        return false;
++    }
++    return index === stored.length;
 +}
 +
 +/**
@@ -960,9 +998,11 @@ index 05a28f7..52e285e 100644
 +        if (!conversationId) {
 +            if (now - startTime >= 12000) {
 +                throw new CommandExecutionError('ChatGPT did not create a conversation URL after sending the message');
-+            }
+             }
 +            continue;
-+        }
+         }
+-        if (await isGenerating(page)) {
+-            stableCount = 0;
 +        if (!observedConversationId) observedConversationId = conversationId;
 +
 +        // Read and emit progress even while ChatGPT is still generating.
@@ -975,23 +1015,6 @@ index 05a28f7..52e285e 100644
 +            if (!generatingNow && !storedErrorSince) storedErrorSince = now;
 +            if (!generatingNow && now - storedErrorSince >= 12000) {
 +                throw new CommandExecutionError("ChatGPT's stored reply could not be read: " + storedError);
-             }
-+            continue;
-         }
--        if (await isGenerating(page)) {
--            stableCount = 0;
-+        storedError = '';
-+        storedErrorSince = 0;
-+
-+        // A repeated prompt must have a different user-message node than the
-+        // last persisted one. Exact text matching rejects substring collisions.
-+        const matchesSubmittedTurn = !!stored.promptId
-+            && (!options.baselinePromptId || stored.promptId !== options.baselinePromptId)
-+            && stripChatGPTAppReference(stored.promptText) === expectedPromptText;
-+        if (!matchesSubmittedTurn) {
-+            if (!wrongPromptSince) wrongPromptSince = now;
-+            if (now - wrongPromptSince >= 12000) {
-+                throw new CommandExecutionError('ChatGPT stored reply belongs to a different prompt or turn');
 +            }
              continue;
          }
@@ -1006,6 +1029,21 @@ index 05a28f7..52e285e 100644
 -        } else {
 -            lastText = candidate;
 -            stableCount = 0;
++        storedError = '';
++        storedErrorSince = 0;
++
++        // A repeated prompt must have a different user-message node than the
++        // last persisted one. Exact text matching rejects substring collisions.
++        const matchesSubmittedTurn = !!stored.promptId
++            && (!options.baselinePromptId || stored.promptId !== options.baselinePromptId)
++            && chatgptStoredPromptMatches(stripChatGPTAppReference(stored.promptText), expectedPromptText);
++        if (!matchesSubmittedTurn) {
++            if (!wrongPromptSince) wrongPromptSince = now;
++            if (now - wrongPromptSince >= 12000) {
++                throw new CommandExecutionError('ChatGPT stored reply belongs to a different prompt or turn');
++            }
++            continue;
++        }
 +        wrongPromptSince = 0;
 +        if (stored.text !== lastStoredText || generatingNow) {
 +            lastStoredText = stored.text;
@@ -1037,7 +1075,7 @@ index 05a28f7..52e285e 100644
      throw new TimeoutError(
          'chatgpt ask',
          timeoutSeconds,
-@@ -2670,6 +3010,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
+@@ -2670,6 +3048,97 @@ const CHATGPT_ATTACHMENT_CARD_JS = `
      };
  `;
  
@@ -1135,7 +1173,7 @@ index 05a28f7..52e285e 100644
  /** Attach documents to the active composer and verify new, ready attachment chips. */
  export async function uploadChatGPTFiles(page, filePaths) {
      const path = await import('node:path');
-@@ -2677,30 +3108,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2677,30 +3146,7 @@ export async function uploadChatGPTFiles(page, filePaths) {
      if (!prepared.ok) return prepared;
      const names = prepared.paths.map(file => path.default.basename(file));
      if (new Set(names).size !== names.length) return { ok: false, reason: 'Attachments must have distinct filenames' };
@@ -1167,7 +1205,7 @@ index 05a28f7..52e285e 100644
      if (!target.ok) return target;
      let uploaded = false;
      if (typeof page.setFileInput === 'function') {
-@@ -2771,60 +3179,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
+@@ -2771,60 +3217,223 @@ export async function uploadChatGPTFiles(page, filePaths) {
  /**
   * Check if ChatGPT is still generating a response.
   */
@@ -1434,7 +1472,7 @@ index 05a28f7..52e285e 100644
  }
  
  /**
-@@ -3697,3 +4268,43 @@ export async function getChatGPTImageAssets(page, urls) {
+@@ -3697,3 +4306,42 @@ export async function getChatGPTImageAssets(page, urls) {
          })(${urlsJson})
      `)), 'chatgpt image asset export');
  }
@@ -1477,7 +1515,6 @@ index 05a28f7..52e285e 100644
 +        throw new CommandExecutionError(`the ChatGPT tab shows chat ${shown ?? 'none'}, not ${expected ?? 'a new chat'}; prompt was not sent`);
 +    }
 +}
-+
 diff --git a/clis/gemini/ask.js b/clis/gemini/ask.js
 index 4ffdfc9788c16a912681b50ef3d564b4c3450d3e..c5bdbda2bbc7e14d3b25490e8c55ac0f06e413ab 100644
 --- a/clis/gemini/ask.js

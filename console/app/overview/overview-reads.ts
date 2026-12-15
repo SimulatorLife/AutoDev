@@ -24,6 +24,7 @@ import type {
     OverviewRead
 } from "../../src/features/overview/overview-types.ts";
 import { resolveProviderStatus } from "../../src/features/providers/provider-status.ts";
+import type { UsageOperationResponse } from "../../src/features/usage/usage-contract.ts";
 import {
     type ControlApiConfig,
     controlApiFailureCode,
@@ -34,7 +35,6 @@ import {
     fetchRuntime,
     fetchUsageOperation
 } from "../../src/lib/server/control-api.ts";
-import type { UsageOperationResponse } from "../../src/features/usage/usage-contract.ts";
 import { activeSessionsFromRuntime } from "../../src/lib/server/usage-active-sessions.ts";
 
 /**

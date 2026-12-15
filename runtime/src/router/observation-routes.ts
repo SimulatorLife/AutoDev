@@ -1,0 +1,177 @@
+/**
+Local observation ingress routes for skill-read telemetry and native session lifecycle events.
+Local enrollment credentials authorize observations only, never execution.
+*/
+
+import { timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import { CHATGPT_OBSERVED_PROVIDER } from "@simulatorlife/autodev-core";
+import { agentActivity } from "@simulatorlife/autodev-runtime/agents";
+import { isLoopbackAddress } from "@simulatorlife/autodev-runtime/router/auth";
+import { recordRouterEvent } from "@simulatorlife/autodev-runtime/router/events";
+import type { LiveFeedRecorder } from "@simulatorlife/autodev-runtime/router/live-feed";
+import { getDefaultUsageTracker, safePrivacyWorkspace } from "@simulatorlife/autodev-runtime/router/usage";
+
+import { readLocalAdmission } from "../shared/local-admission.ts";
+import {
+    NATIVE_SESSION_EVENT_LIMIT,
+    NATIVE_SESSION_EVENTS_PATH,
+    nativeSessionIdentity,
+    nativeSessionObservationSchema
+} from "../shared/native-session-observation.ts";
+import {
+    SKILL_READ_EVENT_LIMIT,
+    SKILL_READ_EVENTS_PATH,
+    SKILL_READ_SOURCE,
+    type SkillReadObservation,
+    skillReadObservationSchema
+} from "../shared/skill-read-observation.ts";
+import { errorBody, sendJson } from "./proxy.ts";
+import { didRecordSkillReadTelemetry } from "./telemetry.ts";
+
+export interface ObservationRouteDependencies {
+    readonly codexHome: string;
+    readonly readRequestBody: (request: IncomingMessage, maxBytes: number) => Promise<string>;
+    readonly recordLiveFeedEvent: (event: Parameters<LiveFeedRecorder["record"]>[0]) => void;
+}
+
+function sendRouterAuthFailure(response: ServerResponse): void {
+    sendJson(
+        response,
+        401,
+        errorBody("Router authentication is required.", "router_authentication_error", {
+            code: "router_authentication_error",
+            retryable: false
+        }),
+        { "www-authenticate": "Bearer" }
+    );
+}
+
+/**
+Whether a loopback request carries the local enrollment credential, which
+authorizes observations only, not execution.
+*/
+function isLocalObservationAuthorized(request: IncomingMessage, codexHome: string): boolean {
+    const admission = readLocalAdmission(codexHome);
+    const header = request.headers.authorization;
+    const expected = admission ? `Bearer ${admission.key}` : "";
+    return (
+        expected !== "" &&
+        isLoopbackAddress(request.socket.remoteAddress) &&
+        typeof header === "string" &&
+        Buffer.byteLength(header) === Buffer.byteLength(expected) &&
+        timingSafeEqual(Buffer.from(header), Buffer.from(expected))
+    );
+}
+
+async function handleSkillReadObservation(
+    request: IncomingMessage,
+    response: ServerResponse,
+    dependencies: ObservationRouteDependencies
+): Promise<void> {
+    if (!isLocalObservationAuthorized(request, dependencies.codexHome)) {
+        sendRouterAuthFailure(response);
+        return;
+    }
+    let observed: SkillReadObservation;
+    try {
+        if (request.headers["content-encoding"]) throw new Error("Encoded observations are not supported");
+        const rawBody = await dependencies.readRequestBody(request, SKILL_READ_EVENT_LIMIT);
+        observed = skillReadObservationSchema.parse(JSON.parse(rawBody));
+    } catch {
+        sendJson(response, 400, errorBody("Invalid skill read observation", "invalid_request_error"));
+        return;
+    }
+    const accepted = getDefaultUsageTracker().recordSkillRead(observed);
+    if (accepted) {
+        didRecordSkillReadTelemetry({
+            skill: observed.skill,
+            outcome: observed.outcome,
+            sessionId: observed.sessionId,
+            role: observed.role,
+            workspace: observed.workspace && safePrivacyWorkspace(observed.workspace)
+        });
+        dependencies.recordLiveFeedEvent({
+            category: "skills",
+            type: observed.outcome === "error" ? "skill_read_failed" : "skill_used",
+            summary: `${observed.outcome === "error" ? "skill_read_failed" : "skill_used"}: ${observed.skill}`,
+            timestamp: null,
+            requestId: null,
+            provider: observed.provider,
+            model: observed.model,
+            role: observed.role,
+            workspace: observed.workspace,
+            phase: null,
+            outcome: null,
+            status: null,
+            failureClass: null,
+            durationMs: null,
+            name: observed.skill,
+            server: null,
+            source: SKILL_READ_SOURCE,
+            tool: null,
+            skill: observed.skill,
+            hook: null,
+            handlerType: null
+        });
+    }
+    sendJson(response, 200, { accepted });
+}
+
+async function handleNativeSessionObservation(
+    request: IncomingMessage,
+    response: ServerResponse,
+    dependencies: ObservationRouteDependencies
+): Promise<void> {
+    if (!isLocalObservationAuthorized(request, dependencies.codexHome)) {
+        sendRouterAuthFailure(response);
+        return;
+    }
+    try {
+        if (request.headers["content-encoding"]) {
+            throw new Error("Encoded lifecycle payloads are not supported");
+        }
+        const rawBody = await dependencies.readRequestBody(request, NATIVE_SESSION_EVENT_LIMIT);
+        const observed = nativeSessionObservationSchema.parse(JSON.parse(rawBody));
+        const sessionId = nativeSessionIdentity(observed)!;
+        const activity = agentActivity.observeNativeSession(observed);
+        if (!activity) {
+            sendJson(response, 409, errorBody("Native session observation unavailable", "invalid_request_error"));
+            return;
+        }
+        recordRouterEvent({
+            phase: "native_session",
+            thread: sessionId,
+            clientSurface: observed.client,
+            origin: "native_session",
+            ...(observed.client === "chatgpt" && {
+                provider: CHATGPT_OBSERVED_PROVIDER
+            }),
+            model: observed.model,
+            workspace: observed.workspace,
+            outcome: observed.event
+        });
+        sendJson(response, 200, { accepted: true });
+    } catch {
+        sendJson(response, 400, errorBody("Invalid native session observation", "invalid_request_error"));
+    }
+}
+
+export async function didHandleObservationRoute(
+    pathname: string,
+    request: IncomingMessage,
+    response: ServerResponse,
+    dependencies: ObservationRouteDependencies
+): Promise<boolean> {
+    if (request.method !== "POST") return false;
+    if (pathname === NATIVE_SESSION_EVENTS_PATH) {
+        await handleNativeSessionObservation(request, response, dependencies);
+        return true;
+    }
+    if (pathname === SKILL_READ_EVENTS_PATH) {
+        await handleSkillReadObservation(request, response, dependencies);
+        return true;
+    }
+    return false;
+}

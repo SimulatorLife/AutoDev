@@ -36,7 +36,8 @@ import {
     playtestVisualEpisodeRecordId,
     recordPlaytestOwnerDecision,
     SESSION_EVENTS_PAGE_DEFAULT,
-    SESSION_ITEMS_PAGE_DEFAULT
+    SESSION_ITEMS_PAGE_DEFAULT,
+    USAGE_OPERATION_RANGES
 } from "@simulatorlife/autodev-core";
 import { Cli, Mcp, Schema, z } from "incur";
 
@@ -1830,6 +1831,251 @@ async function withOperationParityGatewayAuthorization<T>(run: () => Promise<T>)
     }
 }
 
+test("get-usage executes and validates through CLI, MCP, and the authenticated gateway", async (t) => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-usage-operation-parity-"));
+    t.after(() => {
+        rmSync(codexHome, { recursive: true, force: true });
+    });
+    const cli = createAutoDevelopmentCli({
+        environment: {
+            CODEX_HOME: codexHome,
+            AUTODEV_OPENLIT_USAGE_TOKEN: "",
+            AUTODEV_OPENLIT_SECRET_FILE: "",
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT
+        }
+    });
+    const client = await connectMcp(cli);
+    const { result: toolInventory } = await client.request("tools/list");
+    const usageTool = toolInventory?.tools?.find((tool) => tool.name === "get-usage");
+    const rangeSchema = usageTool?.inputSchema?.properties?.range;
+    assert.deepEqual(rangeSchema?.enum, USAGE_OPERATION_RANGES, "MCP publishes the canonical Usage range enum");
+    assert.equal(rangeSchema?.default, "24H", "MCP publishes the canonical Usage range default");
+
+    const help = await runIncurCli(cli, ["get-usage", "--help"]);
+    assert.match(help, /--range/u, "CLI help includes the generated range option");
+    assert.match(help, /default[^\n]*24H|24H[^\n]*default/iu, "CLI help publishes the Usage default");
+
+    const operationMapping = canonicalOperationMappings(cli).find((mapping) => mapping.mcpName === "get-usage");
+    assert.ok(operationMapping, "get-usage belongs to the generated operation inventory");
+    const openApiResponse = await cli.fetch(new Request("http://autodev.test/openapi.json"));
+    assert.equal(openApiResponse.status, 200);
+    const openApi = (await openApiResponse.json()) as {
+        readonly paths?: Record<
+            string,
+            {
+                readonly get?: {
+                    readonly parameters?: readonly {
+                        readonly in?: string;
+                        readonly name?: string;
+                        readonly schema?: { readonly default?: unknown; readonly enum?: readonly unknown[] };
+                    }[];
+                };
+            }
+        >;
+    };
+    const rangeParameter = openApi.paths?.[operationMapping.httpPath]?.get?.parameters?.find(
+        (parameter) => parameter.in === "query" && parameter.name === "range"
+    );
+    assert.deepEqual(rangeParameter?.schema?.enum, USAGE_OPERATION_RANGES, "OpenAPI publishes the canonical Usage range enum");
+    assert.equal(rangeParameter?.schema?.default, "24H", "OpenAPI publishes the canonical Usage range default");
+
+    const input = { scope: "workspace-requests" };
+
+    const mcpResult = await mcpToolCall(client, "get-usage", input);
+    assert.notEqual(mcpResult?.isError, true, "MCP executes the canonical Usage operation");
+    const expected = objectResult(mcpResult);
+    assert.equal(expected.scope, "workspace-requests");
+    assert.deepEqual(expected.source, { kind: "unavailable" }, "the isolated Runtime environment has no Usage credential");
+
+    const cliResult = await runIncurCli(cli, ["get-usage", "--scope", "workspace-requests", "--json"]);
+    const cliEnvelope = JSON.parse(cliResult) as { readonly data?: unknown };
+    assert.deepEqual(cliEnvelope.data ?? cliEnvelope, expected, "CLI returns the same canonical Usage result as MCP");
+
+    const invalidMcp = await mcpToolCall(client, "get-usage", { scope: "invalid" });
+    assert.equal(invalidMcp?.isError, true, "MCP rejects an invalid Usage scope");
+    const invalidCli = await runIncurCliWithExit(cli, ["get-usage", "--scope", "invalid", "--json"]);
+    assert.equal(invalidCli.exitCode, 1, "CLI rejects the same invalid Usage scope");
+    assert.match(invalidCli.output, /VALIDATION_ERROR/u);
+
+    await withOperationParityGatewayAuthorization(async () => {
+        const operationPath = CONTROL_API_OPERATIONS_PATH + "/get-usage";
+        const request = makeRequest("GET", operationPath + "?scope=workspace-requests");
+        Object.assign(request.headers, {
+            authorization: "Bearer operation-parity-test-token",
+            "x-autodev-actor": "operation-parity-viewer"
+        });
+        const response = responseRecorder();
+        const handled = await didHandleControlApiRequest(request, response, operationPath, {
+            repositoryRoot: REPOSITORY_ROOT,
+            codexHome,
+            operationsCliFactory: () => cli
+        });
+        assert.equal(handled, true, "the authenticated Control API gateway handles get-usage");
+        assert.equal(response.statusCode, 200);
+        const body = responseBody(response);
+        assert.deepEqual(body?.data, expected, "authenticated HTTP returns the same canonical Usage result");
+
+        const invalidRequest = makeRequest("GET", operationPath + "?scope=invalid");
+        Object.assign(invalidRequest.headers, {
+            authorization: "Bearer operation-parity-test-token",
+            "x-autodev-actor": "operation-parity-viewer"
+        });
+        const invalidResponse = responseRecorder();
+        const invalidHandled = await didHandleControlApiRequest(invalidRequest, invalidResponse, operationPath, {
+            repositoryRoot: REPOSITORY_ROOT,
+            codexHome,
+            operationsCliFactory: () => cli
+        });
+        assert.equal(invalidHandled, true);
+        assert.equal(invalidResponse.statusCode, 400, "authenticated HTTP rejects the same invalid Usage scope");
+    });
+});
+
+test("get-usage detail scopes have CLI, MCP, and authenticated HTTP parity", async (t) => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-usage-detail-parity-"));
+    t.after(() => {
+        rmSync(codexHome, { recursive: true, force: true });
+    });
+    const cli = createAutoDevelopmentCli({
+        environment: {
+            CODEX_HOME: codexHome,
+            AUTODEV_OPENLIT_USAGE_TOKEN: "",
+            AUTODEV_OPENLIT_SECRET_FILE: "",
+            AUTODEV_AGENT_ROLE: "orchestrator",
+            AUTODEV_MCP_WORKSPACE: REPOSITORY_ROOT,
+            AUTODEV_INTERNAL_REPO_ROOT: REPOSITORY_ROOT
+        }
+    });
+    const client = await connectMcp(cli);
+    const { result: inventory } = await client.request("tools/list");
+    const usageTool = inventory?.tools?.find((tool) => tool.name === "get-usage");
+    assert.ok(usageTool, "all three scoped reads are part of the canonical Incur tool");
+    assert.deepEqual(usageTool.inputSchema?.properties?.sortDirection?.enum, ["desc", "asc"]);
+    assert.equal(usageTool.inputSchema?.properties?.sortDirection?.default, "desc");
+    assert.equal(usageTool.inputSchema?.properties?.limit?.default, 50);
+    assert.equal(usageTool.inputSchema?.properties?.offset?.default, 0);
+    const usageScopeValues = usageTool.inputSchema?.properties?.scope?.enum as readonly unknown[] | undefined;
+    assert.ok(
+        ["session-spans", "goal-usage", "trace-detail"].every((scope) => usageScopeValues?.includes(scope)),
+        "MCP publishes all scoped Usage choices from one definition"
+    );
+
+    const help = await runIncurCli(cli, ["get-usage", "--help"]);
+    assert.match(help, /--session-id/u);
+    assert.match(help, /--goal-id/u);
+    assert.match(help, /--span-id/u);
+    assert.match(help, /--sort-direction/u);
+
+    const operationMapping = canonicalOperationMappings(cli).find((mapping) => mapping.mcpName === "get-usage");
+    assert.ok(operationMapping);
+    const openApiResponse = await cli.fetch(new Request("http://autodev.test/openapi.json"));
+    assert.equal(openApiResponse.status, 200);
+    const openApi = (await openApiResponse.json()) as {
+        readonly paths?: Record<
+            string,
+            {
+                readonly get?: {
+                    readonly parameters?: readonly {
+                        readonly in?: string;
+                        readonly name?: string;
+                        readonly schema?: {
+                            readonly default?: unknown;
+                            readonly enum?: readonly unknown[];
+                            readonly maximum?: number;
+                            readonly minimum?: number;
+                            readonly pattern?: string;
+                        };
+                    }[];
+                };
+            }
+        >;
+    };
+    const parameters = openApi.paths?.[operationMapping.httpPath]?.get?.parameters ?? [];
+    const parameterNames = parameters.filter((parameter) => parameter.in === "query").map((parameter) => parameter.name);
+    for (const parameterName of ["sessionId", "goalId", "spanId", "limit", "offset", "sortDirection"]) {
+        assert.ok(parameterNames.includes(parameterName), `OpenAPI publishes ${parameterName}`);
+    }
+    const parameter = (name: string) => parameters.find((candidate) => candidate.in === "query" && candidate.name === name)?.schema;
+    assert.equal(parameter("limit")?.default, 50);
+    assert.equal(parameter("limit")?.maximum, 200);
+    assert.equal(parameter("offset")?.default, 0);
+    assert.deepEqual(parameter("sortDirection")?.enum, ["desc", "asc"]);
+
+    const operationPath = CONTROL_API_OPERATIONS_PATH + "/get-usage";
+    const scopeInputs = [
+        { scope: "session-spans", sessionId: "local:usage-session" },
+        { scope: "goal-usage", goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3" },
+        { scope: "goal-usage", goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3", sessionId: "local:usage-session" },
+        { scope: "trace-detail", spanId: "0123456789abcdef" }
+    ] as const;
+    const cliArgumentsFor = (input: Readonly<Record<string, string>>) =>
+        Object.entries(input).flatMap(([name, value]) => ["--" + name.replace(/[A-Z]/gu, (letter) => "-" + letter.toLowerCase()), value]);
+    const httpUrlFor = (input: Readonly<Record<string, string>>) => {
+        const parameters = new URLSearchParams();
+        for (const [name, value] of Object.entries(input)) parameters.set(name, value);
+        return operationPath + "?" + parameters.toString();
+    };
+
+    await withOperationParityGatewayAuthorization(async () => {
+        for (const input of scopeInputs) {
+            const expected = objectResult(await mcpToolCall(client, "get-usage", input));
+            assert.equal(expected.scope, input.scope);
+            assert.deepEqual(expected.result, { kind: "not-configured" }, "the isolated Runtime has no telemetry credential");
+
+            const cliOutput = await runIncurCli(cli, ["get-usage", ...cliArgumentsFor(input), "--json"]);
+            const cliEnvelope = JSON.parse(cliOutput) as { readonly data?: unknown };
+            assert.deepEqual(cliEnvelope.data ?? cliEnvelope, expected, `CLI matches MCP for ${input.scope}`);
+
+            const request = makeRequest("GET", httpUrlFor(input));
+            Object.assign(request.headers, {
+                authorization: "Bearer operation-parity-test-token",
+                "x-autodev-actor": "operation-parity-viewer"
+            });
+            const response = responseRecorder();
+            const handled = await didHandleControlApiRequest(request, response, operationPath, {
+                repositoryRoot: REPOSITORY_ROOT,
+                codexHome,
+                operationsCliFactory: () => cli
+            });
+            assert.equal(handled, true);
+            assert.equal(response.statusCode, 200);
+            assert.deepEqual(responseBody(response)?.data, expected, `authenticated HTTP matches MCP for ${input.scope}`);
+        }
+
+        const invalidInputs = [
+            { scope: "session-spans", sessionId: "process-fallback" },
+            { scope: "goal-usage", goalId: "not-a-goal" },
+            { scope: "goal-usage", goalId: "45ea1579-ef8a-4706-a3d9-b251e65fccd3", sessionId: "process-fallback" },
+            { scope: "trace-detail", spanId: "not-a-span-id" },
+            { scope: "trace-detail", spanId: "0123456789abcdef", sessionId: "local:usage-session" }
+        ] as const;
+        for (const input of invalidInputs) {
+            const invalidMcp = await mcpToolCall(client, "get-usage", input);
+            assert.equal(invalidMcp?.isError, true, `MCP rejects invalid ${input.scope} input`);
+
+            const invalidCli = await runIncurCliWithExit(cli, ["get-usage", ...cliArgumentsFor(input), "--json"]);
+            assert.equal(invalidCli.exitCode, 1, `CLI rejects invalid ${input.scope} input`);
+            assert.match(invalidCli.output, /VALIDATION_ERROR/u);
+
+            const invalidRequest = makeRequest("GET", httpUrlFor(input));
+            Object.assign(invalidRequest.headers, {
+                authorization: "Bearer operation-parity-test-token",
+                "x-autodev-actor": "operation-parity-viewer"
+            });
+            const invalidResponse = responseRecorder();
+            const invalidHandled = await didHandleControlApiRequest(invalidRequest, invalidResponse, operationPath, {
+                repositoryRoot: REPOSITORY_ROOT,
+                codexHome,
+                operationsCliFactory: () => cli
+            });
+            assert.equal(invalidHandled, true);
+            assert.equal(invalidResponse.statusCode, 400, `authenticated HTTP rejects invalid ${input.scope} input`);
+        }
+    });
+});
+
 test("defaultable read-only handlers execute with parity through CLI, MCP, and the authenticated gateway", async (t) => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "autodev-read-operation-parity-"));
     const temporaryDirectory = createShortTemporaryDirectory("mcat-", DAEMON_SOCKET_RESERVED_BYTES);
@@ -3180,6 +3426,23 @@ test("conversation-scoped goals mount only with trusted context and share CLI, M
         Object.keys(contextlessOpenApi.paths ?? {}).some((openApiPath) => openApiPath.startsWith("/workspace-goals/")),
         false,
         "generic HTTP/OpenAPI omits goal commands until trusted conversation context is available"
+    );
+
+    const contextFreeControlCli = createAutoDevelopmentControlCli({ environment: {} });
+    assert.deepEqual(
+        canonicalOperationMappings(contextFreeControlCli).filter((mapping) => goalToolNames.has(mapping.mcpName)),
+        [],
+        "the context-free Control API MCP inventory omits conversation-bound goal operations"
+    );
+    const contextFreeControlOpenApiResponse = await contextFreeControlCli.fetch(new Request("http://autodev.test/openapi.json"));
+    assert.equal(contextFreeControlOpenApiResponse.status, 200);
+    const contextFreeControlOpenApi = (await contextFreeControlOpenApiResponse.json()) as {
+        readonly paths?: Record<string, Record<string, unknown>>;
+    };
+    assert.equal(
+        Object.keys(contextFreeControlOpenApi.paths ?? {}).some((openApiPath) => openApiPath.startsWith("/workspace-goals/")),
+        false,
+        "the context-free Control API omits conversation-bound goal operations from HTTP/OpenAPI"
     );
 
     const workspaceGoals: WorkspaceGoalOperationsContext = {

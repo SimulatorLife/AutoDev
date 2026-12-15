@@ -22,6 +22,7 @@ import {
     mkdirSync,
     openSync,
     readFileSync,
+    realpathSync,
     renameSync,
     statSync,
     writeSync
@@ -41,7 +42,6 @@ import {
     safeRepositoryRelativePath
 } from "@simulatorlife/autodev-core";
 import { safeAutoDevelopmentWorkspaceKey } from "@simulatorlife/autodev-runtime/telemetry/resource-context";
-import { isPathWithin, physicalPath } from "@simulatorlife/autodev-data/files";
 
 import { safeAutoDevelopmentAgentRole } from "../shared/execution-contract.ts";
 import { sha256Hex } from "../shared/secure-digest.ts";
@@ -110,6 +110,20 @@ export function changeAttributionLedgerPath(codexHome?: string): string {
 
 function shortDigest(value: string): string {
     return sha256Hex(value).slice(0, 16);
+}
+
+function resolvePhysicalPath(targetPath: string): string {
+    const resolved = path.resolve(targetPath);
+    try {
+        return realpathSync(resolved);
+    } catch {
+        return resolved;
+    }
+}
+
+function isContainedPath(root: string, candidate: string): boolean {
+    const relative = path.relative(root, candidate);
+    return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 function boundedOptionalString(value: string | null | undefined, maxLength = 160): string | null {
@@ -295,7 +309,7 @@ export function resetChangeAttributionCacheForTest(): void {
 }
 
 async function resolveRepositoryRoot(workspacePath: string): Promise<string> {
-    const physical = physicalPath(workspacePath);
+    const physical = resolvePhysicalPath(workspacePath);
     const cached = repositoryRootCache.get(physical);
     if (cached && existsSync(cached)) return cached;
     try {
@@ -303,7 +317,7 @@ async function resolveRepositoryRoot(workspacePath: string): Promise<string> {
             timeoutMs: GIT_TIMEOUT_MS
         });
         const topLevel = result.status === 0 ? result.stdout.trim() : "";
-        const resolved = topLevel ? physicalPath(topLevel) : physical;
+        const resolved = topLevel ? resolvePhysicalPath(topLevel) : physical;
         if (repositoryRootCache.size >= 256) repositoryRootCache.clear();
         repositoryRootCache.set(physical, resolved);
         return resolved;
@@ -341,8 +355,8 @@ function splitLines(text: string): readonly string[] {
 
 function snapshotSinglePath(workspace: string, repositoryRoot: string, rawTarget: string): FileSnapshot {
     const resolved = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(workspace, rawTarget);
-    const candidatePhysical = existsSync(resolved) ? physicalPath(resolved) : resolved;
-    const relative = isPathWithin(repositoryRoot, candidatePhysical)
+    const candidatePhysical = existsSync(resolved) ? resolvePhysicalPath(resolved) : resolved;
+    const relative = isContainedPath(repositoryRoot, candidatePhysical)
         ? safeRepositoryRelativePath(path.relative(repositoryRoot, candidatePhysical))
         : null;
 
@@ -659,7 +673,7 @@ export async function snapshotFilesystemMutation(
     const targets = rawTargets.filter((value): value is string => typeof value === "string" && value.trim().length > 0);
     if (targets.length !== rawTargets.length) return null;
 
-    const physicalWorkspace = physicalPath(workspace);
+    const physicalWorkspace = resolvePhysicalPath(workspace);
     const repositoryRoot = await resolveRepositoryRoot(physicalWorkspace);
     const repositoryRootDigest = shortDigest(repositoryRoot);
     const before = targets.map((target) => snapshotSinglePath(physicalWorkspace, repositoryRoot, target));
@@ -1149,7 +1163,7 @@ async function resolveGitCommitObject(repositoryRoot: string, reference: string)
 
 export async function snapshotGitCommitCommand(workspace: string, tool: string): Promise<GitCommitCommandSnapshot | null> {
     if (!GIT_COMMIT_COMMANDS.has(tool)) return null;
-    const physicalWorkspace = physicalPath(workspace);
+    const physicalWorkspace = resolvePhysicalPath(workspace);
     const repositoryRoot = await resolveRepositoryRoot(physicalWorkspace);
     const headBefore = await resolveGitCommitObject(repositoryRoot, "HEAD");
     const headBeforeParent = headBefore ? await resolveGitCommitObject(repositoryRoot, `${headBefore}^`) : null;

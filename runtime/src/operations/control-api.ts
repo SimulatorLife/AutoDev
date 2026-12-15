@@ -1,4 +1,4 @@
-import { createAutoDevelopmentCli, type AutoDevelopmentOperationsOptions } from "./autodev.ts";
+import { type AutoDevelopmentOperationsOptions,createAutoDevelopmentCli } from "./autodev.ts";
 import { createHostAdminOperationsCli } from "./host/index.ts";
 
 export interface AutoDevelopmentControlCliOptions extends AutoDevelopmentOperationsOptions {

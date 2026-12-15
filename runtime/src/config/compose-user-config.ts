@@ -4,10 +4,10 @@ import path from "node:path";
 import { CODEX_ROUTER_MODEL_PROVIDER } from "@simulatorlife/autodev-core";
 import { atomicWriteSync } from "@simulatorlife/autodev-data/files";
 import { parseRuleSyncSubagent, type RuleSyncSubagent } from "@simulatorlife/autodev-data/rulesync-subagents";
+import { BUNDLED_PLUGIN_KEY_SUFFIX } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { z } from "zod";
 
 import { ConfigError, parseTomlFile, serializeToml, type TomlTable, type TomlValue } from "./config-files.ts";
-import { BUNDLED_PLUGIN_KEY_SUFFIX } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 
 function table(value: TomlValue | undefined): TomlTable {
     return value && typeof value === "object" && !Array.isArray(value) && !(value instanceof Date) ? (value as TomlTable) : {};

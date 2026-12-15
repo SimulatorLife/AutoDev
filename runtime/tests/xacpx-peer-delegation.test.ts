@@ -19,11 +19,11 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
-import { createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 import { chatgptSupergatewayEnvironment } from "../src/config/render-chatgpt-supergateway.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { externalMcpBackend } from "../src/mcp/chatgpt-filesystem-sandbox.ts";
 import { createGatewayAdmission, ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 import { REQUIRED_XACPX_PEER_TOOLS, REQUIRED_XACPX_TOOLS } from "../src/platform/mcp-gateway-policy-review.ts";
 import { mcpGatewayAuthPaths } from "../src/platform/mcp-gateway-service.ts";
 import { checkGatewayXacpx } from "../src/platform/mcp-gateway-task-listing.ts";

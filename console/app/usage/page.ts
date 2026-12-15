@@ -9,7 +9,13 @@ import {
     nativeSessionIdentityForRequestedId,
     type SessionDiagnosticsReport,
     type UsageFilterSelection,
+    type UsageGoalMcpCallEvidence,
     type UsageHistoricalTimeRange,
+    type UsageOperationGoalUsageResult,
+    type UsageOperationQueryFor,
+    type UsageOperationResponse,
+    type UsageOperationSessionSpansResult,
+    type UsageOperationTraceDetailResult,
     type UsageSessionEvidence,
     type UsageSessionQuerySelection,
     type UsageSessionSpanSortDirection
@@ -58,14 +64,9 @@ import {
 } from "../../src/lib/server/control-api.ts";
 import {
     changeAttributionWindowForSelection,
-    type ConsoleGoalMcpUsageResult,
-    type ConsoleSessionUsageResult,
-    loadOpenLITGoalUsage,
-    loadOpenLITSessionUsage,
-    loadOpenLITTrace,
     type UsageSearchParameters,
     usageViewStateFromSearchParameters
-} from "../../src/lib/server/openlit-usage.ts";
+} from "../../src/lib/server/usage-page-state.ts";
 import { loadUsageActiveSessions } from "../../src/lib/server/usage-active-sessions.ts";
 import { ConsolePageShell, readNodeContext } from "../_console.ts";
 
@@ -97,7 +98,7 @@ function selectionQueryString(selection: UsageFilterSelection): string {
     return parameters.toString();
 }
 
-function usageTraceLookup(result: Awaited<ReturnType<typeof loadOpenLITTrace>>): UsageTraceLookup {
+function usageTraceDetailLookup(result: UsageOperationTraceDetailResult): UsageTraceLookup {
     switch (result.kind) {
         case "ok": {
             return { kind: "observed", detail: result.data };
@@ -117,13 +118,18 @@ function usageTraceLookup(result: Awaited<ReturnType<typeof loadOpenLITTrace>>):
         case HTTP_ERROR: {
             return { kind: HTTP_ERROR, status: result.status };
         }
-        case "unreachable": {
+        default: {
             return { kind: "unavailable" };
         }
-        default: {
-            throw new Error("Unhandled Usage trace result.");
-        }
     }
+}
+
+function usageTraceLookup(result: ControlApiResult<UsageOperationResponse> | null): UsageTraceLookup {
+    if (result === null) return { kind: NOT_CONFIGURED };
+    if (result.kind === "unauthorized") return { kind: "unauthorized" };
+    if (result.kind === HTTP_ERROR) return { kind: HTTP_ERROR, status: result.status };
+    if (result.kind !== "ok" || result.data.scope !== "trace-detail") return { kind: "unavailable" };
+    return usageTraceDetailLookup(result.data.result);
 }
 
 function diagnosticsFailure(code: string, message: string): SessionDiagnosticsFailure {
@@ -137,12 +143,12 @@ Every refusal is named: an unreachable telemetry store and a credential the
 store rejected are different problems with different next steps, and a
 generic "could not be read" would hide which one happened.
 */
-function spansFailureFor(result: Exclude<ConsoleSessionUsageResult, { readonly kind: "ok" }>): SessionDiagnosticsFailure {
+function spansFailureFor(result: Exclude<UsageOperationSessionSpansResult, { readonly kind: "ok" }>): SessionDiagnosticsFailure {
     switch (result.kind) {
         case "unauthorized": {
             return diagnosticsFailure(
                 "autodev_usage_unauthorized",
-                `The Usage endpoint returned HTTP ${result.status}; the server-side Usage credential was rejected.`
+                `The Usage endpoint returned HTTP ${result.status}; the Runtime Usage credential was rejected.`
             );
         }
         case HTTP_ERROR: {
@@ -160,7 +166,7 @@ function spansFailureFor(result: Exclude<ConsoleSessionUsageResult, { readonly k
         case NOT_CONFIGURED: {
             return diagnosticsFailure(
                 "autodev_usage_credentials_disabled",
-                "Set AUTODEV_OPENLIT_USAGE_TOKEN in the Next.js server environment to read span evidence."
+                "Set AUTODEV_OPENLIT_USAGE_TOKEN in the Runtime environment or Runtime secret file to read span evidence."
             );
         }
         default: {
@@ -183,6 +189,68 @@ function controlApiFailure(result: Exclude<ControlApiResult<unknown>, { readonly
         };
     }
     return { code: result.code, message: result.message };
+}
+
+type UsageSessionSpanPage = Extract<UsageOperationSessionSpansResult, { readonly kind: "ok" }>["data"];
+
+type SessionSpansRead =
+    { readonly kind: "ok"; readonly data: UsageSessionEvidence } | { readonly kind: "failed"; readonly failure: SessionDiagnosticsFailure };
+
+function usageSessionEvidenceForView(page: UsageSessionSpanPage): UsageSessionEvidence {
+    return {
+        total: page.total,
+        limit: page.limit,
+        offset: page.offset,
+        hasMore: page.hasMore,
+        partial: page.partial,
+        estimatedCostUsd: page.estimatedCostUsd,
+        spans: page.spans.map(({ toolName, goalId, ...span }) => ({
+            ...span,
+            ...(toolName !== undefined && { toolName }),
+            ...(goalId !== undefined && { goalId })
+        })),
+        toolCalls: page.toolCalls,
+        skillReads: page.skillReads
+    };
+}
+
+function sessionSpansRead(result: ControlApiResult<UsageOperationResponse> | null): SessionSpansRead {
+    if (result === null) {
+        return {
+            kind: "failed",
+            failure: diagnosticsFailure(
+                "autodev_control_api_not_configured",
+                "The Control API credential is not configured, so session span evidence cannot be read."
+            )
+        };
+    }
+    if (result.kind !== "ok") return { kind: "failed", failure: controlApiFailure(result) };
+    if (result.data.scope !== "session-spans") {
+        return {
+            kind: "failed",
+            failure: diagnosticsFailure("autodev_usage_invalid_response", "The Control API returned a different Usage scope.")
+        };
+    }
+    if (result.data.result.kind !== "ok") {
+        return { kind: "failed", failure: spansFailureFor(result.data.result) };
+    }
+    return { kind: "ok", data: usageSessionEvidenceForView(result.data.result.data) };
+}
+
+type GoalMcpUsageRead =
+    | { readonly evidence: UsageGoalMcpCallEvidence; readonly unavailableMessage: null }
+    | { readonly evidence: null; readonly unavailableMessage: string };
+
+function goalMcpUsageRead(result: ControlApiResult<UsageOperationResponse> | null): GoalMcpUsageRead {
+    if (result === null) return { evidence: null, unavailableMessage: "Control API credential is not configured." };
+    if (result.kind !== "ok") return { evidence: null, unavailableMessage: result.message };
+    if (result.data.scope !== "goal-usage") {
+        return { evidence: null, unavailableMessage: "The Control API returned a different Usage scope." };
+    }
+    const usage = result.data.result;
+    return usage.kind === "ok"
+        ? { evidence: usage.data, unavailableMessage: null }
+        : { evidence: null, unavailableMessage: goalMcpUsageFailure(usage) };
 }
 
 function fleetFailure(code: string, message: string): UsageFleetFailure {
@@ -214,6 +282,25 @@ function sessionQuerySelection(selection: UsageFilterSelection): UsageSessionQue
         };
     }
     return { range };
+}
+
+function sessionUsageOperationQuery<Scope extends "session-spans" | "goal-usage">(
+    query: UsageSessionQuerySelection,
+    scope: Scope
+): UsageOperationQueryFor<Scope> {
+    return {
+        scope,
+        range: query.range,
+        ...(query.range === "CUSTOM" && {
+            startDate: query.customRange.startDate,
+            endDate: query.customRange.endDate
+        })
+    };
+}
+
+function fetchTraceDetailOperation(spanId: string, config: ControlApiConfig | null): Promise<ControlApiResult<UsageOperationResponse> | null> {
+    if (config === null) return Promise.resolve(null);
+    return fetchUsageOperation({ scope: "trace-detail", spanId }, config);
 }
 
 function sessionViewState(state: ReturnType<typeof usageViewStateFromSearchParameters>, sessionId: string): SessionDiagnosticsViewState {
@@ -471,20 +558,20 @@ function goalChangesHref(goalId: string, selection: UsageFilterSelection, offset
     return `/usage?${parameters.toString()}`;
 }
 
-type GoalMcpUsageFailureResult = Exclude<ConsoleGoalMcpUsageResult, { readonly kind: "ok" }>;
+type GoalMcpUsageFailureResult = Exclude<UsageOperationGoalUsageResult, { readonly kind: "ok" }>;
 
 const GOAL_MCP_USAGE_FAILURE_MESSAGES = {
-    "not-configured": "OpenLIT Usage is not configured for this Console.",
-    unavailable: "OpenLIT could not read the goal MCP call summary.",
-    unauthorized: "OpenLIT did not authorize the goal MCP call read.",
+    "not-configured": "The Runtime Usage credential is not configured.",
+    unavailable: "The telemetry store could not read the goal MCP call summary.",
+    unauthorized: "The telemetry store rejected the Runtime Usage credential.",
     "invalid-goal-id": "The goal ID did not pass exact UUID validation.",
     "invalid-session-id": "The session ID did not pass AutoDev session identity validation.",
-    "invalid-response": "OpenLIT returned data outside the fixed goal usage contract."
+    "invalid-response": "The telemetry store returned data outside the fixed goal usage contract."
 } as const satisfies Record<Exclude<GoalMcpUsageFailureResult["kind"], "http-error">, string>;
 
 function goalMcpUsageFailure(result: GoalMcpUsageFailureResult): string {
     if (result.kind === "http-error") {
-        return `OpenLIT returned HTTP ${result.status} for the goal MCP call read.`;
+        return `The Usage endpoint returned HTTP ${result.status} for the goal MCP call read.`;
     }
     return GOAL_MCP_USAGE_FAILURE_MESSAGES[result.kind];
 }
@@ -497,16 +584,19 @@ async function renderGoalDetail(
 ): Promise<React.JSX.Element> {
     const [changeResult, goalMcpResult] = await Promise.all([
         config ? fetchChangeAttribution({ goalId, offset: state.changesOffset }, config) : Promise.resolve(null),
-        loadOpenLITGoalUsage({ goalId }, sessionQuerySelection(state.selection))
+        config
+            ? fetchUsageOperation({ ...sessionUsageOperationQuery(sessionQuerySelection(state.selection), "goal-usage"), goalId }, config)
+            : Promise.resolve(null)
     ]);
+    const goalMcpUsage = goalMcpUsageRead(goalMcpResult);
     const range = sessionRange(state.selection);
     return React.createElement(
         "div",
         { className: "flex flex-col gap-4" },
         React.createElement(ChatgptGoalDetail, { goal }),
         React.createElement(GoalMcpActivityPanel, {
-            evidence: goalMcpResult.kind === "ok" ? goalMcpResult.data : null,
-            unavailableMessage: goalMcpResult.kind === "ok" ? null : goalMcpUsageFailure(goalMcpResult)
+            evidence: goalMcpUsage.evidence,
+            unavailableMessage: goalMcpUsage.unavailableMessage
         }),
         React.createElement(ChangeAttributionPanel, {
             report: changeResult?.kind === "ok" ? changeResult.data : null,
@@ -612,7 +702,7 @@ async function renderSessionScopedUsagePage(
     config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
     const scope = await resolveSessionScope(state, config ?? null);
-    const view = await renderSessionScopedPage(parameters, state, scope);
+    const view = await renderSessionScopedPage(parameters, state, scope, config ?? null);
     const sessionId =
         "message" in scope
             ? (state.sessionId ?? (state.chatgptReference?.kind === "conversation" ? state.chatgptReference.uuid : null))
@@ -709,13 +799,11 @@ async function renderLiveUsagePage(
 /**
 The historical telemetry page.
 
-The historical telemetry is never awaited here. A cold read costs the
-telemetry store's whole fan-out -- six seconds to over two minutes -- and a
-navigation that waited for it would hold the address bar for all of it. The
-page renders the cached answer when there is one; otherwise it starts the
-read and renders the pending state, and the freshness bar reads `/api/usage`
-in the browser and refreshes the page when the read answers, which then finds
-it in the cache.
+The historical telemetry is never awaited here. The Runtime operation
+answers from its process cache when possible; otherwise the page asks it to
+start a read and renders the pending state. The freshness bar uses the
+same-origin `/api/usage` adapter to wait for that operation, then refreshes
+the page so its next snapshot read can use the Runtime's answer.
 */
 async function renderHistoricalUsagePage(
     section: CanonicalNavSection,
@@ -736,7 +824,7 @@ async function renderHistoricalUsagePage(
             ? { data: snapshotResult.data.data, observedAt: snapshotResult.data.observedAt }
             : null;
     const [traceResult, fleetView, mcpInventory, changeAttribution] = await Promise.all([
-        selectedSpanId === undefined ? Promise.resolve(undefined) : loadOpenLITTrace(selectedSpanId),
+        selectedSpanId === undefined ? Promise.resolve(undefined) : fetchTraceDetailOperation(selectedSpanId, config),
         renderFleetView(state, config ?? null),
         // The MCP inventory renders inside the historical metrics, so a pending
         // page has nowhere to show it.
@@ -1023,7 +1111,8 @@ function unavailableChildUsageEntry(
 async function loadLinkedChildUsage(
     report: SessionDiagnosticsReport,
     sessionId: string,
-    querySelection: UsageSessionQuerySelection
+    querySelection: UsageSessionQuerySelection,
+    config: ControlApiConfig | null
 ): Promise<SessionChildUsageSummary | null> {
     const childMeta = collectLinkedChildMetadata(report, sessionId);
     const allChildIds = childMeta.keys().toArray();
@@ -1033,12 +1122,21 @@ async function loadLinkedChildUsage(
     const results = await Promise.all(
         queriedIds.map(async (childId): Promise<SessionChildUsageEntry> => {
             const meta = childMeta.get(childId)!;
-            const response = await loadOpenLITSessionUsage(childId, querySelection, {
-                limit: 200,
-                offset: 0,
-                sortDirection: "desc"
-            });
-            return response.kind === "ok" ? summarizeChildSpans(childId, meta, response.data) : unavailableChildUsageEntry(childId, meta);
+            const response =
+                config === null
+                    ? null
+                    : await fetchUsageOperation(
+                          {
+                              ...sessionUsageOperationQuery(querySelection, "session-spans"),
+                              sessionId: childId,
+                              limit: 200,
+                              offset: 0,
+                              sortDirection: "desc"
+                          },
+                          config
+                      );
+            const spans = sessionSpansRead(response);
+            return spans.kind === "ok" ? summarizeChildSpans(childId, meta, spans.data) : unavailableChildUsageEntry(childId, meta);
         })
     );
 
@@ -1100,18 +1198,30 @@ async function loadLinkedChildUsage(
 async function loadLinkedGoalMcpUsage(
     report: SessionDiagnosticsReport,
     sessionId: string,
-    querySelection: UsageSessionQuerySelection
+    querySelection: UsageSessionQuerySelection,
+    config: ControlApiConfig | null
 ): Promise<SessionLinkedGoalMcpUsageSummary | null> {
     if ((report.linkedGoalsStatus !== "observed" && report.linkedGoalsStatus !== "partial") || !report.linkedGoals?.length) return null;
     const allGoalIds = Array.from(new Set(report.linkedGoals.map((goal) => goal.goalId)));
     const queriedGoalIds = allGoalIds.slice(0, MAX_LINKED_GOAL_MCP_USAGE_QUERIES);
     const results = await Promise.all(
         queriedGoalIds.map(async (goalId) => {
-            const result = await loadOpenLITGoalUsage({ goalId, sessionId }, querySelection);
+            const result =
+                config === null
+                    ? null
+                    : await fetchUsageOperation(
+                          {
+                              ...sessionUsageOperationQuery(querySelection, "goal-usage"),
+                              goalId,
+                              sessionId
+                          },
+                          config
+                      );
+            const usage = goalMcpUsageRead(result);
             const entry: SessionLinkedGoalMcpUsageEntry =
-                result.kind === "ok"
-                    ? { evidence: result.data, unavailableMessage: null }
-                    : { evidence: { status: "unavailable" }, unavailableMessage: goalMcpUsageFailure(result) };
+                usage.evidence !== null
+                    ? { evidence: usage.evidence, unavailableMessage: null }
+                    : { evidence: { status: "unavailable" }, unavailableMessage: usage.unavailableMessage };
             return [goalId, entry] as const;
         })
     );
@@ -1212,17 +1322,26 @@ async function readSessionEvidence(request: SessionEvidenceRequest, config: Cont
     const resolvedIdentity = nativeSessionIdentityForRequestedId(report?.rootSessionId ?? null, request.sessionId);
     const recordedSessionId = resolvedIdentity ?? request.sessionId;
 
-    const spansResult = await loadOpenLITSessionUsage(recordedSessionId, request.querySelection, {
-        limit: request.spanLimit,
-        offset: request.spanOffset,
-        sortDirection: request.spanSort
-    });
+    const spansResponse =
+        config === null
+            ? null
+            : await fetchUsageOperation(
+                  {
+                      ...sessionUsageOperationQuery(request.querySelection, "session-spans"),
+                      sessionId: recordedSessionId,
+                      limit: request.spanLimit,
+                      offset: request.spanOffset,
+                      sortDirection: request.spanSort
+                  },
+                  config
+              );
+    const spansResult = sessionSpansRead(spansResponse);
     return {
         recordedSessionId,
         report,
         diagnosticsFailure: reportFailure,
         spans: spansResult.kind === "ok" ? spansResult.data : null,
-        spansFailure: spansResult.kind === "ok" ? null : spansFailureFor(spansResult)
+        spansFailure: spansResult.kind === "failed" ? spansResult.failure : null
     };
 }
 
@@ -1258,8 +1377,8 @@ async function readSessionScope(state: ReturnType<typeof usageViewStateFromSearc
     const [childUsage, goalMcpUsage] = await Promise.all([
         report === null || report.nativeSession === undefined
             ? Promise.resolve(null)
-            : loadLinkedChildUsage(report, recordedSessionId, querySelection),
-        report === null ? Promise.resolve(null) : loadLinkedGoalMcpUsage(report, recordedSessionId, querySelection)
+            : loadLinkedChildUsage(report, recordedSessionId, querySelection, config),
+        report === null ? Promise.resolve(null) : loadLinkedGoalMcpUsage(report, recordedSessionId, querySelection, config)
     ]);
 
     return {
@@ -1332,7 +1451,8 @@ function sessionUsageEvidence(scope: { readonly report: SessionDiagnosticsReport
 async function renderSessionScopedPage(
     parameters: UsageSearchParameters,
     state: ReturnType<typeof usageViewStateFromSearchParameters>,
-    scope: SessionScopeResolution
+    scope: SessionScopeResolution,
+    config: ControlApiConfig | null
 ): Promise<React.JSX.Element> {
     if ("message" in scope) return renderSessionLookupFailure(state, scope.message, scope.unresolvedUuid);
     const {
@@ -1347,7 +1467,7 @@ async function renderSessionScopedPage(
         goalMcpUsage
     } = scope;
     const selectedSpanId = selectedUsageSpanId(parameters);
-    const traceResult = selectedSpanId === undefined ? undefined : await loadOpenLITTrace(selectedSpanId);
+    const traceResult = selectedSpanId === undefined ? undefined : await fetchTraceDetailOperation(selectedSpanId, config);
     const sessionScope = { sessionId, invalid: false, rawSessionId: resolvedState.rawSessionId };
     const { hasUsage } = sessionUsageEvidence(scope);
     if (!hasUsage && diagnosticsFailureValue === null && spansFailureValue === null) {

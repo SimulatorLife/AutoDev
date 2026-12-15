@@ -2,14 +2,14 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
+    type consumerConfigSchema,
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_OPERATION_NAME,
     CONTROL_API_WORKSPACE_CATALOG_UPSERT_OPERATION_NAME,
     CONTROL_API_WORKSPACES_OPERATION_NAME,
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspacesResponseSchema,
-    consumerConfigSchema,
-    workspaceCatalogEntrySchema,
+    type workspaceCatalogEntrySchema,
     workspaceCatalogRemoveInputSchema,
     workspaceCatalogUpsertInputSchema
 } from "@simulatorlife/autodev-core";

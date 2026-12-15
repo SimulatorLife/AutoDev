@@ -309,7 +309,7 @@ test("append_file and write_file attribution preserve no-op, measured, and cross
     }
 });
 
-test("attribution resolves double-dot prefixed in-repo filenames via shared path containment", async () => {
+test("attribution resolves double-dot prefixed in-repo filenames cleanly", async () => {
     resetChangeAttributionCacheForTest();
     const { repository, cleanup } = initGitRepository();
     try {

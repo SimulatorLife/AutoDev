@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { QualificationArea, QualificationRun } from "@simulatorlife/autodev-core";
+import type { QualificationRun } from "@simulatorlife/autodev-core";
+
 import type { GatewayCommandBackend } from "../src/cli/gateway.ts";
-import type { PlaytestCommandBackend } from "../src/operations/host/diagnostics.ts";
 import type { QualifyCommandBackend, QualifyCommandOptions } from "../src/cli/qualify.ts";
 import type { BrowserTabEnrollmentView } from "../src/mcp/chatgpt-browser-enrollments.ts";
-import { createGatewayCli, createPlaytestCli, createQualifyCli } from "../src/operations/host/diagnostics.ts";
+import { createGatewayCli, createPlaytestCli, createQualifyCli, type PlaytestCommandBackend } from "../src/operations/host/diagnostics.ts";
 
 type ServableCli = Pick<ReturnType<typeof createGatewayCli>, "serve">;
 
@@ -15,14 +15,16 @@ interface Invocation {
     readonly exitCode: number | undefined;
 }
 
-async function invoke(cli: ServableCli, args: string[]): Promise<Invocation> {
+async function invoke(cli: ServableCli, arguments_: string[]): Promise<Invocation> {
     const chunks: string[] = [];
     const previousExitCode = process.exitCode;
     let exitCode: number | undefined;
     process.exitCode = undefined;
     try {
-        await cli.serve(args, {
-            stdout: (chunk: string) => chunks.push(chunk),
+        await cli.serve(arguments_, {
+            stdout: (chunk: string) => {
+                chunks.push(chunk);
+            },
             exit: (code: number) => {
                 exitCode = code;
             }

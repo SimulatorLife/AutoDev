@@ -28,18 +28,20 @@ import { resolveXacpxOrchestrationSocketPath } from "../shared/xacpx-socket-path
 import { missingRequiredXacpxTools } from "./mcp-gateway-policy-review.ts";
 import { mcpGatewayAuthPaths, readInstalledMcpGatewayConfig, readInstalledMcpGatewayPool, readMcpGatewayState } from "./mcp-gateway-service.ts";
 
+const INITIALIZE_FAILED_STATUS = "initialize-failed";
+const LISTING_FAILED_STATUS = "listing-failed";
+const ADMISSION_FAILED_STATUS = "admission-failed";
+
 const taskListingStatusSchema = z.enum([
     "ok",
     "not-advertised",
     "method-not-found",
-    "listing-failed",
+    LISTING_FAILED_STATUS,
     "listing-incomplete",
     "unexpected-tasks",
-    "initialize-failed",
-    "admission-failed"
+    INITIALIZE_FAILED_STATUS,
+    ADMISSION_FAILED_STATUS
 ]);
-
-type TaskListingStatus = z.infer<typeof taskListingStatusSchema>;
 
 export const nativeTaskListingReportSchema = z
     .strictObject({
@@ -84,7 +86,7 @@ export async function probeNativeTaskListing(
         try {
             await client.connect(transport, timeout);
         } catch {
-            return { status: "initialize-failed" };
+            return { status: INITIALIZE_FAILED_STATUS };
         }
         const version = transport.protocolVersion;
         const protocol = version ? { protocolVersion: version } : {};
@@ -112,7 +114,7 @@ export async function probeNativeTaskListing(
             }
             return {
                 ...protocol,
-                status: "listing-failed"
+                status: LISTING_FAILED_STATUS
             };
         }
     } finally {
@@ -174,7 +176,7 @@ export function checkGatewayTaskListing(codexHome: string, home = process.env.HO
                         }
                     });
                 } catch {
-                    return { ...base, status: "admission-failed" };
+                    return { ...base, status: ADMISSION_FAILED_STATUS };
                 }
                 return {
                     ...base,
@@ -196,8 +198,8 @@ const LOCAL_COMMANDS_PATH_PATTERN = /^\/local\/([a-z0-9-]+)\/commands$/u;
 const gatewayToolListingStatusSchema = z.enum([
     "ok",
     "surface-missing",
-    "initialize-failed",
-    "listing-failed",
+    INITIALIZE_FAILED_STATUS,
+    LISTING_FAILED_STATUS,
     "inventory-mismatch",
     "contract-mismatch",
     "delegation-unavailable",
@@ -231,7 +233,7 @@ export function compareGatewayToolInventory(
     contractServers: readonly string[],
     expectedTools: readonly string[],
     actualTools: readonly string[],
-    failure?: "surface-missing" | "initialize-failed" | "listing-failed"
+    failure?: "surface-missing" | typeof INITIALIZE_FAILED_STATUS | typeof LISTING_FAILED_STATUS
 ): GatewayToolListingReport {
     const expected = new Set(expectedTools);
     const actual = new Set(actualTools);
@@ -300,7 +302,7 @@ export async function checkGatewayTools(codexHome: string): Promise<GatewayToolL
             roleContract(role).mcp,
             expected,
             [...inventory.tools.filter((tool) => owned.has(tool)), ...strangers],
-            inventory.status === "initialize-failed" || inventory.status === "listing-failed" ? inventory.status : undefined
+            inventory.status === INITIALIZE_FAILED_STATUS || inventory.status === LISTING_FAILED_STATUS ? inventory.status : undefined
         );
         if (inventory.status === "ok") return comparison;
         return {
@@ -316,8 +318,8 @@ export const gatewayXacpxReportSchema = z
         role: z.string(),
         status: z.enum([
             "ok",
-            "admission-failed",
-            "initialize-failed",
+            ADMISSION_FAILED_STATUS,
+            INITIALIZE_FAILED_STATUS,
             "router-ipc-unavailable",
             "scoped-call-failed",
             "unexpected-task-list",
@@ -348,7 +350,7 @@ export async function checkGatewayXacpx(codexHome: string, home: string): Promis
             env: { HOME: home, CODEX_HOME: codexHome, AUTODEV_AGENT_ROLE: role }
         });
     } catch {
-        return [{ role, status: "admission-failed" }];
+        return [{ role, status: ADMISSION_FAILED_STATUS }];
     }
     const client = new Client({
         name: "autodev-xacpx-scoped-check",
@@ -375,7 +377,7 @@ export async function checkGatewayXacpx(codexHome: string, home: string): Promis
         try {
             await client.connect(transport, { timeout: 20_000 });
         } catch {
-            return [{ role, status: "initialize-failed" }];
+            return [{ role, status: INITIALIZE_FAILED_STATUS }];
         }
         try {
             const result = await client.callTool(

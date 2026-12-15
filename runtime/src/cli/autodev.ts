@@ -13,12 +13,16 @@ export async function runMain(argv: string[] = process.argv.slice(2)): Promise<n
     return Number(process.exitCode ?? 0);
 }
 
+function setProcessExitCode(code: number): void {
+    process.exitCode = code;
+}
+
 async function runCli(argv: string[] = process.argv.slice(2)): Promise<void> {
     try {
-        process.exitCode = await runMain(argv);
+        setProcessExitCode(await runMain(argv));
     } catch (error) {
         writeErrorLine(`autodev: ${error instanceof Error ? error.message : error}`);
-        process.exitCode = 2;
+        setProcessExitCode(2);
     }
 }
 

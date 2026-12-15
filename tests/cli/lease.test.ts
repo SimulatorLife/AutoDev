@@ -4,16 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createLeaseCommandBackend, leaseRunDirectories, type LeaseCommandBackend } from "../../runtime/src/cli/lease.ts";
-import { createLeaseCli } from "../../runtime/src/operations/host/lifecycle.ts";
+import { createLeaseCommandBackend, type LeaseCommandBackend,leaseRunDirectories } from "../../runtime/src/cli/lease.ts";
 import { createWorkspaceLease } from "../../runtime/src/mcp/commands-main.ts";
+import { createLeaseCli } from "../../runtime/src/operations/host/lifecycle.ts";
 
 interface CliResult {
     readonly exitCode: number;
     readonly output: string;
 }
-
-type ServableCli = Pick<ReturnType<typeof createLeaseCli>, "serve">;
 
 async function serve(argv: string[], backend: LeaseCommandBackend): Promise<CliResult> {
     const previousExitCode = process.exitCode;
@@ -21,6 +19,7 @@ async function serve(argv: string[], backend: LeaseCommandBackend): Promise<CliR
     let exitCode = 0;
     let output = "";
     try {
+        type ServableCli = Pick<ReturnType<typeof createLeaseCli>, "serve">;
         await (createLeaseCli(backend) as ServableCli).serve(argv, {
             stdout: (chunk) => {
                 output += chunk;

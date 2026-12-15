@@ -1,20 +1,19 @@
+import { chatgptGoalBrowserTabViewSchema, QUALIFICATION_AREAS, qualificationRunSchema } from "@simulatorlife/autodev-core";
 import { Cli, z } from "incur";
 
-import { chatgptGoalBrowserTabViewSchema, QUALIFICATION_AREAS, qualificationRunSchema } from "@simulatorlife/autodev-core";
-import { gatewayTaskListingReportSchema, gatewayToolListingReportSchema, gatewayXacpxReportSchema } from "../../platform/mcp-gateway-task-listing.ts";
-
-import { type GatewayCommandBackend, defaultGatewayBackend } from "../../cli/gateway.ts";
+import { defaultGatewayBackend, type GatewayCommandBackend } from "../../cli/gateway.ts";
 import {
     initPlaytestIntegration,
+    type PlaytestCheckCommandResult,
+    playtestCheckCommandResultSchema,
+    type PlaytestCommandResult,
+    playtestCommandResultSchema,
     runPlaytestCheck,
     runPlaytestConformanceCommand,
-    scaffoldPlaytestIntegration,
-    playtestCheckCommandResultSchema,
-    playtestCommandResultSchema,
-    type PlaytestCheckCommandResult,
-    type PlaytestCommandResult
+    scaffoldPlaytestIntegration
 } from "../../cli/playtest.ts";
-import { type QualifyCommandBackend, type QualifyCommandOptions, defaultQualifyBackend } from "../../cli/qualify.ts";
+import { defaultQualifyBackend, type QualifyCommandBackend, type QualifyCommandOptions } from "../../cli/qualify.ts";
+import { gatewayTaskListingReportSchema, gatewayToolListingReportSchema, gatewayXacpxReportSchema } from "../../platform/mcp-gateway-task-listing.ts";
 import { formatQualificationRun } from "../../qualification/index.ts";
 
 function renderPlaytestMessages(result: PlaytestCommandResult): string {
@@ -26,10 +25,10 @@ Build the gateway's local diagnostics commands. The backend is injectable so
 tests exercise the same Incur schemas and handlers without starting installed
 services or contacting browser tabs.
 */
-export function createGatewayCli(backend: GatewayCommandBackend = defaultGatewayBackend, mcpVisible = false) {
+export function createGatewayCli(backend: GatewayCommandBackend = defaultGatewayBackend, isMcpVisible = false) {
     const goalTabs = Cli.create("goal-tabs", {
         description: "Inspect and manage local ChatGPT browser enrollments.",
-        ...(mcpVisible ? {} : { mcp: false }),
+        ...(!isMcpVisible && { mcp: false }),
         outputPolicy: "agent-only"
     })
         .command("list", {
@@ -42,7 +41,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
                 })
                 .strict(),
             format: "json",
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: () => ({
                 ok: true as const,
                 tabs: (backend.goalTabsList ?? defaultGatewayBackend.goalTabsList!)()
@@ -64,7 +63,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
                 })
                 .strict(),
             format: "json",
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: async ({ options }) => {
                 const result = await (backend.goalTabsEnroll ?? defaultGatewayBackend.goalTabsEnroll!)(options.conversation);
                 if (!result.submitted) process.exitCode = 1;
@@ -92,7 +91,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
                 })
                 .strict(),
             format: "json",
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ options }) => {
                 const revoked = (backend.goalTabsRevoke ?? defaultGatewayBackend.goalTabsRevoke!)(options.enrollment, options.reason);
                 if (!revoked) process.exitCode = 1;
@@ -102,7 +101,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
 
     return Cli.create("gateway", {
         description: "Run read-only local MCP gateway checks and manage browser enrollments.",
-        ...(mcpVisible ? {} : { mcp: false })
+        ...(!isMcpVisible && { mcp: false })
     })
         .command("check-tasks", {
             description: "Verify the installed gateway lists no native tasks on its exposed role surfaces.",
@@ -114,7 +113,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
                 })
                 .strict(),
             format: "json",
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: async () => {
                 const roles = await backend.checkTasks();
                 const ok = roles.length > 0 && roles.every((role) => role.status === "ok");
@@ -132,7 +131,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
                 })
                 .strict(),
             format: "json",
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: async () => {
                 const roles = await backend.checkTools();
                 const ok = roles.length > 0 && roles.every((role) => role.status === "ok");
@@ -150,7 +149,7 @@ export function createGatewayCli(backend: GatewayCommandBackend = defaultGateway
                 })
                 .strict(),
             format: "json",
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: async () => {
                 const roles = await backend.checkXacpx();
                 const ok = roles.length > 0 && roles.every((role) => role.status === "ok");
@@ -166,7 +165,7 @@ export interface PlaytestCommandBackend {
         checkoutRoot: string,
         options: { readonly scaffold?: string; readonly factory: string }
     ): PlaytestCommandResult | Promise<PlaytestCommandResult>;
-    check(checkoutRoot: string, writeHashes: boolean): PlaytestCheckCommandResult | Promise<PlaytestCheckCommandResult>;
+    check(checkoutRoot: string, shouldWriteHashes: boolean): PlaytestCheckCommandResult | Promise<PlaytestCheckCommandResult>;
     conformance(checkoutRoot: string): PlaytestCommandResult | Promise<PlaytestCommandResult>;
 }
 
@@ -181,12 +180,12 @@ export const defaultPlaytestBackend: PlaytestCommandBackend = {
 Build the Playtest onboarding commands. The backend seam keeps filesystem and
 adapter execution deterministic in tests; the CLI schemas own every argument.
 */
-export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlaytestBackend, mcpVisible = false) {
+export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlaytestBackend, isMcpVisible = false) {
     const checkoutRootSchema = z.string().default(".").describe("Workspace checkout to inspect; defaults to the current working directory.");
 
     return Cli.create("playtest", {
         description: "Initialize, validate, and run conformance checks for a workspace Playtest adapter.",
-        ...(mcpVisible ? {} : { mcp: false })
+        ...(!isMcpVisible && { mcp: false })
     })
         .command("init", {
             description: "Add the declarative Playtest section or generate an adapter scaffold.",
@@ -198,7 +197,7 @@ export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlayt
                 })
                 .strict(),
             output: playtestCommandResultSchema,
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             render: renderPlaytestMessages,
             run: async ({ options }) => {
                 const result = await backend.init(options.checkoutRoot, {
@@ -218,7 +217,7 @@ export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlayt
                 })
                 .strict(),
             output: playtestCheckCommandResultSchema,
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             render: renderPlaytestMessages,
             run: async ({ options }) => {
                 const result = await backend.check(options.checkoutRoot, options.writeHashes);
@@ -230,7 +229,7 @@ export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlayt
             description: "Run one real adapter episode against the workspace's declared integration.",
             options: z.object({ checkoutRoot: checkoutRootSchema }).strict(),
             output: playtestCommandResultSchema,
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             render: renderPlaytestMessages,
             run: async ({ options }) => {
                 const result = await backend.conformance(options.checkoutRoot);
@@ -240,17 +239,19 @@ export function createPlaytestCli(backend: PlaytestCommandBackend = defaultPlayt
         });
 }
 
-export function createQualifyCli(backend: QualifyCommandBackend = defaultQualifyBackend, mcpVisible = false) {
+const qualificationAreaSchema = z.enum(QUALIFICATION_AREAS);
+
+export function createQualifyCli(backend: QualifyCommandBackend = defaultQualifyBackend, isMcpVisible = false) {
     return Cli.create("qualify", {
         description: "Run and record the installed system's qualification checks.",
         options: z
             .object({
-                area: z.array(z.enum(QUALIFICATION_AREAS)).optional().describe("Limit the run to one area; repeat to cover several."),
+                area: z.array(qualificationAreaSchema).optional().describe("Limit the run to one area; repeat to cover several."),
                 resume: z.boolean().default(true).describe("Resume an interrupted run; use --no-resume to re-run every check.")
             })
             .strict(),
         output: qualificationRunSchema,
-        ...(mcpVisible ? {} : { mcp: false }),
+        ...(!isMcpVisible && { mcp: false }),
         render: (run) => formatQualificationRun(run).join("\n"),
         run: async ({ options }) => {
             const qualifyOptions: QualifyCommandOptions = {

@@ -31,6 +31,8 @@ the read ran cannot be read as an answer about the credential the Runtime
 holds now. Evidence that names no credential is not evidence: it is dropped
 rather than guessed at.
 */
+import path from "node:path";
+
 import {
     type CandidateQuotaExclusion,
     candidateQuotaExclusion,
@@ -46,9 +48,17 @@ import {
     quotaEntryForCandidate,
     routingAvailabilities
 } from "@simulatorlife/autodev-core";
+import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
-import { claudeCollectorCredential, isClaudeSubscriptionQuotaRead, readClaudeQuotaCredential } from "../providers/claude-credential.ts";
+import {
+    claudeCollectorCredential,
+    claudeQuotaAxiEnvironment,
+    isClaudeSubscriptionQuotaRead,
+    readClaudeQuotaCredential
+} from "../providers/claude-credential.ts";
 import { readCodexQuotaCredential } from "../providers/codex-auth.ts";
+import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
+import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 
 type QuotaAxiEntry = QuotaAxiProvider;
 
@@ -637,4 +647,44 @@ export function mergeQuotaPollPersistence(current: unknown, incoming: unknown): 
             credentialGenerations
         })
     };
+}
+
+/**
+Execute one quota-axi subprocess poll tick for the worker and record the accepted report.
+*/
+export async function runQuotaAxiPollRead(signal: AbortSignal, onAccepted: () => void): Promise<void> {
+    const runtimePackageRoot = path.dirname(resolveRuntimePackageManifest(import.meta.dirname));
+    const runtimeBinDirectory = path.join(runtimePackageRoot, "node_modules", ".bin");
+    const quotaAxiExecutable = path.join(runtimeBinDirectory, "quota-axi");
+    // quota-axi finds `agy` and `claude` on PATH; a launchd PATH names neither
+    // install, so the Runtime adds the directories of the very files its bridges run.
+    const cliDirectories = [findAgyBinary(process.env), findClaudeBinary(process.env)]
+        .filter((executable) => executable !== null)
+        .map((executable) => path.dirname(executable));
+    const collectorEnvironment = claudeQuotaAxiEnvironment({
+        ...process.env,
+        PATH: [runtimeBinDirectory, path.dirname(process.execPath), ...cliDirectories, process.env.PATH].filter(Boolean).join(path.delimiter)
+    });
+    const read = QUOTA_POLL.beginRead(Date.now(), collectorEnvironment);
+    if (read === null) return;
+
+    const outcome = await runCommand(quotaAxiExecutable, quotaAxiArguments(read.plan), {
+        cwd: runtimePackageRoot,
+        env: collectorEnvironment,
+        signal
+    });
+    if (outcome.status === null) {
+        if (signal.aborted) return;
+        throw new Error("quota-axi could not be read.");
+    }
+    if (outcome.status !== 0 && outcome.status !== 1) throw new Error(`quota-axi exited with status ${outcome.status}.`);
+    let report: QuotaAxiReport;
+    try {
+        report = JSON.parse(outcome.stdout) as QuotaAxiReport;
+    } catch {
+        // A parse error can quote unredacted audit output.
+        throw new Error("quota-axi produced invalid JSON.");
+    }
+    read.accept(report, Date.now());
+    onAccepted();
 }

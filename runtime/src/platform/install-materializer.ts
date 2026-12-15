@@ -28,13 +28,12 @@ import { atomicWriteSync, parseJsoncObject } from "@simulatorlife/autodev-data/f
 import { parseRuleSyncFrontmatter } from "@simulatorlife/autodev-data/rulesync-parser";
 import { SUBAGENTS_SOURCE } from "@simulatorlife/autodev-data/rulesync-subagents";
 import {
-    parseTomlFile,
-    writeBridgeMcpCatalogueToFile,
     composeUserConfigToFile,
+    parseTomlFile,
     serializeToml,
-    writeExecutionContractToFile,
-    type TomlTable
-} from "@simulatorlife/autodev-runtime/config";
+    type TomlTable,
+    writeBridgeMcpCatalogueToFile,
+    writeExecutionContractToFile} from "@simulatorlife/autodev-runtime/config";
 import { autodevHome as resolveAutodevHome } from "@simulatorlife/autodev-runtime/shared/autodev-home";
 import { listBundledPlugins } from "@simulatorlife/autodev-runtime/shared/bundled-plugins";
 import { codexProjectedHookCommand } from "@simulatorlife/autodev-runtime/shared/codex-host-argument";

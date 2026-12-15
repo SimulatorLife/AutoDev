@@ -1,10 +1,12 @@
 import { Cli } from "incur";
 
 import { createAutoDevelopmentCli } from "../operations/autodev.ts";
-import { createCheckCli, createConfigCli, createRenderCli, createRepositoryCli, createWorkspacesCli } from "../operations/host/setup.ts";
-import { createInstallCli, createLeaseCli, createRouterCli, createXacpxRecoveryCli } from "../operations/host/lifecycle.ts";
 import { createGatewayCli, createPlaytestCli, createQualifyCli } from "../operations/host/diagnostics.ts";
+import { createInstallCli, createLeaseCli, createRouterCli, createXacpxRecoveryCli } from "../operations/host/lifecycle.ts";
+import { createCheckCli, createConfigCli, createRenderCli, createRepositoryCli, createWorkspacesCli } from "../operations/host/setup.ts";
+import { startRouterServer } from "../router/server-api.ts";
 import { createOperationsCliContext } from "./operation-context.ts";
+import { createRouterCommandBackend } from "./router.ts";
 
 /**
 Build the executable CLI from its Incur command groups.
@@ -26,7 +28,14 @@ export function createAutoDevelopmentRootCli(environment: NodeJS.ProcessEnv = pr
         .command(createConfigCli())
         .command(createWorkspacesCli())
         .command(createRenderCli())
-        .command(createRouterCli())
+        .command(
+            createRouterCli(
+                createRouterCommandBackend(environment, () => {
+                    startRouterServer();
+                    return 0;
+                })
+            )
+        )
         .command(createRepositoryCli())
         .command(createQualifyCli())
         .command(createPlaytestCli())

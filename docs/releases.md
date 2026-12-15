@@ -4,9 +4,9 @@ AutoDev uses semantic-release to create a GitHub release from Conventional Commi
 
 ## Release gate
 
-The release workflow runs after either **Gates** or **Console acceptance** completes on `main`. It proceeds only for a successful push run and only when both workflows have successful push runs for the same commit SHA. Before releasing, it confirms that SHA is still the current `main` commit. If a newer commit has arrived, that commit can release after its own checks pass.
+The release workflow runs after either **Gates** or **Console acceptance** completes successfully for a push to `main`. It also runs hourly and can be dispatched manually on `main` to retry a missed release. All triggers use the same gate: both workflows must have successful push runs for the checked-out `main` SHA. Immediately before publishing, the job fetches `main` again and skips publication if it advanced. The Actions job summary records gate decisions.
 
-Pull request and manual workflow runs do not create releases. Release jobs are serialized so two completed workflows for the same commit cannot create competing releases. The release commit uses GitHub's workflow token, so it does not start another workflow run.
+Pull request and manual runs of the upstream validation workflows do not qualify a commit for release. Release jobs are serialized so two completed workflows for the same commit cannot create competing releases. The release commit uses GitHub's workflow token, so it does not start another workflow run. Continuous pushes can still delay publication until the current head has passed both gates.
 
 ## Version rules
 

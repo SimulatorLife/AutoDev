@@ -1,4 +1,4 @@
-import { isOpenTelemetrySpanId } from "@simulatorlife/autodev-core";
+import { isOpenTelemetrySpanId, type UsageOperationResponse } from "@simulatorlife/autodev-core";
 import type { Metadata } from "next";
 import React from "react";
 
@@ -16,8 +16,7 @@ import {
 } from "../../src/features/evaluations/evaluations-url.ts";
 import { EvaluationsView, type EvaluationTraceLookup } from "../../src/features/evaluations/EvaluationsView.ts";
 import { singleQueryValue } from "../../src/lib/routes.ts";
-import { controlApiFailureCode, fetchEvaluations } from "../../src/lib/server/control-api.ts";
-import { loadOpenLITTrace } from "../../src/lib/server/openlit-usage.ts";
+import { controlApiFailureCode, fetchEvaluations, fetchUsageOperation, type ControlApiResult } from "../../src/lib/server/control-api.ts";
 import { ConsolePageShell, controlApiCredentialUnavailable, readNodeContext } from "../_console.ts";
 
 export const dynamic = "force-dynamic";
@@ -26,10 +25,14 @@ interface EvaluationsPageProperties {
     readonly searchParams?: Promise<Record<string, string | readonly string[] | undefined>>;
 }
 
-function evaluationTraceState(result: Awaited<ReturnType<typeof loadOpenLITTrace>>): EvaluationTraceLookup {
-    switch (result.kind) {
+function evaluationTraceState(result: ControlApiResult<UsageOperationResponse> | null): EvaluationTraceLookup {
+    if (result === null) return { kind: "not-configured" };
+    if (result.kind === "unauthorized") return { kind: "unauthorized" };
+    if (result.kind === "http-error") return { kind: "http-error", status: result.status };
+    if (result.kind !== "ok" || result.data.scope !== "trace-detail") return { kind: "unavailable" };
+    switch (result.data.result.kind) {
         case "ok": {
-            return { kind: "observed", detail: result.data };
+            return { kind: "observed", detail: result.data.result.data };
         }
         case "invalid-span-id": {
             return { kind: "invalid-span-id" };
@@ -44,7 +47,7 @@ function evaluationTraceState(result: Awaited<ReturnType<typeof loadOpenLITTrace
             return { kind: "unauthorized" };
         }
         case "http-error": {
-            return { kind: "http-error", status: result.status };
+            return { kind: "http-error", status: result.data.result.status };
         }
         default: {
             return { kind: "unavailable" };
@@ -86,7 +89,7 @@ function renderEvaluationsFailure(
 function resolveTraceLookup(
     spanIdValues: string | readonly string[] | undefined,
     hasInvalidSpanSelection: boolean,
-    traceLookupResult: Awaited<ReturnType<typeof loadOpenLITTrace>> | null
+    traceLookupResult: ControlApiResult<UsageOperationResponse> | null
 ): EvaluationTraceLookup | null {
     if (spanIdValues === undefined) return null;
     return hasInvalidSpanSelection ? { kind: "invalid-span-id" } : evaluationTraceState(traceLookupResult!);
@@ -108,12 +111,14 @@ export default async function EvaluationsPage({ searchParams }: EvaluationsPageP
         return React.createElement(ConsolePageShell, { section }, controlApiCredentialUnavailable("evaluation results"));
     }
 
-    // The evaluations read and the trace read are answered separately, in that
-    // order. The trace read is a telemetry query against the traces store, and
-    // run beside the Control API read it competes with it for the host until
-    // one of them is reported as a failure that did not happen.
+    // The evaluations read and the trace-detail operation are answered
+    // separately, in that order. Keeping the trace read after the evaluation
+    // query preserves the page's existing load order against the telemetry store.
     const result = await fetchEvaluations(config);
-    const traceLookupResult = spanIdValues === undefined || hasInvalidSpanSelection ? null : await loadOpenLITTrace(requestedSpanId!);
+    const traceLookupResult =
+        spanIdValues === undefined || hasInvalidSpanSelection
+            ? null
+            : await fetchUsageOperation({ scope: "trace-detail", spanId: requestedSpanId! }, config);
     if (result.kind !== "ok") {
         return renderEvaluationsFailure(section, result);
     }

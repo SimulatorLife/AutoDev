@@ -14,10 +14,10 @@ import {
     OPENCLI_ROLE_BINDING_TIMEOUT_SECONDS,
     OPENCLI_ROLE_TURN_PATH,
     OPENCLI_ROLE_TURNS_PREFIX,
-    opencliRoleTurnBudgetSeconds,
     OPENCLI_ROUTER_AUTH_VARIABLE,
     type OpencliRoleBindings,
     type OpencliRoleTaskSpec,
+    opencliRoleTurnBudgetSeconds,
     OpencliRoleTurnRejected,
     runOpencliRoleTurn
 } from "../src/providers/opencli-role.ts";

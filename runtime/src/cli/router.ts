@@ -1,17 +1,17 @@
 import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { ConfigError } from "@simulatorlife/autodev-runtime/config";
-import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import { ensureModelRouter, ingressControlSocketPath, readIngressControlSecret } from "@simulatorlife/autodev-runtime/platform";
+import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
 import {
     type IngressActivationResponse,
     queryIngressStatus,
     rollbackIngressGeneration,
     uniqueGenerationId
 } from "@simulatorlife/autodev-runtime/shared/router-ingress-client";
-
-import { startRouterServer } from "../router/server-api.ts";
+import { runCommandSync } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 /**
 The Router effects used by the canonical Incur command definitions.
@@ -38,21 +38,27 @@ export async function rollbackRouterGeneration(environment: NodeJS.ProcessEnv = 
     return rollbackIngressGeneration(controlSocket, token, uniqueGenerationId(status.rollbackGenerationId, status));
 }
 
+function runRouterServerProcess(environment: NodeJS.ProcessEnv): number {
+    const entryPath = fileURLToPath(new URL("../router/server.ts", import.meta.url));
+    return runCommandSync(process.execPath, [entryPath], { env: environment, stdio: "inherit" }).status ?? 1;
+}
+
 /**
 Construct the real Router effects. Tests inject a RouterCommandBackend into
 the canonical Incur CLI instead of starting services or opening host sockets.
 */
-export function createRouterCommandBackend(environment: NodeJS.ProcessEnv = process.env): RouterCommandBackend {
+export function createRouterCommandBackend(
+    environment: NodeJS.ProcessEnv = process.env,
+    runServer: () => number | Promise<number> = () => runRouterServerProcess(environment)
+): RouterCommandBackend {
     return {
-        run: () => {
-            startRouterServer();
-            return 0;
-        },
+        run: runServer,
         ensure: async () => {
             const result = await ensureModelRouter(environment, process.pid);
             if (result.exitCode !== 0) {
                 writeErrorLine(result.message ?? `model router ensure: ${result.status}`);
-                for (const line of result.logTail ?? []) writeErrorLine(line);
+                const logTail = result.logTail ?? [];
+                for (const line of logTail) writeErrorLine(line);
             }
             return result.exitCode;
         },

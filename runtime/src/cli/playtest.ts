@@ -33,13 +33,13 @@ import {
     WORKSPACE_PLAYTEST_REQUIRED_KEYS
 } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
-import { z } from "zod";
 import {
     editWorkspaceConfig,
     readWorkspaceConfig,
     readWorkspaceConfigDocument,
     type WorkspaceConfigEdit
 } from "@simulatorlife/autodev-data/workspaces";
+import { z } from "zod";
 
 import {
     derivedBenchmarkDigests,

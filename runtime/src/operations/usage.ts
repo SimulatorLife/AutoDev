@@ -1,6 +1,20 @@
-import { Cli, z } from "incur";
-import { type UsageFilterSelection, type UsageSnapshot, USAGE_API_SCHEMA, compareStrings, usageSnapshotSchema } from "@simulatorlife/autodev-core";
+import {
+    compareStrings,
+    exactGoalId,
+    isOpenTelemetrySpanId,
+    safeAutoDevelopmentSessionId,
+    USAGE_API_SCHEMA,
+    USAGE_OPERATION_RANGES,
+    USAGE_OPERATION_SCOPES,
+    type UsageFilterSelection,
+    type UsageOperationFailure,
+    type UsageOperationResponse,
+    type UsageSessionQuerySelection,
+    usageOperationResponseSchema,
+    type UsageSnapshot
+} from "@simulatorlife/autodev-core";
 import { OpenLITUsageClient, type OpenLITUsageResult } from "@simulatorlife/autodev-data/usage";
+import { z } from "incur";
 
 import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
 import { readRuntimeSecret } from "../shared/runtime-secrets.ts";
@@ -10,16 +24,18 @@ const DEFAULT_OPENLIT_USAGE_BASE_URL = "http://127.0.0.1:3000";
 const DEFAULT_USAGE_TELEMETRY_TTL_MS = 300_000;
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
-const USAGE_RANGES = ["24H", "7D", "1M", "3M", "CUSTOM", "ACTIVE_SESSIONS"] as const;
-const USAGE_SCOPES = [
-    "snapshot",
-    "dashboard-read",
-    "dashboard-refresh",
-    "active-sessions-refresh",
-    "workspace-requests",
-    "provider-usage",
-    "tool-usage"
-] as const;
+const SCOPE_SNAPSHOT = "snapshot";
+const SCOPE_DASHBOARD_READ = "dashboard-read";
+const SCOPE_DASHBOARD_REFRESH = "dashboard-refresh";
+const SCOPE_ACTIVE_SESSIONS_REFRESH = "active-sessions-refresh";
+const SCOPE_WORKSPACE_REQUESTS = "workspace-requests";
+const SCOPE_PROVIDER_USAGE = "provider-usage";
+const SCOPE_TOOL_USAGE = "tool-usage";
+const SCOPE_SESSION_SPANS = "session-spans";
+const SCOPE_GOAL_USAGE = "goal-usage";
+const SCOPE_TRACE_DETAIL = "trace-detail";
+const RESULT_KIND_NOT_CONFIGURED = "not-configured";
+const RESULT_KIND_UNAVAILABLE = "unavailable";
 const USAGE_FILTER_IDS = ["workspace", "provider", "model", "agent", "skill"] as const;
 const READ_ONLY_MCP_ANNOTATIONS = {
     readOnlyHint: true,
@@ -28,8 +44,7 @@ const READ_ONLY_MCP_ANNOTATIONS = {
     openWorldHint: false
 } as const;
 
-type UsageOperationScope = (typeof USAGE_SCOPES)[number];
-type UsageLoadResult = OpenLITUsageResult | { readonly kind: "not-configured" };
+type UsageLoadResult = OpenLITUsageResult | { readonly kind: typeof RESULT_KIND_NOT_CONFIGURED };
 type UsageTelemetrySnapshot = {
     readonly result: UsageLoadResult;
     readonly observedAt: string;
@@ -40,18 +55,33 @@ type CachedUsageTelemetry = {
     readonly expiresAt: number;
 };
 
-const usageFilterValuesSchema = z.array(z.string().max(256)).max(32).default([]);
+const usageFilterValuesSchema = z
+    .array(z.string())
+    .default([])
+    .transform((entries) => [...new Set(entries.map((value) => value.trim()).filter(Boolean))].slice(0, 32).map((value) => value.slice(0, 256)));
 const usageDateInputSchema = z.string().max(64).optional();
+const usageOperationRangeSchema = z.enum(USAGE_OPERATION_RANGES).catch("24H").default("24H");
+const usageSessionIdSchema = z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u)
+    .refine((value) => safeAutoDevelopmentSessionId(value) === value);
+const usageGoalIdSchema = z
+    .string()
+    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu)
+    .refine((value) => exactGoalId(value) === value);
+const usageSpanIdSchema = z
+    .string()
+    .regex(/^(?!0{16}$)[0-9a-f]{16}$/iu)
+    .refine(isOpenTelemetrySpanId);
+const usageSessionLimitSchema = z.number().int().min(1).max(200).default(50);
+const usageSessionOffsetSchema = z.number().int().min(0).max(100_000).default(0);
+const usageSessionSortDirectionSchema = z.enum(["desc", "asc"]).default("desc");
 
 export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolicy(
     z
         .strictObject({
-            scope: z.enum(USAGE_SCOPES).describe("The Usage view or scoped read to return."),
-            range: z
-                .enum(USAGE_RANGES)
-                .catch("24H")
-                .default("24H")
-                .describe("Historical window for the dashboard snapshot; missing or invalid values default to 24H."),
+            scope: z.enum(USAGE_OPERATION_SCOPES).describe("The Usage view or scoped read to return."),
+            range: usageOperationRangeSchema.describe("Historical window for the Usage read; missing or invalid values default to 24H."),
             workspace: usageFilterValuesSchema.describe("Workspace filter values; repeat the option to select several."),
             provider: usageFilterValuesSchema.describe("Provider filter values; repeat the option to select several."),
             model: usageFilterValuesSchema.describe("Model filter values; repeat the option to select several."),
@@ -62,20 +92,112 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
             waitForResult: z
                 .boolean()
                 .default(true)
-                .describe("Wait for a cache miss to finish; set false to read the current snapshot without waiting.")
+                .describe("Wait for a cache miss to finish; set false to read the current snapshot without waiting."),
+            sessionId: usageSessionIdSchema.optional().describe("Exact AutoDev session identity for session spans or goal binding."),
+            goalId: usageGoalIdSchema.optional().describe("Exact goal UUID for goal usage."),
+            spanId: usageSpanIdSchema.optional().describe("Selected OpenTelemetry span id for trace detail."),
+            limit: usageSessionLimitSchema.describe("Maximum session spans to return; defaults to 50 and cannot exceed 200."),
+            offset: usageSessionOffsetSchema.describe("Session span offset; defaults to 0 and cannot exceed 100000."),
+            sortDirection: usageSessionSortDirectionSchema.describe("Session span order; defaults to descending.")
         })
         .superRefine((options, context) => {
-            if (options.scope === "provider-usage") {
+            if (options.range === "ACTIVE_SESSIONS" && [SCOPE_SNAPSHOT, SCOPE_DASHBOARD_READ, SCOPE_DASHBOARD_REFRESH].includes(options.scope)) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["range"],
+                    message: "The ACTIVE_SESSIONS range is only valid for the active-session view."
+                });
+            }
+            const hasFilters = [options.workspace, options.provider, options.model, options.agent, options.skill].some((values) => values.length > 0);
+            const hasCustomDate = [options.startDate, options.endDate].some((value) => value !== undefined && value.trim() !== "");
+            const hasNonDefaultPagination = options.limit !== 50 || options.offset !== 0 || options.sortDirection !== "desc";
+            const hasSessionIdentity = options.sessionId !== undefined;
+            const hasGoalIdentity = options.goalId !== undefined;
+            const hasSpanIdentity = options.spanId !== undefined;
+            if (options.scope === SCOPE_SESSION_SPANS) {
+                if (!hasSessionIdentity) {
+                    context.addIssue({ code: "custom", path: ["sessionId"], message: "Session spans require a valid session id." });
+                }
+                if (
+                    hasGoalIdentity ||
+                    hasSpanIdentity ||
+                    hasFilters ||
+                    options.range === "ACTIVE_SESSIONS" ||
+                    (options.range !== "CUSTOM" && hasCustomDate) ||
+                    options.waitForResult === false
+                ) {
+                    context.addIssue({
+                        code: "custom",
+                        path: ["scope"],
+                        message: "Session spans accept only a session id, historical range, and page options."
+                    });
+                }
+                if (
+                    options.range === "CUSTOM" &&
+                    [options.startDate, options.endDate].some(
+                        (value) => value !== undefined && value.trim() !== "" && !DATE_ONLY_PATTERN.test(value.trim())
+                    )
+                ) {
+                    context.addIssue({ code: "custom", path: ["startDate"], message: "A custom session range must use YYYY-MM-DD dates." });
+                }
+            } else if (options.scope === SCOPE_GOAL_USAGE) {
+                if (!hasGoalIdentity) {
+                    context.addIssue({ code: "custom", path: ["goalId"], message: "Goal usage requires a valid goal id." });
+                }
+                if (
+                    hasSpanIdentity ||
+                    hasFilters ||
+                    hasNonDefaultPagination ||
+                    options.range === "ACTIVE_SESSIONS" ||
+                    (options.range !== "CUSTOM" && hasCustomDate) ||
+                    options.waitForResult === false
+                ) {
+                    context.addIssue({
+                        code: "custom",
+                        path: ["scope"],
+                        message: "Goal usage accepts a goal id, optional session binding, and historical range."
+                    });
+                }
+                if (
+                    options.range === "CUSTOM" &&
+                    [options.startDate, options.endDate].some(
+                        (value) => value !== undefined && value.trim() !== "" && !DATE_ONLY_PATTERN.test(value.trim())
+                    )
+                ) {
+                    context.addIssue({ code: "custom", path: ["startDate"], message: "A custom goal range must use YYYY-MM-DD dates." });
+                }
+            } else if (options.scope === SCOPE_TRACE_DETAIL) {
+                if (!hasSpanIdentity) {
+                    context.addIssue({ code: "custom", path: ["spanId"], message: "Trace detail requires a valid selected span id." });
+                }
+                if (
+                    hasSessionIdentity ||
+                    hasGoalIdentity ||
+                    hasFilters ||
+                    hasCustomDate ||
+                    hasNonDefaultPagination ||
+                    options.range !== "24H" ||
+                    options.waitForResult === false
+                ) {
+                    context.addIssue({ code: "custom", path: ["scope"], message: "Trace detail accepts only a selected span id." });
+                }
+            } else if (hasSessionIdentity || hasGoalIdentity || hasSpanIdentity || hasNonDefaultPagination) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["scope"],
+                    message: "Session, goal, span, and page options are valid only for their corresponding Usage scope."
+                });
+            }
+            if (options.scope === SCOPE_PROVIDER_USAGE) {
                 const provider = options.provider[0];
-                if (options.provider.length !== 1 || provider === undefined || provider.length > 128 || !PROVIDER_ID_PATTERN.test(provider)) {
+                if (provider === undefined || options.provider.length !== 1 || provider.length > 128 || !PROVIDER_ID_PATTERN.test(provider)) {
                     context.addIssue({
                         code: "custom",
                         path: ["provider"],
                         message: "A provider scope must name exactly one valid provider id."
                     });
                 }
-            }
-            if (options.scope === "tool-usage") {
+            } else if (options.scope === SCOPE_TOOL_USAGE) {
                 for (const [name, value] of [
                     ["startDate", options.startDate],
                     ["endDate", options.endDate]
@@ -93,117 +215,8 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
     { readOnly: true }
 );
 
-const usageFailureFieldsSchema = {
-    failureTitle: z.string(),
-    failureCode: z.string(),
-    failureMessage: z.string(),
-    failureHint: z.string().nullable(),
-    httpStatus: z.number().int().nonnegative().nullable()
-} as const;
-const usageFailureResponseSchema = z.strictObject(usageFailureFieldsSchema);
-
-const refreshSuccessSchema = z.strictObject({
-    schema: z.literal(USAGE_API_SCHEMA),
-    scope: z.enum(["dashboard-read", "dashboard-refresh", "active-sessions-refresh"]),
-    status: z.literal("ok"),
-    observedAt: z.string()
-});
-const refreshFailureSchema = z.strictObject({
-    schema: z.literal(USAGE_API_SCHEMA),
-    scope: z.enum(["dashboard-read", "dashboard-refresh", "active-sessions-refresh"]),
-    status: z.literal("error"),
-    observedAt: z.string(),
-    ...usageFailureFieldsSchema
-});
-const snapshotPendingSchema = z.strictObject({
-    schema: z.literal(USAGE_API_SCHEMA),
-    scope: z.literal("snapshot"),
-    status: z.literal("pending"),
-    observedAt: z.string()
-});
-const snapshotSuccessSchema = z.strictObject({
-    schema: z.literal(USAGE_API_SCHEMA),
-    scope: z.literal("snapshot"),
-    status: z.literal("ok"),
-    observedAt: z.string(),
-    data: usageSnapshotSchema
-});
-const snapshotFailureSchema = z.strictObject({
-    schema: z.literal(USAGE_API_SCHEMA),
-    scope: z.literal("snapshot"),
-    status: z.literal("error"),
-    observedAt: z.string(),
-    ...usageFailureFieldsSchema
-});
-const workspaceRequestSourceSchema = z.union([
-    z.strictObject({ kind: z.literal("unavailable") }),
-    z.strictObject({ kind: z.literal("not-observed") }),
-    z.strictObject({
-        kind: z.literal("observed"),
-        breakdown: z.strictObject({
-            rows: z.array(z.strictObject({ workspace: z.string().nullable(), count: z.number().nonnegative() })),
-            partial: z.boolean()
-        })
-    })
-]);
-const providerUsageSourceSchema = z.union([
-    z.strictObject({ kind: z.literal("not-configured") }),
-    z.strictObject({ kind: z.literal("unavailable") }),
-    z.strictObject({
-        kind: z.literal("available"),
-        attemptsByProvider: z.array(z.strictObject({ provider: z.string(), count: z.number().nonnegative() })).nullable(),
-        attemptErrorsByProvider: z.array(z.strictObject({ provider: z.string(), count: z.number().nonnegative() })).nullable()
-    })
-]);
-const toolUsageSourceSchema = z.union([
-    z.strictObject({ kind: z.literal("not-configured") }),
-    z.strictObject({ kind: z.literal("unavailable") }),
-    z.strictObject({
-        kind: z.literal("available"),
-        callsByServerAndTool: z
-            .array(
-                z.strictObject({
-                    server: z.string().min(1),
-                    tool: z.string().min(1),
-                    calls: z.number().int().nonnegative(),
-                    p95DurationMs: z.number().nonnegative().nullable()
-                })
-            )
-            .nullable(),
-        callsPartial: z.boolean(),
-        errorsByServerAndTool: z
-            .array(z.strictObject({ server: z.string().min(1), tool: z.string().min(1), errors: z.number().int().nonnegative() }))
-            .nullable(),
-        errorsPartial: z.boolean()
-    })
-]);
-
-export const usageOperationResponseSchema = z.union([
-    snapshotPendingSchema,
-    snapshotSuccessSchema,
-    snapshotFailureSchema,
-    refreshSuccessSchema,
-    refreshFailureSchema,
-    z.strictObject({
-        schema: z.literal(USAGE_API_SCHEMA),
-        scope: z.literal("workspace-requests"),
-        source: workspaceRequestSourceSchema
-    }),
-    z.strictObject({
-        schema: z.literal(USAGE_API_SCHEMA),
-        scope: z.literal("provider-usage"),
-        provider: z.string(),
-        source: providerUsageSourceSchema
-    }),
-    z.strictObject({
-        schema: z.literal(USAGE_API_SCHEMA),
-        scope: z.literal("tool-usage"),
-        source: toolUsageSourceSchema
-    })
-]);
-
+export { type UsageOperationResponse, usageOperationResponseSchema } from "@simulatorlife/autodev-core";
 export type UsageOperationOptions = z.infer<typeof usageOperationOptionsSchema>;
-export type UsageOperationResponse = z.infer<typeof usageOperationResponseSchema>;
 
 export const USAGE_TELEMETRY_TTL_MS = DEFAULT_USAGE_TELEMETRY_TTL_MS;
 
@@ -219,6 +232,15 @@ export function usageTelemetryCacheKey(selection: UsageFilterSelection): string 
         values,
         ...(selection.customRange !== undefined && { customRange: selection.customRange })
     });
+}
+
+function ignorePromiseRejection(): undefined {
+    return undefined;
+}
+
+function finishSharedLoad(inFlight: Map<string, InFlightUsageTelemetryRead>, shared: InFlightUsageTelemetryRead): void {
+    shared.settled = true;
+    if (inFlight.get(shared.key) === shared) inFlight.delete(shared.key);
 }
 
 export class UsageTelemetryReader {
@@ -238,71 +260,36 @@ export class UsageTelemetryReader {
         this.ttlMs = ttlMs;
     }
 
-    read(selection: UsageFilterSelection, forceRefresh = false, signal?: AbortSignal): Promise<UsageTelemetrySnapshot> {
-        if (signal?.aborted) return Promise.reject(abortError(signal));
-        const key = usageTelemetryCacheKey(selection);
-        if (!forceRefresh) {
-            const cached = this.cache.get(key);
-            if (cached !== undefined) {
-                if (cached.expiresAt > this.now()) {
-                    return Promise.resolve({ result: cached.result, observedAt: cached.observedAt });
-                }
-                this.cache.delete(key);
+    private async prefetch(selection: UsageFilterSelection): Promise<void> {
+        try {
+            await this.read(selection);
+        } catch {
+            ignorePromiseRejection();
+        }
+    }
+
+    private async executeSharedLoad(shared: InFlightUsageTelemetryRead, selection: UsageFilterSelection): Promise<UsageTelemetrySnapshot> {
+        await Promise.resolve();
+        try {
+            const result = await this.load(selection, shared.controller.signal);
+            const completedAt = this.now();
+            const observedAt = new Date(completedAt).toISOString();
+            if (result.kind === "ok") {
+                this.cache.set(shared.key, { result, observedAt, expiresAt: completedAt + this.ttlMs });
             }
+            return { result, observedAt };
+        } finally {
+            finishSharedLoad(this.inFlight, shared);
         }
-
-        let shared = this.inFlight.get(key);
-        if (shared === undefined) {
-            const controller = new AbortController();
-            const nextShared: InFlightUsageTelemetryRead = {
-                key,
-                controller,
-                promise: Promise.resolve({ result: { kind: "not-configured" }, observedAt: "" }),
-                waiters: 0,
-                settled: false
-            };
-            nextShared.promise = Promise.resolve()
-                .then(async () => {
-                    const result = await this.load(selection, controller.signal);
-                    const completedAt = this.now();
-                    const observedAt = new Date(completedAt).toISOString();
-                    if (result.kind === "ok") {
-                        this.cache.set(key, { result, observedAt, expiresAt: completedAt + this.ttlMs });
-                    }
-                    return { result, observedAt };
-                })
-                .finally(() => {
-                    nextShared.settled = true;
-                    if (this.inFlight.get(key) === nextShared) this.inFlight.delete(key);
-                });
-            this.inFlight.set(key, nextShared);
-            shared = nextShared;
-        }
-        return this.waitFor(shared, signal);
-    }
-
-    peek(selection: UsageFilterSelection): { readonly data: UsageSnapshot; readonly observedAt: string } | null {
-        const cached = this.cache.get(usageTelemetryCacheKey(selection));
-        if (cached !== undefined && cached.expiresAt > this.now()) {
-            return { data: cached.result.data, observedAt: cached.observedAt };
-        }
-        void this.read(selection).catch(() => undefined);
-        return null;
-    }
-
-    clear(): void {
-        this.cache.clear();
-        for (const shared of this.inFlight.values()) shared.controller.abort();
-        this.inFlight.clear();
     }
 
     private waitFor(shared: InFlightUsageTelemetryRead, signal?: AbortSignal): Promise<UsageTelemetrySnapshot> {
         shared.waiters += 1;
         return new Promise((resolve, reject) => {
-            let complete = false;
+            let isComplete = false;
             const finish = (callback: () => void): void => {
-                if (complete) return;
-                complete = true;
+                if (isComplete) return;
+                isComplete = true;
                 signal?.removeEventListener("abort", onAbort);
                 shared.waiters -= 1;
                 if (shared.waiters === 0 && !shared.settled) {
@@ -319,11 +306,60 @@ export class UsageTelemetryReader {
                 }
                 signal.addEventListener("abort", onAbort, { once: true });
             }
-            shared.promise.then(
-                (snapshot) => finish(() => resolve(snapshot)),
-                (error: unknown) => finish(() => reject(error))
-            );
+            void (async () => {
+                try {
+                    const snapshot = await shared.promise;
+                    finish(() => resolve(snapshot));
+                } catch (error: unknown) {
+                    finish(() => reject(error));
+                }
+            })();
         });
+    }
+
+    read(selection: UsageFilterSelection, isForceRefresh = false, signal?: AbortSignal): Promise<UsageTelemetrySnapshot> {
+        if (signal?.aborted) return Promise.reject(abortError(signal));
+        const key = usageTelemetryCacheKey(selection);
+        if (!isForceRefresh) {
+            const cached = this.cache.get(key);
+            if (cached !== undefined) {
+                if (cached.expiresAt > this.now()) {
+                    return Promise.resolve({ result: cached.result, observedAt: cached.observedAt });
+                }
+                this.cache.delete(key);
+            }
+        }
+
+        let shared = this.inFlight.get(key);
+        if (shared === undefined) {
+            const controller = new AbortController();
+            const nextShared: InFlightUsageTelemetryRead = {
+                key,
+                controller,
+                promise: Promise.resolve({ result: { kind: RESULT_KIND_NOT_CONFIGURED }, observedAt: "" }),
+                waiters: 0,
+                settled: false
+            };
+            nextShared.promise = this.executeSharedLoad(nextShared, selection);
+            this.inFlight.set(key, nextShared);
+            shared = nextShared;
+        }
+        return this.waitFor(shared, signal);
+    }
+
+    peek(selection: UsageFilterSelection): { readonly data: UsageSnapshot; readonly observedAt: string } | null {
+        const cached = this.cache.get(usageTelemetryCacheKey(selection));
+        if (cached !== undefined && cached.expiresAt > this.now()) {
+            return { data: cached.result.data, observedAt: cached.observedAt };
+        }
+        void this.prefetch(selection);
+        return null;
+    }
+
+    clear(): void {
+        this.cache.clear();
+        for (const shared of this.inFlight.values()) shared.controller.abort();
+        this.inFlight.clear();
     }
 }
 
@@ -336,7 +372,7 @@ type InFlightUsageTelemetryRead = {
 };
 
 function abortError(signal?: AbortSignal): unknown {
-    return signal?.reason ?? Object.assign(new Error("The Usage read was cancelled."), { name: "AbortError" });
+    return signal?.reason ?? new DOMException("The Usage read was cancelled.", "AbortError");
 }
 
 function calendarDate(now: Date, daysBefore: number): string {
@@ -348,18 +384,17 @@ function filterValues(options: UsageOperationOptions): UsageFilterSelection["val
     const values: Partial<Record<(typeof USAGE_FILTER_IDS)[number], readonly string[]>> = {};
     for (const id of USAGE_FILTER_IDS) {
         const entries = options[id];
-        const normalized = [...new Set(entries.map((value) => value.trim()).filter(Boolean))].slice(0, 32).map((value) => value.slice(0, 256));
-        if (normalized.length > 0) values[id] = normalized;
+        if (entries.length > 0) values[id] = entries;
     }
     return values;
 }
 
 function selectionForScope(options: UsageOperationOptions, now: Date): UsageFilterSelection {
-    if (options.scope === "provider-usage") {
+    if (options.scope === SCOPE_PROVIDER_USAGE) {
         const provider = options.provider[0];
         return { range: "7D", values: { provider: provider === undefined ? [] : [provider] } };
     }
-    if (options.scope === "tool-usage") {
+    if (options.scope === SCOPE_TOOL_USAGE) {
         return {
             range: "24H",
             values: {},
@@ -376,9 +411,23 @@ function selectionForScope(options: UsageOperationOptions, now: Date): UsageFilt
     return { range: options.range, values, customRange };
 }
 
-function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>): z.infer<typeof usageFailureResponseSchema> {
+function sessionQuerySelectionForScope(options: UsageOperationOptions, now: Date): UsageSessionQuerySelection {
+    if (options.range === "CUSTOM") {
+        return {
+            range: "CUSTOM",
+            customRange: {
+                startDate: options.startDate?.trim() || calendarDate(now, 14),
+                endDate: options.endDate?.trim() || calendarDate(now, 0)
+            }
+        };
+    }
+    if (options.range === "ACTIVE_SESSIONS") return { range: "24H" };
+    return { range: options.range };
+}
+
+function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>): UsageOperationFailure {
     switch (result.kind) {
-        case "not-configured":
+        case RESULT_KIND_NOT_CONFIGURED: {
             return {
                 failureTitle: "Usage telemetry credential is not configured",
                 failureCode: "autodev_usage_credentials_disabled",
@@ -387,7 +436,8 @@ function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>)
                 failureHint: "The Usage token stays server-side and is never part of operation inputs, outputs, or logs.",
                 httpStatus: null
             };
-        case "unreachable":
+        }
+        case "unreachable": {
             return {
                 failureTitle: "Usage telemetry service could not be reached",
                 failureCode: "autodev_openlit_usage_unreachable",
@@ -396,7 +446,8 @@ function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>)
                     "Check that OpenLIT is running and AUTODEV_OPENLIT_USAGE_URL points to its HTTP service. No sample telemetry is substituted.",
                 httpStatus: null
             };
-        case "invalid-response":
+        }
+        case "invalid-response": {
             return {
                 failureTitle: "Usage telemetry response was invalid",
                 failureCode: "autodev_openlit_usage_invalid_response",
@@ -405,7 +456,8 @@ function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>)
                     "Confirm OpenLIT serves the required AutoDev Usage v6 contract. After an upgrade, rebuild and restart the managed Runtime; metric panels stay hidden until validation succeeds.",
                 httpStatus: null
             };
-        case "unauthorized":
+        }
+        case "unauthorized": {
             return {
                 failureTitle: "Usage telemetry service rejected the server credential",
                 failureCode: "autodev_openlit_usage_unauthorized",
@@ -413,7 +465,8 @@ function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>)
                 failureHint: "Verify the dedicated server-side Usage credential; it is never sent to the browser.",
                 httpStatus: result.status
             };
-        case "http-error":
+        }
+        case "http-error": {
             return {
                 failureTitle: "Usage query failed",
                 failureCode: `autodev_openlit_usage_http_${result.status}`,
@@ -421,7 +474,8 @@ function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>)
                 failureHint: "Check the OpenLIT Usage endpoint status and keep telemetry unavailable until the read succeeds.",
                 httpStatus: result.status
             };
-        default:
+        }
+        default: {
             return {
                 failureTitle: "Usage query failed",
                 failureCode: "autodev_openlit_usage_unknown_failure",
@@ -429,22 +483,27 @@ function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>)
                 failureHint: "Check that the Runtime and the OpenLIT Usage service run the documented contract, then retry the read.",
                 httpStatus: null
             };
+        }
     }
 }
 
 const usageReadersByEnvironment = new WeakMap<NodeJS.ProcessEnv, WeakMap<() => number, UsageTelemetryReader>>();
 
 function createUsageTelemetryReader(environment: NodeJS.ProcessEnv, now: () => number): UsageTelemetryReader {
-    return new UsageTelemetryReader(async (selection, signal) => {
-        const serviceToken = readRuntimeSecret("AUTODEV_OPENLIT_USAGE_TOKEN", environment)?.trim();
-        if (!serviceToken) return { kind: "not-configured" };
-        const baseUrl = environment.AUTODEV_OPENLIT_USAGE_URL?.trim() || DEFAULT_OPENLIT_USAGE_BASE_URL;
-        const runtimeSignals = readControlApiRuntimeStatus(now()).telemetry ?? null;
-        return new OpenLITUsageClient({ baseUrl, serviceToken }).query(selection, {
-            signal,
-            observationSignals: runtimeSignals
-        });
-    }, now);
+    return new UsageTelemetryReader(
+        (selection, signal): Promise<UsageLoadResult> =>
+            Promise.try(() => {
+                const serviceToken = readRuntimeSecret("AUTODEV_OPENLIT_USAGE_TOKEN", environment)?.trim();
+                if (!serviceToken) return Promise.resolve<UsageLoadResult>({ kind: RESULT_KIND_NOT_CONFIGURED });
+                const baseUrl = environment.AUTODEV_OPENLIT_USAGE_URL?.trim() || DEFAULT_OPENLIT_USAGE_BASE_URL;
+                const runtimeSignals = readControlApiRuntimeStatus(now()).telemetry ?? null;
+                return new OpenLITUsageClient({ baseUrl, serviceToken }).query(selection, {
+                    signal,
+                    observationSignals: runtimeSignals
+                });
+            }),
+        now
+    );
 }
 
 function usageTelemetryReaderFor(environment: NodeJS.ProcessEnv, now: () => number): UsageTelemetryReader {
@@ -461,79 +520,176 @@ function usageTelemetryReaderFor(environment: NodeJS.ProcessEnv, now: () => numb
     return reader;
 }
 
+function openLITUsageClientFor(environment: NodeJS.ProcessEnv): OpenLITUsageClient | null {
+    const serviceToken = readRuntimeSecret("AUTODEV_OPENLIT_USAGE_TOKEN", environment)?.trim();
+    if (!serviceToken) return null;
+    const baseUrl = environment.AUTODEV_OPENLIT_USAGE_URL?.trim() || DEFAULT_OPENLIT_USAGE_BASE_URL;
+    return new OpenLITUsageClient({ baseUrl, serviceToken });
+}
+
+function throwIfUsageReadAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) throw abortError(signal);
+}
+
+async function sessionSpansOperationResponse(
+    options: UsageOperationOptions,
+    client: OpenLITUsageClient | null,
+    now: Date,
+    signal?: AbortSignal
+): Promise<UsageOperationResponse> {
+    const sessionId = options.sessionId;
+    if (sessionId === undefined) throw new TypeError("Validated session-spans input is missing its session id.");
+    let result: Awaited<ReturnType<OpenLITUsageClient["querySession"]>> | { readonly kind: typeof RESULT_KIND_NOT_CONFIGURED };
+    if (client === null) {
+        result = { kind: RESULT_KIND_NOT_CONFIGURED };
+    } else {
+        result = await client.querySession(
+            sessionId,
+            sessionQuerySelectionForScope(options, now),
+            { limit: options.limit, offset: options.offset, sortDirection: options.sortDirection },
+            { signal }
+        );
+        throwIfUsageReadAborted(signal);
+    }
+    return {
+        schema: USAGE_API_SCHEMA,
+        scope: SCOPE_SESSION_SPANS,
+        sessionId,
+        result: result.kind === "ok" ? { ...result, data: { ...result.data, sortDirection: options.sortDirection } } : result
+    };
+}
+
+async function goalUsageOperationResponse(
+    options: UsageOperationOptions,
+    client: OpenLITUsageClient | null,
+    now: Date,
+    signal?: AbortSignal
+): Promise<UsageOperationResponse> {
+    const goalId = options.goalId;
+    if (goalId === undefined) throw new TypeError("Validated goal-usage input is missing its goal id.");
+    const sessionId = options.sessionId;
+    let result: Awaited<ReturnType<OpenLITUsageClient["queryGoal"]>> | { readonly kind: typeof RESULT_KIND_NOT_CONFIGURED };
+    if (client === null) {
+        result = { kind: RESULT_KIND_NOT_CONFIGURED };
+    } else {
+        result = await client.queryGoal({ goalId, ...(sessionId !== undefined && { sessionId }) }, sessionQuerySelectionForScope(options, now), {
+            signal
+        });
+        throwIfUsageReadAborted(signal);
+    }
+    return {
+        schema: USAGE_API_SCHEMA,
+        scope: SCOPE_GOAL_USAGE,
+        goalId,
+        ...(sessionId !== undefined && { sessionId }),
+        result
+    };
+}
+
+async function traceDetailOperationResponse(
+    options: UsageOperationOptions,
+    client: OpenLITUsageClient | null,
+    signal?: AbortSignal
+): Promise<UsageOperationResponse> {
+    const spanId = options.spanId;
+    if (spanId === undefined) throw new TypeError("Validated trace-detail input is missing its span id.");
+    let result: Awaited<ReturnType<OpenLITUsageClient["queryTrace"]>> | { readonly kind: typeof RESULT_KIND_NOT_CONFIGURED };
+    if (client === null) {
+        result = { kind: RESULT_KIND_NOT_CONFIGURED };
+    } else {
+        result = await client.queryTrace(spanId, { signal });
+        throwIfUsageReadAborted(signal);
+    }
+    return { schema: USAGE_API_SCHEMA, scope: SCOPE_TRACE_DETAIL, spanId, result };
+}
+
+function workspaceRequestsOperationResponse(result: UsageLoadResult): UsageOperationResponse {
+    if (result.kind !== "ok") return { schema: USAGE_API_SCHEMA, scope: SCOPE_WORKSPACE_REQUESTS, source: { kind: RESULT_KIND_UNAVAILABLE } };
+    const breakdown = result.data.metrics.requestsByWorkspace;
+    return {
+        schema: USAGE_API_SCHEMA,
+        scope: SCOPE_WORKSPACE_REQUESTS,
+        source:
+            breakdown === null ? { kind: "not-observed" } : { kind: "observed", breakdown: { rows: [...breakdown.rows], partial: breakdown.partial } }
+    };
+}
+
+function providerUsageOperationResponse(provider: string, result: UsageLoadResult): UsageOperationResponse {
+    if (result.kind === RESULT_KIND_NOT_CONFIGURED) {
+        return { schema: USAGE_API_SCHEMA, scope: SCOPE_PROVIDER_USAGE, provider, source: { kind: RESULT_KIND_NOT_CONFIGURED } };
+    }
+    if (result.kind !== "ok") {
+        return { schema: USAGE_API_SCHEMA, scope: SCOPE_PROVIDER_USAGE, provider, source: { kind: RESULT_KIND_UNAVAILABLE } };
+    }
+    return {
+        schema: USAGE_API_SCHEMA,
+        scope: SCOPE_PROVIDER_USAGE,
+        provider,
+        source: {
+            kind: "available",
+            attemptsByProvider: result.data.metrics.attemptsByProvider === null ? null : [...result.data.metrics.attemptsByProvider],
+            attemptErrorsByProvider: result.data.metrics.attemptErrorsByProvider === null ? null : [...result.data.metrics.attemptErrorsByProvider]
+        }
+    };
+}
+
+function toolUsageOperationResponse(result: UsageLoadResult): UsageOperationResponse {
+    if (result.kind === RESULT_KIND_NOT_CONFIGURED) {
+        return { schema: USAGE_API_SCHEMA, scope: SCOPE_TOOL_USAGE, source: { kind: RESULT_KIND_NOT_CONFIGURED } };
+    }
+    if (result.kind !== "ok") return { schema: USAGE_API_SCHEMA, scope: SCOPE_TOOL_USAGE, source: { kind: RESULT_KIND_UNAVAILABLE } };
+    const metrics = result.data.metrics;
+    return {
+        schema: USAGE_API_SCHEMA,
+        scope: SCOPE_TOOL_USAGE,
+        source: {
+            kind: "available",
+            callsByServerAndTool: metrics.mcpToolCallsByServerAndTool === null ? null : [...metrics.mcpToolCallsByServerAndTool],
+            callsPartial: metrics.mcpToolCallsByServerAndToolPartial,
+            errorsByServerAndTool: metrics.mcpToolErrorsByServerAndTool === null ? null : [...metrics.mcpToolErrorsByServerAndTool],
+            errorsPartial: metrics.mcpToolErrorsByServerAndToolPartial
+        }
+    };
+}
+
 function operationResponse(options: UsageOperationOptions, snapshot: UsageTelemetrySnapshot): UsageOperationResponse {
     const { result, observedAt } = snapshot;
-    if (options.scope === "snapshot") {
-        if (result.kind === "ok") return { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "ok", observedAt, data: result.data };
-        return { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "error", observedAt, ...usageFailure(result) };
-    }
-    if (options.scope === "dashboard-read" || options.scope === "dashboard-refresh") {
-        if (result.kind === "ok") return { schema: USAGE_API_SCHEMA, scope: options.scope, status: "ok", observedAt };
-        return { schema: USAGE_API_SCHEMA, scope: options.scope, status: "error", observedAt, ...usageFailure(result) };
-    }
-    if (options.scope === "workspace-requests") {
-        if (result.kind !== "ok") return { schema: USAGE_API_SCHEMA, scope: options.scope, source: { kind: "unavailable" } };
-        const breakdown = result.data.metrics.requestsByWorkspace;
-        return {
-            schema: USAGE_API_SCHEMA,
-            scope: options.scope,
-            source:
-                breakdown === null
-                    ? { kind: "not-observed" }
-                    : { kind: "observed", breakdown: { rows: [...breakdown.rows], partial: breakdown.partial } }
-        };
-    }
-    if (options.scope === "provider-usage") {
-        const provider = options.provider[0] ?? "";
-        if (result.kind === "not-configured") {
-            return { schema: USAGE_API_SCHEMA, scope: options.scope, provider, source: { kind: "not-configured" } };
+    switch (options.scope) {
+        case SCOPE_SNAPSHOT: {
+            return result.kind === "ok"
+                ? { schema: USAGE_API_SCHEMA, scope: SCOPE_SNAPSHOT, status: "ok", observedAt, data: result.data }
+                : { schema: USAGE_API_SCHEMA, scope: SCOPE_SNAPSHOT, status: "error", observedAt, ...usageFailure(result) };
         }
-        if (result.kind !== "ok") {
-            return { schema: USAGE_API_SCHEMA, scope: options.scope, provider, source: { kind: "unavailable" } };
+        case SCOPE_DASHBOARD_READ:
+        case SCOPE_DASHBOARD_REFRESH: {
+            return result.kind === "ok"
+                ? { schema: USAGE_API_SCHEMA, scope: options.scope, status: "ok", observedAt }
+                : { schema: USAGE_API_SCHEMA, scope: options.scope, status: "error", observedAt, ...usageFailure(result) };
         }
-        return {
-            schema: USAGE_API_SCHEMA,
-            scope: options.scope,
-            provider,
-            source: {
-                kind: "available",
-                attemptsByProvider: result.data.metrics.attemptsByProvider === null ? null : [...result.data.metrics.attemptsByProvider],
-                attemptErrorsByProvider:
-                    result.data.metrics.attemptErrorsByProvider === null ? null : [...result.data.metrics.attemptErrorsByProvider]
-            }
-        };
-    }
-    if (options.scope === "tool-usage") {
-        if (result.kind === "not-configured") {
-            return { schema: USAGE_API_SCHEMA, scope: options.scope, source: { kind: "not-configured" } };
+        case SCOPE_WORKSPACE_REQUESTS: {
+            return workspaceRequestsOperationResponse(result);
         }
-        if (result.kind !== "ok") return { schema: USAGE_API_SCHEMA, scope: options.scope, source: { kind: "unavailable" } };
-        return {
-            schema: USAGE_API_SCHEMA,
-            scope: options.scope,
-            source: {
-                kind: "available",
-                callsByServerAndTool:
-                    result.data.metrics.mcpToolCallsByServerAndTool === null ? null : [...result.data.metrics.mcpToolCallsByServerAndTool],
-                callsPartial: result.data.metrics.mcpToolCallsByServerAndToolPartial,
-                errorsByServerAndTool:
-                    result.data.metrics.mcpToolErrorsByServerAndTool === null ? null : [...result.data.metrics.mcpToolErrorsByServerAndTool],
-                errorsPartial: result.data.metrics.mcpToolErrorsByServerAndToolPartial
-            }
-        };
+        case SCOPE_PROVIDER_USAGE: {
+            return providerUsageOperationResponse(options.provider[0] ?? "", result);
+        }
+        case SCOPE_TOOL_USAGE: {
+            return toolUsageOperationResponse(result);
+        }
+        default: {
+            throw new TypeError("The active-session refresh does not read historical Usage telemetry.");
+        }
     }
-    throw new TypeError("The active-session refresh does not read historical Usage telemetry.");
 }
 
 function activeSessionsRefreshResponse(now: number): UsageOperationResponse {
     const observedAt = new Date(now).toISOString();
     try {
         readControlApiRuntimeStatus(now);
-        return { schema: USAGE_API_SCHEMA, scope: "active-sessions-refresh", status: "ok", observedAt };
+        return { schema: USAGE_API_SCHEMA, scope: SCOPE_ACTIVE_SESSIONS_REFRESH, status: "ok", observedAt };
     } catch {
         return {
             schema: USAGE_API_SCHEMA,
-            scope: "active-sessions-refresh",
+            scope: SCOPE_ACTIVE_SESSIONS_REFRESH,
             status: "error",
             observedAt,
             failureTitle: "Live session state could not be read",
@@ -580,15 +736,24 @@ export function createUsageOperationDefinition(
             annotations: READ_ONLY_MCP_ANNOTATIONS
         },
         run: async ({ options: input, request, mcp }) => {
-            if (input.scope === "active-sessions-refresh") return activeSessionsRefreshResponse(now());
+            if (input.scope === SCOPE_ACTIVE_SESSIONS_REFRESH) return activeSessionsRefreshResponse(now());
+            const signal = request?.signal ?? mcp?.signal;
+            if (input.scope === SCOPE_SESSION_SPANS || input.scope === SCOPE_GOAL_USAGE || input.scope === SCOPE_TRACE_DETAIL) {
+                throwIfUsageReadAborted(signal);
+                const client = openLITUsageClientFor(environment);
+                const operationNow = new Date(now());
+                if (input.scope === SCOPE_SESSION_SPANS) return sessionSpansOperationResponse(input, client, operationNow, signal);
+                if (input.scope === SCOPE_GOAL_USAGE) return goalUsageOperationResponse(input, client, operationNow, signal);
+                return traceDetailOperationResponse(input, client, signal);
+            }
             const selection = selectionForScope(input, new Date(now()));
-            if (input.scope === "snapshot" && !input.waitForResult) {
+            if (input.scope === SCOPE_SNAPSHOT && !input.waitForResult) {
                 const cached = reader.peek(selection);
                 return cached === null
-                    ? { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "pending", observedAt: new Date(now()).toISOString() }
-                    : { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "ok", observedAt: cached.observedAt, data: cached.data };
+                    ? { schema: USAGE_API_SCHEMA, scope: SCOPE_SNAPSHOT, status: "pending", observedAt: new Date(now()).toISOString() }
+                    : { schema: USAGE_API_SCHEMA, scope: SCOPE_SNAPSHOT, status: "ok", observedAt: cached.observedAt, data: cached.data };
             }
-            const snapshot = await reader.read(selection, input.scope === "dashboard-refresh", request?.signal ?? mcp?.signal);
+            const snapshot = await reader.read(selection, input.scope === SCOPE_DASHBOARD_REFRESH, signal);
             return operationResponse(input, snapshot);
         }
     };

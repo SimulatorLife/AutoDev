@@ -6,8 +6,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { ConfigRepository, WORKSPACE_CATALOG_SCHEMA } from "@simulatorlife/autodev-data";
-import { createConfigCli } from "../src/operations/host/setup.ts";
+
 import { getOperationHistory } from "../src/control-api/operation-audit.ts";
+import { createConfigCli } from "../src/operations/host/setup.ts";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const AUDITED_MUTATION_COLLATOR = new Intl.Collator();

@@ -7,26 +7,21 @@ worker itself owns the lifecycle so a caller can start it in-process.
 */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import path from "node:path";
 
-import { isRecord, type QuotaAxiReport } from "@simulatorlife/autodev-core";
+import { isRecord } from "@simulatorlife/autodev-core";
 import { getDefaultRouterLifecycle } from "@simulatorlife/autodev-runtime/router/lifecycle";
 import { didLoadRouterState, persistRouterStateNow, scheduleRouterStatePersist } from "@simulatorlife/autodev-runtime/router/persistence";
 import { isEntryPoint } from "@simulatorlife/autodev-runtime/shared/entry-point";
 import { errorMessage } from "@simulatorlife/autodev-runtime/shared/error-message";
 import { writeErrorLine } from "@simulatorlife/autodev-runtime/shared/output";
-import { runCommand } from "@simulatorlife/autodev-runtime/shared/subprocess";
 
 import { readControlApiModelCatalog } from "../control-api/model-catalog.ts";
 import { readControlApiProviderCatalogSnapshot } from "../control-api/provider-catalog.ts";
 import { createProviderRoutingRpcHandler } from "../control-api/provider-routing-mutations.ts";
 import { didHandleControlApiRequest, getControlApiAvailability, warmupDefaultPlaytestingRepository } from "../control-api/request-handler.ts";
-import { claudeQuotaAxiEnvironment } from "../providers/claude-credential.ts";
 import { createProviderCliVersionService } from "../providers/cli-versions.ts";
 import { createProviderModelDiscoveryService } from "../providers/model-discovery.ts";
 import { didSettleWithin } from "../shared/bounded-wait.ts";
-import { findAgyBinary, findClaudeBinary } from "../shared/executables.ts";
-import { resolveRuntimePackageManifest } from "../shared/runtime-source-root.ts";
 import { operatorRecoveryRequestSchema } from "../shared/xacpx-recovery-contract.ts";
 import { resolveXacpxPublicSocketPath } from "../shared/xacpx-socket-path.ts";
 import { SHARED_XACPX_SESSION_MANAGER } from "../xacpx/http.ts";
@@ -37,7 +32,7 @@ import { handle, HOST, initializeWorkerSharedState, PORT, recordProviderSignIn }
 import { WORKER_EXECUTIONS_MESSAGE } from "./ingress.ts";
 import { closePlaytesting } from "./playtesting-shutdown.ts";
 import { isClientDisconnectError, ROUTER_INSTANCE_ID, transportErrorInfo } from "./proxy.ts";
-import { QUOTA_POLL, quotaAxiArguments } from "./quota-poll.ts";
+import { QUOTA_POLL, runQuotaAxiPollRead } from "./quota-poll.ts";
 import { ROUTING_POLICY } from "./routing-state.ts";
 import type { SharedRouterStateClient } from "./shared-state-ipc.ts";
 
@@ -199,78 +194,14 @@ export function startRouterServer(options: RouterWorkerOptions = {}): Server {
               providerIds: () => ROUTING_POLICY.providerIds()
           })
         : null;
-    const runtimePackageRoot = path.dirname(resolveRuntimePackageManifest(import.meta.dirname));
-    const runtimeBinDirectory = path.join(runtimePackageRoot, "node_modules", ".bin");
-    const quotaAxiExecutable = path.join(runtimeBinDirectory, "quota-axi");
     const refreshQuotaAxi = (): Promise<void> => {
         if (quotaAxiRefresh) return quotaAxiRefresh;
-        // quota-axi finds `agy` and `claude` on PATH; a launchd PATH names neither
-        // install, so the Runtime adds the directories of the very files its
-        // bridges run.
-        const cliDirectories = [findAgyBinary(process.env), findClaudeBinary(process.env)]
-            .filter((executable) => executable !== null)
-            .map((executable) => path.dirname(executable));
-        const refresh = new Promise<void>((resolve, reject) => {
-            // A provider whose vendor named a retry moment, or whose last read is
-            // younger than its read interval, is not asked on this tick; it keeps
-            // its entry meanwhile. The poll owns the read: it captures the
-            // credential each bound provider's evidence must be attributed to
-            // before the read runs.
-            // Snapshot the exact environment before binding the collector's
-            // credential. Re-resolving the token after this capture could bind
-            // the response to a different Keychain generation.
-            const collectorEnvironment = claudeQuotaAxiEnvironment({
-                ...process.env,
-                PATH: [runtimeBinDirectory, path.dirname(process.execPath), ...cliDirectories, process.env.PATH].filter(Boolean).join(path.delimiter)
-            });
-            const read = QUOTA_POLL.beginRead(Date.now(), collectorEnvironment);
-            if (read === null) {
-                // Every provider is waiting. Reading anyway is the request the vendors
-                // asked us not to make.
-                resolve();
-                return;
-            }
-            void (async () => {
-                // quota-axi returns 1 when every provider failed, but still emits its
-                // authoritative report. Preserve that report instead of interpreting
-                // the exit status as a replacement availability model.
-                const outcome = await runCommand(quotaAxiExecutable, quotaAxiArguments(read.plan), {
-                    cwd: runtimePackageRoot,
-                    env: collectorEnvironment,
-                    signal: quotaAxiAbort.signal
-                });
-                // A read the shutdown aborted is not a read that failed. The process is
-                // leaving, nobody would publish the report, and a failure line here
-                // would blame the vendor for the Router's own retirement.
-                if (outcome.status === null) {
-                    if (quotaAxiAbort.signal.aborted) {
-                        resolve();
-                        return;
-                    }
-                    throw new Error("quota-axi could not be read.");
-                }
-                if (outcome.status !== 0 && outcome.status !== 1) throw new Error(`quota-axi exited with status ${outcome.status}.`);
-                let report: QuotaAxiReport;
-                try {
-                    report = JSON.parse(outcome.stdout) as QuotaAxiReport;
-                } catch {
-                    // A parse error can quote unredacted audit output.
-                    throw new Error("quota-axi produced invalid JSON.");
-                }
-                read.accept(report, Date.now());
-                scheduleRouterStatePersist();
-            })()
-                .then(() => resolve())
-                .catch((error: unknown) => {
-                    // A read that failed leaves the poll without a report. Say so: the
-                    // Console shows no quota, and only this line says why.
-                    writeErrorLine(`AutoDev quota-axi read failed: ${errorMessage(error)}`);
-                    reject(error);
-                });
-        });
         quotaAxiRefresh = (async () => {
             try {
-                await refresh;
+                await runQuotaAxiPollRead(quotaAxiAbort.signal, scheduleRouterStatePersist);
+            } catch (error) {
+                writeErrorLine(`AutoDev quota-axi read failed: ${errorMessage(error)}`);
+                throw error;
             } finally {
                 quotaAxiRefresh = null;
             }

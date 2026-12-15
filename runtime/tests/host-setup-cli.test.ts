@@ -93,7 +93,7 @@ test("config compose creates, checks, and reports drift through the canonical co
     writeFileSync(mcpSource, '[mcp_servers.filesystem]\ncommand = "node"\nargs = ["filesystem-server.js"]\n', "utf8");
     writeFileSync(existingConfig, 'model_verbosity = "high"\n', "utf8");
     const rootRole = path.join(REPOSITORY_ROOT, ".rulesync", "subagents", "orchestrator.md");
-    const args = [
+    const arguments_ = [
         "compose",
         "--portable-source",
         portableSource,
@@ -108,17 +108,17 @@ test("config compose creates, checks, and reports drift through the canonical co
         "--json"
     ];
 
-    const composed = await serve(createConfigCli(), args);
+    const composed = await serve(createConfigCli(), arguments_);
     assert.equal(composed.exitCode, 0, composed.output);
     assert.equal(existsSync(output), true);
     assert.match(readFileSync(output, "utf8"), /owner = "autodev"/u);
     assert.match(readFileSync(output, "utf8"), /model_verbosity = "high"/u);
 
-    const checked = await serve(createConfigCli(), [...args.slice(0, -1), "--check", "--json"]);
+    const checked = await serve(createConfigCli(), [...arguments_.slice(0, -1), "--check", "--json"]);
     assert.equal(checked.exitCode, 0, checked.output);
 
     writeFileSync(output, "{}\n", "utf8");
-    const drifted = await serve(createConfigCli(), [...args.slice(0, -1), "--check", "--json"]);
+    const drifted = await serve(createConfigCli(), [...arguments_.slice(0, -1), "--check", "--json"]);
     assert.notEqual(drifted.exitCode, 0);
     assert.match(drifted.output, /drift/u);
 });
@@ -160,7 +160,7 @@ test("repository bootstrap check-only mode leaves a temporary repository unchang
 test("render contract writes and checks output through the canonical command", async () => {
     const root = temporaryRoot("autodev-host-contract-");
     const output = path.join(root, "execution-contract.json");
-    const renderArgs = [
+    const renderArguments = [
         "contract",
         "--output",
         output,
@@ -172,15 +172,15 @@ test("render contract writes and checks output through the canonical command", a
         path.join(REPOSITORY_ROOT, "config", "execution-contract.json")
     ];
 
-    const rendered = await serve(createRenderCli(), renderArgs);
+    const rendered = await serve(createRenderCli(), renderArguments);
     assert.equal(rendered.exitCode, 0, rendered.output);
     assert.ok(JSON.parse(readFileSync(output, "utf8")));
 
-    const checked = await serve(createRenderCli(), [...renderArgs, "--check"]);
+    const checked = await serve(createRenderCli(), [...renderArguments, "--check"]);
     assert.equal(checked.exitCode, 0, checked.output);
 
     writeFileSync(output, "{}\n", "utf8");
-    const drifted = await serve(createRenderCli(), [...renderArgs, "--check"]);
+    const drifted = await serve(createRenderCli(), [...renderArguments, "--check"]);
     assert.notEqual(drifted.exitCode, 0);
 });
 

@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { USAGE_API_SCHEMA } from "@simulatorlife/autodev-core";
-import type { UsageWorkspaceRequestSource } from "../src/features/usage/usage-contract.ts";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import type { UsageWorkspaceRequestSource } from "../src/features/usage/usage-contract.ts";
 import { type WorkspaceRequestLookup, workspaceRequestLookup, workspaceRequestValue } from "../src/features/workspaces/workspace-usage.ts";
 import { WorkspaceDetailView } from "../src/features/workspaces/WorkspaceDetailView.ts";
 import { workspaceRequestReadings } from "../src/features/workspaces/WorkspaceRequestTelemetry.ts";

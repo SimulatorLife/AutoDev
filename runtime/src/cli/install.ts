@@ -1,4 +1,4 @@
-import { runInstallCheck, runInstallCommand, type InstallCommandOptions } from "@simulatorlife/autodev-runtime/platform";
+import { type InstallCommandOptions,runInstallCheck, runInstallCommand } from "@simulatorlife/autodev-runtime/platform";
 
 /**
 The install effects used by the canonical Incur command. Tests inject these

@@ -84,8 +84,13 @@ async function call(root: string, actor: string, body: Record<string, unknown>) 
     return { status: response.statusCode, data: envelope.data, error: envelope.error };
 }
 
+function createTemporaryRoot(prefix: string): string {
+    const directory = mkdtempSync(path.join(tmpdir(), prefix));
+    return realpathSync(directory);
+}
+
 test("workspace script approval returns the same operation result through CLI, MCP and authenticated HTTP", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-command-scripts-parity-")));
+    const root = createTemporaryRoot("autodev-command-scripts-parity-");
     const checkout = path.join(root, "checkout");
     mkdirSync(checkout);
     writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ scripts: { build: "tsc" } }));
@@ -157,7 +162,7 @@ test("workspace script approval returns the same operation result through CLI, M
 });
 
 test("workspace script approval operation is operator-only, replaces the declared set, and revokes idempotently", async () => {
-    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "autodev-command-scripts-operation-")));
+    const root = createTemporaryRoot("autodev-command-scripts-operation-");
     const checkout = path.join(root, "checkout");
     mkdirSync(checkout);
     writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ scripts: { build: "tsc", lint: "eslint ." } }));

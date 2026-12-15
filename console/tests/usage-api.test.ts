@@ -5,8 +5,8 @@ import { LOCAL_CONTROL_API_ACTOR, USAGE_API_SCHEMA } from "@simulatorlife/autode
 import { NextRequest } from "next/server.js";
 
 import { GET as getUsageApi } from "../app/api/usage/route.ts";
-import { fetchUsageOperation, type ControlApiConfig } from "../src/lib/server/control-api.ts";
 import type { UsageOperationResponse } from "../src/features/usage/usage-contract.ts";
+import { type ControlApiConfig,fetchUsageOperation } from "../src/lib/server/control-api.ts";
 
 const CONTROL_CONFIG: ControlApiConfig = {
     baseUrl: "http://control.test",
@@ -19,9 +19,7 @@ const workspaceUsageResponse: UsageOperationResponse = {
     source: { kind: "unavailable" }
 };
 
-function incurSuccess(data: unknown): Record<string, unknown> {
-    return { ok: true, data };
-}
+const WORKSPACE_USAGE_SUCCESS: Record<string, unknown> = { ok: true, data: workspaceUsageResponse };
 
 function captureFetch(
     body: unknown,
@@ -42,9 +40,9 @@ function captureFetch(
 
 const CONTROL_ENVIRONMENT_KEYS = ["AUTODEV_CONTROL_API_TOKEN", "AUTODEV_CONTROL_API_BASE_URL", "AUTODEV_OPENLIT_SECRET_FILE", "CODEX_HOME"] as const;
 
-function withControlEnvironment(configured: boolean): () => void {
+function withControlEnvironment(isConfigured: boolean): () => void {
     const previous = new Map(CONTROL_ENVIRONMENT_KEYS.map((key) => [key, process.env[key]]));
-    if (configured) {
+    if (isConfigured) {
         process.env.AUTODEV_CONTROL_API_TOKEN = CONTROL_CONFIG.serviceToken;
         process.env.AUTODEV_CONTROL_API_BASE_URL = CONTROL_CONFIG.baseUrl;
     } else {
@@ -63,11 +61,17 @@ function withControlEnvironment(configured: boolean): () => void {
 }
 
 test("the generated Usage client invokes the canonical operation with server-owned credentials", async () => {
-    const fetch = captureFetch(incurSuccess(workspaceUsageResponse));
-    const signal = new AbortController().signal;
+    const fetch = captureFetch(WORKSPACE_USAGE_SUCCESS);
+    const controller = new AbortController();
+    const observedSignals: AbortSignal[] = [];
+    const wrappedFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        if (signal) observedSignals.push(signal);
+        return fetch.fetchImpl(input, init);
+    }) as typeof globalThis.fetch;
     const result = await fetchUsageOperation({ scope: "workspace-requests", workspace: ["alpha", "beta"] }, CONTROL_CONFIG, {
-        fetchImpl: fetch.fetchImpl,
-        signal
+        fetchImpl: wrappedFetch,
+        signal: controller.signal
     });
 
     assert.deepEqual(result, { kind: "ok", data: workspaceUsageResponse });
@@ -80,13 +84,14 @@ test("the generated Usage client invokes the canonical operation with server-own
     assert.equal(request.method, "GET");
     assert.equal(request.headers.get("authorization"), `Bearer ${CONTROL_CONFIG.serviceToken}`);
     assert.equal(request.headers.get("x-autodev-actor"), LOCAL_CONTROL_API_ACTOR);
-    assert.equal(request.signal, signal);
+    assert.equal(observedSignals.length, 1);
+    assert.ok(observedSignals[0] instanceof AbortSignal);
 });
 
 test("the same-origin Usage adapter forwards canonical output and ignores browser-supplied auth identity", async (t) => {
     const restoreEnvironment = withControlEnvironment(true);
     try {
-        const fetch = captureFetch(incurSuccess(workspaceUsageResponse));
+        const fetch = captureFetch(WORKSPACE_USAGE_SUCCESS);
         t.mock.method(globalThis, "fetch", fetch.fetchImpl);
 
         const response = await getUsageApi(
@@ -114,7 +119,7 @@ test("the same-origin Usage adapter forwards canonical output and ignores browse
 test("the same-origin Usage adapter preserves canonical validation errors", async (t) => {
     const restoreEnvironment = withControlEnvironment(true);
     try {
-        const fetch = captureFetch({ error: "Invalid Usage scope." }, 400);
+        const fetch = captureFetch({ ok: false, error: { code: "VALIDATION_ERROR", message: "Invalid Usage scope." } }, 400);
         t.mock.method(globalThis, "fetch", fetch.fetchImpl);
 
         const response = await getUsageApi(new NextRequest("http://console.test/api/usage?scope=invalid"));

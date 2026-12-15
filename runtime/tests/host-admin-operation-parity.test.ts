@@ -1,22 +1,25 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import path from "node:path";
+import nodePath from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CONTROL_API_OPERATIONS_PATH, LOCAL_CONTROL_API_ACTOR } from "@simulatorlife/autodev-core";
-import { Cli, Mcp, Openapi, Schema, z } from "incur";
+import { Cli, Mcp, Openapi, Schema, type z } from "incur";
 
 import { createAutoDevelopmentRootCli } from "../src/cli/root.ts";
-import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { getOperationHistory, resetOperationHistoryForTests } from "../src/control-api/operation-audit.ts";
+import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { createAutoDevelopmentControlCli } from "../src/operations/control-api.ts";
 import { createHostAdminOperationsCli } from "../src/operations/host/index.ts";
 import { AUTO_DEVELOPMENT_OPERATION_POLICY_METADATA } from "../src/operations/policy-metadata.ts";
 import { coordinatorJournalDirectory } from "../src/router/xacpx-journal.ts";
-import { makeRequest, responseBody, responseRecorder, errorCode } from "./support/control-api-harness.ts";
+import { compareStrings } from "../src/shared/sorting.ts";
+import { errorCode, makeRequest, responseBody, responseRecorder } from "./support/control-api-harness.ts";
+
+const SCHEMA_KEY_COLLATOR = new Intl.Collator("en");
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const SERVICE_TOKEN = "h".repeat(64);
@@ -100,7 +103,7 @@ function hostToolNames(cli: Cli.Cli): string[] {
     return Mcp.collectTools(commands, [])
         .filter((tool) => hostEntries.has(tool.command as Record<string, unknown>))
         .map((tool) => tool.name)
-        .toSorted();
+        .toSorted(compareStrings);
 }
 
 function httpInventory(paths: Record<string, unknown>, prefix: string): string[] {
@@ -112,7 +115,7 @@ function httpInventory(paths: Record<string, unknown>, prefix: string): string[]
                 .filter((method) => HTTP_METHODS.has(method))
                 .map((method) => `${method.toUpperCase()} ${path}`);
         })
-        .toSorted();
+        .toSorted(compareStrings);
 }
 
 const SCHEMA_METADATA_KEYS = new Set(["$schema", "$defs", "definitions"]);
@@ -120,7 +123,7 @@ const SCHEMA_METADATA_KEYS = new Set(["$schema", "$defs", "definitions"]);
 function canonicalInputContract(entry: Record<string, unknown>): Record<string, unknown> {
     const properties: Record<string, unknown> = {};
     const required = new Set<string>();
-    let strict = false;
+    let isStrict = false;
     for (const input of [entry.args, entry.options]) {
         if (input === undefined) continue;
         const schema = Schema.toJsonSchema(input as z.ZodType, { io: "input" }) as Record<string, unknown>;
@@ -130,13 +133,13 @@ function canonicalInputContract(entry: Record<string, unknown>): Record<string, 
         if (Array.isArray(schema.required)) {
             for (const name of schema.required) if (typeof name === "string") required.add(name);
         }
-        strict ||= schema.additionalProperties === false;
+        isStrict ||= schema.additionalProperties === false;
     }
     return {
         type: "object",
         properties,
-        ...(required.size > 0 && { required: [...required].sort() }),
-        ...(strict && { additionalProperties: false })
+        ...(required.size > 0 && { required: [...required].sort(compareStrings) }),
+        ...(isStrict && { additionalProperties: false })
     };
 }
 
@@ -145,12 +148,12 @@ function comparableJsonSchema(value: unknown): unknown {
     if (!value || typeof value !== "object") return value;
     const entries = Object.entries(value as Record<string, unknown>)
         .filter(([key]) => !SCHEMA_METADATA_KEYS.has(key))
-        .sort(([left], [right]) => left.localeCompare(right));
+        .sort(([left], [right]) => SCHEMA_KEY_COLLATOR.compare(left, right));
     return Object.fromEntries(
         entries.map(([key, nested]) => [
             key,
             key === "required" && Array.isArray(nested)
-                ? [...nested].toSorted((left, right) => String(left).localeCompare(String(right)))
+                ? [...nested].toSorted((left, right) => SCHEMA_KEY_COLLATOR.compare(String(left), String(right)))
                 : comparableJsonSchema(nested)
         ])
     );
@@ -199,6 +202,91 @@ function schemaRequired(schema: unknown): Set<string> {
     return new Set(Array.isArray(required) ? required.filter((name): name is string => typeof name === "string") : []);
 }
 
+interface OpenApiCommandSchemaContext {
+    readonly commandPath: string;
+    readonly entry: Record<string, unknown>;
+    readonly argumentsProperties: Record<string, unknown>;
+    readonly optionsSchema: Record<string, unknown> | undefined;
+    readonly optionsProperties: Record<string, unknown>;
+    readonly requiredOptions: Set<string>;
+}
+
+function assertOperationInputParity(
+    operation: Record<string, unknown>,
+    method: string,
+    apiPath: string,
+    context: OpenApiCommandSchemaContext,
+    discoveredArguments: Set<string>
+): void {
+    const { commandPath, entry, argumentsProperties, optionsSchema, optionsProperties, requiredOptions } = context;
+    assert.equal(operation.summary, entry.description, `host command ${commandPath} supplies the HTTP description`);
+
+    const parameters = Array.isArray(operation.parameters)
+        ? operation.parameters.filter((parameter): parameter is Record<string, unknown> => Boolean(parameter) && typeof parameter === "object")
+        : [];
+    const pathParameters = parameters.filter((parameter) => parameter.in === "path");
+    const queryParameters = parameters.filter((parameter) => parameter.in === "query");
+    const pathNames = Array.from(apiPath.matchAll(/\{([^}]+)\}/g), (match) => match[1]!);
+    assert.deepEqual(
+        pathParameters.map((parameter) => parameter.name),
+        pathNames,
+        `host command ${commandPath} path arguments match its OpenAPI route`
+    );
+    for (const parameter of pathParameters) {
+        const name = parameter.name;
+        assert.ok(typeof name === "string", `host command ${commandPath} exposes a named path parameter`);
+        assert.ok(Object.hasOwn(argumentsProperties, name), `host command ${commandPath} defines path argument ${name}`);
+        assert.equal(parameter.required, true, `host command ${commandPath} marks path argument ${name} required`);
+        assert.deepEqual(
+            comparableJsonSchema(parameter.schema),
+            comparableJsonSchema(argumentsProperties[name]),
+            `host command ${commandPath} preserves the Zod schema and default for path argument ${name}`
+        );
+        discoveredArguments.add(name);
+    }
+
+    const requestBody =
+        operation.requestBody && typeof operation.requestBody === "object" ? (operation.requestBody as Record<string, unknown>) : undefined;
+
+    if (method === "get" || method === "delete") {
+        assert.equal(requestBody, undefined, `host command ${commandPath} exposes read options as query parameters`);
+        assert.deepEqual(
+            queryParameters.map((parameter) => String(parameter.name)).toSorted(compareStrings),
+            Object.keys(optionsProperties).toSorted(compareStrings),
+            `host command ${commandPath} exposes every option as a query parameter`
+        );
+        for (const parameter of queryParameters) {
+            const name = parameter.name as string;
+            assert.equal(Boolean(parameter.required), requiredOptions.has(name), `host command ${commandPath} preserves required option ${name}`);
+            assert.deepEqual(
+                comparableJsonSchema(parameter.schema),
+                comparableJsonSchema(optionsProperties[name]),
+                `host command ${commandPath} preserves the Zod schema and default for query option ${name}`
+            );
+        }
+        return;
+    }
+
+    const bodyContent =
+        requestBody?.content && typeof requestBody.content === "object"
+            ? (requestBody.content as Record<string, unknown>)["application/json"]
+            : undefined;
+    const bodySchema =
+        bodyContent && typeof bodyContent === "object" && "schema" in bodyContent ? (bodyContent as Record<string, unknown>).schema : undefined;
+
+    assert.equal(queryParameters.length, 0, `host command ${commandPath} exposes write options in the request body`);
+    if (optionsSchema === undefined) {
+        assert.equal(bodySchema, undefined, `host command ${commandPath} has no request body without an options schema`);
+        return;
+    }
+    assert.deepEqual(
+        comparableJsonSchema(bodySchema),
+        comparableJsonSchema(optionsSchema),
+        `host command ${commandPath} preserves its complete Zod request body schema and defaults`
+    );
+    assert.equal(requestBody?.required, requiredOptions.size > 0, `host command ${commandPath} preserves request body requiredness`);
+}
+
 function assertOpenApiInputParity(
     entries: ReadonlyArray<{ readonly path: string; readonly entry: Record<string, unknown> }>,
     paths: Record<string, unknown>
@@ -219,104 +307,45 @@ function assertOpenApiInputParity(
         });
         assert.ok(operations.length > 0, `host command ${path} has an OpenAPI operation`);
 
-        const argsSchema =
+        const argumentsSchema =
             entry.args === undefined ? undefined : (Schema.toJsonSchema(entry.args as z.ZodType, { io: "input" }) as Record<string, unknown>);
         const optionsSchema =
             entry.options === undefined ? undefined : (Schema.toJsonSchema(entry.options as z.ZodType, { io: "input" }) as Record<string, unknown>);
-        const argsProperties = schemaProperties(argsSchema);
+        const argumentsProperties = schemaProperties(argumentsSchema);
         const optionsProperties = schemaProperties(optionsSchema);
-        const requiredArgs = schemaRequired(argsSchema);
+        const requiredArguments = schemaRequired(argumentsSchema);
         const requiredOptions = schemaRequired(optionsSchema);
-        const discoveredArgs = new Set<string>();
+        const discoveredArguments = new Set<string>();
+        const context: OpenApiCommandSchemaContext = {
+            commandPath: path,
+            entry,
+            argumentsProperties,
+            optionsSchema,
+            optionsProperties,
+            requiredOptions
+        };
 
         for (const { apiPath, method, operation } of operations) {
             const key = `${method.toUpperCase()} ${apiPath}`;
             assert.equal(matchedOperations.has(key), false, `only one host CLI command owns OpenAPI operation ${key}`);
             matchedOperations.add(key);
-            assert.equal(operation.summary, entry.description, `host command ${path} supplies the HTTP description`);
-
-            const parameters = Array.isArray(operation.parameters)
-                ? operation.parameters.filter(
-                      (parameter): parameter is Record<string, unknown> => Boolean(parameter) && typeof parameter === "object"
-                  )
-                : [];
-            const pathParameters = parameters.filter((parameter) => parameter.in === "path");
-            const queryParameters = parameters.filter((parameter) => parameter.in === "query");
-            const pathNames = [...apiPath.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]!);
-            assert.deepEqual(
-                pathParameters.map((parameter) => parameter.name),
-                pathNames,
-                `host command ${path} path arguments match its OpenAPI route`
-            );
-            for (const parameter of pathParameters) {
-                const name = parameter.name;
-                assert.ok(typeof name === "string", `host command ${path} exposes a named path parameter`);
-                assert.ok(Object.hasOwn(argsProperties, name), `host command ${path} defines path argument ${name}`);
-                assert.equal(parameter.required, true, `host command ${path} marks path argument ${name} required`);
-                assert.deepEqual(
-                    comparableJsonSchema(parameter.schema),
-                    comparableJsonSchema(argsProperties[name]),
-                    `host command ${path} preserves the Zod schema and default for path argument ${name}`
-                );
-                discoveredArgs.add(name);
-            }
-
-            const requestBody =
-                operation.requestBody && typeof operation.requestBody === "object" ? (operation.requestBody as Record<string, unknown>) : undefined;
-            const bodyContent =
-                requestBody?.content && typeof requestBody.content === "object"
-                    ? (requestBody.content as Record<string, unknown>)["application/json"]
-                    : undefined;
-            const bodySchema =
-                bodyContent && typeof bodyContent === "object" && "schema" in bodyContent
-                    ? (bodyContent as Record<string, unknown>).schema
-                    : undefined;
-
-            if (method === "get" || method === "delete") {
-                assert.equal(requestBody, undefined, `host command ${path} exposes read options as query parameters`);
-                assert.deepEqual(
-                    queryParameters.map((parameter) => parameter.name).toSorted(),
-                    Object.keys(optionsProperties).toSorted(),
-                    `host command ${path} exposes every option as a query parameter`
-                );
-                for (const parameter of queryParameters) {
-                    const name = parameter.name as string;
-                    assert.equal(Boolean(parameter.required), requiredOptions.has(name), `host command ${path} preserves required option ${name}`);
-                    assert.deepEqual(
-                        comparableJsonSchema(parameter.schema),
-                        comparableJsonSchema(optionsProperties[name]),
-                        `host command ${path} preserves the Zod schema and default for query option ${name}`
-                    );
-                }
-            } else {
-                assert.equal(queryParameters.length, 0, `host command ${path} exposes write options in the request body`);
-                if (optionsSchema === undefined) {
-                    assert.equal(bodySchema, undefined, `host command ${path} has no request body without an options schema`);
-                } else {
-                    assert.deepEqual(
-                        comparableJsonSchema(bodySchema),
-                        comparableJsonSchema(optionsSchema),
-                        `host command ${path} preserves its complete Zod request body schema and defaults`
-                    );
-                    assert.equal(requestBody?.required, requiredOptions.size > 0, `host command ${path} preserves request body requiredness`);
-                }
-            }
+            assertOperationInputParity(operation, method, apiPath, context, discoveredArguments);
         }
 
         assert.deepEqual(
-            [...discoveredArgs].toSorted(),
-            Object.keys(argsProperties).toSorted(),
+            [...discoveredArguments].toSorted(compareStrings),
+            Object.keys(argumentsProperties).toSorted(compareStrings),
             `host command ${path} exposes every positional argument through its OpenAPI route variants`
         );
         assert.equal(
-            [...requiredArgs].every((name) => discoveredArgs.has(name)),
+            [...requiredArguments].every((name) => discoveredArguments.has(name)),
             true,
             `host command ${path} exposes every required positional argument`
         );
     }
 
     assert.deepEqual(
-        [...matchedOperations].toSorted(),
+        [...matchedOperations].toSorted(compareStrings),
         httpInventory(paths, "/"),
         "the OpenAPI HTTP inventory maps every operation to exactly one canonical host CLI definition"
     );
@@ -340,7 +369,9 @@ async function controlRequest(actor: string, method: string, url: string, body?:
         "mcp-protocol-version": MCP_PROTOCOL_VERSION
     });
     const response = responseRecorder();
-    await didHandleControlApiRequest(request, response, url.split("?")[0]!, { repositoryRoot: REPOSITORY_ROOT });
+    const queryIndex = url.indexOf("?");
+    const pathname = queryIndex === -1 ? url : url.slice(0, queryIndex);
+    await didHandleControlApiRequest(request, response, pathname, { repositoryRoot: REPOSITORY_ROOT });
     return response;
 }
 
@@ -380,16 +411,16 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
         const checkoutRoot = properties.checkoutRoot as Record<string, unknown> | undefined;
         assert.equal(checkoutRoot?.default, ".", `host operation ${path} has a portable current-directory default`);
     }
-    const hostCliPaths = hostEntries.map(({ path }) => path).sort();
+    const hostCliPaths = hostEntries.map(({ path }) => path).sort(compareStrings);
     const rootCliPaths = commandEntries(rootCommands(createAutoDevelopmentRootCli(process.env, REPOSITORY_ROOT)))
         .map(({ path }) => path)
-        .sort();
+        .sort(compareStrings);
     const serviceCliPaths = commandEntries(rootCommands(createAutoDevelopmentCli({ environment: process.env })))
         .map(({ path }) => `operations ${path}`)
-        .sort();
+        .sort(compareStrings);
     assert.deepEqual(
         rootCliPaths,
-        [...hostCliPaths, ...serviceCliPaths].sort(),
+        [...hostCliPaths, ...serviceCliPaths].sort(compareStrings),
         "the executable CLI exposes the service and host Incur inventories exactly once"
     );
 
@@ -407,10 +438,10 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
     const controlPaths = (Openapi.fromCli(controlCli).paths ?? {}) as Record<string, unknown>;
     const prefixedStandalonePaths = Object.keys(standalonePaths)
         .map((path) => `/host${path === "/" ? "" : path}`)
-        .toSorted();
+        .toSorted(compareStrings);
     const mountedPaths = Object.keys(controlPaths)
         .filter((path) => path.startsWith("/host/"))
-        .toSorted();
+        .toSorted(compareStrings);
     assert.deepEqual(mountedPaths, prefixedStandalonePaths, "the Control API mounts every canonical host operation once");
     assert.deepEqual(
         httpInventory(standalonePaths, "/"),
@@ -431,7 +462,7 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
             assert.ok(tool, `host operation ${path} has one canonical MCP tool name`);
             return tool.name;
         })
-        .toSorted();
+        .toSorted(compareStrings);
     assert.equal(new Set(expectedHostToolNames).size, visibleHostEntries.length, "every host operation has a distinct MCP tool name");
     assert.deepEqual(expectedHostToolNames, visibleHostTools, "the host MCP inventory is generated from every canonical host command");
     assert.equal(visibleHostTools.length, hostEntries.length, "every canonical host operation is a host-admin MCP tool");
@@ -556,7 +587,7 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
                 mcpTools
                     .map((tool) => tool.name)
                     .filter((name) => name.startsWith("host_"))
-                    .toSorted(),
+                    .toSorted(compareStrings),
                 expectedHostToolNames,
                 "the host-admin MCP transport exposes the complete canonical host operation inventory exactly once"
             );
@@ -665,7 +696,7 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
 });
 
 test("default host reads execute through CLI, host-admin HTTP, and MCP in an isolated Codex home", async () => {
-    const isolatedCodexHome = mkdtempSync(path.join(tmpdir(), "autodev-host-admin-read-parity-"));
+    const isolatedCodexHome = mkdtempSync(nodePath.join(tmpdir(), "autodev-host-admin-read-parity-"));
     const previousCodexHome = process.env.CODEX_HOME;
     process.env.CODEX_HOME = isolatedCodexHome;
 
@@ -726,10 +757,10 @@ test("default host reads execute through CLI, host-admin HTTP, and MCP in an iso
 });
 
 test("host-admin path discovery executes one canonical handler through CLI, HTTP, and MCP", async () => {
-    const scanRoot = mkdtempSync(path.join(tmpdir(), "autodev-host-admin-discovery-"));
-    const checkoutRoot = path.join(scanRoot, "fixture-workspace");
+    const scanRoot = mkdtempSync(nodePath.join(tmpdir(), "autodev-host-admin-discovery-"));
+    const checkoutRoot = nodePath.join(scanRoot, "fixture-workspace");
     mkdirSync(checkoutRoot);
-    writeFileSync(path.join(checkoutRoot, "package.json"), JSON.stringify({ name: "host-admin-parity-fixture" }));
+    writeFileSync(nodePath.join(checkoutRoot, "package.json"), JSON.stringify({ name: "host-admin-parity-fixture" }));
 
     try {
         const cliData = await runRootOperation(["workspaces", "discover", "--root", scanRoot]);

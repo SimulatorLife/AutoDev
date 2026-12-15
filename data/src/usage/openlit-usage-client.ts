@@ -236,7 +236,7 @@ export interface OpenLITUsageRequestOptions {
 }
 
 function abortError(signal?: AbortSignal): unknown {
-    return signal?.reason ?? Object.assign(new Error("The Usage read was cancelled."), { name: "AbortError" });
+    return signal?.reason ?? new DOMException("The Usage read was cancelled.", "AbortError");
 }
 
 export type OpenLITUsageResult =
@@ -305,7 +305,7 @@ export class OpenLITUsageClient {
         const controller = new AbortController();
         const callerSignal = options?.signal;
         const abortFromCaller = (): void => {
-            controller.abort(callerSignal?.reason ?? Object.assign(new Error("The Usage read was cancelled."), { name: "AbortError" }));
+            controller.abort(abortError(callerSignal));
         };
         if (callerSignal?.aborted) {
             abortFromCaller();

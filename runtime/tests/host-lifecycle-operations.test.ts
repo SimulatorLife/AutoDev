@@ -8,9 +8,9 @@ import type { InstallCommandBackend } from "../src/cli/install.ts";
 import type { LeaseCommandBackend } from "../src/cli/lease.ts";
 import type { RouterCommandBackend } from "../src/cli/router.ts";
 import type { XacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
+import { createInstallCli, createLeaseCli, createRouterCli, createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 import { installCommandOptionsSchema } from "../src/platform/install-command.ts";
 import { operatorRecoveryInspectInputSchema } from "../src/shared/xacpx-recovery-contract.ts";
-import { createInstallCli, createLeaseCli, createRouterCli, createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 
 type ServeableCli = Pick<ReturnType<typeof createRouterCli>, "serve">;
 

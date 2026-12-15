@@ -21799,7 +21799,10 @@ export interface operations {
                     | "active-sessions-refresh"
                     | "workspace-requests"
                     | "provider-usage"
-                    | "tool-usage";
+                    | "tool-usage"
+                    | "session-spans"
+                    | "goal-usage"
+                    | "trace-detail";
                 range?: "24H" | "7D" | "1M" | "3M" | "CUSTOM" | "ACTIVE_SESSIONS";
                 workspace?: string[];
                 provider?: string[];
@@ -21809,6 +21812,12 @@ export interface operations {
                 startDate?: string;
                 endDate?: string;
                 waitForResult?: boolean;
+                sessionId?: string;
+                goalId?: string;
+                spanId?: string;
+                limit?: number;
+                offset?: number;
+                sortDirection?: "desc" | "asc";
             };
             header?: never;
             path?: never;
@@ -22358,6 +22367,300 @@ export interface operations {
                                                   }[]
                                                 | null;
                                             errorsPartial: boolean;
+                                        };
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "session-spans";
+                                  sessionId: string;
+                                  result:
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "not-configured";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "invalid-session-id";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "invalid-response";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unavailable";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unauthorized";
+                                            status: number;
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "http-error";
+                                            status: number;
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "ok";
+                                            data: {
+                                                total: number | null;
+                                                limit: number;
+                                                offset: number;
+                                                /**
+                                    @enum {string}
+                                    */
+                                                sortDirection: "desc" | "asc";
+                                                hasMore: boolean;
+                                                partial: boolean;
+                                                estimatedCostUsd: number | null;
+                                                readonly spans: {
+                                                    spanId: string;
+                                                    traceId: string;
+                                                    parentSpanId: string | null;
+                                                    operationName: string;
+                                                    toolName?: string;
+                                                    goalId?: string;
+                                                    timestamp: string;
+                                                    durationNs: number;
+                                                    /**
+                                        @enum {string}
+                                        */
+                                                    statusCode: "OK" | "ERROR" | "UNSET" | "UNKNOWN";
+                                                    provider: string | null;
+                                                    conversationId: string | null;
+                                                    requestedModel: string | null;
+                                                    role: string | null;
+                                                    workspace: string | null;
+                                                    inputTokens: number | null;
+                                                    outputTokens: number | null;
+                                                    cacheReadInputTokens: number | null;
+                                                    costUsd: number | null;
+                                                    compactionProvider: string | null;
+                                                    hopRoute: string | null;
+                                                    hopFrom: string | null;
+                                                    hopTo: string | null;
+                                                    hopReason: string | null;
+                                                }[];
+                                                toolCalls:
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "unavailable";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "observed";
+                                                          partial: boolean;
+                                                          readonly rows: {
+                                                              server: string | null;
+                                                              tool: string;
+                                                              calls: number;
+                                                              errors: number;
+                                                          }[];
+                                                      };
+                                                skillReads:
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "unavailable";
+                                                      }
+                                                    | {
+                                                          /**
+                                        @constant
+                                        */
+                                                          status: "observed";
+                                                          partial: boolean;
+                                                          readonly rows: {
+                                                              skill: string;
+                                                              reads: number;
+                                                              errors: number;
+                                                          }[];
+                                                      };
+                                            };
+                                        };
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "goal-usage";
+                                  goalId: string;
+                                  sessionId?: string;
+                                  result:
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "not-configured";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "invalid-goal-id";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "invalid-session-id";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "invalid-response";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unavailable";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unauthorized";
+                                            status: number;
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "http-error";
+                                            status: number;
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "ok";
+                                            data:
+                                                | {
+                                                      /**
+                                    @constant
+                                    */
+                                                      status: "unavailable";
+                                                  }
+                                                | {
+                                                      /**
+                                    @constant
+                                    */
+                                                      status: "observed";
+                                                      partial: boolean;
+                                                      calls: number;
+                                                      diagnosticCalls: number;
+                                                      operationCalls: number;
+                                                      unclassifiedCalls: number;
+                                                      errors: number;
+                                                  };
+                                        };
+                              }
+                            | {
+                                  /**
+                            @constant
+                            */
+                                  schema: "autodev-console-usage-v2";
+                                  /**
+                            @constant
+                            */
+                                  scope: "trace-detail";
+                                  spanId: string;
+                                  result:
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "not-configured";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "invalid-span-id";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "not-found";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unreachable";
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "unauthorized";
+                                            status: number;
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "http-error";
+                                            status: number;
+                                        }
+                                      | {
+                                            /**
+                                @constant
+                                */
+                                            kind: "ok";
+                                            data: {
+                                                /**
+                                    @constant
+                                    */
+                                                schema: "autodev-openlit-trace-detail-v1";
+                                                traceId: string;
+                                                selectedSpanId: string;
+                                                readonly spans: {
+                                                    spanId: string;
+                                                    parentSpanId: string | null;
+                                                    spanName: string;
+                                                    serviceName: string;
+                                                    timestamp: string;
+                                                    durationNs: number;
+                                                    /**
+                                        @enum {string}
+                                        */
+                                                    statusCode: "OK" | "ERROR" | "UNSET" | "UNKNOWN";
+                                                }[];
+                                                partial: boolean;
+                                            };
                                         };
                               };
                         meta: {

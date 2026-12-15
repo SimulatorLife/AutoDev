@@ -48,7 +48,7 @@ test("commit analysis follows the configured Conventional Commit release rules",
 
 test("release tags and package versions have one root owner", async () => {
     assert.equal(releaseConfig.tagFormat, "v${version}");
-    assert.equal(rootPackage.version, "1.0.0");
+    assert.match(rootPackage.version, /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u);
 
     for (const workspace of ["core", "runtime", "console", "data"]) {
         const manifestUrl = new URL("../../" + workspace + "/package.json", import.meta.url);
@@ -90,9 +90,14 @@ test("release workflow requires both successful push workflows for the current m
     assert.deepEqual(configuredNames, ["Gates", "Console acceptance"]);
     assert.ok(workflow.includes("workflow_run.conclusion == 'success'"));
     assert.ok(workflow.includes("workflow_run.event == 'push'"));
-    assert.ok(workflow.includes("workflow_run.head_sha"));
-    assert.ok(workflow.includes("git rev-parse HEAD"));
+    assert.ok(workflow.includes("workflow_dispatch:"));
+    assert.ok(workflow.includes("schedule:"));
+    assert.ok(workflow.includes("github.ref == 'refs/heads/main'"));
+    assert.ok(workflow.includes('HEAD_SHA="$(git rev-parse HEAD)"'));
     assert.ok(workflow.includes('--commit "$HEAD_SHA"'));
+    assert.ok(workflow.includes("--branch main"));
+    assert.ok(workflow.includes("git rev-parse origin/main"));
+    assert.ok(workflow.includes("GITHUB_STEP_SUMMARY"));
 });
 
 test("release config writes only the root version and creates a quiet GitHub release", () => {

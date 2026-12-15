@@ -38,7 +38,7 @@ artifact store; they are routed through a separate, consent-owned path
 per the measurement contract.
 */
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
     chmodSync,
     existsSync,
@@ -59,6 +59,8 @@ import path from "node:path";
 import { isRecord, type PlaytestArtifactReference, SHA256_PATTERN } from "@simulatorlife/autodev-core";
 import { isPathWithin } from "@simulatorlife/autodev-data/files";
 import { z } from "zod";
+
+import { sha256Hex } from "../shared/secure-digest.ts";
 
 function encodeWindowEntries(
     entries: readonly unknown[],
@@ -212,13 +214,6 @@ const NON_ALPHANUMERIC_PATTERN = /[^A-Za-z0-9]/gu;
 const MEDIA_TYPE_TOKEN_PATTERN = /^[A-Za-z0-9!#$&^_.+-]+$/u;
 const MAX_ARTIFACT_REFERENCE_FILES_TO_SCAN = 100_000;
 const ARTIFACT_ID_COLLATOR = new Intl.Collator("en");
-
-/**
-Pure helper: bounded SHA-256 over a byte buffer.
-*/
-function sha256Hex(bytes: Uint8Array): string {
-    return createHash("sha256").update(bytes).digest("hex");
-}
 
 /**
 Returns the default root directory for playtesting artifacts under CODEX_HOME.

@@ -1,4 +1,6 @@
-/** Local operator recovery through the journal or private ingress socket. */
+/**
+Local operator recovery through the journal or private ingress socket.
+*/
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -14,8 +16,8 @@ import {
     listCoordinatorJournalSummaries,
     reconcileCoordinatorJournal
 } from "../router/xacpx-journal.ts";
-import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 import { requestLiveXacpxRecovery } from "../shared/router-ingress-client.ts";
+import { operatorRecoveryRequestSchema, type XacpxOperatorRecoveryRequest } from "../shared/xacpx-recovery-contract.ts";
 
 export type XacpxRecoveryTarget = {
     readonly coordinatorSession: string;
@@ -34,7 +36,7 @@ The recovery effects used by the canonical Incur command definitions. A
 caller may inject the journal root and live owner request for isolated tests.
 */
 export interface XacpxRecoveryCommandBackend {
-    list(dirtyOnly: boolean): readonly unknown[];
+    list(isDirtyOnly: boolean): readonly unknown[];
     inspect(target: XacpxRecoveryTarget, mode: XacpxRecoveryMode): Promise<unknown>;
     reconcile(target: XacpxRecoveryReconciliation, mode: XacpxRecoveryMode): Promise<string>;
 }
@@ -85,33 +87,37 @@ export function createXacpxRecoveryCommandBackend(
     };
 
     return {
-        list: (dirtyOnly) => {
+        list: (isDirtyOnly) => {
             const journals = listCoordinatorJournalSummaries(root);
-            return dirtyOnly ? journals.filter(isDirtyCoordinatorJournal) : journals;
+            return isDirtyOnly ? journals.filter(isDirtyCoordinatorJournal) : journals;
         },
-        async inspect(target, mode) {
-            if (mode === "live") return inspectLive(target);
-            if (!hasCoordinatorJournal(root, target.coordinatorSession)) throw new ConfigError("No existing journal for that coordinator.");
-            try {
-                return {
-                    ...inspectCoordinatorJournal(root, target.coordinatorSession, target.workspace),
-                    liveOwner: false
-                };
-            } catch (error) {
-                if (error instanceof CoordinatorJournalLeaseUnavailable && mode === "automatic") return inspectLive(target);
-                throw error;
-            }
+        inspect(target, mode) {
+            return Promise.try(() => {
+                if (mode === "live") return inspectLive(target);
+                if (!hasCoordinatorJournal(root, target.coordinatorSession)) throw new ConfigError("No existing journal for that coordinator.");
+                try {
+                    return {
+                        ...inspectCoordinatorJournal(root, target.coordinatorSession, target.workspace),
+                        liveOwner: false
+                    };
+                } catch (error) {
+                    if (mode === "automatic" && error instanceof CoordinatorJournalLeaseUnavailable) return inspectLive(target);
+                    throw error;
+                }
+            });
         },
-        async reconcile(target, mode) {
-            if (mode === "live") return reconcileLive(target);
-            if (!hasCoordinatorJournal(root, target.coordinatorSession)) throw new ConfigError("No existing journal for that coordinator.");
-            try {
-                reconcileCoordinatorJournal(root, target.coordinatorSession, target.workspace, target.checkpointDigest, target.evidence);
-                return RECONCILED;
-            } catch (error) {
-                if (error instanceof CoordinatorJournalLeaseUnavailable && mode === "automatic") return reconcileLive(target);
-                throw error;
-            }
+        reconcile(target, mode) {
+            return Promise.try(() => {
+                if (mode === "live") return reconcileLive(target);
+                if (!hasCoordinatorJournal(root, target.coordinatorSession)) throw new ConfigError("No existing journal for that coordinator.");
+                try {
+                    reconcileCoordinatorJournal(root, target.coordinatorSession, target.workspace, target.checkpointDigest, target.evidence);
+                    return RECONCILED;
+                } catch (error) {
+                    if (mode === "automatic" && error instanceof CoordinatorJournalLeaseUnavailable) return reconcileLive(target);
+                    throw error;
+                }
+            });
         }
     };
 }

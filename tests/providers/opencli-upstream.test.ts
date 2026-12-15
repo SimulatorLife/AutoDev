@@ -49,6 +49,8 @@ async function chatgptAdapter(): Promise<{
     uploadChatGPTFiles: (page: unknown, filePaths: readonly string[]) => Promise<UploadResult>;
     selectChatGPTModel: (page: unknown, model: string, options?: { readonly navigateToNew?: boolean }) => Promise<{ Status: string; Model: string }>;
     selectChatGPTApp: (page: unknown, app: string) => Promise<{ Status: string; App: string }>;
+    chatgptStoredPromptMatches: (storedText: unknown, submittedText: unknown) => boolean;
+    stripChatGPTAppReference: (text: unknown) => string;
 } | null> {
     let entry: string;
     try {
@@ -66,6 +68,8 @@ async function chatgptAdapter(): Promise<{
             options?: { readonly navigateToNew?: boolean }
         ) => Promise<{ Status: string; Model: string }>;
         selectChatGPTApp: (page: unknown, app: string) => Promise<{ Status: string; App: string }>;
+        chatgptStoredPromptMatches: (storedText: unknown, submittedText: unknown) => boolean;
+        stripChatGPTAppReference: (text: unknown) => string;
     };
 }
 
@@ -109,6 +113,49 @@ function promptFile(): { path: string; cleanup: () => void } {
         }
     };
 }
+
+test("the stored prompt is matched even when the site escapes what it renders as markdown", async () => {
+    // The site stores a user message the way it renders it: the characters it
+    // treats as markdown syntax come back backslash-escaped. A role prompt
+    // names its MCP servers in backticks, so a byte-exact comparison could
+    // never match its own stored turn, and every turn failed with "ChatGPT
+    // stored reply belongs to a different prompt or turn".
+    const adapter = await chatgptAdapter();
+    if (adapter === null) return;
+    const { chatgptStoredPromptMatches, stripChatGPTAppReference } = adapter;
+
+    const role = "Make edits with the `filesystem` server's `edit_file` (or `write_file`).";
+    assert.equal(
+        chatgptStoredPromptMatches("Make edits with the \\`filesystem\\` server's \\`edit_file\\` (or \\`write_file\\`).", role),
+        true,
+        "the escaped backticks of a role prompt still belong to that prompt"
+    );
+    assert.equal(
+        chatgptStoredPromptMatches("Use the \\_edit\\_ and \\*write\\* tools.", "Use the _edit_ and *write* tools."),
+        true,
+        "escaped emphasis belongs to the prompt that carried it"
+    );
+    assert.equal(
+        chatgptStoredPromptMatches("a \\slash and a plain one", "a \\slash and a plain one"),
+        true,
+        "a backslash the site did not escape is still the submitted one"
+    );
+    assert.equal(
+        chatgptStoredPromptMatches("ship it \u{1F680} now", "ship it \u{1F680} now"),
+        true,
+        "a character outside the basic plane is matched by its code units"
+    );
+    assert.equal(
+        chatgptStoredPromptMatches("Make edits with the \\`filesystem\\` server's \\`edit_file\\`.", "Make edits with the `filesystem` server's `write_file`."),
+        false,
+        "a different prompt is not this prompt"
+    );
+    assert.equal(
+        stripChatGPTAppReference("[$autodev](app://asdk_app_123)  the task"),
+        "the task",
+        "the app reference the site stores in front of the prompt is not part of it"
+    );
+});
 
 test("the file input is looked for again while the page is still mounting it", async () => {
     const adapter = await chatgptAdapter();

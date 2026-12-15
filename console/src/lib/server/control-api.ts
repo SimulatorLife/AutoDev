@@ -178,13 +178,14 @@ import {
     type SessionChangeAttributionReport,
     type SessionDiagnosticsReport,
     type SessionFleetScanResponse,
-    type SessionHookDenialsResponse
+    type SessionHookDenialsResponse,
+    type UsageOperationQuery,
+    type UsageOperationResponse
 } from "@simulatorlife/autodev-core";
-import { DelegateBackoff, handleWhen, retry, TaskCancelledError, timeout, TimeoutStrategy, wrap } from "cockatiel";
 import { REQUEST_TIMEOUT_MS } from "@simulatorlife/autodev-data/usage";
+import { DelegateBackoff, handleWhen, retry, TaskCancelledError, timeout, TimeoutStrategy, wrap } from "cockatiel";
 import createClient from "openapi-fetch";
 
-import type { UsageOperationQuery, UsageOperationResponse } from "../../features/usage/usage-contract.ts";
 import type { operations as AutoDevelopmentOperations, paths as AutoDevelopmentOperationPaths } from "./operations-openapi.ts";
 import { readSecretFromFile } from "./secret-file.ts";
 

@@ -434,11 +434,11 @@ function shouldRejectViewerMutation(
     policy: OperationPolicy,
     audit: AutoDevelopmentOperationsRouteOptions["audit"]
 ): boolean {
-    const hostAdminRequired = policy.requiredRole === "host-admin";
-    const operatorRequired = policy.requiredRole === "operator";
-    const missingRequiredRole = hostAdminRequired ? actor.hostAdmin !== true : operatorRequired && actor.role !== "operator";
-    const viewerMutationDenied = actor.role === "viewer" && policy.mutation && !(hostAdminRequired && actor.hostAdmin === true);
-    if (!missingRequiredRole && !viewerMutationDenied) return false;
+    const isHostAdminRequired = policy.requiredRole === "host-admin";
+    const isOperatorRequired = policy.requiredRole === "operator";
+    const isMissingRequiredRole = isHostAdminRequired ? actor.hostAdmin !== true : isOperatorRequired && actor.role !== "operator";
+    const viewerMutationDenied = actor.role === "viewer" && policy.mutation && (!isHostAdminRequired || actor.hostAdmin !== true);
+    if (!isMissingRequiredRole && !viewerMutationDenied) return false;
     const auditPolicy = policy.audit;
     const resource = operationAuditResource(policy, undefined);
     const workspaceId = auditPolicy?.workspaceId?.(undefined);
@@ -452,13 +452,13 @@ function shouldRejectViewerMutation(
         ...(changes !== undefined && { changes }),
         ...(workspaceId !== undefined && { workspaceId }),
         ...(resource !== null && { resource }),
-        ...(missingRequiredRole && {
+        ...(isMissingRequiredRole && {
             reason:
-                auditPolicy?.failureReason?.(403, hostAdminRequired ? "autodev_control_api_host_admin_required" : "autodev_control_api_forbidden") ??
-                (hostAdminRequired ? "host_admin_required" : "operator_required")
+                auditPolicy?.failureReason?.(403, isHostAdminRequired ? "autodev_control_api_host_admin_required" : "autodev_control_api_forbidden") ??
+                (isHostAdminRequired ? "host_admin_required" : "operator_required")
         })
     });
-    if (hostAdminRequired && actor.hostAdmin !== true) {
+    if (isHostAdminRequired && actor.hostAdmin !== true) {
         sendOperationError(response, 403, "autodev_control_api_host_admin_required", "A host-admin capability is required to run this operation.");
     } else {
         sendOperationError(response, 403, "autodev_control_api_forbidden", "An operator role is required to run this operation.");

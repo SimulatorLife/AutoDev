@@ -20,7 +20,7 @@ const routerRollbackOutputSchema = z
 Build the Router CLI from its command contracts. Each handler can receive a
 fake backend in tests, while normal calls retain the local ingress lifecycle.
 */
-export function createRouterCli(backend: RouterCommandBackend = createRouterCommandBackend(), mcpVisible = false) {
+export function createRouterCli(backend: RouterCommandBackend = createRouterCommandBackend(), isMcpVisible = false) {
     return Cli.create("router", {
         description: "Manage the local model Router lifecycle."
     })
@@ -28,7 +28,7 @@ export function createRouterCli(backend: RouterCommandBackend = createRouterComm
             description: "Start the local model Router.",
             options: emptyOptionsSchema,
             output: exitCodeSchema,
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: async () => {
                 const exitCode = await backend.run();
                 process.exitCode = exitCode;
@@ -39,7 +39,7 @@ export function createRouterCli(backend: RouterCommandBackend = createRouterComm
             description: "Ensure the managed local model Router is running.",
             options: emptyOptionsSchema,
             output: exitCodeSchema,
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: async () => {
                 const exitCode = await backend.ensure();
                 process.exitCode = exitCode;
@@ -50,7 +50,7 @@ export function createRouterCli(backend: RouterCommandBackend = createRouterComm
             description: "Reactivate the Router ingress's retained prior generation.",
             options: emptyOptionsSchema,
             output: routerRollbackOutputSchema,
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: () => backend.rollback()
         });
 }
@@ -59,12 +59,12 @@ export function createRouterCli(backend: RouterCommandBackend = createRouterComm
 Build the installer CLI from the shared Zod contract. Incur owns flag parsing,
 defaults and cross-option validation; the platform receives parsed options.
 */
-export function createInstallCli(backend: InstallCommandBackend = createInstallCommandBackend(), mcpVisible = false) {
+export function createInstallCli(backend: InstallCommandBackend = createInstallCommandBackend(), isMcpVisible = false) {
     return Cli.create("install", {
         description: "Install or check the local AutoDev integration.",
         options: installCommandOptionsSchema,
         output: exitCodeSchema,
-        ...(mcpVisible ? {} : { mcp: false }),
+        ...(!isMcpVisible && { mcp: false }),
         run: async ({ options }) => {
             const { check, ...installOptions } = options;
             const exitCode = check ? await backend.check() : await backend.install(installOptions);
@@ -85,7 +85,7 @@ Build the operator lease commands from typed positional and option schemas.
 The backend owns state discovery and safe release; this CLI owns its input
 contract and presentation.
 */
-export function createLeaseCli(backend: LeaseCommandBackend = createLeaseCommandBackend(), mcpVisible = false) {
+export function createLeaseCli(backend: LeaseCommandBackend = createLeaseCommandBackend(), isMcpVisible = false) {
     return Cli.create("lease", {
         description: "Inspect or release local Runtime workspace leases."
     })
@@ -93,7 +93,7 @@ export function createLeaseCli(backend: LeaseCommandBackend = createLeaseCommand
             description: "List workspace leases and their process state.",
             options: emptyOptionsSchema,
             output: z.string(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: () => leaseListing(backend)
         })
         .command("release", {
@@ -105,7 +105,7 @@ export function createLeaseCli(backend: LeaseCommandBackend = createLeaseCommand
                 force: z.boolean().default(false)
             }),
             output: z.string(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ args, options }) => {
                 const outcome = backend.release(args.workspaceKey, options.force);
                 if (!outcome.released) {
@@ -126,7 +126,7 @@ Build local coordinator recovery commands. The offline/live authority and
 exclusive journal lease remain in the injected backend; Incur owns names,
 positional arguments and validation.
 */
-export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = createXacpxRecoveryCommandBackend(), mcpVisible = false) {
+export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = createXacpxRecoveryCommandBackend(), isMcpVisible = false) {
     return Cli.create("xacpx", {
         description: "Inspect and reconcile local XACPX coordinator recovery state."
     })
@@ -134,7 +134,7 @@ export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = cr
             description: "List local coordinator journals, optionally limiting the result to journals needing recovery.",
             options: xacpxListOptionsSchema,
             output: z.array(z.unknown()).readonly(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ options }) => backend.list(options.dirty)
         })
         .command("inspect", {
@@ -142,7 +142,7 @@ export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = cr
             args: operatorRecoveryInspectInputSchema,
             options: emptyOptionsSchema,
             output: z.unknown(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ args }) => backend.inspect(args, "automatic")
         })
         .command("inspect-live", {
@@ -150,7 +150,7 @@ export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = cr
             args: operatorRecoveryInspectInputSchema,
             options: emptyOptionsSchema,
             output: z.unknown(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ args }) => backend.inspect(args, "live")
         })
         .command("inspect-offline", {
@@ -158,7 +158,7 @@ export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = cr
             args: operatorRecoveryInspectInputSchema,
             options: emptyOptionsSchema,
             output: z.unknown(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ args }) => backend.inspect(args, "offline")
         })
         .command("reconcile", {
@@ -166,7 +166,7 @@ export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = cr
             args: operatorRecoveryReconcileInputSchema,
             options: emptyOptionsSchema,
             output: z.string(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ args }) => backend.reconcile(args, "automatic")
         })
         .command("reconcile-live", {
@@ -174,7 +174,7 @@ export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = cr
             args: operatorRecoveryReconcileInputSchema,
             options: emptyOptionsSchema,
             output: z.string(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ args }) => backend.reconcile(args, "live")
         })
         .command("reconcile-offline", {
@@ -182,7 +182,7 @@ export function createXacpxRecoveryCli(backend: XacpxRecoveryCommandBackend = cr
             args: operatorRecoveryReconcileInputSchema,
             options: emptyOptionsSchema,
             output: z.string(),
-            ...(mcpVisible ? {} : { mcp: false }),
+            ...(!isMcpVisible && { mcp: false }),
             run: ({ args }) => backend.reconcile(args, "offline")
         });
 }

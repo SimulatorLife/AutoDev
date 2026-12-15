@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { USAGE_API_SCHEMA } from "@simulatorlife/autodev-core";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-
-import { USAGE_API_SCHEMA } from "@simulatorlife/autodev-core";
 
 import type { VisibilitySource } from "../src/components/navigation/visibility.ts";
 import { usageApiUrl, type UsageRefreshPayload, type UsageRefreshQuery } from "../src/features/usage/usage-contract.ts";

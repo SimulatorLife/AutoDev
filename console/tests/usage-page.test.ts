@@ -1,20 +1,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONTROL_API_MCP_RUNTIME_OPERATION_NAME } from "@simulatorlife/autodev-core";
-import { USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
-import { NextRequest } from "next/server.js";
+import {
+    CONTROL_API_MCP_RUNTIME_OPERATION_NAME,
+    type UsageGoalMcpCallEvidence,
+    type UsageOperationSessionPage,
+    type UsageSnapshot,
+    USAGE_API_SCHEMA
+} from "@simulatorlife/autodev-core";
+import { OpenLITUsageClient, USAGE_WIDGET_IDS } from "@simulatorlife/autodev-data/usage";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { GET as getUsageApi } from "../app/api/usage/route.ts";
 import UsagePage from "../app/usage/page.ts";
 import { sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts";
-import { parseUsageRefreshPayload } from "../src/features/usage/usage-api.ts";
-import { clearUsageTelemetryCacheForTests } from "../src/lib/server/usage-telemetry.ts";
 
-const usageToken = "usage-page-test-token";
+const usageToken = "usage-page-fixture-token";
 const traceSpanId = "0123456789abcdef";
-const usageResponse = {
+function requestUrl(input: RequestInfo | URL): string {
+    return input instanceof Request ? input.url : String(input);
+}
+
+function isControlOperationRequest(url: string, operation: string, query: Readonly<Record<string, string>> = {}): boolean {
+    const parsedUrl = new URL(url);
+    return (
+        parsedUrl.pathname === `/control/operations/${operation}` &&
+        Object.entries(query).every(([key, value]) => parsedUrl.searchParams.get(key) === value)
+    );
+}
+
+function incurSuccessResponse(data: unknown): Response {
+    return Response.json({ ok: true, data });
+}
+
+const openLITUsageResponse = {
     schema: "autodev-openlit-usage-v7",
     widgets: USAGE_WIDGET_IDS.map((key) => ({
         key,
@@ -46,67 +64,17 @@ const usageResponse = {
         ]
     }
 };
-const traceResponse = {
-    schema: "autodev-openlit-trace-detail-v1",
-    traceId: "0123456789abcdef0123456789abcdef",
-    selectedSpanId: traceSpanId,
-    partial: false,
-    spans: [
-        {
-            spanId: traceSpanId,
-            parentSpanId: null,
-            spanName: "gen_ai.client_operation",
-            serviceName: "autodev-router",
-            timestamp: "2026-10-07T12:00:00.000Z",
-            durationNs: 1_250_000,
-            statusCode: "OK"
-        }
-    ]
-};
 
-function requestUrl(input: RequestInfo | URL): string {
-    return input instanceof Request ? input.url : String(input);
-}
-
-function isControlOperationRequest(url: string, operation: string, query: Readonly<Record<string, string>> = {}): boolean {
-    const parsedUrl = new URL(url);
-    return (
-        parsedUrl.pathname === `/control/operations/${operation}` &&
-        Object.entries(query).every(([key, value]) => parsedUrl.searchParams.get(key) === value)
-    );
-}
-
-function incurSuccessResponse(data: unknown): Response {
-    return Response.json({ ok: true, data });
-}
-
-function withUsageConfig(): () => void {
-    const oldToken = process.env.AUTODEV_OPENLIT_USAGE_TOKEN;
-    const oldUrl = process.env.AUTODEV_OPENLIT_USAGE_URL;
-    const oldControlToken = process.env.AUTODEV_CONTROL_API_TOKEN;
-    const oldCodexHome = process.env.CODEX_HOME;
-    process.env.AUTODEV_OPENLIT_USAGE_TOKEN = usageToken;
-    process.env.AUTODEV_OPENLIT_USAGE_URL = "http://openlit.test";
-    delete process.env.AUTODEV_CONTROL_API_TOKEN;
-    process.env.CODEX_HOME = "/nonexistent-codex-home-for-usage-page-test";
-    // The Usage telemetry cache is process-wide, so a read that a previous test
-    // answered would otherwise answer this one -- and this file's tests each
-    // stub a different response for the same selection.
-    clearUsageTelemetryCacheForTests();
-    return () => {
-        if (oldToken === undefined) delete process.env.AUTODEV_OPENLIT_USAGE_TOKEN;
-        else process.env.AUTODEV_OPENLIT_USAGE_TOKEN = oldToken;
-        if (oldUrl === undefined) delete process.env.AUTODEV_OPENLIT_USAGE_URL;
-        else process.env.AUTODEV_OPENLIT_USAGE_URL = oldUrl;
-        if (oldControlToken === undefined) {
-            delete process.env.AUTODEV_CONTROL_API_TOKEN;
-        } else {
-            process.env.AUTODEV_CONTROL_API_TOKEN = oldControlToken;
-        }
-        if (oldCodexHome === undefined) delete process.env.CODEX_HOME;
-        else process.env.CODEX_HOME = oldCodexHome;
-        clearUsageTelemetryCacheForTests();
-    };
+async function usageSnapshotFixture(): Promise<UsageSnapshot> {
+    const client = new OpenLITUsageClient({
+        baseUrl: "http://openlit.test",
+        serviceToken: usageToken,
+        fetchImpl: async () => Response.json(openLITUsageResponse)
+    });
+    const result = await client.query({ range: "7D", values: {} });
+    assert.equal(result.kind, "ok");
+    if (result.kind !== "ok") throw new Error("The fixed OpenLIT fixture must parse to a Usage snapshot.");
+    return result.data;
 }
 
 type UsagePageParameters = Awaited<Parameters<typeof UsagePage>[0]["searchParams"]>;
@@ -115,134 +83,41 @@ async function renderUsagePage(parameters: UsagePageParameters): Promise<string>
     return renderToStaticMarkup(await UsagePage({ searchParams: Promise.resolve(parameters) }));
 }
 
-/**
-The browser's read of a pending page's telemetry, as the freshness bar makes it.
-*/
-async function readDashboard(parameters: Record<string, string>) {
-    const search = new URLSearchParams({ ...parameters, scope: "dashboard-read" });
-    const response = await getUsageApi(new NextRequest(`http://console.test/api/usage?${search.toString()}`));
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("cache-control"), "no-store");
-    const payload = parseUsageRefreshPayload(await response.json());
-    assert.ok(payload, "the dashboard read answers with a valid payload");
-    return payload;
-}
-
-/**
-A cold-cache navigation followed by the browser's read and the page refresh
-it triggers: the first render is pending, the second renders the answer.
-*/
-async function renderSettledUsagePage(parameters: Record<string, string>): Promise<{ readonly pending: string; readonly settled: string }> {
-    const pending = await renderUsagePage(parameters);
-    assert.match(pending, /data-usage-freshness="pending"/u);
-    const payload = await readDashboard(parameters);
-    assert.equal(payload.status, "ok");
-    return { pending, settled: await renderUsagePage(parameters) };
-}
-
-test("UsagePage commits a cold-cache navigation as pending and renders the snapshot once the browser's read answers", async (t) => {
-    const restore = withUsageConfig();
+test("UsagePage reads its historical snapshot through the canonical Runtime operation", async (t) => {
+    const restoreControl = withControlApiConfig();
     try {
-        const requests: { url: string; init: RequestInit | undefined }[] = [];
+        const requests: { url: string; authorization: string | null }[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = requestUrl(input);
-            requests.push({ url, init });
-            if (url === "http://openlit.test/api/autodev/usage") {
-                return Response.json(usageResponse);
+            const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+            requests.push({ url, authorization: headers.get("authorization") });
+            if (isControlOperationRequest(url, "get-usage", { scope: "snapshot", range: "7D" })) {
+                return incurSuccessResponse({
+                    schema: USAGE_API_SCHEMA,
+                    scope: "snapshot",
+                    status: "pending",
+                    observedAt: "2026-12-14T12:00:00.000Z"
+                });
             }
-            if (url === `http://openlit.test/api/autodev/usage/span/${traceSpanId}`) {
-                return Response.json(traceResponse);
-            }
-            throw new Error(`Unexpected Usage request: ${url}`);
+            throw new Error(`Unexpected Control API request: ${url}`);
         });
 
-        const parameters = { range: "7D", provider: "openai", spanId: traceSpanId };
-        const { pending, settled: markup } = await renderSettledUsagePage(parameters);
+        const markup = await renderUsagePage({ range: "7D", provider: "openai" });
 
-        // The pending page is not an empty dashboard: no metric panel, no
-        // zero, and the read is named as in progress. The selected trace and
-        // the filters do not wait for the telemetry.
-        assert.match(pending, /data-usage-telemetry="pending"/u);
-        assert.match(pending, /data-usage-observed="false"/u);
-        assert.doesNotMatch(pending, /Requests &amp; model usage|Recent provider attempts/u);
-        assert.match(pending, /gen_ai\.client_operation/u);
-        assert.match(pending, /Selected: openai/u);
-
-        // The page started the read, and the browser's read shared it: one
-        // dashboard read in all, and one trace read per render.
-        assert.deepEqual(
-            requests.map(({ url }) => url),
-            [
-                "http://openlit.test/api/autodev/usage",
-                `http://openlit.test/api/autodev/usage/span/${traceSpanId}`,
-                `http://openlit.test/api/autodev/usage/span/${traceSpanId}`
-            ]
+        assert.match(markup, /data-usage-freshness="pending"/u);
+        assert.match(markup, /data-usage-telemetry="pending"/u);
+        assert.match(markup, /Selected: openai/u);
+        assert.doesNotMatch(markup, /Requests &amp; model usage|Recent provider attempts/u);
+        assert.equal(requests.length, 1, "the page makes one canonical snapshot read");
+        assert.ok(
+            isControlOperationRequest(requests[0]!.url, "get-usage", { scope: "snapshot", range: "7D" }),
+            "the page reads Usage from the generated Control API operation"
         );
-        assert.match(markup, /data-usage-freshness="current"/u);
-        assert.doesNotMatch(markup, /data-usage-telemetry=/u);
-        for (const request of requests) {
-            assert.equal((request.init?.headers as Record<string, string>).Authorization, `Bearer ${usageToken}`);
-        }
-        assert.match(markup, /Recent provider attempts/);
-        assert.match(markup, /data-feature="usage-trace-detail"/);
-        assert.match(markup, /gen_ai\.client_operation/);
-        assert.match(markup, /value="openai" selected/);
-        assert.match(markup, /data-mcp-inventory-status="unavailable"/);
-        assert.match(markup, /autodev_control_api_not_configured/);
+        assert.equal(requests[0]!.authorization, `Bearer ${controlApiToken}`);
+        assert.doesNotMatch(markup, new RegExp(controlApiToken));
         assert.doesNotMatch(markup, new RegExp(usageToken));
     } finally {
-        restore();
-    }
-});
-
-test("UsagePage fails closed on a stale response schema while retaining its filters", async (t) => {
-    const restore = withUsageConfig();
-    try {
-        t.mock.method(globalThis, "fetch", async () => Response.json({ ...usageResponse, schema: "autodev-openlit-usage-v2" }));
-        const parameters = { range: "7D", provider: "openai" };
-
-        const markup = await renderUsagePage(parameters);
-        assert.match(markup, /data-usage-freshness="pending"/u);
-        assert.match(markup, /data-usage-observed="false"/u);
-        assert.match(markup, /Selected: openai/u);
-        assert.match(markup, /name="provider" value="openai"/u);
-        assert.doesNotMatch(markup, /Requests &amp; model usage/u);
-
-        // The browser's read carries the whole unavailable state, which the
-        // freshness bar renders in place of the pending notice.
-        const payload = await readDashboard(parameters);
-        assert.equal(payload.status, "error");
-        assert.equal(payload.status === "error" && payload.failureTitle, "Usage telemetry response was invalid");
-        assert.match(JSON.stringify(payload), /required AutoDev Usage v6 contract/u);
-        assert.match(JSON.stringify(payload), /restart the managed Console/u);
-
-        // A failure is not cached, so the next navigation is pending again
-        // rather than rendering a failure that may have ended.
-        assert.match(await renderUsagePage(parameters), /data-usage-freshness="pending"/u);
-    } finally {
-        restore();
-    }
-});
-
-test("UsagePage maps an unreachable OpenLIT source to the actionable unavailable state", async (t) => {
-    const restore = withUsageConfig();
-    try {
-        t.mock.method(globalThis, "fetch", async () => {
-            throw new TypeError("connection refused");
-        });
-        const parameters = { range: "24H", provider: "openai" };
-
-        const markup = await renderUsagePage(parameters);
-        assert.match(markup, /Selected: openai/u);
-        assert.match(markup, /data-usage-observed="false"/u);
-        assert.doesNotMatch(markup, /Requests &amp; model usage/u);
-
-        const payload = await readDashboard(parameters);
-        assert.ok(payload.status === "error");
-        assert.equal(payload.failureCode, "autodev_openlit_usage_unreachable");
-        assert.match(payload.failureHint ?? "", /Check that OpenLIT is running/u);
-    } finally {
-        restore();
+        restoreControl();
     }
 });
 
@@ -255,15 +130,14 @@ const diagnosticsReport = {
     threads: (sourceDiagnosticsReport.threads as Record<string, unknown>[]).map((thread) => ({ ...thread, modelProvider: "local_model_router" }))
 };
 
-const sessionUsageResponse = {
-    schema: "autodev-openlit-session-usage-v5",
+const sessionUsageResponse: UsageOperationSessionPage = {
     toolCalls: { status: "observed", partial: false, rows: [] },
     skillReads: { status: "observed", partial: false, rows: [] },
-    status: "observed",
     partial: false,
     total: 1,
     limit: 50,
     offset: 0,
+    sortDirection: "desc",
     hasMore: false,
     estimatedCostUsd: 0.01,
     spans: [
@@ -284,7 +158,6 @@ const sessionUsageResponse = {
             outputTokens: 3,
             cacheReadInputTokens: 4,
             costUsd: 0.001,
-
             compactionProvider: null,
             hopRoute: null,
             hopFrom: null,
@@ -293,6 +166,36 @@ const sessionUsageResponse = {
         }
     ]
 };
+
+const sessionUsageSpan = sessionUsageResponse.spans[0]!;
+
+function sessionUsageOperationResponse(url: string, overrides: Partial<UsageOperationSessionPage> = {}): Response {
+    const query = new URL(url).searchParams;
+    const data: UsageOperationSessionPage = {
+        ...sessionUsageResponse,
+        ...overrides,
+        limit: Number(query.get("limit") ?? sessionUsageResponse.limit),
+        offset: Number(query.get("offset") ?? sessionUsageResponse.offset),
+        sortDirection: query.get("sortDirection") === "asc" ? "asc" : "desc"
+    };
+    return incurSuccessResponse({
+        schema: USAGE_API_SCHEMA,
+        scope: "session-spans",
+        sessionId: query.get("sessionId") ?? "",
+        result: { kind: "ok", data }
+    });
+}
+
+function goalUsageOperationResponse(url: string, data: UsageGoalMcpCallEvidence): Response {
+    const query = new URL(url).searchParams;
+    return incurSuccessResponse({
+        schema: USAGE_API_SCHEMA,
+        scope: "goal-usage",
+        goalId: query.get("goalId") ?? "",
+        ...(query.has("sessionId") && { sessionId: query.get("sessionId")! }),
+        result: { kind: "ok", data }
+    });
+}
 
 function withControlApiConfig(): () => void {
     const oldToken = process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -308,19 +211,17 @@ function withControlApiConfig(): () => void {
 }
 
 test("a session id in the top bar scopes the whole page to that session", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             requests.push(url);
             if (isControlOperationRequest(url, "get-session-diagnostics")) {
                 return incurSuccessResponse(diagnosticsReport);
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number };
-                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                return sessionUsageOperationResponse(url);
             }
             throw new Error(`Unexpected Usage request: ${url}`);
         });
@@ -335,13 +236,16 @@ test("a session id in the top bar scopes the whole page to that session", async 
             requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId, includeItems: "false" })),
             "the session's diagnostics are read from the Control API without unrequested rollout items"
         );
-        assert.ok(requests.includes("http://openlit.test/api/autodev/usage/session"), "the session's spans are read from the telemetry store");
+        assert.ok(requests.some((url) => isControlOperationRequest(url, "get-usage", { scope: "session-spans", sessionId })));
         assert.equal(
             requests.some((url) => isControlOperationRequest(url, "get-chatgpt-conversation-lookup")),
             false,
             "an observed exact UUID takes precedence"
         );
-        assert.ok(!requests.includes("http://openlit.test/api/autodev/usage"), "a session-scoped page must not ask for the fleet-wide snapshot");
+        assert.equal(
+            requests.some((url) => isControlOperationRequest(url, "get-usage", { scope: "snapshot" })),
+            false
+        );
         assert.match(markup, /data-usage-session-scoped="true"/);
         assert.match(markup, /name="sessionId"/);
         assert.match(markup, new RegExp(`value="${sessionId}"`));
@@ -355,24 +259,21 @@ test("a session id in the top bar scopes the whole page to that session", async 
         assert.doesNotMatch(markup, /local_model_router/);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("the threads tab requests rollout items only when a thread is selected", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             requests.push(url);
             if (isControlOperationRequest(url, "get-session-diagnostics")) {
                 return incurSuccessResponse(diagnosticsReport);
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number };
-                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                return sessionUsageOperationResponse(url);
             }
             throw new Error(`Unexpected Usage request: ${url}`);
         });
@@ -389,22 +290,19 @@ test("the threads tab requests rollout items only when a thread is selected", as
         );
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("the session page does not narrate how the typed id matched", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             if (isControlOperationRequest(url, "get-session-diagnostics")) {
                 return incurSuccessResponse(diagnosticsReport);
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number };
-                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                return sessionUsageOperationResponse(url);
             }
             throw new Error(`Unexpected Usage request: ${url}`);
         });
@@ -423,16 +321,14 @@ test("the session page does not narrate how the typed id matched", async (t) => 
         assert.doesNotMatch(markup, /Resolved from/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("a session id that matched nothing shows a blank page instead of zeroed metrics", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const unknown = "mvs_ccc0f15d0dcd4c649d6bbe15b7a82511";
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             if (isControlOperationRequest(url, "get-session-diagnostics")) {
                 return incurSuccessResponse({
@@ -444,9 +340,8 @@ test("a session id that matched nothing shows a blank page instead of zeroed met
                     router: []
                 });
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number };
-                return Response.json({ ...sessionUsageResponse, total: 0, spans: [], limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                return sessionUsageOperationResponse(url, { total: 0, spans: [] });
             }
             throw new Error(`Unexpected Usage request: ${url}`);
         });
@@ -464,19 +359,17 @@ test("a session id that matched nothing shows a blank page instead of zeroed met
         assert.doesNotMatch(markup, /No rollout or retained native lifecycle observation/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("a bare UUID with no exact session evidence resolves through verified enrollment", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
         const nativeId = "native:chatgpt:0123456789abcdef01234567";
         const requests: string[] = [];
         const sessionIdsRead: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             requests.push(url);
             if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: uuid })) {
@@ -488,14 +381,12 @@ test("a bare UUID with no exact session evidence resolves through verified enrol
             if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: nativeId })) {
                 return incurSuccessResponse(diagnosticsReport);
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number; sessionId: string };
-                sessionIdsRead.push(body.sessionId);
-                if (body.sessionId === uuid) {
-                    return Response.json({ ...sessionUsageResponse, total: 0, spans: [], limit: body.limit });
-                }
-                assert.equal(body.sessionId, nativeId);
-                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                const requestedSessionId = new URL(url).searchParams.get("sessionId") ?? "";
+                sessionIdsRead.push(requestedSessionId);
+                if (requestedSessionId === uuid) return sessionUsageOperationResponse(url, { total: 0, spans: [] });
+                assert.equal(requestedSessionId, nativeId);
+                return sessionUsageOperationResponse(url);
             }
             throw new Error(`Unexpected request: ${url}`);
         });
@@ -510,19 +401,17 @@ test("a bare UUID with no exact session evidence resolves through verified enrol
         assert.ok(requests.some((url) => isControlOperationRequest(url, "get-chatgpt-conversation-lookup", { conversationId: uuid })));
         assert.ok(requests.some((url) => isControlOperationRequest(url, "get-session-diagnostics", { sessionId: nativeId })));
         assert.equal(
-            requests.some((url) => url === "http://openlit.test/api/autodev/usage/session" && url.includes(uuid)),
+            requests.some((url) => isControlOperationRequest(url, "get-usage", { scope: "session-spans", sessionId: uuid })),
             false
         );
         assert.match(markup, /value="native:chatgpt:0123456789abcdef01234567"/u);
         assert.doesNotMatch(markup, /Matched an observed exact internal session ID/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("a host session id is read for the identity the session was recorded under", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         // The id a Claude Code conversation is filed under, and the namespaced
@@ -531,7 +420,7 @@ test("a host session id is read for the identity the session was recorded under"
         const recordedId = `native:claude_code:${hostId}`;
         const sessionIdsRead: string[] = [];
         const diagnosticsRead: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             if (isControlOperationRequest(url, "get-session-diagnostics")) {
                 diagnosticsRead.push(url);
@@ -554,10 +443,9 @@ test("a host session id is read for the identity the session was recorded under"
                     }
                 });
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number; sessionId: string };
-                sessionIdsRead.push(body.sessionId);
-                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                sessionIdsRead.push(new URL(url).searchParams.get("sessionId") ?? "");
+                return sessionUsageOperationResponse(url);
             }
             throw new Error(`Unexpected request: ${url}`);
         });
@@ -585,19 +473,17 @@ test("a host session id is read for the identity the session was recorded under"
         assert.match(markup, new RegExp(`sessionId=${encodeURIComponent(recordedId)}`));
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("an Antigravity IDE conversation UUID reads usage under its observed native identity", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const hostId = "8f699f76-2237-4d71-9b0c-54d3b617efa5";
         const recordedId = `native:antigravity_ide:${hostId}`;
         const sessionIdsRead: string[] = [];
         const diagnosticsRead: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: hostId })) {
                 diagnosticsRead.push(url);
@@ -620,10 +506,9 @@ test("an Antigravity IDE conversation UUID reads usage under its observed native
                     }
                 });
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number; sessionId: string };
-                sessionIdsRead.push(body.sessionId);
-                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                sessionIdsRead.push(new URL(url).searchParams.get("sessionId") ?? "");
+                return sessionUsageOperationResponse(url);
             }
             throw new Error(`Unexpected request: ${url}`);
         });
@@ -637,16 +522,14 @@ test("an Antigravity IDE conversation UUID reads usage under its observed native
         assert.match(markup, new RegExp(`sessionId=${encodeURIComponent(recordedId)}`, "u"));
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("a host session id with no observed evidence says no session matched", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const hostId = "06549874-b574-4153-9f4d-3d4cf1954dff";
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: hostId })) {
                 return incurSuccessResponse({ ...diagnosticsReport, found: false, requestedId: hostId, rootSessionId: null });
@@ -654,9 +537,8 @@ test("a host session id with no observed evidence says no session matched", asyn
             if (isControlOperationRequest(url, "get-chatgpt-conversation-lookup", { conversationId: hostId })) {
                 return incurSuccessResponse({ status: "unresolved" });
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number };
-                return Response.json({ ...sessionUsageResponse, total: 0, spans: [], limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                return sessionUsageOperationResponse(url, { total: 0, spans: [] });
             }
             throw new Error(`Unexpected request: ${url}`);
         });
@@ -672,18 +554,16 @@ test("a host session id with no observed evidence says no session matched", asyn
         assert.match(markup, /Verify conversation identity/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("an explicit ChatGPT URL resolves to the verified native session and preserves custom dates", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
         const nativeId = "native:chatgpt:0123456789abcdef01234567";
         const requests: string[] = [];
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             requests.push(url);
             if (isControlOperationRequest(url, "get-chatgpt-conversation-lookup", { conversationId: uuid })) {
@@ -692,10 +572,11 @@ test("an explicit ChatGPT URL resolves to the verified native session and preser
             if (isControlOperationRequest(url, "get-session-diagnostics", { sessionId: nativeId })) {
                 return incurSuccessResponse(diagnosticsReport);
             }
-            if (url === "http://openlit.test/api/autodev/usage/session") {
-                const body = JSON.parse(String(init?.body)) as { limit: number };
-                assert.match(String(init?.body), /native:chatgpt:0123456789abcdef01234567/u);
-                return Response.json({ ...sessionUsageResponse, limit: body.limit });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                assert.equal(new URL(url).searchParams.get("sessionId"), nativeId);
+                assert.equal(new URL(url).searchParams.get("startDate"), "2026-11-10");
+                assert.equal(new URL(url).searchParams.get("endDate"), "2026-11-11");
+                return sessionUsageOperationResponse(url);
             }
             throw new Error(`Unexpected request: ${url}`);
         });
@@ -719,12 +600,10 @@ test("an explicit ChatGPT URL resolves to the verified native session and preser
         assert.match(markup, /startDate=2026-11-10&amp;endDate=2026-11-11/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("explicit ChatGPT lookup distinguishes unresolved, conflict and unavailable without reading spans", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const uuid = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -750,12 +629,10 @@ test("explicit ChatGPT lookup distinguishes unresolved, conflict and unavailable
         }
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("native ChatGPT session with delegated ACP child pins renders full diagnostics tabs and native disclaimer", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const nativeId = "native:chatgpt:0123456789abcdef01234567";
@@ -795,7 +672,10 @@ test("native ChatGPT session with delegated ACP child pins renders full diagnost
                     ]
                 });
             }
-            return Response.json(sessionUsageResponse);
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                return sessionUsageOperationResponse(url);
+            }
+            throw new Error(`Unexpected Usage request: ${url}`);
         });
         const markup = renderToStaticMarkup(
             await UsagePage({
@@ -808,12 +688,10 @@ test("native ChatGPT session with delegated ACP child pins renders full diagnost
         assert.match(markup, /Native session transcript, host model usage and turn completion are not observed/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("unresolved ChatGPT UUID renders truthful unresolved notice and diagnostics-only verification action", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const uuid = "6b16ca76-a258-83ea-bf02-179343a1e025";
@@ -825,7 +703,10 @@ test("unresolved ChatGPT UUID renders truthful unresolved notice and diagnostics
             if (isControlOperationRequest(url, "get-session-diagnostics")) {
                 return incurSuccessResponse({ ...diagnosticsReport, found: false, threads: [], router: [] });
             }
-            return Response.json({ ...sessionUsageResponse, total: 0, spans: [] });
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                return sessionUsageOperationResponse(url, { total: 0, spans: [] });
+            }
+            throw new Error(`Unexpected Usage request: ${url}`);
         });
         const markup = renderToStaticMarkup(
             await UsagePage({
@@ -837,18 +718,16 @@ test("unresolved ChatGPT UUID renders truthful unresolved notice and diagnostics
         assert.match(markup, /operations begin-chatgpt-conversation-verification --conversation-id 6b16ca76-a258-83ea-bf02-179343a1e025/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("native ChatGPT session renders direct MCP activity, measured child usage, delegated tasks, linked goals, browser turns, and custom date bounds", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const nativeId = "native:chatgpt:0123456789abcdef01234567";
         const goalId = "11111111-2222-4333-8444-555555555555";
-        const goalUsageQueries: Array<Record<string, unknown>> = [];
-        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const goalUsageQueries: string[] = [];
+        t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             if (isControlOperationRequest(url, "get-session-diagnostics")) {
                 return incurSuccessResponse({
@@ -967,10 +846,9 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                     ]
                 });
             }
-            if (url === "http://openlit.test/api/autodev/usage/goal") {
-                goalUsageQueries.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-                return Response.json({
-                    schema: "autodev-openlit-goal-usage-v1",
+            if (isControlOperationRequest(url, "get-usage", { scope: "goal-usage" })) {
+                goalUsageQueries.push(url);
+                return goalUsageOperationResponse(url, {
                     status: "observed",
                     partial: false,
                     calls: 4,
@@ -980,67 +858,54 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
                     errors: 0
                 });
             }
-            const parsedBody = init?.body ? (JSON.parse(String(init.body)) as { sessionId?: string }) : {};
-            if (parsedBody.sessionId === "child-worker-e5403b0b") {
-                return Response.json({
-                    schema: "autodev-openlit-session-usage-v5",
-                    toolCalls: { status: "observed", partial: false, rows: [] },
-                    skillReads: { status: "observed", partial: false, rows: [] },
-                    status: "observed",
-                    partial: false,
-                    total: 1,
-                    limit: 200,
-                    offset: 0,
-                    hasMore: false,
-                    estimatedCostUsd: 0.12,
+            if (isControlOperationRequest(url, "get-usage", { scope: "session-spans" })) {
+                const requestedSessionId = new URL(url).searchParams.get("sessionId");
+                if (requestedSessionId === "child-worker-e5403b0b") {
+                    return sessionUsageOperationResponse(url, {
+                        estimatedCostUsd: 0.12,
+                        spans: [
+                            {
+                                ...sessionUsageSpan,
+                                operationName: "chat",
+                                provider: "antigravity-gemini",
+                                inputTokens: 12_000,
+                                outputTokens: 3400,
+                                cacheReadInputTokens: 6000,
+                                costUsd: 0.12
+                            }
+                        ]
+                    });
+                }
+                return sessionUsageOperationResponse(url, {
+                    toolCalls: {
+                        status: "observed",
+                        partial: false,
+                        rows: [
+                            { server: "commands", tool: "test", calls: 12, errors: 1 },
+                            { server: "filesystem", tool: "read_text_file", calls: 30, errors: 0 },
+                            { server: "filesystem", tool: "list_directory", calls: 5, errors: 0 }
+                        ]
+                    },
+                    skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] },
+                    estimatedCostUsd: null,
                     spans: [
                         {
-                            ...sessionUsageResponse.spans[0],
-                            operationName: "chat",
-                            provider: "antigravity-gemini",
-                            inputTokens: 12_000,
-                            outputTokens: 3400,
-                            cacheReadInputTokens: 6000,
-                            costUsd: 0.12
+                            ...sessionUsageSpan,
+                            spanId: "aaaaaaaaaaaaaaaa",
+                            operationName: "execute_tool",
+                            toolName: "orchestrator.commands__test",
+                            goalId,
+                            provider: null,
+                            requestedModel: null,
+                            inputTokens: null,
+                            outputTokens: null,
+                            cacheReadInputTokens: null,
+                            costUsd: null
                         }
                     ]
                 });
             }
-            return Response.json({
-                schema: "autodev-openlit-session-usage-v5",
-                toolCalls: {
-                    status: "observed",
-                    partial: false,
-                    rows: [
-                        { server: "commands", tool: "test", calls: 12, errors: 1 },
-                        { server: "filesystem", tool: "read_text_file", calls: 30, errors: 0 },
-                        { server: "filesystem", tool: "list_directory", calls: 5, errors: 0 }
-                    ]
-                },
-                skillReads: { status: "observed", partial: false, rows: [{ skill: "bug-fix", reads: 2, errors: 0 }] },
-                status: "observed",
-                partial: false,
-                total: 1,
-                limit: 50,
-                offset: 0,
-                hasMore: false,
-                estimatedCostUsd: null,
-                spans: [
-                    {
-                        ...sessionUsageResponse.spans[0],
-                        spanId: "aaaaaaaaaaaaaaaa",
-                        operationName: "execute_tool",
-                        toolName: "orchestrator.commands__test",
-                        goalId,
-                        provider: null,
-                        requestedModel: null,
-                        inputTokens: null,
-                        outputTokens: null,
-                        cacheReadInputTokens: null,
-                        costUsd: null
-                    }
-                ]
-            });
+            throw new Error(`Unexpected Usage request: ${url}`);
         });
         const overviewMarkup = renderToStaticMarkup(
             await UsagePage({
@@ -1079,12 +944,16 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
         assert.match(overviewMarkup, /MCP calls in session/u);
         assert.match(overviewMarkup, /4 calls/u);
         assert.match(overviewMarkup, /2 operations/u);
-        assert.deepEqual(goalUsageQueries[0], {
-            goalId,
-            sessionId: nativeId,
-            range: "CUSTOM",
-            customRange: { startDate: "2026-12-01", endDate: "2026-12-07" }
-        });
+        assert.ok(
+            isControlOperationRequest(goalUsageQueries[0] ?? "", "get-usage", {
+                scope: "goal-usage",
+                goalId,
+                sessionId: nativeId,
+                range: "CUSTOM",
+                startDate: "2026-12-01",
+                endDate: "2026-12-07"
+            })
+        );
         assert.match(overviewMarkup, /ProjectA → ProjectB/u);
         assert.match(overviewMarkup, /startDate=2026-12-01/u);
         assert.doesNotMatch(overviewMarkup, /Session tokens/u);
@@ -1100,15 +969,15 @@ test("native ChatGPT session renders direct MCP activity, measured child usage, 
         );
         assert.match(threadsMarkup, /Browser-observed native turns/u);
         assert.match(threadsMarkup, /inst-1:1:prompt-1/u);
-        assert.deepEqual(goalUsageQueries[1], { goalId, sessionId: nativeId, range: "24H" });
+        assert.ok(
+            isControlOperationRequest(goalUsageQueries[1] ?? "", "get-usage", { scope: "goal-usage", goalId, sessionId: nativeId, range: "24H" })
+        );
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("an invalid session id is refused before anything is read", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
@@ -1131,20 +1000,24 @@ test("an invalid session id is refused before anything is read", async (t) => {
         assert.match(markup, /data-usage-session-scoped="true"/);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("UsagePage loads Control API MCP inventory and runtime observations server-side", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         const requests: string[] = [];
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
             requests.push(url);
-            if (url === "http://openlit.test/api/autodev/usage") {
-                return Response.json(usageResponse);
+            if (isControlOperationRequest(url, "get-usage", { scope: "snapshot", range: "7D" })) {
+                return incurSuccessResponse({
+                    schema: USAGE_API_SCHEMA,
+                    scope: "snapshot",
+                    status: "ok",
+                    observedAt: "2026-12-14T12:00:00.000Z",
+                    data: await usageSnapshotFixture()
+                });
             }
             if (url === "http://control.test/control/operations/get-mcp-catalog") {
                 return incurSuccessResponse({
@@ -1216,14 +1089,15 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
                     ]
                 });
             }
+            if (isControlOperationRequest(url, "get-change-attribution")) {
+                return new Response("unavailable", { status: 503 });
+            }
             throw new Error(`Unexpected UsagePage request: ${url}`);
         });
 
-        const { pending, settled: markup } = await renderSettledUsagePage({ range: "7D" });
+        const markup = await renderUsagePage({ range: "7D" });
 
-        // The inventory renders inside the historical metrics, so the pending
-        // page does not read it.
-        assert.doesNotMatch(pending, /data-mcp-inventory-status/u);
+        assert.ok(requests.some((url) => isControlOperationRequest(url, "get-usage", { scope: "snapshot", range: "7D" })));
         assert.ok(requests.includes("http://control.test/control/operations/get-mcp-catalog"));
         assert.ok(requests.some((url) => isControlOperationRequest(url, CONTROL_API_MCP_RUNTIME_OPERATION_NAME)));
         assert.match(markup, /data-mcp-inventory-status="observed"/u);
@@ -1237,18 +1111,25 @@ test("UsagePage loads Control API MCP inventory and runtime observations server-
         assert.doesNotMatch(markup, /data-mcp-usage-state="no-calls-observed"/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("UsagePage renders explicit unavailable MCP inventory when Control API returns an error", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     try {
         t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
             const url = requestUrl(input);
-            if (url === "http://openlit.test/api/autodev/usage") {
-                return Response.json(usageResponse);
+            if (isControlOperationRequest(url, "get-usage", { scope: "snapshot", range: "7D" })) {
+                return incurSuccessResponse({
+                    schema: USAGE_API_SCHEMA,
+                    scope: "snapshot",
+                    status: "ok",
+                    observedAt: "2026-12-14T12:00:00.000Z",
+                    data: await usageSnapshotFixture()
+                });
+            }
+            if (isControlOperationRequest(url, "get-change-attribution")) {
+                return new Response("unavailable", { status: 503 });
             }
             if (
                 url === "http://control.test/control/operations/get-mcp-catalog" ||
@@ -1259,19 +1140,17 @@ test("UsagePage renders explicit unavailable MCP inventory when Control API retu
             throw new Error(`Unexpected UsagePage request: ${url}`);
         });
 
-        const { settled: markup } = await renderSettledUsagePage({ range: "7D" });
+        const markup = await renderUsagePage({ range: "7D" });
 
         assert.match(markup, /data-mcp-inventory-status="unavailable"/u);
         assert.match(markup, /MCP server inventory is unavailable/u);
         assert.doesNotMatch(markup, /No MCP servers are configured or observed/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("UsagePage Active Sessions loads nativeTaskScopes and degrades independently when get-mcp-runtime fails", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     const runtimePayload = {
         schema: "autodev-control-runtime-v3",
@@ -1387,12 +1266,10 @@ test("UsagePage Active Sessions loads nativeTaskScopes and degrades independentl
         assert.doesNotMatch(degradedMarkup, /Working \(last reported\)/u);
     } finally {
         restoreControl();
-        restore();
     }
 });
 
 test("typed and explicit delegated task lookups show the task in the shared session page without fleet reads", async (t) => {
-    const restore = withUsageConfig();
     const restoreControl = withControlApiConfig();
     const taskId = "task-fc1d24ba-803";
     const workerSession = "child-explorer-9f2c1ab3";
@@ -1455,6 +1332,5 @@ test("typed and explicit delegated task lookups show the task in the shared sess
         assert.equal(requests.filter((url) => isControlOperationRequest(url, "get-runtime-status") || url.includes("/usage/metrics")).length, 0);
     } finally {
         restoreControl();
-        restore();
     }
 });

@@ -7,8 +7,8 @@ same-origin query string and preserves the Console's no-store response behavior.
 */
 import { type NextRequest, NextResponse } from "next/server.js";
 
-import { fetchUsageOperation, readControlApiConfig } from "../../../src/lib/server/control-api.ts";
 import type { UsageOperationQuery, UsageOperationResponse } from "../../../src/features/usage/usage-contract.ts";
+import { fetchUsageOperation, readControlApiConfig } from "../../../src/lib/server/control-api.ts";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -21,7 +21,8 @@ function response(body: UsageOperationResponse | { readonly error: string }, sta
 
 function queryFromSearchParameters(parameters: URLSearchParams): UsageOperationQuery {
     const values: Record<string, string | readonly string[]> = {};
-    for (const key of new Set(parameters.keys())) {
+    const keys = new Set(parameters.keys());
+    for (const key of keys) {
         const entries = parameters.getAll(key);
         values[key] = entries.length === 1 ? (entries[0] ?? "") : entries;
     }

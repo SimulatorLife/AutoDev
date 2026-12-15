@@ -118,7 +118,9 @@ import {
     controlApiWorkspaceCatalogRemoveResponseSchema,
     controlApiWorkspaceCatalogUpsertResponseSchema,
     controlApiWorkspacePatchResponseSchema,
+    controlApiWorkspacePlaytestApprovalResponseSchema,
     controlApiWorkspacesResponseSchema,
+    controlApiWorkspaceVisualPlaytestTargetsResponseSchema,
     delegatedTaskLookupSchema,
     exactGoalId,
     exactTaskId,
@@ -154,13 +156,10 @@ import {
     workspacePlaytestApprovalApproveInputSchema,
     workspacePlaytestApprovalGetInputSchema,
     workspacePlaytestApprovalRevokeInputSchema,
-    controlApiWorkspacePlaytestApprovalResponseSchema,
     type WorkspaceVisualPlaytestTargetApproval,
     workspaceVisualPlaytestTargetApproveInputSchema,
     workspaceVisualPlaytestTargetRevokeInputSchema,
-    workspaceVisualPlaytestTargetsListInputSchema,
-    controlApiWorkspaceVisualPlaytestTargetsResponseSchema
-} from "@simulatorlife/autodev-core";
+    workspaceVisualPlaytestTargetsListInputSchema} from "@simulatorlife/autodev-core";
 import {
     EvaluationRepository,
     EvaluationSourceUnavailableError,
@@ -258,7 +257,6 @@ import { admitExternalWorkspace, revokeExternalWorkspace } from "../mcp/external
 import { ExternalWorkspaceAdmissionError, readExternalWorkspaceState, toBindingView } from "../mcp/external-workspace-state.ts";
 import { discoverMcpServerTools } from "../mcp/tool-inventory.ts";
 import { createAutoDevelopmentPlaytestingOperations } from "../playtesting/mcp-main.ts";
-import { createUsageOperationDefinition } from "./usage.ts";
 import { collectRecoveryDiagnostics } from "../router/recovery-diagnostics.ts";
 import { routerRuntimeStatusSchema } from "../router/status.ts";
 import { fetchRouterStatus } from "../router/status-client.ts";
@@ -279,6 +277,7 @@ import {
 import { registerAutoDevelopmentOperationPolicy } from "./policy-metadata.ts";
 import { executeAutoDevelopmentSearch, renderAutoDevelopmentSearch } from "./search.ts";
 import { readToolsCatalog } from "./tools-catalog.ts";
+import { createUsageOperationDefinition } from "./usage.ts";
 import {
     applyWorkspaceCatalogRemoval,
     applyWorkspaceCatalogUpdate,

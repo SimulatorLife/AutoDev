@@ -33,8 +33,11 @@ test("global MCP projection targets follow installed CLI harnesses", () => {
     );
 });
 
-function runInstallerEntrypoint(arguments_: string[], packageScript = false): SpawnSyncReturns<string> {
-    return spawnSync(packageScript ? "pnpm" : "bash", [...(packageScript ? ["run", "install:autodev"] : [installerScriptPath]), ...arguments_], {
+function runInstallerEntrypoint(arguments_: string[], isPackageScript = false): SpawnSyncReturns<string> {
+    return spawnSync(
+        isPackageScript ? "pnpm" : "bash",
+        [...(isPackageScript ? ["run", "install:autodev"] : [installerScriptPath]), ...arguments_],
+        {
         cwd: repositoryRoot,
         env: {
             ...process.env,
@@ -47,8 +50,8 @@ function runInstallerEntrypoint(arguments_: string[], packageScript = false): Sp
 }
 
 test("both installer entrypoints reach the canonical CLI and expose install help", () => {
-    for (const packageScript of [false, true]) {
-        const result = runInstallerEntrypoint(["--help"], packageScript);
+    for (const isPackageScript of [false, true]) {
+        const result = runInstallerEntrypoint(["--help"], isPackageScript);
         assert.ifError(result.error);
         assert.equal(result.status, 0, result.stderr);
         assert.match(result.stdout, /--materialize-only/u);
@@ -57,8 +60,8 @@ test("both installer entrypoints reach the canonical CLI and expose install help
 });
 
 test("both installer entrypoints reject incompatible options without installing", () => {
-    for (const packageScript of [false, true]) {
-        const result = runInstallerEntrypoint(["--enable-chatgpt-tunnel", "--materialize-only"], packageScript);
+    for (const isPackageScript of [false, true]) {
+        const result = runInstallerEntrypoint(["--enable-chatgpt-tunnel", "--materialize-only"], isPackageScript);
         assert.ifError(result.error);
         assert.notEqual(result.status, 0, result.stdout);
         assert.match(result.stdout + result.stderr, /ChatGPT tunnel setup requires a normal install/u);

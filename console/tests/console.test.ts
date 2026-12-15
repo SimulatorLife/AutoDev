@@ -32,7 +32,8 @@ import {
     type SkillEligibility,
     type ToolCatalogItem,
     type UsageGitChangeMetrics,
-    type UsageMetricsData
+    type UsageMetricsData,
+    USAGE_API_SCHEMA
 } from "@simulatorlife/autodev-core";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER } from "next/constants.js";
 import { NextRequest } from "next/server.js";
@@ -205,7 +206,7 @@ import {
     postControlApi,
     readControlApiConfig
 } from "../src/lib/server/control-api.ts";
-import { readOpenLITUsageConfig, usageSelectionFromSearchParameters } from "../src/lib/server/openlit-usage.ts";
+import { usageSelectionFromSearchParameters } from "../src/lib/server/usage-page-state.ts";
 import { activeSessionsFromRuntime } from "../src/lib/server/usage-active-sessions.ts";
 import {
     agentFromControlApi,
@@ -251,12 +252,11 @@ const MEMORY_PAGE_ENV_KEYS = [
     "CODEX_HOME",
     "AUTODEV_CONTROL_API_TOKEN",
     "AUTODEV_CONTROL_API_BASE_URL",
-    "AUTODEV_OPENLIT_SECRET_FILE",
-    "AUTODEV_OPENLIT_USAGE_TOKEN",
-    "AUTODEV_OPENLIT_USAGE_URL"
+    "AUTODEV_OPENLIT_SECRET_FILE"
 ] as const;
 const MCP_DECLARATION_REVISION = "a".repeat(64);
 const EVALUATIONS_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/${CONTROL_API_EVALUATIONS_OPERATION_NAME}`;
+const USAGE_OPERATION_PATH = `${CONTROL_API_PATHS.operations}/get-usage`;
 
 function saveConsolePageEnvironment(): Record<string, string | undefined> {
     return Object.fromEntries(MEMORY_PAGE_ENV_KEYS.map((key) => [key, process.env[key]]));
@@ -391,6 +391,11 @@ function setGlobalFetch(fetchImplementation: typeof fetch): void {
 
 function fetchInputUrl(input: RequestInfo | URL): string {
     return input instanceof Request ? input.url : String(input);
+}
+
+function isUsageOperationRequest(input: RequestInfo | URL, query: Readonly<Record<string, string>>): boolean {
+    const url = new URL(fetchInputUrl(input));
+    return url.pathname === USAGE_OPERATION_PATH && Object.entries(query).every(([key, value]) => url.searchParams.get(key) === value);
 }
 
 function evaluationOperationResponse(data: unknown): Response {
@@ -3875,22 +3880,16 @@ test("fetchControlApiBinary transparently retries transient connection errors li
     assert.equal(result.data.bytes.byteLength, 4);
 });
 
-test("readControlApiConfig and readOpenLITUsageConfig fall back to canonical secret file when token is unset", () => {
+test("readControlApiConfig falls back to the canonical secret file when its token is unset", () => {
     const temporaryDirectory = mkdtempSync(join(tmpdir(), "autodev-console-test-secrets-"));
     const secretFile = join(temporaryDirectory, "openlit-secrets.env");
-    writeFileSync(secretFile, "AUTODEV_CONTROL_API_TOKEN=file-control-token\nAUTODEV_OPENLIT_USAGE_TOKEN=file-usage-token\n");
+    writeFileSync(secretFile, "AUTODEV_CONTROL_API_TOKEN=file-control-token\n");
     try {
         const controlConfig = readControlApiConfig({
             CODEX_HOME: temporaryDirectory
         } as unknown as NodeJS.ProcessEnv);
         assert.ok(controlConfig);
         assert.equal(controlConfig.serviceToken, "file-control-token");
-
-        const usageConfig = readOpenLITUsageConfig({
-            CODEX_HOME: temporaryDirectory
-        });
-        assert.ok(usageConfig);
-        assert.equal(usageConfig.serviceToken, "file-usage-token");
     } finally {
         rmSync(temporaryDirectory, { recursive: true, force: true });
     }
@@ -4329,7 +4328,7 @@ test("live session state projects Runtime counters without inventing defaults", 
     assert.equal(partlyAttributed.unattributedLiveActivityCount, 2);
 });
 
-test("Usage URL filters preserve stock time ranges, custom dates, and server-only credentials", () => {
+test("Usage URL filters preserve stock time ranges and custom dates", () => {
     const now = new Date("2026-10-01T12:00:00.000Z");
     assert.deepEqual(
         usageSelectionFromSearchParameters(
@@ -4359,14 +4358,6 @@ test("Usage URL filters preserve stock time ranges, custom dates, and server-onl
         customRange: { startDate: "2026-09-01", endDate: "2026-10-01" }
     });
     assert.equal(usageSelectionFromSearchParameters({ range: "all-time" }, now).range, "24H");
-    assert.deepEqual(
-        readOpenLITUsageConfig({
-            AUTODEV_OPENLIT_USAGE_TOKEN: " secret ",
-            AUTODEV_OPENLIT_USAGE_URL: "http://openlit:3000/"
-        }),
-        { baseUrl: "http://openlit:3000", serviceToken: "secret" }
-    );
-    assert.equal(readOpenLITUsageConfig({}), null);
 });
 
 test("UsageView persists selected filters in GET controls without defaults", () => {
@@ -6666,14 +6657,11 @@ test("an unconfigured Control API says which results it would have read", async 
 test("a trace lookup that failed says what failed and offers the way back", async () => {
     // Two defects in one place, and both are visible only when a lookup fails.
     //
-    // The page checks `?spanId=` with the same `isOpenTelemetrySpanId` the Usage
-    // reader uses before it ever calls the reader, so `invalid-span-id` on this
-    // page can only ever mean "the URL asked for something that is not a span id".
-    // The message said the opposite: it blamed the selected evaluation for not
-    // containing a valid trace reference -- a claim about an evaluation the page
-    // never consulted, sending an operator to inspect the wrong resource over a
-    // request they could fix themselves. The test proves the reader is never
-    // reached by failing any request to the Usage span endpoint.
+    // The page validates `?spanId=` before calling the canonical trace-detail
+    // operation, so `invalid-span-id` can only mean the URL asked for an invalid
+    // span id. The message said the opposite: it blamed the selected evaluation
+    // for a trace reference the page never consulted. This test proves malformed
+    // input is rejected before the operation is called.
     //
     // And the observed state offers "Back to evaluations" while every failed state
     // offered nothing at all. A failed lookup is reached by hand-editing the URL or
@@ -6687,11 +6675,8 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
     try {
         process.env.HOME = isolatedHome;
         process.env.CODEX_HOME = isolatedHome;
-        process.env.AUTODEV_OPENLIT_SECRET_FILE = join(isolatedHome, "missing.env");
         process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-control-test-token";
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-        process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
-        process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input) => {
             const url = String(input);
             requested.push(url);
@@ -6716,11 +6701,13 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
                     ]
                 });
             }
-            if (url.includes("/api/autodev/usage/span/")) {
-                // The reader only reads a 404 as "this span is absent" when the body
-                // says so. A bare 404 is a route that may not be deployed, which is a
-                // different answer, so the fixture has to carry the code.
-                return Response.json({ error: { code: "autodev_usage_trace_not_found" } }, { status: 404 });
+            if (isUsageOperationRequest(input, { scope: "trace-detail", spanId })) {
+                return evaluationOperationResponse({
+                    schema: USAGE_API_SCHEMA,
+                    scope: "trace-detail",
+                    spanId,
+                    result: { kind: "not-found" }
+                });
             }
             throw new Error(`Unexpected Evaluations page request: ${url}`);
         });
@@ -6733,7 +6720,11 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
                 searchParams: Promise.resolve({ spanId: "not-a-span" })
             })
         );
-        assert.equal(requested.filter((url) => url.includes("/usage/span/")).length, 0, "an unusable span id is refused before the reader is called");
+        assert.equal(
+            requested.filter((url) => isUsageOperationRequest(url, { scope: "trace-detail" })).length,
+            0,
+            "an unusable span id is refused before the reader is called"
+        );
         assert.match(malformed, /data-trace-state="invalid-span-id"/);
         assert.match(malformed, /The span id in this URL is not a valid OpenTelemetry span id/, "the message names the request the operator made");
         assert.doesNotMatch(malformed, /The selected evaluation does not contain/, "and not an evaluation the page never consulted");
@@ -6745,7 +6736,11 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
                 searchParams: Promise.resolve({ spanId })
             })
         );
-        assert.equal(requested.filter((url) => url.includes("/usage/span/")).length, 1, "a well-formed span id is looked up");
+        assert.equal(
+            requested.filter((url) => isUsageOperationRequest(url, { scope: "trace-detail", spanId })).length,
+            1,
+            "a well-formed span id is looked up"
+        );
         assert.match(missing, /data-trace-state="not-found"/);
         assert.match(missing, /was not observed in retained telemetry/);
 
@@ -6768,7 +6763,7 @@ test("a trace lookup that failed says what failed and offers the way back", asyn
     }
 });
 
-test("EvaluationsPage loads the linked trace through the Usage token and keeps prompt scope", async () => {
+test("EvaluationsPage loads the linked trace through the authenticated Usage operation and keeps prompt scope", async () => {
     const previousFetch = fetch;
     const previousEnvironment = saveConsolePageEnvironment();
     const isolatedHome = mkdtempSync(join(tmpdir(), "autodev-evaluations-page-"));
@@ -6782,11 +6777,8 @@ test("EvaluationsPage loads the linked trace through the Usage token and keeps p
     try {
         process.env.HOME = isolatedHome;
         process.env.CODEX_HOME = isolatedHome;
-        process.env.AUTODEV_OPENLIT_SECRET_FILE = join(isolatedHome, "missing.env");
         process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-control-test-token";
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-        process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
-        process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input, init) => {
             const request = input instanceof Request ? input : new Request(input, init);
             const url = request.url;
@@ -6816,24 +6808,31 @@ test("EvaluationsPage loads the linked trace through the Usage token and keeps p
                     ]
                 });
             }
-            if (url.endsWith(`/api/autodev/usage/span/${spanId}`)) {
-                return Response.json({
-                    schema: "autodev-openlit-trace-detail-v1",
-                    traceId,
-                    selectedSpanId: spanId,
-                    partial: false,
-                    spans: [
-                        {
-                            spanId,
-                            parentSpanId: null,
-                            spanName: "gen_ai.client_operation",
-                            serviceName: "autodev-router",
-                            timestamp: "2026-10-05T12:00:00.000Z",
-                            durationNs: 12_300_000,
-                            statusCode: "OK",
-                            spanAttributes: { prompt: "sensitive prompt value" }
+            if (isUsageOperationRequest(input, { scope: "trace-detail", spanId })) {
+                return evaluationOperationResponse({
+                    schema: USAGE_API_SCHEMA,
+                    scope: "trace-detail",
+                    spanId,
+                    result: {
+                        kind: "ok",
+                        data: {
+                            schema: "autodev-openlit-trace-detail-v1",
+                            traceId,
+                            selectedSpanId: spanId,
+                            partial: false,
+                            spans: [
+                                {
+                                    spanId,
+                                    parentSpanId: null,
+                                    spanName: "gen_ai.client_operation",
+                                    serviceName: "autodev-router",
+                                    timestamp: "2026-10-05T12:00:00.000Z",
+                                    durationNs: 12_300_000,
+                                    statusCode: "OK"
+                                }
+                            ]
                         }
-                    ]
+                    }
                 });
             }
             throw new Error(`Unexpected Evaluations page request: ${url}`);
@@ -6850,12 +6849,13 @@ test("EvaluationsPage loads the linked trace through the Usage token and keeps p
         assert.match(markup, /Root span/);
         assert.match(markup, /12\.3 ms/);
         assert.match(markup, /href="\/evaluations\?prompt=dry&amp;spanId=0123456789abcdef#evaluation-trace-span-0123456789abcdef"/);
-        assert.equal(markup.includes("sensitive prompt value"), false);
         assert.equal(requests.length, 2);
         assert.equal(requests[0]?.headers.get("authorization"), "Bearer evaluation-control-test-token");
         assert.equal(requests[1]?.method, "GET");
-        assert.equal(requests[1]?.headers.get("authorization"), "Bearer evaluation-usage-test-token");
-        assert.equal(markup.includes("evaluation-usage-test-token"), false);
+        assert.ok(isUsageOperationRequest(requests[1]!.url, { scope: "trace-detail", spanId }));
+        assert.equal(new URL(requests[1]!.url).searchParams.has("prompt"), false);
+        assert.equal(requests[1]?.headers.get("authorization"), "Bearer evaluation-control-test-token");
+        assert.equal(markup.includes("evaluation-control-test-token"), false);
     } finally {
         setGlobalFetch(previousFetch);
         restoreConsolePageEnvironment(previousEnvironment);
@@ -6896,11 +6896,8 @@ test("the trace table marks the span the trace was opened for, and only that one
     try {
         process.env.HOME = isolatedHome;
         process.env.CODEX_HOME = isolatedHome;
-        process.env.AUTODEV_OPENLIT_SECRET_FILE = join(isolatedHome, "missing.env");
         process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-control-test-token";
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-        process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
-        process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input) => {
             if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
                 return evaluationOperationResponse({
@@ -6912,13 +6909,24 @@ test("the trace table marks the span the trace was opened for, and only that one
                     evaluations: []
                 });
             }
-            return Response.json({
-                schema: "autodev-openlit-trace-detail-v1",
-                traceId: "0123456789abcdef0123456789abcdef",
-                selectedSpanId: root,
-                partial: false,
-                spans
-            });
+            if (isUsageOperationRequest(input, { scope: "trace-detail", spanId: root })) {
+                return evaluationOperationResponse({
+                    schema: USAGE_API_SCHEMA,
+                    scope: "trace-detail",
+                    spanId: root,
+                    result: {
+                        kind: "ok",
+                        data: {
+                            schema: "autodev-openlit-trace-detail-v1",
+                            traceId: "0123456789abcdef0123456789abcdef",
+                            selectedSpanId: root,
+                            partial: false,
+                            spans
+                        }
+                    }
+                });
+            }
+            throw new Error(`Unexpected Evaluations page request: ${fetchInputUrl(input)}`);
         });
 
         const markup = renderToStaticMarkup(await EvaluationsPage({ searchParams: Promise.resolve({ spanId: root }) }));
@@ -6976,7 +6984,7 @@ test("the trace table marks the span the trace was opened for, and only that one
     }
 });
 
-test("EvaluationsPage rejects malformed trace query IDs without calling the Usage endpoint", async () => {
+test("EvaluationsPage rejects malformed trace query IDs without calling the trace detail operation", async () => {
     const previousFetch = fetch;
     const previousEnvironment = saveConsolePageEnvironment();
     const isolatedHome = mkdtempSync(join(tmpdir(), "autodev-evaluations-page-"));
@@ -6984,11 +6992,8 @@ test("EvaluationsPage rejects malformed trace query IDs without calling the Usag
     try {
         process.env.HOME = isolatedHome;
         process.env.CODEX_HOME = isolatedHome;
-        process.env.AUTODEV_OPENLIT_SECRET_FILE = join(isolatedHome, "missing.env");
         process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-control-test-token";
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-        process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
-        process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input) => {
             const url = String(input);
             if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {
@@ -7001,8 +7006,11 @@ test("EvaluationsPage rejects malformed trace query IDs without calling the Usag
                     evaluations: []
                 });
             }
-            usageRequests += 1;
-            throw new Error(`Unexpected trace lookup: ${url}`);
+            if (isUsageOperationRequest(input, { scope: "trace-detail" })) {
+                usageRequests += 1;
+                throw new Error(`Unexpected trace lookup: ${url}`);
+            }
+            throw new Error(`Unexpected Evaluations page request: ${url}`);
         });
 
         const markup = renderToStaticMarkup(
@@ -7454,11 +7462,8 @@ test("a repeated selection parameter is not a choice, and opens nothing", async 
     try {
         process.env.HOME = isolatedHome;
         process.env.CODEX_HOME = isolatedHome;
-        process.env.AUTODEV_OPENLIT_SECRET_FILE = join(isolatedHome, "missing.env");
         process.env.AUTODEV_CONTROL_API_TOKEN = "evaluation-control-test-token";
         process.env.AUTODEV_CONTROL_API_BASE_URL = "http://127.0.0.1:4101";
-        process.env.AUTODEV_OPENLIT_USAGE_TOKEN = "evaluation-usage-test-token";
-        process.env.AUTODEV_OPENLIT_USAGE_URL = "http://127.0.0.1:3000";
         setGlobalFetch(async (input) => {
             const url = String(input);
             if (fetchInputUrl(input).endsWith(EVALUATIONS_OPERATION_PATH)) {

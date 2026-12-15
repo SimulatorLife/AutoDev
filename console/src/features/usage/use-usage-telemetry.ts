@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { type UsageScopedPanelResponse, type UsageOperationQuery, usageApiUrl } from "./usage-contract.ts";
+import { usageApiUrl,type UsageOperationQuery, type UsageScopedPanelResponse } from "./usage-contract.ts";
 
 /**
 What the browser knows about a scoped telemetry read.

@@ -1,9 +1,9 @@
 import { Cli } from "incur";
 
+import { registerHostAdminCliPolicy } from "../policy-metadata.ts";
 import { createGatewayCli, createPlaytestCli, createQualifyCli } from "./diagnostics.ts";
 import { createInstallCli, createLeaseCli, createRouterCli, createXacpxRecoveryCli } from "./lifecycle.ts";
 import { createCheckCli, createConfigCli, createRenderCli, createRepositoryCli, createWorkspacesCli } from "./setup.ts";
-import { registerHostAdminCliPolicy } from "../policy-metadata.ts";
 
 export interface HostAdminOperationsOptions {
     readonly mcpVisible?: boolean;
@@ -16,7 +16,7 @@ MCP visibility is enabled only for an actor admitted by the host-admin policy.
 export function createHostAdminOperationsCli({ mcpVisible = false }: HostAdminOperationsOptions = {}) {
     const host = Cli.create("host", {
         description: "Manage AutoDev host workflows with the host-admin capability.",
-        ...(mcpVisible ? {} : { mcp: false })
+        ...(!mcpVisible && { mcp: false })
     })
         .command(createCheckCli(mcpVisible))
         .command(createConfigCli(mcpVisible))

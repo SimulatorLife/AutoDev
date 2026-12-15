@@ -14,7 +14,7 @@ import { sessionDiagnosticsReport } from "../e2e/session-diagnostics-fixture.ts"
 import { ChangeAttributionPanel } from "../src/features/usage/ChangeAttributionPanel.ts";
 import { SessionDiagnosticsView } from "../src/features/usage/SessionDiagnosticsView.ts";
 import { sessionDetailScope } from "../src/lib/routes.ts";
-import { changeAttributionWindowForSelection, usageSelectionFromSearchParameters } from "../src/lib/server/openlit-usage.ts";
+import { changeAttributionWindowForSelection, usageSelectionFromSearchParameters } from "../src/lib/server/usage-page-state.ts";
 
 function sampleReport(overrides?: Partial<SessionChangeAttributionReport>): SessionChangeAttributionReport {
     return {

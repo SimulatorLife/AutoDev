@@ -27,13 +27,13 @@ import { AGENT_METHODS, AgentApp, CLIENT_METHODS, PROTOCOL_VERSION } from "@agen
 import { CONTROL_API_OPERATIONS_PATH } from "@simulatorlife/autodev-core";
 
 import { createXacpxRecoveryCommandBackend } from "../src/cli/xacpx-recovery.ts";
-import { createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 import { didHandleControlApiRequest } from "../src/control-api/request-handler.ts";
 import { startChatgptBackendPool } from "../src/mcp/chatgpt-backend-pool.ts";
 import { CommandProcessTree, type ProcessRecord, readProcessStartIdentitySync, startProcessTreeObserver } from "../src/mcp/command-process-tree.ts";
 import { CommandScheduler } from "../src/mcp/command-scheduler.ts";
 import { createWorkspaceLease, inspectCommandLeases } from "../src/mcp/commands-main.ts";
 import { ensureLocalAdmission } from "../src/mcp/gateway-admission.ts";
+import { createXacpxRecoveryCli } from "../src/operations/host/lifecycle.ts";
 import { createOpencliHealthServer } from "../src/providers/opencli.ts";
 import { OpencliExecutionStore } from "../src/providers/opencli-executions.ts";
 import {

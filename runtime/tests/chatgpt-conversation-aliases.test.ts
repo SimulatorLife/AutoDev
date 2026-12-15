@@ -383,7 +383,7 @@ test("workspace switch and revocation archive prior bindings in external-workspa
     assert.equal(afterRevoke.history[1]?.endReason, "revoked");
 });
 
-test("Control API conversation verification uses the canonical operator-scoped Incur operation", async () => {
+test("conversation verification returns one canonical result through CLI, MCP, and authenticated HTTP", async () => {
     using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-control-api-verify-"));
     const codexHome = root.path;
     const previousToken = process.env.AUTODEV_CONTROL_API_TOKEN;
@@ -480,11 +480,7 @@ test("Control API conversation verification uses the canonical operator-scoped I
         assert.equal(okResponse.statusCode, 200);
         const envelope = responseBody(okResponse) as { readonly data: Record<string, unknown> };
         const result = envelope.data;
-        assert.equal(result.mode, "manual");
-        assert.equal(result.browserConversationId, uuid);
-        assert.equal(result.prompt, diagnosticsVerificationPrompt(String(result.challenge)));
-
-        const mcpConversationId = uuidForIndex(506);
+        const operation = "begin-chatgpt-conversation-verification";
         const mcpCli = createAutoDevelopmentCli({
             environment: {
                 ...process.env,
@@ -496,16 +492,44 @@ test("Control API conversation verification uses the canonical operator-scoped I
             },
             operatorActor: "autodev-local"
         });
-        const mcpResult = await callIncurMcpTool(mcpCli, "begin-chatgpt-conversation-verification", {
-            conversationId: mcpConversationId
+        const cliOutput: string[] = [];
+        await mcpCli.serve([operation, "--conversation-id", uuid, "--json"], {
+            stdout: (chunk) => {
+                cliOutput.push(chunk);
+            }
         });
+        assert.notEqual(cliOutput.join(""), "", "the CLI emits its canonical operation result");
+        const cliData = cliResult(cliOutput.join(""));
+
+        const mcpResult = await callIncurMcpTool(mcpCli, operation, { conversationId: uuid });
         assert.notEqual(mcpResult.isError, true);
         const mcpData = mcpResult.structuredContent ?? JSON.parse(mcpResult.content?.find((block) => typeof block.text === "string")?.text ?? "null");
         assert.ok(typeof mcpData === "object" && mcpData !== null && !Array.isArray(mcpData));
         const verified = mcpData as Record<string, unknown>;
-        assert.equal(verified.mode, "manual");
-        assert.equal(verified.browserConversationId, mcpConversationId);
-        assert.equal(verified.prompt, diagnosticsVerificationPrompt(String(verified.challenge)));
+
+        const comparableVerification = (value: Record<string, unknown>): Record<string, unknown> => {
+            const challenge = String(value.challenge);
+            assert.equal(value.mode, "manual");
+            assert.equal(value.browserConversationId, uuid);
+            assert.equal(value.prompt, diagnosticsVerificationPrompt(challenge));
+            return {
+                ...value,
+                verificationId: "<generated>",
+                challenge: "<generated>",
+                expiresAt: "<generated>",
+                prompt: diagnosticsVerificationPrompt("<challenge>")
+            };
+        };
+        assert.deepEqual(
+            comparableVerification(cliData),
+            comparableVerification(verified),
+            "MCP returns the same canonical verification result as CLI"
+        );
+        assert.deepEqual(
+            comparableVerification(result),
+            comparableVerification(cliData),
+            "authenticated HTTP returns the same canonical verification result as CLI"
+        );
     } finally {
         if (previousToken === undefined) delete process.env.AUTODEV_CONTROL_API_TOKEN;
         else process.env.AUTODEV_CONTROL_API_TOKEN = previousToken;
