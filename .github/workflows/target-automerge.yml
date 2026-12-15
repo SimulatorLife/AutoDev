@@ -24,6 +24,10 @@ permissions:
   issues: write
   actions: write
 
+concurrency:
+  group: autodev-target-automerge
+  cancel-in-progress: false
+
 jobs:
   plan:
     runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}

@@ -8,7 +8,7 @@ configuration instead of keeping a copy of it.
 */
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -85,14 +85,10 @@ test("the tracked projections are the current RuleSync output", () => {
     assert.deepEqual(driftedTrackedProjections(repositoryRoot), []);
 });
 
-test("the drift workflow runs every RuleSync suite", () => {
-    const workflow = readFileSync(join(repositoryRoot, ".github", "workflows", "rulesync-mcp-shadow-drift.yml"), "utf8");
-    assert.match(workflow, /- "rulesync\.lock"/);
-    assert.match(workflow, /- "rulesync-npm\.lock\.json"/);
-    assert.match(workflow, /pnpm exec rulesync install --frozen --silent/);
-    const suites = readdirSync(join(repositoryRoot, "tests")).filter((entry) => entry.startsWith("rulesync-") && entry.endsWith(".test.ts"));
-    assert.ok(suites.length > 0);
-    for (const suite of suites) {
-        assert.ok(workflow.includes(`tests/${suite}`), `the drift workflow does not run ${suite}`);
-    }
+test("Gates CI runs the full root test suite including RuleSync suites with a GitHub token", () => {
+    const workflow = readFileSync(join(repositoryRoot, ".github", "workflows", "gates.yml"), "utf8");
+    assert.match(workflow, /push:[ \t]*\n[ \t]+branches:[ \t]*\n[ \t]+- main/u);
+    assert.match(workflow, /^[ \t]+pull_request:[ \t]*$/mu);
+    assert.match(workflow, /GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/u);
+    assert.match(workflow, /run: pnpm test/u);
 });

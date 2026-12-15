@@ -23,7 +23,6 @@ import { splitFrontmatter } from "./support/skill-document.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const ruleSourcePath = join(repositoryRoot, ".rulesync/rules/overview.md");
-const driftWorkflowPath = join(repositoryRoot, ".github/workflows/rulesync-mcp-shadow-drift.yml");
 const temporaryRoot = mkdtempSync(join(tmpdir(), "autodev-rulesync-rules-"));
 const outputRoot = join(temporaryRoot, "rules-only");
 const projectOutputRoot = join(temporaryRoot, "project");
@@ -83,20 +82,6 @@ function readCanonicalRule(): RuleFrontmatter {
     };
 }
 
-/**
-The paths a workflow trigger watches.
-
-The workflow is read as text rather than as YAML, because the assertion is
-about which paths the drift gate reacts to, not about the document's
-formatting.
-*/
-function workflowPaths(workflow: string, trigger: "push" | "pull_request"): string[] {
-    const section = new RegExp(String.raw`^  ${trigger}:\n([\s\S]*?)(?=^  [a-z_]+:|^permissions:)`, "mu").exec(workflow)?.[1];
-    assert.ok(section, `the drift workflow declares a ${trigger} trigger`);
-    const matches = section.matchAll(/^ {6}- "(?<path>[^"]+)"$/gmu);
-    return Array.from(matches, (match) => match.groups?.path ?? "");
-}
-
 test("RuleSync owns root instructions and targets only the shared AGENTS.md output", () => {
     const config = readRulesyncConfig(repositoryRoot);
     const ruleOwners = targetsOwningFeature(config, "rules");
@@ -137,11 +122,6 @@ test("RuleSync owns root instructions and targets only the shared AGENTS.md outp
     const generated = readFileSync(join(outputRoot, "AGENTS.md"), "utf8");
     assert.match(generated, /^# /u);
     assert.ok(generated.trimEnd().endsWith(canonical.body), "the generated instructions do not end with the canonical rule body");
-
-    const workflow = readFileSync(driftWorkflowPath, "utf8");
-    for (const trigger of ["push", "pull_request"] as const) {
-        assert.ok(workflowPaths(workflow, trigger).includes("AGENTS.md"), `the ${trigger} trigger does not watch the tracked root instructions`);
-    }
 });
 
 test("full project generation materializes the shared root instructions", () => {

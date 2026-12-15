@@ -19,6 +19,56 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+    changes:
+        # Decide whether Console browser acceptance needs to run for this commit.
+        # Manual runs and unresolvable diffs fail open (true) so acceptance is
+        # never skipped by mistake; docs-, workflow-, or root-test-only changes
+        # skip the macOS browser lane while Gates still completes green.
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            console: ${{ steps.filter.outputs.console }}
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v6
+              with:
+                  fetch-depth: 0
+
+            - name: Check Console acceptance paths
+              id: filter
+              shell: bash
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  PUSH_BEFORE: ${{ github.event.before }}
+                  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+              run: |
+                  set -euo pipefail
+                  if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+                    echo "console=true" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+
+                  base=""
+                  head="HEAD"
+                  if [[ "$EVENT_NAME" == "pull_request" ]]; then
+                    base="$PR_BASE_SHA"
+                    head="$PR_HEAD_SHA"
+                  elif [[ "$EVENT_NAME" == "push" && -n "$PUSH_BEFORE" && "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]]; then
+                    base="$PUSH_BEFORE"
+                  fi
+
+                  if [[ -z "$base" ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null || ! git cat-file -e "${head}^{commit}" 2>/dev/null; then
+                    echo "console=true" >> "$GITHUB_OUTPUT"
+                    exit 0
+                  fi
+
+                  if git diff --name-only "$base" "$head" | grep -Eq '^(console/|runtime/|data/|core/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.node-version$|tsconfig\.json$|\.github/workflows/gates\.yml$)'; then
+                    echo "console=true" >> "$GITHUB_OUTPUT"
+                  else
+                    echo "console=false" >> "$GITHUB_OUTPUT"
+                  fi
+
     gates:
         # The full suite includes macOS-specific launchd and installer tests.
         # Run it on macOS so those host contracts are measured instead of skipped.
@@ -39,6 +89,7 @@ jobs:
                   cache-dependency-path: pnpm-lock.yaml
 
             - name: Install AutoDev dependencies
+              id: install
               run: pnpm install --frozen-lockfile
 
             # Incur publishes the OpenAPI document the Console's generated client
@@ -80,11 +131,11 @@ jobs:
             # the evidence the migration gate is read against, and evidence that
             # stops at the first failure is evidence about one gate.
             - name: Check formatting
-              if: always()
+              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               run: pnpm format:check
 
             - name: Lint
-              if: always()
+              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               run: pnpm lint:ci
 
             # Initial duplication baseline: report findings without introducing
@@ -94,7 +145,7 @@ jobs:
               continue-on-error: true
 
             - name: Typecheck
-              if: always()
+              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               run: pnpm typecheck
 
             # The root suite and every workspace suite. `--workspace-concurrency=1`
@@ -112,7 +163,7 @@ jobs:
             # nothing about the legacy implementation files it is meant to keep out
             # of the tree.
             - name: Test
-              if: always()
+              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               env:
                   AUTODEV_ENFORCE_INVENTORY: "1"
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -124,7 +175,7 @@ jobs:
             # Python, Chromium or network. `pnpm test` skips them so it passes inside
             # the Commands sandbox; this lane runs exactly those, unconfined.
             - name: Host integration tests
-              if: always()
+              if: ${{ !cancelled() && steps.install.outcome == 'success' }}
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -153,6 +204,7 @@ jobs:
                   cache-dependency-path: pnpm-lock.yaml
 
             - name: Install AutoDev dependencies
+              id: install
               run: pnpm install --frozen-lockfile
 
             - name: Check generated Incur operation types on Linux
@@ -282,6 +334,7 @@ jobs:
                   cache-dependency-path: pnpm-lock.yaml
 
             - name: Install AutoDev dependencies
+              id: install
               run: pnpm install --frozen-lockfile
 
             - name: Check generated Incur operation types on latest Node 26
@@ -398,6 +451,7 @@ jobs:
                   cache-dependency-path: pnpm-lock.yaml
 
             - name: Install AutoDev dependencies
+              id: install
               run: pnpm install --frozen-lockfile
 
             - name: Check generated Incur operation types on Windows
@@ -483,3 +537,94 @@ jobs:
                   tests/command-workspace-lease.test.ts
                   tests/command-scheduler-admission.test.ts
                   tests/commands-mcp.test.ts
+
+    workflows-and-scripts:
+        # Static validation for GitHub workflows and repository shell/Node scripts.
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v6
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v6
+
+            - name: Setup Node
+              uses: actions/setup-node@v6
+              with:
+                  node-version-file: .node-version
+
+            - name: Install actionlint and ShellCheck
+              shell: bash
+              env:
+                  ACTIONLINT_VERSION: 1.7.12
+                  ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+              run: |
+                  set -euo pipefail
+                  sudo apt-get update
+                  sudo apt-get install --no-install-recommends -y shellcheck
+                  archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+                  curl --fail --silent --show-error --location \
+                    --output "$RUNNER_TEMP/$archive" \
+                    "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
+                  printf '%s  %s\n' "$ACTIONLINT_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check --strict
+                  tar --extract --gzip --file "$RUNNER_TEMP/$archive" --directory "$RUNNER_TEMP" actionlint
+                  echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+            - name: Validate GitHub workflows
+              run: pnpm run validate:actionlint
+
+            - name: Validate Shell scripts
+              run: pnpm run validate:shell
+
+            - name: Validate provider scripts
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  while IFS= read -r file; do bash -n "$file"; done < <(find scripts -type f -name '*.sh' -print)
+                  while IFS= read -r file; do node --check "$file"; done < <(find scripts -type f \( -name '*.mjs' -o -name '*.cjs' \) -print)
+
+    console-acceptance:
+        # The Console is a macOS product and its acceptance runs against a
+        # production build served by the repository's own Playwright
+        # configuration (Control API fixture, state proxy, usage fixture, and
+        # staged Console build).
+        needs: changes
+        if: ${{ needs.changes.outputs.console == 'true' }}
+        runs-on: macos-latest
+        timeout-minutes: 45
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v6
+
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v6
+
+            - name: Setup Node
+              uses: actions/setup-node@v6
+              with:
+                  node-version-file: .node-version
+                  cache: pnpm
+                  cache-dependency-path: pnpm-lock.yaml
+
+            - name: Install AutoDev dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Install the acceptance browser
+              working-directory: console
+              run: pnpm exec playwright install --with-deps chromium
+
+            - name: Run the Console acceptance
+              working-directory: console
+              run: pnpm exec playwright test --config playwright.config.ts
+
+            - name: Upload the acceptance evidence
+              if: failure()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: console-acceptance-evidence-${{ github.run_id }}
+                  path: |
+                      console/test-results/
+                      console/acceptance-logs/
+                  retention-days: 14
+                  if-no-files-found: ignore

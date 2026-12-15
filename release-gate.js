@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 
-export const requiredWorkflows = ["Gates", "Console acceptance"];
+export const requiredWorkflows = ["Gates"];
 const VERSION_TAG = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 const RELEASE_SUBJECT = "chore(release): ";
 const RELEASE_BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com";
@@ -59,7 +59,7 @@ function passedGates(gh, sha, report) {
             return false;
         }
     }
-    report("Both required push checks passed for " + sha);
+    report("Required push checks passed for " + sha);
     return true;
 }
 

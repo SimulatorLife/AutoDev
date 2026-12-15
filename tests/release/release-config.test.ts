@@ -191,8 +191,6 @@ test("release gate requires exact successful push checks and safely recovers inc
 
     assert.equal(canRelease(), false);
     checks.set(initial, new Set(["Gates"]));
-    assert.equal(canRelease(), false);
-    checks.get(initial)?.add("Console acceptance");
     assert.equal(canRelease(), true);
 
     git(repository, "tag", "v1.0.0");
@@ -204,7 +202,7 @@ test("release gate requires exact successful push checks and safely recovers inc
 
     git(repository, "commit", "--allow-empty", "-m", "fix: runtime");
     const source = git(repository, "rev-parse", "HEAD");
-    checks.set(source, new Set(["Gates", "Console acceptance"]));
+    checks.set(source, new Set(["Gates"]));
     const release = await commitVersion("1.0.1", "chore(release): v1.0.1", "Generated release notes");
     assert.equal(canRelease(), true, "an interrupted version commit inherits only its validated parent");
     git(repository, "tag", "v1.0.1", release);
@@ -215,7 +213,7 @@ test("release gate requires exact successful push checks and safely recovers inc
     assert.equal(creations[1]?.input, "Generated release notes");
     assert.equal(canRelease(), false);
     assert.equal(creations.length, 2);
-    checks.set(nextSource, new Set(["Gates", "Console acceptance"]));
+    checks.set(nextSource, new Set(["Gates"]));
     assert.equal(canRelease(), true, "the newer head must pass its own checks");
 
     await writeFile(path.join(repository, "unvalidated.txt"), "unvalidated");
@@ -261,7 +259,7 @@ test("release tags and package versions have one root owner", async () => {
     }
 });
 
-test("release workflow requires both successful push workflows for the current main SHA", async () => {
+test("release workflow requires a successful Gates push workflow for the current main SHA", async () => {
     const workflowUrl = new URL("../../.github/workflows/release.yml", import.meta.url);
     const workflow = await readFile(workflowUrl, "utf8");
     assert.ok(workflow.includes("  workflow_run:"), "release workflow must use workflow_run");
@@ -282,7 +280,7 @@ test("release workflow requires both successful push workflows for the current m
         requiredWorkflows: readonly string[];
     };
     assert.deepEqual(configuredNames, requiredWorkflows);
-    assert.deepEqual(configuredNames, ["Gates", "Console acceptance"]);
+    assert.deepEqual(configuredNames, ["Gates"]);
     assert.ok(workflow.includes("workflow_run.conclusion == 'success'"));
     assert.ok(workflow.includes("workflow_run.event == 'push'"));
     assert.ok(workflow.includes("workflow_dispatch:"));

@@ -30,10 +30,10 @@ test("GithubWorkflowRepository parses the real AutoDev workflow catalog", () => 
     assert.deepEqual(agentInvoke.events, ["workflow_call"]);
     assert.deepEqual(agentInvoke.schedules, []);
 
-    const shadowDrift = catalog.workflows.find((w) => w.id === "rulesync-mcp-shadow-drift.yml");
-    assert.ok(shadowDrift);
-    assert.deepEqual(shadowDrift.events, ["pull_request", "push", "workflow_dispatch"]);
-    assert.deepEqual(shadowDrift.schedules, []);
+    const gates = catalog.workflows.find((w) => w.id === "gates.yml");
+    assert.ok(gates);
+    assert.deepEqual(gates.events, ["pull_request", "push", "workflow_dispatch"]);
+    assert.deepEqual(gates.schedules, []);
 
     // weights.json is a JSON sidecar, not a workflow source; it must never be
     // mistaken for a workflow definition.

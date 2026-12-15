@@ -21,6 +21,10 @@ permissions:
   issues: write
   pull-requests: write
 
+concurrency:
+  group: autodev-target-pr-janitor
+  cancel-in-progress: false
+
 jobs:
   janitor:
     runs-on: ${{ vars.AUTODEV_RUNNER_LABEL || 'ubuntu-latest' }}

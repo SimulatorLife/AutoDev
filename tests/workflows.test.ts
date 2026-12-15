@@ -283,14 +283,28 @@ test("AutoDev CI ships reusable validation profiles separate from consumer targe
     for (const [key, item] of Object.entries(document.profiles)) {
         assert.equal(item.pnpmVersion, undefined, `pnpmVersion present in profile ${key}`);
     }
-    const source = await readWorkflow("copilot-setup-steps.yml");
-    assert.match(source, /uses: pnpm\/action-setup@v6/);
-    assert.match(source, /cache: pnpm/);
-    assert.match(source, /pnpm install --frozen-lockfile/);
-    assert.match(source, /pnpm test/);
-    assert.doesNotMatch(source, /test:python/);
-    assert.doesNotMatch(source, /\bnpm\s+/u);
-    assert.match(source, /node-version-file: \.node-version/);
+    const copilotSetup = await readWorkflow("copilot-setup-steps.yml");
+    assert.match(copilotSetup, /uses: pnpm\/action-setup@v6/);
+    assert.match(copilotSetup, /cache: pnpm/);
+    assert.match(copilotSetup, /pnpm install --frozen-lockfile/);
+    assert.doesNotMatch(copilotSetup, /pnpm test/);
+    assert.doesNotMatch(copilotSetup, /pnpm run lint:ci/);
+    assert.doesNotMatch(copilotSetup, /test:python/);
+    assert.doesNotMatch(copilotSetup, /\bnpm\s+/u);
+    assert.match(copilotSetup, /node-version-file: \.node-version/);
+    assert.match(copilotSetup, /- "\.github\/workflows\/copilot-setup-steps\.yml"/);
+    assert.doesNotMatch(copilotSetup, /- "\.github\/\*\*"/);
+    assert.doesNotMatch(copilotSetup, /- "tests\/\*\*"/);
+    assert.doesNotMatch(copilotSetup, /- "scripts\/\*\*"/);
+
+    const gates = await readWorkflow("gates.yml");
+    assert.match(gates, /uses: pnpm\/action-setup@v6/);
+    assert.match(gates, /cache: pnpm/);
+    assert.match(gates, /pnpm install --frozen-lockfile/);
+    assert.match(gates, /pnpm test/);
+    assert.doesNotMatch(gates, /test:python/);
+    assert.doesNotMatch(gates, /\bnpm\s+/u);
+    assert.match(gates, /node-version-file: \.node-version/);
 });
 
 test("AutoDev CI makes actionlint and ShellCheck mandatory", async () => {
@@ -298,7 +312,7 @@ test("AutoDev CI makes actionlint and ShellCheck mandatory", async () => {
     assert.equal(packageJson.scripts["validate:actionlint"], "actionlint");
     assert.equal(packageJson.scripts["validate:shell"], "find scripts -type f -name '*.sh' -exec shellcheck --severity=warning {} +");
 
-    const workflow = await readWorkflow("copilot-setup-steps.yml");
+    const workflow = await readWorkflow("gates.yml");
     assert.match(workflow, /Install actionlint and ShellCheck/);
     assert.match(workflow, /ACTIONLINT_VERSION: 1\.7\.12/);
     assert.match(workflow, /ACTIONLINT_SHA256: [0-9a-f]{64}/);
