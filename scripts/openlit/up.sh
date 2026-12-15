@@ -160,6 +160,27 @@ OPENLIT_TIMEOUT_SECONDS="${AUTODEV_OPENLIT_HTTP_TIMEOUT_SECONDS:-120}"
 USAGE_VERIFY_TIMEOUT_SECONDS="${AUTODEV_OPENLIT_USAGE_VERIFY_TIMEOUT_SECONDS:-120}"
 CLICKHOUSE_HTTP_PORT="${AUTODEV_OPENLIT_CLICKHOUSE_HTTP_PORT:-8123}"
 
+# How long a poll waits between two attempts.
+POLL_INTERVAL_SECONDS=2
+
+# Wait for the next poll without sleeping past the deadline the wait is bound
+# to.
+#
+# A wait that sleeps past its deadline reports a longer wait than the timeout
+# it was given, which turns that timeout into a floor instead of a bound.
+sleep_until_deadline() {
+	local deadline="$1"
+	local remaining=$((deadline - SECONDS))
+	if (( remaining <= 0 )); then
+		return 0
+	fi
+	if (( remaining < POLL_INTERVAL_SECONDS )); then
+		sleep "$remaining"
+		return 0
+	fi
+	sleep "$POLL_INTERVAL_SECONDS"
+}
+
 COMPOSE_LOG="$WORK_DIR/compose-up.log"
 
 # Start the stack.
@@ -193,7 +214,7 @@ wait_for_engine() {
 		if docker info >/dev/null 2>&1; then
 			return 0
 		fi
-		sleep 2
+		sleep_until_deadline "$deadline"
 	done
 	return 1
 }
@@ -450,7 +471,7 @@ while (( SECONDS < CLICKHOUSE_DEADLINE )); do
 		CLICKHOUSE_READY=1
 		break
 	fi
-	sleep 2
+	sleep_until_deadline "$CLICKHOUSE_DEADLINE"
 done
 if [[ "$CLICKHOUSE_READY" -ne 1 ]]; then
 	echo "up.sh: ClickHouse did not accept a query within ${CLICKHOUSE_TIMEOUT_SECONDS} seconds; inspect the openlit-clickhouse container logs" >&2
@@ -466,7 +487,7 @@ while (( SECONDS < OPENLIT_DEADLINE )); do
 		OPENLIT_READY=1
 		break
 	fi
-	sleep 2
+	sleep_until_deadline "$OPENLIT_DEADLINE"
 done
 if [[ "$OPENLIT_READY" -ne 1 ]]; then
 	echo "up.sh: OpenLIT did not become HTTP-ready on port ${PORT:-3000} within ${OPENLIT_TIMEOUT_SECONDS} seconds; inspect the openlit container logs" >&2
@@ -505,7 +526,7 @@ while :; do
 		exit "$verify_status"
 	fi
 	echo "up.sh: Usage API did not answer yet; retrying contract verification..." >&2
-	sleep 2
+	sleep_until_deadline "$USAGE_VERIFY_DEADLINE"
 done
 
 echo "==> Synchronizing AutoDev provider models, pricing, and workspace architecture"

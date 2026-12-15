@@ -256,7 +256,13 @@ function isWorkspaceStoreEntry(entry: string): boolean {
     return entry.includes(INJECTED_ENTRY) || entry.includes("@file%3A") || entry.startsWith("@simulatorlife+");
 }
 
-function relocatePackageDirectory(closureRoot: string, placed: string, packageName: string, dependencyLinks: readonly string[], modules: string): void {
+function relocatePackageDirectory(
+    closureRoot: string,
+    placed: string,
+    packageName: string,
+    dependencyLinks: readonly string[],
+    modules: string
+): void {
     const relocated = path.join(closureRoot, WORKSPACE_DIRECTORY, packageName.replace("/", "+"));
     if (doesExist(relocated)) return;
     mkdirSync(path.dirname(relocated), { recursive: true });

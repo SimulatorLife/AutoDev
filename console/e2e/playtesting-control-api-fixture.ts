@@ -5185,8 +5185,6 @@ function didHandleFixtureCatalogRoutes(request: IncomingMessage, response: Serve
 /**
 The role a provider assignment is for, as the Console writes it.
 */
-const PROVIDER_ROLE_ROUTE = /^\/control\/providers\/([^/]+)\/roles\/(orchestrator|subagent)$/u;
-const PROVIDER_AGENT_MODEL_ROUTE = /^\/control\/providers\/([^/]+)\/agents\/([a-z0-9-]+)$/u;
 /**
 The agent roles each fixture provider lists under its Subagent model.
 */
@@ -5209,32 +5207,6 @@ function fixtureAgentModels(provider: string, tierModel: string | null) {
     }));
 }
 
-async function didHandleAgentModelMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    const match = url.pathname.match(PROVIDER_AGENT_MODEL_ROUTE);
-    if (match === null || request.method !== "PATCH") return false;
-    const provider = decodeURIComponent(match[1] ?? "");
-    const role = match[2] ?? "";
-    const body = await readJsonBody(request);
-    const model = body?.model;
-    if (model !== null && typeof model !== "string") {
-        sendJson(
-            response,
-            {
-                error: {
-                    code: "autodev_control_api_bad_body",
-                    message: "The fixture needs a model or null.",
-                    type: "invalid_request_error"
-                }
-            },
-            400
-        );
-        return true;
-    }
-    if (model === null) agentModelWrites.delete(`${provider}:${role}`);
-    else agentModelWrites.set(`${provider}:${role}`, model);
-    sendJson(response, { provider, role, model, previous: null });
-    return true;
-}
 type FixtureProviderRole = "orchestrator" | "subagent";
 type FixtureRolePriority = 1 | 2 | 3 | "disabled";
 const INITIAL_ROLE_PRIORITIES: Readonly<Record<FixtureProviderRole, FixtureRolePriority>> = { orchestrator: 2, subagent: 1 };
@@ -5267,46 +5239,59 @@ function fixtureProviderRole(
     );
 }
 
-async function didHandleProviderRoleMutation(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
-    const match = url.pathname.match(PROVIDER_ROLE_ROUTE);
-    if (match === null || request.method !== "PATCH") return false;
-    const provider = decodeURIComponent(match[1] ?? "");
-    const role = match[2] as FixtureProviderRole;
+const PROVIDER_ROUTING_OPERATION = "update-provider-routing";
+
+function providerRoutingFailure(response: ServerResponse, code: string, message: string, status: number): true {
+    sendOperationFailure(response, PROVIDER_ROUTING_OPERATION, code, message, status);
+    return true;
+}
+
+async function didHandleProviderRoutingUpdate(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
+    if (url.pathname !== operationPath(PROVIDER_ROUTING_OPERATION) || request.method !== "PATCH") return false;
     const body = await readJsonBody(request);
+    const provider = typeof body?.provider === "string" ? body.provider : null;
+    if (provider === null) return providerRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a provider.", 400);
+    const reconciliation = workspaceConfigReconciliation();
+    if (typeof body?.agentRole === "string") {
+        const model = body.model ?? null;
+        if (model !== null && typeof model !== "string") {
+            return providerRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a model or null.", 400);
+        }
+        if (model === null) agentModelWrites.delete(`${provider}:${body.agentRole}`);
+        else agentModelWrites.set(`${provider}:${body.agentRole}`, model);
+        sendOperationSuccess(response, PROVIDER_ROUTING_OPERATION, {
+            schema: "autodev-control-provider-agent-model-v1",
+            provider,
+            role: body.agentRole,
+            model,
+            previous: null,
+            actor: "fixture",
+            reconciliation
+        });
+        return true;
+    }
+    const role = body?.scope as FixtureProviderRole;
     const priority = ([1, 2, 3, "disabled"] as const).find((candidate) => candidate === body?.priority);
     const model = body?.model ?? null;
-    if (priority === undefined || (model !== null && typeof model !== "string")) {
-        sendJson(
-            response,
-            {
-                error: {
-                    code: "autodev_control_api_bad_body",
-                    message: "The fixture needs a priority and a model.",
-                    type: "invalid_request_error"
-                }
-            },
-            400
-        );
-        return true;
+    if ((role !== "orchestrator" && role !== "subagent") || priority === undefined || (model !== null && typeof model !== "string")) {
+        return providerRoutingFailure(response, "autodev_control_api_bad_body", "The fixture needs a priority and a model.", 400);
     }
     if (providerWriteState.nextRefusal !== null) {
         const code = providerWriteState.nextRefusal;
         providerWriteState.nextRefusal = null;
-        sendJson(
-            response,
-            {
-                error: {
-                    code,
-                    message: "The fixture refused this role write.",
-                    type: "conflict"
-                }
-            },
-            409
-        );
-        return true;
+        return providerRoutingFailure(response, code, "The fixture refused this role write.", 409);
     }
     providerRoleWrites.set(`${provider}:${role}`, { priority, model });
-    sendJson(response, { provider, role, priority, model });
+    sendOperationSuccess(response, PROVIDER_ROUTING_OPERATION, {
+        schema: "autodev-control-provider-role-v3",
+        provider,
+        role,
+        priority,
+        model,
+        previous: null,
+        actor: "fixture",
+        reconciliation
+    });
     return true;
 }
 
@@ -5365,8 +5350,7 @@ async function didHandleSyntheticMutationRoutes(request: IncomingMessage, respon
         didHandleSyntheticReadinessInitialization(request, response, url) ||
         (await didHandleSyntheticSkillRoleMutation(request, response, url)) ||
         (await didHandleAgentEnablementMutation(request, response, url)) ||
-        (await didHandleProviderRoleMutation(request, response, url)) ||
-        (await didHandleAgentModelMutation(request, response, url)) ||
+        (await didHandleProviderRoutingUpdate(request, response, url)) ||
         didConfigureProviderRoleFixture(request, response, url) ||
         (await didHandleMcpDeclarationWrite(response, request, url)) ||
         (await didHandleWorkspaceConfigWrite(request, response, url))

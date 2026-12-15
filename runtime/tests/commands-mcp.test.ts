@@ -1554,19 +1554,20 @@ test(
     "a pnpm dependency installation refuses a redirected virtual store",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-pnpm-redirect-"));
-    try {
-        const scope = scopeFixture(root);
-        const approvedScope = { ...scope, executables: { ...scope.executables, pnpm: PRINTF }, registryEndpoint: "http://127.0.0.1:5555" };
-        const definition = { ...fixture, executable: "pnpm", executionClass: "dependency_install" } satisfies CommandDefinition;
-        const outside = path.join(root, "outside");
-        mkdirSync(outside);
-        symlinkSync(outside, path.join(scope.workspace, "node_modules"));
-        assert.throws(() => prepareIdentity(approvedScope, definition), /virtual store must not redirect/u);
-    } finally {
-        rmSync(root, { recursive: true, force: true });
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-pnpm-redirect-"));
+        try {
+            const scope = scopeFixture(root);
+            const approvedScope = { ...scope, executables: { ...scope.executables, pnpm: PRINTF }, registryEndpoint: "http://127.0.0.1:5555" };
+            const definition = { ...fixture, executable: "pnpm", executionClass: "dependency_install" } satisfies CommandDefinition;
+            const outside = path.join(root, "outside");
+            mkdirSync(outside);
+            symlinkSync(outside, path.join(scope.workspace, "node_modules"));
+            assert.throws(() => prepareIdentity(approvedScope, definition), /virtual store must not redirect/u);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     }
-});
+);
 
 test("only a dependency install may reach the network, and only the registry proxy", () => {
     const profile = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"], { registryPort: 4321 });
@@ -1621,100 +1622,102 @@ test(
     "a command's environment carries no operator credentials and no host paths",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-env-"));
-    try {
-        const scope = scopeFixture(root);
-        const prepared = prepareIdentity(scope, fixture);
-        assert.equal(prepared.cwd, realpathSync(scope.workspace));
-        const scratch = realpathSync(scope.scratch);
-        const cache = realpathSync(scope.cache);
-        assert.equal(prepared.env.HOME, scratch);
-        assert.equal(prepared.env.TMPDIR, scratch);
-        assert.equal(prepared.env.XDG_CACHE_HOME, path.join(cache, "xdg"));
-        assert.equal(prepared.env.XDG_DATA_HOME, path.join(cache, "xdg-data"));
-        assert.equal(prepared.env.pnpm_config_verify_deps_before_run, "error");
-        assert.equal(prepared.env.pnpm_config_store_dir, undefined);
-        assert.equal(prepared.env.npm_config_store_dir, undefined);
-        assert.equal(prepared.env.CI, "1");
-        // No operator secret, tunnel token or provider credential is inherited.
-        for (const forbidden of [
-            "OPENAI_API_KEY",
-            "ANTHROPIC_API_KEY",
-            "CODEX_ROUTER_OPENCLI_API_KEY",
-            "SSH_AUTH_SOCK",
-            "AWS_ACCESS_KEY_ID",
-            "NPM_TOKEN"
-        ]) {
-            assert.equal(prepared.env[forbidden], undefined);
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-env-"));
+        try {
+            const scope = scopeFixture(root);
+            const prepared = prepareIdentity(scope, fixture);
+            assert.equal(prepared.cwd, realpathSync(scope.workspace));
+            const scratch = realpathSync(scope.scratch);
+            const cache = realpathSync(scope.cache);
+            assert.equal(prepared.env.HOME, scratch);
+            assert.equal(prepared.env.TMPDIR, scratch);
+            assert.equal(prepared.env.XDG_CACHE_HOME, path.join(cache, "xdg"));
+            assert.equal(prepared.env.XDG_DATA_HOME, path.join(cache, "xdg-data"));
+            assert.equal(prepared.env.pnpm_config_verify_deps_before_run, "error");
+            assert.equal(prepared.env.pnpm_config_store_dir, undefined);
+            assert.equal(prepared.env.npm_config_store_dir, undefined);
+            assert.equal(prepared.env.CI, "1");
+            // No operator secret, tunnel token or provider credential is inherited.
+            for (const forbidden of [
+                "OPENAI_API_KEY",
+                "ANTHROPIC_API_KEY",
+                "CODEX_ROUTER_OPENCLI_API_KEY",
+                "SSH_AUTH_SOCK",
+                "AWS_ACCESS_KEY_ID",
+                "NPM_TOKEN"
+            ]) {
+                assert.equal(prepared.env[forbidden], undefined);
+            }
+            assert.equal(prepared.env.npm_config_update_notifier, "false");
+            assert.equal(prepared.env.npm_config_audit, "false");
+            // Git is configured to read no host configuration at all: the operator's
+            // global file names credential helpers and commit templates outside every
+            // workspace, and the system file is host configuration.
+            assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
+            assert.equal(prepared.env.GIT_CONFIG_GLOBAL, "/dev/null");
+            assert.equal(prepared.env.GIT_CONFIG_COUNT, "1");
+            assert.equal(prepared.env.GIT_CONFIG_KEY_0, "core.fsmonitor");
+            assert.equal(prepared.env.GIT_CONFIG_VALUE_0, "false");
+            assert.equal(prepared.env.GIT_TERMINAL_PROMPT, "0");
+            // Without an identity of its own, a confined command cannot commit.
+            assert.equal(prepared.env.GIT_AUTHOR_NAME, undefined);
+            assert.equal(prepared.env.GIT_COMMITTER_EMAIL, undefined);
+            // The workspace root is not on the PATH of the confined process; only
+            // the project's own tool directory is, so a project script can resolve
+            // the tools it declares.
+            const pathEntries = new Set(prepared.env.PATH!.split(path.delimiter));
+            const physicalWorkspace = realpathSync(scope.workspace);
+            assert.ok(!pathEntries.has(physicalWorkspace));
+            assert.ok(pathEntries.has(path.join(physicalWorkspace, "node_modules", ".bin")));
+        } finally {
+            rmSync(root, { recursive: true, force: true });
         }
-        assert.equal(prepared.env.npm_config_update_notifier, "false");
-        assert.equal(prepared.env.npm_config_audit, "false");
-        // Git is configured to read no host configuration at all: the operator's
-        // global file names credential helpers and commit templates outside every
-        // workspace, and the system file is host configuration.
-        assert.equal(prepared.env.GIT_CONFIG_NOSYSTEM, "1");
-        assert.equal(prepared.env.GIT_CONFIG_GLOBAL, "/dev/null");
-        assert.equal(prepared.env.GIT_CONFIG_COUNT, "1");
-        assert.equal(prepared.env.GIT_CONFIG_KEY_0, "core.fsmonitor");
-        assert.equal(prepared.env.GIT_CONFIG_VALUE_0, "false");
-        assert.equal(prepared.env.GIT_TERMINAL_PROMPT, "0");
-        // Without an identity of its own, a confined command cannot commit.
-        assert.equal(prepared.env.GIT_AUTHOR_NAME, undefined);
-        assert.equal(prepared.env.GIT_COMMITTER_EMAIL, undefined);
-        // The workspace root is not on the PATH of the confined process; only
-        // the project's own tool directory is, so a project script can resolve
-        // the tools it declares.
-        const pathEntries = new Set(prepared.env.PATH!.split(path.delimiter));
-        const physicalWorkspace = realpathSync(scope.workspace);
-        assert.ok(!pathEntries.has(physicalWorkspace));
-        assert.ok(pathEntries.has(path.join(physicalWorkspace, "node_modules", ".bin")));
-    } finally {
-        rmSync(root, { recursive: true, force: true });
     }
-});
+);
 
 test(
     "only a Git workspace mutation receives the Runtime commit identity",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-identity-"));
-    try {
-        const scope = scopeFixture(root);
-        const identity = {
-            GIT_AUTHOR_NAME: "AutoDev Agent (worker)",
-            GIT_AUTHOR_EMAIL: "autodev-worker-other@agents.autodev.local",
-            GIT_COMMITTER_NAME: "AutoDev Agent (worker)",
-            GIT_COMMITTER_EMAIL: "autodev-worker-other@agents.autodev.local"
-        };
-        const git = resolveTrustedExecutables(["git"]);
-        const commitScope = {
-            ...scope,
-            commitIdentityEnv: identity,
-            executables: { ...scope.executables, ...git.executables },
-            toolchainRoots: [...new Set([...scope.toolchainRoots, ...git.toolchainRoots])]
-        };
-        const mutation = prepareIdentity(commitScope, {
-            ...fixture,
-            executable: "git",
-            args: ["commit", "-m", "Fixture commit"],
-            executionClass: "workspace_mutation"
-        });
-        const inspection = prepareIdentity(commitScope, {
-            ...fixture,
-            executable: "git",
-            args: ["status", "--short"],
-            concurrency: "read_only"
-        });
-        const validation = prepareIdentity(commitScope, fixture);
-        for (const [name, value] of Object.entries(identity)) {
-            assert.equal(mutation.env[name], value);
-            assert.equal(inspection.env[name], undefined);
-            assert.equal(validation.env[name], undefined);
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-identity-"));
+        try {
+            const scope = scopeFixture(root);
+            const identity = {
+                GIT_AUTHOR_NAME: "AutoDev Agent (worker)",
+                GIT_AUTHOR_EMAIL: "autodev-worker-other@agents.autodev.local",
+                GIT_COMMITTER_NAME: "AutoDev Agent (worker)",
+                GIT_COMMITTER_EMAIL: "autodev-worker-other@agents.autodev.local"
+            };
+            const git = resolveTrustedExecutables(["git"]);
+            const commitScope = {
+                ...scope,
+                commitIdentityEnv: identity,
+                executables: { ...scope.executables, ...git.executables },
+                toolchainRoots: [...new Set([...scope.toolchainRoots, ...git.toolchainRoots])]
+            };
+            const mutation = prepareIdentity(commitScope, {
+                ...fixture,
+                executable: "git",
+                args: ["commit", "-m", "Fixture commit"],
+                executionClass: "workspace_mutation"
+            });
+            const inspection = prepareIdentity(commitScope, {
+                ...fixture,
+                executable: "git",
+                args: ["status", "--short"],
+                concurrency: "read_only"
+            });
+            const validation = prepareIdentity(commitScope, fixture);
+            for (const [name, value] of Object.entries(identity)) {
+                assert.equal(mutation.env[name], value);
+                assert.equal(inspection.env[name], undefined);
+                assert.equal(validation.env[name], undefined);
+            }
+        } finally {
+            rmSync(root, { recursive: true, force: true });
         }
-    } finally {
-        rmSync(root, { recursive: true, force: true });
     }
-});
+);
 
 test(
     "[host] a confined command cannot read the operator's Git configuration",
@@ -1749,52 +1752,53 @@ test(
     "a scope that overlaps a protected root, or an unapproved executable, is refused",
     { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
     () => {
-    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scope-"));
-    try {
-        const scope = scopeFixture(root);
-        assert.throws(() => prepareIdentity(scope, { ...fixture, executable: "unknown" }), /not been approved/u);
-        // The scratch may not be the workspace, and the workspace may not be the
-        // filesystem root.
-        assert.throws(() => prepareIdentity({ ...scope, scratch: scope.workspace }, fixture), /overlaps/u);
-        assert.throws(() => prepareIdentity({ ...scope, workspace: "/" }, fixture), /overlaps|not a directory/u);
-        // Dependency installation needs an approved egress, and without one it
-        // is refused rather than silently allowed.
-        assert.throws(
-            () =>
-                prepareIdentity(scope, {
-                    ...fixture,
-                    executionClass: "dependency_install"
-                }),
-            /egress|package-registry/u
-        );
-        const withRegistry = {
-            ...scope,
-            registryEndpoint: "http://127.0.0.1:5555"
-        };
-        const prepared = prepareIdentity(withRegistry, {
-            ...fixture,
-            executionClass: "dependency_install"
-        });
-        assert.equal(prepared.env.npm_config_registry, "http://127.0.0.1:5555");
-        // The package manager never asks for more than the proxy relays at once.
-        assert.equal(prepared.env.npm_config_network_concurrency, String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS));
-        assert.equal(prepared.env.npm_config_maxsockets, String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS));
-        for (const registryEndpoint of [
-            "http://example.invalid:5555",
-            "https://127.0.0.1:5555",
-            "http://user@127.0.0.1:5555",
-            "http://127.0.0.1:5555/path",
-            "http://127.0.0.1:5555/?token=fixture"
-        ]) {
+        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-scope-"));
+        try {
+            const scope = scopeFixture(root);
+            assert.throws(() => prepareIdentity(scope, { ...fixture, executable: "unknown" }), /not been approved/u);
+            // The scratch may not be the workspace, and the workspace may not be the
+            // filesystem root.
+            assert.throws(() => prepareIdentity({ ...scope, scratch: scope.workspace }, fixture), /overlaps/u);
+            assert.throws(() => prepareIdentity({ ...scope, workspace: "/" }, fixture), /overlaps|not a directory/u);
+            // Dependency installation needs an approved egress, and without one it
+            // is refused rather than silently allowed.
             assert.throws(
-                () => prepareIdentity({ ...scope, registryEndpoint }, { ...fixture, executionClass: "dependency_install" }),
-                /loopback registry endpoint/u
+                () =>
+                    prepareIdentity(scope, {
+                        ...fixture,
+                        executionClass: "dependency_install"
+                    }),
+                /egress|package-registry/u
             );
+            const withRegistry = {
+                ...scope,
+                registryEndpoint: "http://127.0.0.1:5555"
+            };
+            const prepared = prepareIdentity(withRegistry, {
+                ...fixture,
+                executionClass: "dependency_install"
+            });
+            assert.equal(prepared.env.npm_config_registry, "http://127.0.0.1:5555");
+            // The package manager never asks for more than the proxy relays at once.
+            assert.equal(prepared.env.npm_config_network_concurrency, String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS));
+            assert.equal(prepared.env.npm_config_maxsockets, String(REGISTRY_PROXY_MAX_ACTIVE_REQUESTS));
+            for (const registryEndpoint of [
+                "http://example.invalid:5555",
+                "https://127.0.0.1:5555",
+                "http://user@127.0.0.1:5555",
+                "http://127.0.0.1:5555/path",
+                "http://127.0.0.1:5555/?token=fixture"
+            ]) {
+                assert.throws(
+                    () => prepareIdentity({ ...scope, registryEndpoint }, { ...fixture, executionClass: "dependency_install" }),
+                    /loopback registry endpoint/u
+                );
+            }
+        } finally {
+            rmSync(root, { recursive: true, force: true });
         }
-    } finally {
-        rmSync(root, { recursive: true, force: true });
     }
-});
+);
 
 test("trusted executables never resolve out of the workspace", () => {
     const resolved = resolveTrustedExecutables(["git"]);
@@ -2839,23 +2843,19 @@ test("[host] the host's sandbox tooling really confines, so the negative tests m
     assert.equal(allowed.status, 0);
 });
 
-test(
-    "the command scratch and cache are private",
-    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
-    () => {
-        const root = mkdtempSync(path.join(tmpdir(), "autodev-command-private-"));
-        try {
-            const scope = scopeFixture(root);
-            for (const directory of [scope.scratch, scope.cache]) {
-                assert.equal((statSync(directory).mode & 0o777).toString(8), "700");
-            }
-            chmodSync(scope.scratch, 0o755);
-            assert.throws(() => prepareIdentity(scope, fixture), /private/u);
-        } finally {
-            rmSync(root, { recursive: true, force: true });
+test("the command scratch and cache are private", { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") }, () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-private-"));
+    try {
+        const scope = scopeFixture(root);
+        for (const directory of [scope.scratch, scope.cache]) {
+            assert.equal((statSync(directory).mode & 0o777).toString(8), "700");
         }
+        chmodSync(scope.scratch, 0o755);
+        assert.throws(() => prepareIdentity(scope, fixture), /private/u);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
-);
+});
 
 test("two workspaces never share a writable cache", () => {
     const root = mkdtempSync(path.join(tmpdir(), "autodev-command-cache-isolation-"));
