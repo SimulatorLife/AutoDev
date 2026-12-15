@@ -4,6 +4,12 @@ packages:
     - core
     - data
 
+# One pnpm store per checkout, shared by terminal, CI and Commands MCP installs.
+# Never link this checkout to the operator's shared writable package store.
+storeDir: .pnpm-store
+# Dependency changes are explicit; a failed implicit install must never run a check.
+verifyDepsBeforeRun: error
+
 # The one place a shared dependency's version is stated. A workspace that
 # declares a dependency another workspace declares reads its version from
 # here with `catalog:`, so the two can never disagree.

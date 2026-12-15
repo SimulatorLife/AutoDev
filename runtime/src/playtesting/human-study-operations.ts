@@ -21,6 +21,7 @@ import {
     type HumanStudyImportValidators,
     type HumanStudyPreferenceExportManifest,
     type HumanStudyPreferenceImportValidators,
+    jsonDocumentInput,
     parseHumanStudyExportRows,
     type PlaytestEpisode,
     type PlaytestExperiment,
@@ -181,7 +182,7 @@ const exportManifestSchema = z.strictObject({
 });
 const importBodySchema = z.strictObject({
     format: z.enum(["csv", "json"]),
-    manifest: exportManifestSchema,
+    manifest: jsonDocumentInput(exportManifestSchema).describe("JSON document describing the study export manifest."),
     exportText: z.string().max(2_000_000)
 });
 const preferenceExportManifestSchema = z.strictObject({
@@ -196,7 +197,7 @@ const preferenceExportManifestSchema = z.strictObject({
 });
 const preferenceImportBodySchema = z.strictObject({
     format: z.enum(["csv", "json"]),
-    manifest: preferenceExportManifestSchema,
+    manifest: jsonDocumentInput(preferenceExportManifestSchema).describe("JSON document describing the preference export manifest."),
     exportText: z.string().max(2_000_000)
 });
 const consentInputSchema = z.strictObject({
@@ -759,10 +760,14 @@ function registerHumanQuarantineResolutionCommand(
     });
 }
 
+const humanStudyRegistrationOptionsSchema = z.strictObject({
+    study: jsonDocumentInput(studyRegistrationSchema).describe("JSON document describing the human study manifest.")
+});
+
 export function registerPlaytestingHumanStudyOperations(cli: ReturnType<typeof Cli.create>, options: PlaytestingHumanStudyOperationOptions): void {
     cli.command("registerHumanStudy", {
         description: "Register an immutable human-study manifest for a workspace with active human-study approval.",
-        options: registerAutoDevelopmentOperationPolicy(z.strictObject({ study: studyRegistrationSchema }), {
+        options: registerAutoDevelopmentOperationPolicy(humanStudyRegistrationOptionsSchema, {
             requiredRole: "operator",
             maxRequestBodyBytes: 65_536,
             httpErrorStatuses: HUMAN_STUDY_HTTP_ERROR_STATUSES,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposableSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,6 +19,7 @@ import { Cli, Mcp, Schema } from "incur";
 import { chatgptGoalSetInputSchema, createChatgptGoalStore } from "../src/mcp/chatgpt-goals.ts";
 import { createAutoDevelopmentCli } from "../src/operations/autodev.ts";
 import { mcpGatewayDirectory } from "../src/shared/local-admission.ts";
+import { sha256 } from "./support/hash.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -38,6 +39,32 @@ async function captureCli(
         }
     });
     return { output: chunks.join(""), status };
+}
+
+/**
+The last JSON document in a captured CLI stream. A command that records an
+audit event writes that record before its canonical response, so the response
+is the document the caller reads.
+*/
+function lastJsonDocument(output: string): unknown {
+    let depth = 0;
+    let start = -1;
+    let document: string | undefined;
+    for (let index = 0; index < output.length; index += 1) {
+        const character = output[index];
+        if (character === "{") {
+            if (depth === 0) start = index;
+            depth += 1;
+        } else if (character === "}") {
+            depth -= 1;
+            if (depth === 0 && start >= 0) {
+                document = output.slice(start, index + 1);
+                start = -1;
+            }
+        }
+    }
+    assert.ok(document, "the CLI wrote a JSON document");
+    return JSON.parse(document);
 }
 
 const NAME_COLLATOR = new Intl.Collator("en");
@@ -574,6 +601,53 @@ test("agents catalog returns the same CLI, MCP, and HTTP result and rejects unkn
 
 test("hooks declaration returns the same CLI, MCP, and HTTP result and rejects unknown input", async () => {
     await assertReadOperationParity("get-hooks", CONTROL_API_HOOKS_SCHEMA_ID, "hooks-catalog-parity");
+});
+
+test("the workspace catalog upsert accepts its canonical entry as a JSON document on the CLI", async () => {
+    using root = mkdtempDisposableSync(path.join(tmpdir(), "autodev-catalog-upsert-"));
+    const catalogPath = path.join(root.path, "config", "workspaces.json");
+    mkdirSync(path.dirname(catalogPath), { recursive: true });
+    writeFileSync(catalogPath, '{"schema":"autodev-workspaces-v1","workspaces":[]}', "utf8");
+    const environment: NodeJS.ProcessEnv = {
+        ...process.env,
+        AUTODEV_AGENT_ROLE: "orchestrator",
+        AUTODEV_MCP_WORKSPACE: root.path,
+        AUTODEV_INTERNAL_REPO_ROOT: root.path,
+        AUTODEV_XACPX_COORDINATOR_SESSION: "catalog-upsert-json-document",
+        AUTODEV_WORKSPACES_FILE: catalogPath
+    };
+    const revision = sha256(readFileSync(catalogPath));
+
+    const upserted = await captureCli(
+        [
+            "upsert-workspace-catalog-entry",
+            "--entry",
+            JSON.stringify({ id: "acme/app", baseBranch: "main" }),
+            "--expected-revision",
+            revision,
+            "--json"
+        ],
+        environment,
+        "cli"
+    );
+    assert.equal(upserted.status, 0, upserted.output);
+    const written = lastJsonDocument(upserted.output) as { workspace: Record<string, unknown> };
+    // The canonical entry is the catalog entry the schema describes, so the
+    // write lands the same values the object input would have produced.
+    assert.deepEqual(written.workspace, { id: "acme/app", baseBranch: "main", enabled: true, agentRoles: null, kind: "github" });
+    assert.match(readFileSync(catalogPath, "utf8"), /"acme\/app"/u);
+
+    const malformed = await captureCli(
+        ["upsert-workspace-catalog-entry", "--entry", "{not json", "--expected-revision", revision, "--json"],
+        environment,
+        "cli"
+    );
+    assert.notEqual(malformed.status, 0, "a malformed entry document is refused");
+    assert.match(malformed.output, /Expected a JSON object document\./u);
+
+    const missingRevision = await captureCli(["upsert-workspace-catalog-entry", "--entry", JSON.stringify({ id: "acme/app" })], environment, "cli");
+    assert.notEqual(missingRevision.status, 0, "a write without the revision it is compared against is refused");
+    assert.match(missingRevision.output, /expectedRevision/u);
 });
 
 test("router status requires orchestrator scope and the active AutoDev repository", async () => {

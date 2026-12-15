@@ -109,7 +109,8 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
         );
         assert.equal(initResult.status, 0, `${initResult.stdout}\n${initResult.stderr}`);
         // Discovery lists the candidates; registering them is a write to the
-        // canonical catalog, so the consumer confirms the bundle it imports.
+        // canonical catalog, so each entry is written through the canonical
+        // operation under the revision the catalog publishes.
         const discover = runAutodevCli(["workspaces", "discover", "--root", projectsRoot, "--json"], cliEnvironment);
         assert.equal(discover.status, 0, discover.stderr);
         const discovered = JSON.parse(discover.stdout) as { workspaces: Array<Record<string, unknown>> };
@@ -117,10 +118,18 @@ test("end-to-end clean install, multi-owner onboarding, multi-toolchain profile 
             discovered.workspaces.map((entry) => entry.id),
             ["acme-org/app", "alice/app", "local/scratch"]
         );
-        const discoveredBundle = path.join(root, "discovered-workspaces.json");
-        writeFileSync(discoveredBundle, JSON.stringify({ workspaces: discovered.workspaces }), "utf8");
-        const registered = runAutodevCli(["config", "import", "--file", discoveredBundle], cliEnvironment);
-        assert.equal(registered.status, 0, `${registered.stdout}\n${registered.stderr}`);
+        for (const entry of discovered.workspaces) {
+            const catalog = runAutodevCli(["operations", "list-workspace-catalog", "--json"], cliEnvironment, repositoryRoot);
+            assert.equal(catalog.status, 0, `${catalog.stdout}\n${catalog.stderr}`);
+            const { revision } = JSON.parse(catalog.stdout) as { revision: string | null };
+            assert.ok(revision, "the canonical catalog read publishes the revision a write is compared against");
+            const registered = runAutodevCli(
+                ["operations", "upsert-workspace-catalog-entry", "--entry", JSON.stringify(entry), "--expected-revision", revision, "--json"],
+                cliEnvironment,
+                repositoryRoot
+            );
+            assert.equal(registered.status, 0, `${registered.stdout}\n${registered.stderr}`);
+        }
 
         const listed = runAutodevCli(["operations", "list-workspace-catalog", "--json"], cliEnvironment, repositoryRoot);
         assert.equal(listed.status, 0, `${listed.stdout}\n${listed.stderr}`);

@@ -55,7 +55,8 @@ const RENEW_BEFORE_EXPIRY_MS = 60 * 60 * 1000;
 // A gateway that does not answer a renewed initialization in this long is
 // reported to the waiting call instead of holding every later one.
 const SESSION_RENEWAL_TIMEOUT_MS = 10_000;
-const ROOTS_LIST_TIMEOUT_MS = 5_000;
+const ROOTS_LIST_TIMEOUT_MS = 5000;
+const CANCELLED_NOTIFICATION_METHOD = "notifications/cancelled";
 
 export interface GatewayClientContext {
     readonly server: string;
@@ -193,10 +194,12 @@ function installTransportCallbacks(transport: Transport, callbacks: TransportCal
     Object.assign(transport, callbacks);
 }
 
+class WorkspaceAdmissionError extends Error {}
+
 function isScopedMessage(message: JSONRPCMessage): boolean {
     if (!("method" in message)) return false;
     const scopedRequest = "id" in message && (message.method === "tools/call" || message.method.startsWith("tasks/"));
-    return scopedRequest || message.method === "notifications/cancelled";
+    return scopedRequest || message.method === CANCELLED_NOTIFICATION_METHOD;
 }
 
 function parseRootWorkspacePaths(result: unknown): string[] {
@@ -314,10 +317,10 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     let initializeRequest: JSONRPCRequest | undefined;
     let initializeId: RequestId | undefined;
     let renewal: Promise<void> | undefined;
-    let clientSupportsRoots = false;
-    let clientNotifiesRootChanges = false;
+    let canQueryRoots = false;
+    let hasRootChangeNotifications = false;
     let rootsGrant: RenewableWorkspaceGrant | undefined;
-    let rootsGrantStale = true;
+    let isRootsGrantStale = true;
     let rootsLookup: Promise<string> | undefined;
     let nextLocalRequestId = 0;
     const pendingLocalRequests = new Map<
@@ -350,7 +353,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         const deferred = Promise.withResolvers<unknown>();
         const timer = setTimeout(() => {
             pendingLocalRequests.delete(id);
-            deferred.reject(new Error("The MCP client did not respond to roots/list in time."));
+            deferred.reject(new WorkspaceAdmissionError("The MCP client did not respond to roots/list in time."));
         }, ROOTS_LIST_TIMEOUT_MS);
         timer.unref();
         pendingLocalRequests.set(id, { resolve: deferred.resolve, reject: deferred.reject, timer });
@@ -358,7 +361,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         return deferred.promise;
     };
     const resolveRootsGrant = async (): Promise<string> => {
-        if (!rootsGrantStale && clientNotifiesRootChanges && rootsGrant) {
+        if (!isRootsGrantStale && hasRootChangeNotifications && rootsGrant) {
             return rootsGrant.grant();
         }
         if (rootsLookup) return rootsLookup;
@@ -377,16 +380,16 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                     continue;
                 }
                 if (rootsGrant?.workspace === admitted.workspace) {
-                    rootsGrantStale = false;
+                    isRootsGrantStale = false;
                     return rootsGrant.grant();
                 }
                 rootsGrant = createRenewableWorkspaceGrant(context, surface, admitted.workspace);
-                rootsGrantStale = false;
+                isRootsGrantStale = false;
                 return rootsGrant.grant();
             }
             rootsGrant = undefined;
-            rootsGrantStale = true;
-            throw new Error(
+            isRootsGrantStale = true;
+            throw new WorkspaceAdmissionError(
                 lastRefusal
                     ? `AutoDev MCP is unavailable here: ${lastRefusal}`
                     : (launchRefusal ?? "AutoDev MCP is unavailable here: no admissible workspace root was provided.")
@@ -399,16 +402,16 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             if (rootsLookup === lookup) rootsLookup = undefined;
         }
     };
-    const resolveMessageGrant = async (message: JSONRPCMessage): Promise<string | null> => {
+    const resolveMessageGrant = (message: JSONRPCMessage): Promise<string | null> | string | null => {
         if (!isScopedMessage(message)) return null;
         if (fixedGrant) return fixedGrant();
-        if ("method" in message && message.method === "notifications/cancelled") {
+        if ("method" in message && message.method === CANCELLED_NOTIFICATION_METHOD) {
             return rootsGrant ? rootsGrant.grant() : null;
         }
-        if (clientSupportsRoots) {
+        if (canQueryRoots) {
             return resolveRootsGrant();
         }
-        throw new Error(launchRefusal ?? "AutoDev MCP is unavailable here.");
+        throw new WorkspaceAdmissionError(launchRefusal ?? "AutoDev MCP is unavailable here.");
     };
     /**
   A transport whose events count only while it is the current upstream: a
@@ -493,7 +496,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
     const forward = async (message: JSONRPCMessage): Promise<void> => {
         await renewal;
         const grant = await resolveMessageGrant(message);
-        if ("method" in message && message.method === "notifications/cancelled" && !grant) {
+        if (!grant && "method" in message && message.method === CANCELLED_NOTIFICATION_METHOD) {
             return;
         }
         const outbound = grant ? withGrant(message, grant, surface.attributionContext) : message;
@@ -512,7 +515,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
             // The refused message never reached a backend, so sending it once
             // on the new session cannot repeat its effect.
             const renewedGrant = await resolveMessageGrant(message);
-            if ("method" in message && message.method === "notifications/cancelled" && !renewedGrant) {
+            if (!renewedGrant && "method" in message && message.method === CANCELLED_NOTIFICATION_METHOD) {
                 return;
             }
             await upstream.send(renewedGrant ? withGrant(message, renewedGrant, surface.attributionContext) : message);
@@ -523,13 +526,13 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
         onerror: stop,
         onmessage: (message) => {
             if (isStopping) return;
-            if ("id" in message && !("method" in message)) {
+            if ("id" in message && !("method" in message) && message.id !== undefined) {
                 const pending = pendingLocalRequests.get(message.id);
                 if (pending) {
                     clearTimeout(pending.timer);
                     pendingLocalRequests.delete(message.id);
                     if ("error" in message) {
-                        pending.reject(new Error(message.error.message || "The MCP client rejected roots/list."));
+                        pending.reject(new WorkspaceAdmissionError(message.error.message || "The MCP client rejected roots/list."));
                     } else {
                         pending.resolve(message.result);
                     }
@@ -537,7 +540,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                 }
             }
             if (!("id" in message) && "method" in message && message.method === "notifications/roots/list_changed") {
-                rootsGrantStale = true;
+                isRootsGrantStale = true;
                 return;
             }
             if (isInitializeRequest(message) && "id" in message) {
@@ -545,8 +548,8 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                 initializeId = message.id as RequestId;
                 const capabilities = isRecord(message.params) && isRecord(message.params.capabilities) ? message.params.capabilities : undefined;
                 const rootsCapability = capabilities && isRecord(capabilities.roots) ? capabilities.roots : undefined;
-                clientSupportsRoots = rootsCapability !== undefined;
-                clientNotifiesRootChanges = rootsCapability?.listChanged === true;
+                canQueryRoots = rootsCapability !== undefined;
+                hasRootChangeNotifications = rootsCapability?.listChanged === true;
             }
             // A synchronous grant-renewal failure belongs to the same request error
             // path as an asynchronous SDK send failure. Only a message the gateway
@@ -559,7 +562,7 @@ export async function runGatewayClient(context: GatewayClientContext): Promise<v
                     id: message.id,
                     error: {
                         code: -32_603,
-                        message: unpublished ?? remoteTransportErrorMessage(error)
+                        message: error instanceof WorkspaceAdmissionError ? error.message : (unpublished ?? remoteTransportErrorMessage(error))
                     }
                 });
             });

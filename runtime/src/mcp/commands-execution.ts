@@ -67,6 +67,12 @@ export interface ApprovedCommandScope {
   */
     readonly cache: string;
     /**
+    Broker-only durable dependency state; never admitted to a command.
+    */
+    readonly dependencyStateRoot?: string;
+    // Set only by the broker after a previous install failed to settle successfully.
+    readonly isDependencyRepair?: boolean;
+    /**
   Runtime-private cache root exposed only to the trusted input observer.
   Workspace commands never receive this path.
   */
@@ -351,6 +357,10 @@ export function commandSandboxProfile(
     options: {
         readonly registryPort?: number;
         readonly readOnly?: boolean;
+        /**
+        pnpm owns the generated virtual store during an explicit install.
+        */
+        readonly pnpmDependencyInstall?: boolean;
         readonly observationCacheRoot?: string;
         /**
     Workspace-relative paths the command may neither read nor write.
@@ -380,6 +390,11 @@ export function commandSandboxProfile(
     // and environment file to project them; for it, the workspace is exempt
     // from those denies exactly like its approved roots.
     const hostExempt = hostRoots.length > 0 ? [...hostRoots, workspace] : [];
+    const virtualStore = path.join(workspace, "node_modules", ".pnpm");
+    // Packages can ship literal .env and .npmrc files. Only the canonical
+    // generated virtual store of an explicit pnpm install may handle them;
+    // project configuration, credential directories and Runtime state stay denied.
+    const packageArtifacts = options.pnpmDependencyInstall ? [virtualStore] : [];
     const readRoots = commandSandboxReadRoots(workspace, scratch, cache, toolchainRoots);
     const observationCacheRoot = options.observationCacheRoot ? directory(options.observationCacheRoot) : undefined;
     if (observationCacheRoot) assertPrivateCommandRoot(observationCacheRoot);
@@ -426,7 +441,11 @@ export function commandSandboxProfile(
         // An approved host root is exempt too: an installer manages the
         // configuration files (its own `.env` included) in the roots the
         // operator approved for it.
-        String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.env(\.[^/]*)?|\.npmrc|\.netrc|\.git-credentials)(/|$)") ` +
+        String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.env(\.[^/]*)?|\.npmrc)(/|$)") ` +
+            "(require-not (require-any " +
+            [scratch, ...hostExempt, ...packageArtifacts].map(subtree).join(" ") +
+            "))))",
+        String.raw`(deny file-read-data file-write* (require-all (regex #"/(\.netrc|\.git-credentials)(/|$)") ` +
             "(require-not (require-any " +
             [scratch, ...hostExempt].map(subtree).join(" ") +
             "))))",
@@ -651,6 +670,7 @@ export function prepareCommand(
     });
     const registryPort = resolveRegistryPort(scope, definition);
     const hostInstall = resolveHostInstall(scope, definition);
+    const isPnpmDependencyInstall = isConfinedPnpmInstall(workspace, definition);
     // pnpm and other installed scripts may use /usr/bin/env node. Include
     // the running Runtime's Node directory when it is already admitted,
     // before workspace shims. Do not broaden the profile to discover Node.
@@ -721,6 +741,7 @@ export function prepareCommand(
             commandSandboxProfile(workspace, scratch, cache, roots, {
                 ...(registryPort !== null && { registryPort }),
                 ...(definition.concurrency === "read_only" && { readOnly: true }),
+                pnpmDependencyInstall: isPnpmDependencyInstall,
                 ...(definition.isolatedPaths?.length && { isolatedPaths: definition.isolatedPaths }),
                 ...(definition.allowsLocalListening && { allowsLocalListening: true }),
                 ...(hostInstall && { hostRoots: hostInstall.roots, protectedHostPaths: scope.protectedHostPaths ?? [] }),
@@ -734,8 +755,34 @@ export function prepareCommand(
         cwd: workspace,
         env: {
             ...environment,
-            ...packageManagerEnvironment(definition.executable, cache, registryPort === null ? undefined : scope.registryEndpoint)
+            ...packageManagerEnvironment(definition.executable, registryPort === null ? undefined : scope.registryEndpoint),
+            ...confinedDependencyEnvironment(cache, hostInstall !== null, isPnpmDependencyInstall, scope.isDependencyRepair === true)
         }
+    };
+}
+
+function isConfinedPnpmInstall(workspace: string, definition: CommandDefinition): boolean {
+    if (definition.executable !== "pnpm" || definition.executionClass !== "dependency_install") return false;
+    const virtualStore = path.join(workspace, "node_modules", ".pnpm");
+    if (resolvePathWithExistingAncestor(virtualStore) !== virtualStore) {
+        throw new Error("The pnpm virtual store must not redirect outside its generated directory.");
+    }
+    return true;
+}
+
+function confinedDependencyEnvironment(cache: string, isHostInstall: boolean, isPnpmInstall: boolean, isRepair: boolean): Record<string, string> {
+    if (isHostInstall) return {};
+    // Keep the default store private without overriding a repository's native
+    // storeDir, and require explicit installation before running checks.
+    return {
+        XDG_DATA_HOME: path.join(cache, "xdg-data"),
+        pnpm_config_verify_deps_before_run: "error",
+        // Explicit installation must check the real dependency layout even
+        // when the manifest and lockfile match an earlier installation.
+        ...(isPnpmInstall && { pnpm_config_optimistic_repeat_install: "false" }),
+        // Only a known interrupted/failed install needs pnpm's native repair
+        // mode; normal full and filtered installs never force a rebuild.
+        ...(isPnpmInstall && isRepair && { pnpm_config_force: "true" })
     };
 }
 
@@ -744,30 +791,29 @@ The environment a Node package manager reads its own settings from.
 
 A package manager reads its own settings from its own namespace: pnpm reads
 `pnpm_config_*` and ignores npm's `npm_config_*` entirely. Written only in
-npm's namespace, the registry stays the public one and the store stays in the
-operator's home, so the confined install reaches neither the approved proxy
-nor the private cache. The approved executable names the namespace the
+npm's namespace, the registry stays the public one, so the confined install
+cannot reach the approved proxy. The approved executable names the namespace the
 program that runs certainly reads, and npm's is written alongside it because
 it is the convention the other Node package managers follow.
 
 The package manager never asks the approved proxy for more concurrent
 requests than it relays.
 
-The package manager must also not phone home for anything but the packages:
-its store and the lock it takes beside it stay inside the private cache
-rather than in the operator's home. And the package manager that runs is the
+The package manager must also not phone home for anything but the packages.
+The private XDG data directory supplies a default store, while a workspace's
+native store configuration can select a store inside the admitted checkout.
+The package manager that runs is the
 approved one -- a workspace that pins a different version must not make the
 install download that version and run it instead, because the operator
 approved an executable, not whatever it fetches at install time. That is
 pnpm's own setting, so it is written in the executable's namespace alone.
 */
-function packageManagerEnvironment(executable: string, cache: string, registry: string | undefined): Record<string, string> {
+function packageManagerEnvironment(executable: string, registry: string | undefined): Record<string, string> {
     const namespaces = [...new Set(["npm_config_", `${executable}_config_`])];
     const settings: Record<string, string> = {
         update_notifier: "false",
         fund: "false",
-        audit: "false",
-        store_dir: path.join(cache, "pnpm-store")
+        audit: "false"
     };
     if (registry) {
         settings.registry = registry;

@@ -87,6 +87,17 @@ pnpm autodev -- workspaces discover --json
 
 Discovery is read-only. To change the persistent workspace catalog, read its current revision with `pnpm autodev -- operations list-workspace-catalog`, then use the canonical `upsert-workspace-catalog-entry`, `update-workspace-catalog-entry`, or `remove-workspace-catalog-entry` operation. Incur provides the operation input help, including the required revision.
 
+A catalog entry is one canonical value, so the upsert writes it as one JSON document:
+
+```bash
+# Register or replace one workspace under the revision the catalog publishes
+pnpm autodev -- operations upsert-workspace-catalog-entry \
+  --entry '{"id":"owner/repo","baseBranch":"main"}' \
+  --expected-revision "<revision>" --json
+```
+
+`--expected-revision` takes the revision `list-workspace-catalog` publishes; `null` declares that no catalog exists yet. Every operation that takes a nested value takes its JSON document, so the command line, the MCP tools and the Control API spell the same value the same way.
+
 Validate your consumer and workspace configuration:
 
 ```bash

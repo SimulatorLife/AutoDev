@@ -93,6 +93,7 @@ export {
     hookDeclarationOriginSchema,
     hookEventSchema
 } from "./hooks.ts";
+export { type JsonDocumentInput, jsonDocumentInput, type JsonNullInput, jsonNullInput } from "./json-input.ts";
 export {
     CONTROL_API_MCP_TOOL_INVENTORY_OPERATION_NAME,
     CONTROL_API_MCP_TOOL_INVENTORY_SCHEMA_ID,

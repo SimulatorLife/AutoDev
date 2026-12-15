@@ -37,6 +37,7 @@ import {
     controlApiPlaytestingWindowReadOutputSchema,
     hasControlCharacters,
     isPlaytestFindingId,
+    jsonDocumentInput,
     PLAYTEST_SHA_PATTERN,
     PLAYTEST_WORKSPACE_ID_PATTERN,
     type PlaytestAdapterBatch,
@@ -2445,7 +2446,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
             interpretations: z.array(reviewClaimSchema).min(1).max(64),
             dimensionEvidence: z.array(reviewDimensionEvidenceSchema).max(32).default([]),
             alternativeExplanations: reviewAlternativeExplanationsSchema,
-            reportCompleteness: reviewCompletenessSchema,
+            reportCompleteness: jsonDocumentInput(reviewCompletenessSchema).describe("JSON document describing the review's report completeness."),
             experiments: z.array(reviewExperimentSchema).max(32),
             findings: z.array(findingSchema).max(MAX_FINDINGS_PER_REVIEW).default([]),
             rubricHash: z.string().min(1).max(256),
@@ -3227,7 +3228,7 @@ export function createPlaytestingOperationsCli(options: PlaytestMcpOptions) {
         description:
             "Accept `{launchRequest}` using the same Core PlaytestLaunchRequest schema as playtest.run, including its current capabilityRevision and unique client requestId, with mode=adapter-accelerated and operation.kind=branch. Runtime requires a complete source episode, verified full-state/RNG checkpoint, an alternate legal action, and exact approved build/config provenance.",
         options: z.strictObject({
-            launchRequest: playtestBranchLaunchRequestSchema
+            launchRequest: jsonDocumentInput(playtestBranchLaunchRequestSchema).describe("JSON document describing the branch launch request.")
         }),
         mcp: { name: "playtest.branch", annotations: PLAYTEST_MUTATION_ANNOTATIONS },
         output: playtestRunStartedOutputSchema,

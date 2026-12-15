@@ -24,6 +24,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Cli } from "incur";
 
 import { roleContract } from "../shared/execution-contract.ts";
+import { runWithDependencyState } from "./command-dependency-state.ts";
 import { commandInputObservation } from "./command-input-revision.ts";
 import { type CommandSelection, resolveCommandInvocation } from "./command-invocation.ts";
 import { CommandScheduler, type CommandSchedulingEvent, type SettleWorkspaceCommand } from "./command-scheduler.ts";
@@ -497,16 +498,23 @@ export function createCommandsMcpServer(grant: CommandsServerGrant): CommandsSer
                                 commandId,
                                 definition.executionClass,
                                 () =>
-                                    runApprovedCommand(
+                                    runWithDependencyState(
+                                        grant.scope.dependencyStateRoot,
                                         commandId,
                                         definition,
-                                        invocation.argv,
-                                        grant.scope,
-                                        runSignal,
-                                        (pid) => lease.noteCommand(pid),
-                                        cleanupUncertain,
-                                        lease.supervisorDescriptor,
-                                        onProgress
+                                        invocation.selection,
+                                        (isDependencyRepair) =>
+                                            runApprovedCommand(
+                                                commandId,
+                                                definition,
+                                                invocation.argv,
+                                                { ...grant.scope, isDependencyRepair },
+                                                runSignal,
+                                                (pid) => lease.noteCommand(pid),
+                                                cleanupUncertain,
+                                                lease.supervisorDescriptor,
+                                                onProgress
+                                            )
                                     ),
                                 {
                                     metadata: context.mcp?._meta,

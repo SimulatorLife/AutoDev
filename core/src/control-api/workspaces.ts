@@ -16,6 +16,7 @@ import {
     WORKSPACE_VISUAL_PLAYTEST_TARGET_SCHEMA,
     WORKSPACE_VISUAL_PLAYTEST_TIMING_CLASSES
 } from "../workspaces/visual-playtesting-contract.ts";
+import { jsonDocumentInput, jsonNullInput } from "./json-input.ts";
 import { controlApiRevisionSchema, reconciliationDiffSchema, reconciliationViewSchema } from "./shared.ts";
 import {
     CONTROL_API_WORKSPACE_CATALOG_REMOVE_SCHEMA_ID,
@@ -203,8 +204,8 @@ export const workspaceCatalogEntryInputSchema = z
 
 export const workspaceCatalogUpsertInputSchema = z
     .object({
-        expectedRevision: controlApiRevisionSchema.nullable(),
-        entry: workspaceCatalogEntryInputSchema
+        expectedRevision: jsonNullInput(controlApiRevisionSchema.nullable()),
+        entry: jsonDocumentInput(workspaceCatalogEntryInputSchema).describe("JSON document describing the workspace catalog entry.")
     })
     .strict();
 
@@ -250,7 +251,7 @@ export const workspacePlaytestApprovalGetInputSchema = z.strictObject({
 export const workspacePlaytestApprovalApproveInputSchema = z
     .strictObject({
         workspaceId: workspaceOperationIdSchema,
-        expectedRevision: nullableWorkspaceOperationRevisionSchema,
+        expectedRevision: jsonNullInput(nullableWorkspaceOperationRevisionSchema),
         checkoutRoot: boundedApprovalText(256),
         adapterImageDigest: boundedApprovalText(256).refine(isWorkspacePlaytestImageDigest, {
             error: "The adapter image must be pinned by SHA-256 digest."
@@ -259,7 +260,7 @@ export const workspacePlaytestApprovalApproveInputSchema = z
         adapterCommand: workspacePlaytestApprovalCommandSchema,
         allowedScenarios: workspacePlaytestApprovalNameListSchema,
         allowedPolicies: workspacePlaytestApprovalNameListSchema,
-        limits: workspacePlaytestLimitsSchema,
+        limits: jsonDocumentInput(workspacePlaytestLimitsSchema).describe("JSON document describing the approved playtest limits."),
         retentionDays: z.number().refine((days) => Number.isSafeInteger(days) && days >= 1 && days <= 3650, {
             error: "Approval retentionDays is out of range."
         }),
@@ -311,7 +312,7 @@ export const workspaceVisualPlaytestTargetsListInputSchema = z.strictObject({
 export const workspaceVisualPlaytestTargetApproveInputSchema = z
     .strictObject({
         workspaceId: workspaceOperationIdSchema,
-        expectedRevision: nullableWorkspaceOperationRevisionSchema,
+        expectedRevision: jsonNullInput(nullableWorkspaceOperationRevisionSchema),
         targetId: workspaceOperationTargetIdSchema,
         name: z
             .string()
@@ -327,8 +328,10 @@ export const workspaceVisualPlaytestTargetApproveInputSchema = z
             .readonly(),
         controlTimingClass: z.enum(WORKSPACE_VISUAL_PLAYTEST_TIMING_CLASSES),
         entryRequirements: z.enum(WORKSPACE_VISUAL_PLAYTEST_ENTRY_REQUIREMENTS),
-        limits: workspaceVisualPlaytestLimitsSchema,
-        progressPolicy: workspaceVisualPlaytestProgressPolicySchema.optional()
+        limits: jsonDocumentInput(workspaceVisualPlaytestLimitsSchema).describe("JSON document describing the approved visual playtest limits."),
+        progressPolicy: jsonDocumentInput(workspaceVisualPlaytestProgressPolicySchema)
+            .describe("JSON document describing the visual playtest progress policy.")
+            .optional()
     })
     .superRefine((input, context) => {
         try {

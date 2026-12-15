@@ -130,8 +130,11 @@ launchd services and the live provider surfaces still carry the previous state.
   scratch and cache roots and the reviewed toolchain, and writes limited to
   the workspace and those two roots. `.env*`, `.npmrc`, `.netrc`,
   `.git-credentials`, `.ssh`, `.aws`, `.gnupg`, `.codex` and `.autodev` are
-  denied by path even inside the workspace. Every descendant inherits the
-  profile, so a repository script cannot widen it. The child environment is
+  denied by path even inside the workspace. Explicit pnpm dependency installs
+  may operate on packaged `.env*` and `.npmrc` fixtures only within the canonical
+  generated `node_modules/.pnpm` tree; the runtime rejects a redirected virtual
+  store, and project credentials and other protected paths remain denied.
+  Every descendant inherits the profile, so a repository script cannot widen it. The child environment is
   constructed from scratch: `HOME`, `TMPDIR` and the cache root point at
   Runtime-owned private directories, `PATH` holds only the approved toolchain
   directories and the workspace's own `node_modules/.bin`, and no operator
@@ -163,13 +166,30 @@ launchd services and the live provider surfaces still carry the previous state.
   every other path (including npm's audit and ping endpoints), forwards no
   credentials, and rewrites the metadata's tarball URLs back to itself. The
   confined command may open exactly that one loopback port and nothing else.
-  The package store is per workspace, so one workspace cannot poison another's
-  cache. The `autodev` and `pnpm-node` install commands expose a validated optional `workspaces`
-  selector: pnpm installs the selected package directories and their transitive
-  workspace dependencies, while a call without a selector retains the
-  full-workspace install. This selector scopes package resolution; it does not
-  grant agents control over package proxies owned by the host or another
-  service.
+  pnpm uses the project's native store configuration rather than a Commands-only
+  `store-dir` override. AutoDev declares `storeDir: .pnpm-store` in its
+  `pnpm-workspace.yaml` and ignores the generated store. Terminal, CI and Commands
+  installs therefore use the same checkout-local store. Other pnpm projects that
+  need the same interoperability should declare a checkout-local store as well;
+  the sandbox's private XDG data home provides an isolated fallback otherwise.
+  The host's global store is not granted to confined commands. Existing trees
+  linked to another store need one full native install to migrate before filtered
+  installs. Do not run terminal and Commands installs simultaneously against the
+  same checkout: the Commands workspace lease serializes Commands operations,
+  not arbitrary host processes.
+
+  The `autodev` and `pnpm-node` install commands expose a validated optional
+  `workspaces` selector: pnpm installs the selected package directories and their
+  transitive workspace dependencies, while a call without a selector retains the
+  full-workspace install. Explicit installs disable pnpm's optimistic repeat
+  shortcut so the real layout is checked. Validation uses `verifyDepsBeforeRun:
+  error` rather than implicitly installing dependencies. The broker marks an
+  installation incomplete in private workspace-specific state before starting it
+  under the exclusive lease; failure or interruption leaves the marker in place.
+  Subsequent pnpm commands, including filtered installs, are refused until a full
+  `install_dependencies({})` succeeds. Only that recovery install enables pnpm's
+  native force mode. The selector does not grant control over package proxies or
+  stores belonging to another workspace.
 - **A regression suite can serve local IPC, and only that command can.** A
   validation command that declares `allowsLocalListening` (only `test` does)
   may bind, accept and connect on loopback TCP and on Unix sockets inside its

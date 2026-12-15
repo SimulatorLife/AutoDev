@@ -1109,12 +1109,14 @@ export function commandTaskRoot(runDirectory: string, role: string, workspaceKey
     return privateCommandRoot(runDirectory, "command-tasks", commandScopeKey(role, workspaceKey));
 }
 
-function privateCommandRoot(runDirectory: string, kind: "command-cache" | "command-tasks", scopeKey: string): string {
+type PrivateCommandRootKind = "command-cache" | "command-tasks" | "command-dependency-state";
+
+function privateCommandRoot(runDirectory: string, kind: PrivateCommandRootKind, scopeKey: string): string {
     const key = commandScopeKeyValue(scopeKey);
     return privateDirectory(path.join(privateCommandDirectory(runDirectory, kind), key));
 }
 
-function privateCommandRootPath(runDirectory: string, kind: "command-cache" | "command-tasks", scopeKey: string): string {
+function privateCommandRootPath(runDirectory: string, kind: PrivateCommandRootKind, scopeKey: string): string {
     return path.join(privateCommandDirectoryPath(runDirectory, kind), commandScopeKeyValue(scopeKey));
 }
 
@@ -1125,11 +1127,11 @@ function commandScopeKeyValue(scopeKey: string): string {
     return scopeKey;
 }
 
-function privateCommandDirectory(runDirectory: string, kind: "command-cache" | "command-tasks"): string {
+function privateCommandDirectory(runDirectory: string, kind: PrivateCommandRootKind): string {
     return privateDirectory(path.join(ensureCommandRunDirectory(runDirectory), kind));
 }
 
-function privateCommandDirectoryPath(runDirectory: string, kind: "command-cache" | "command-tasks"): string {
+function privateCommandDirectoryPath(runDirectory: string, kind: PrivateCommandRootKind): string {
     return path.join(commandRunDirectoryPath(runDirectory), kind);
 }
 
@@ -1377,10 +1379,12 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         home
     );
     const codexHome = environment.CODEX_HOME?.trim() || path.join(home, ".codex");
+    const dependencyStateRoot = privateCommandRoot(runDirectory, "command-dependency-state", workspaceKey);
     const scope: ApprovedCommandScope = {
         workspace,
         scratch: commandScratchRoot(runDirectory),
         cache: commandCacheRoot(runDirectory, workspaceKey),
+        dependencyStateRoot,
         toolchainRoots: executables.toolchainRoots,
         executables: executables.executables,
         // A command that commits must attribute the commit to the agent that
@@ -1395,11 +1399,13 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
         protectedHostPaths: [
             path.join(autodevHome(environment, home), "config", APPROVED_CATALOGUE_FILE),
             path.join(codexHome, "config", APPROVED_CATALOGUE_FILE),
-            path.join(codexHome, "workspaces")
+            path.join(codexHome, "workspaces"),
+            dependencyStateRoot
         ]
     };
     const scratchIdentity = commandDirectoryIdentity(scope.scratch, true);
     const cacheIdentity = commandDirectoryIdentity(scope.cache, true);
+    const dependencyStateIdentity = commandDirectoryIdentity(dependencyStateRoot, true);
     return {
         ...recovery,
         workspaceId,
@@ -1418,7 +1424,10 @@ export function resolveCommandsScope(options: CommandsServerOptions): ResolvedCo
             }),
         isAuthorized() {
             return (
-                recovery.isAuthorized() && isSameDirectory(scope.scratch, scratchIdentity, true) && isSameDirectory(scope.cache, cacheIdentity, true)
+                recovery.isAuthorized() &&
+                isSameDirectory(scope.scratch, scratchIdentity, true) &&
+                isSameDirectory(scope.cache, cacheIdentity, true) &&
+                isSameDirectory(dependencyStateRoot, dependencyStateIdentity, true)
             );
         }
     };

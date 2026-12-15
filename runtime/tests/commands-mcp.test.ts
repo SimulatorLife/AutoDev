@@ -21,7 +21,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -77,6 +77,7 @@ import {
     setTestExporter,
     shutdownTelemetryForTest
 } from "../src/mcp/mcp-telemetry.ts";
+import { findExecutable } from "../src/shared/executable-path.ts";
 import { createShortTemporaryDirectory } from "../src/shared/short-temporary-directory.ts";
 
 /**
@@ -1506,6 +1507,64 @@ test("the command profile denies the network, the host and the credentials", () 
     assert.match(writeRule, /\(subpath "\/cache"\)/u);
 });
 
+test("pnpm installs may handle package configuration fixtures only in their generated virtual store", () => {
+    const install = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"], { pnpmDependencyInstall: true });
+    const validation = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"]);
+    const rule = (profile: string, name: string): string => profile.split("\n").find((line) => line.includes(name)) ?? "";
+    assert.match(rule(install, String.raw`\.npmrc`), /\(subpath "\/workspace\/node_modules\/\.pnpm"\)/u);
+    assert.doesNotMatch(rule(validation, String.raw`\.npmrc`), /node_modules/u);
+    for (const name of [String.raw`\.netrc`, String.raw`\.ssh`, String.raw`\.codex`, String.raw`\.autodev`]) {
+        assert.doesNotMatch(rule(install, name), /node_modules/u);
+    }
+});
+
+test(
+    "[host] pnpm artifact permissions do not expose project secrets through a symlink",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") },
+    (t) => {
+        const prefix = path.join(tmpdir(), "autodev-pnpm-artifacts-");
+        const root = realpathSync(mkdtempSync(prefix));
+        t.after(() => rmSync(root, { recursive: true, force: true }));
+        const scope = scopeFixture(root);
+        const artifacts = path.join(scope.workspace, "node_modules", ".pnpm", "package");
+        mkdirSync(artifacts, { recursive: true });
+        const secret = path.join(scope.workspace, ".env");
+        const environmentFixture = path.join(artifacts, ".env");
+        const npmrcFixture = path.join(artifacts, ".npmrc");
+        const deniedCredential = path.join(artifacts, ".netrc");
+        writeFileSync(secret, "project secret");
+        for (const file of [environmentFixture, npmrcFixture, deniedCredential]) writeFileSync(file, "fixture");
+        const redirect = path.join(artifacts, "redirect");
+        symlinkSync(scope.workspace, redirect);
+        const run = (isInstall: boolean, executable: string, arguments_: string[]) => {
+            const profile = commandSandboxProfile(scope.workspace, scope.scratch, scope.cache, scope.toolchainRoots, {
+                pnpmDependencyInstall: isInstall
+            });
+            return spawnSync("/usr/bin/sandbox-exec", ["-p", profile, executable, ...arguments_], { encoding: "utf8" });
+        };
+        assert.notEqual(run(false, "/bin/rm", [environmentFixture, npmrcFixture]).status, 0);
+        assert.equal(run(true, "/bin/rm", [environmentFixture, npmrcFixture]).status, 0);
+        assert.notEqual(run(true, "/bin/cat", [path.join(redirect, ".env")]).status, 0);
+        assert.notEqual(run(true, "/bin/rm", [deniedCredential]).status, 0);
+        assert.equal(readFileSync(secret, "utf8"), "project secret");
+    }
+);
+
+test("a pnpm dependency installation refuses a redirected virtual store", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "autodev-command-pnpm-redirect-"));
+    try {
+        const scope = scopeFixture(root);
+        const approvedScope = { ...scope, executables: { ...scope.executables, pnpm: PRINTF }, registryEndpoint: "http://127.0.0.1:5555" };
+        const definition = { ...fixture, executable: "pnpm", executionClass: "dependency_install" } satisfies CommandDefinition;
+        const outside = path.join(root, "outside");
+        mkdirSync(outside);
+        symlinkSync(outside, path.join(scope.workspace, "node_modules"));
+        assert.throws(() => prepareIdentity(approvedScope, definition), /virtual store must not redirect/u);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test("only a dependency install may reach the network, and only the registry proxy", () => {
     const profile = commandSandboxProfile("/workspace", "/scratch", "/cache", ["/toolchain"], { registryPort: 4321 });
     // Seatbelt accepts only `*` or `localhost` as a remote host ("host must be
@@ -1566,6 +1625,10 @@ test("a command's environment carries no operator credentials and no host paths"
         assert.equal(prepared.env.HOME, scratch);
         assert.equal(prepared.env.TMPDIR, scratch);
         assert.equal(prepared.env.XDG_CACHE_HOME, path.join(cache, "xdg"));
+        assert.equal(prepared.env.XDG_DATA_HOME, path.join(cache, "xdg-data"));
+        assert.equal(prepared.env.pnpm_config_verify_deps_before_run, "error");
+        assert.equal(prepared.env.pnpm_config_store_dir, undefined);
+        assert.equal(prepared.env.npm_config_store_dir, undefined);
         assert.equal(prepared.env.CI, "1");
         // No operator secret, tunnel token or provider credential is inherited.
         for (const forbidden of [
@@ -2430,6 +2493,117 @@ test("an explicit false switch is the same call as omitting it", () => {
         rmSync(workspace, { recursive: true, force: true });
     }
 });
+
+async function exercisePnpmStoreMigration(t: TestContext, isHostSandbox: boolean): Promise<void> {
+    const prefix = path.join(tmpdir(), "autodev-pnpm-store-migration-");
+    const root = realpathSync(mkdtempSync(prefix));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const fixtureScope = scopeFixture(root);
+    const pnpmPath = findExecutable("pnpm", process.env.PATH ?? "");
+    assert.ok(pnpmPath, "pnpm is required for the native installation fixture");
+    const pnpm = realpathSync(pnpmPath);
+    const directScope = {
+        toolchainRoots: [path.dirname(pnpm), path.dirname(realpathSync(process.execPath))],
+        executables: { pnpm, node: realpathSync(process.execPath) }
+    };
+    const scope = {
+        ...fixtureScope,
+        ...(isHostSandbox ? resolveTrustedExecutables(["pnpm", "node"], process.env, process.env.HOME ?? "") : directScope),
+        registryEndpoint: "http://127.0.0.1:5555"
+    };
+    const workspace = scope.workspace;
+    const manifest = path.join(workspace, "package.json");
+    const rootPackage = {
+        name: "install-fixture",
+        private: true,
+        dependencies: { "fixture-package": "file:./dependency" },
+        scripts: { verify: "node -e \"require('fixture-package'); console.log('script-ran')\"" }
+    };
+    writeFileSync(manifest, JSON.stringify(rootPackage));
+    writeFileSync(path.join(workspace, "pnpm-workspace.yaml"), "packages:\n  - child\nstoreDir: .pnpm-store\n");
+    mkdirSync(path.join(workspace, "dependency"));
+    writeFileSync(path.join(workspace, "dependency", "package.json"), JSON.stringify({ name: "fixture-package", version: "1.0.0" }));
+    writeFileSync(path.join(workspace, "dependency", "index.js"), "module.exports = 7;\n");
+    mkdirSync(path.join(workspace, "child"));
+    writeFileSync(path.join(workspace, "child", "package.json"), JSON.stringify({ name: "fixture-child", private: true }));
+    const hostStore = path.join(root, "host-store");
+    const install = installedCommands().install_dependencies!;
+    const native = (definition: CommandDefinition, argv: readonly string[], isDependencyRepair = false) => {
+        const prepared = prepareCommand({ ...scope, isDependencyRepair }, definition, argv, scope.scratch);
+        return spawnSync(prepared.args[2]!, prepared.args.slice(3), {
+            cwd: prepared.cwd,
+            env: prepared.env,
+            encoding: "utf8",
+            timeout: 30_000
+        });
+    };
+    const hostInstall = (arguments_: string[]) => native(install, [...literalArguments(install), ...arguments_]);
+
+    const seeded = hostInstall(["--store-dir=" + hostStore]);
+    assert.equal(seeded.status, 0, seeded.stderr);
+    const modules = path.join(workspace, "node_modules", ".modules.yaml");
+    assert.ok(readFileSync(modules, "utf8").includes(hostStore));
+
+    // Published packages can contain both of these names. The original
+    // recursive credential deny made pnpm's native migration fail here.
+    const oldArtifact = path.join(workspace, "node_modules", ".pnpm", "fixture-old", "node_modules", "fixture-old");
+    mkdirSync(oldArtifact, { recursive: true });
+    writeFileSync(path.join(oldArtifact, ".env"), "packaged fixture");
+    writeFileSync(path.join(oldArtifact, ".npmrc"), "packaged fixture");
+    const projectSecret = path.join(workspace, ".env");
+    writeFileSync(projectSecret, "project secret");
+
+    const run = async (definition: CommandDefinition, argv: readonly string[], isDependencyRepair = false) => {
+        if (isHostSandbox) return runApprovedCommand("fixture", definition, argv, { ...scope, isDependencyRepair }, AbortSignal.timeout(45_000));
+        const result = native(definition, argv, isDependencyRepair);
+        return { status: result.status === 0 ? "succeeded" : "failed", stdout: result.stdout, stderr: result.stderr };
+    };
+    const migrated = await run(install, literalArguments(install));
+    assert.equal(migrated.status, "succeeded", migrated.stdout + migrated.stderr);
+    assert.ok(readFileSync(modules, "utf8").includes(path.join(workspace, ".pnpm-store")));
+    assert.equal(existsSync(oldArtifact), false);
+    assert.equal(readFileSync(projectSecret, "utf8"), "project secret");
+
+    const scoped = await run(install, resolveCommandInvocation(install, { workspaces: ["child"] }, workspace).argv);
+    assert.equal(scoped.status, "succeeded", scoped.stdout + scoped.stderr);
+    const repeated = await run(install, literalArguments(install));
+    assert.equal(repeated.status, "succeeded", repeated.stdout + repeated.stderr);
+    const host = hostInstall([]);
+    assert.equal(host.status, 0, host.stdout + host.stderr);
+    assert.ok(readFileSync(modules, "utf8").includes(path.join(workspace, ".pnpm-store")));
+
+    const validation = { ...install, executionClass: "validation", args: ["run", "verify"] } satisfies CommandDefinition;
+    const checked = await run(validation, validation.args);
+    assert.equal(checked.status, "succeeded", checked.stdout + checked.stderr);
+    assert.match(checked.stdout, /script-ran/u);
+
+    // Simulate a failed installation that left its metadata intact but lost
+    // an installed file. Explicit native repair must restore the real tree.
+    const installedFile = realpathSync(path.join(workspace, "node_modules", "fixture-package", "index.js"));
+    assert.ok(installedFile.startsWith(path.join(workspace, "node_modules", ".pnpm") + path.sep));
+    rmSync(installedFile);
+    const repaired = await run(install, literalArguments(install), true);
+    assert.equal(repaired.status, "succeeded", repaired.stdout + repaired.stderr);
+    assert.equal(readFileSync(installedFile, "utf8"), "module.exports = 7;\n");
+
+    const lockfile = path.join(workspace, "pnpm-lock.yaml");
+    const before = readFileSync(lockfile, "utf8");
+    writeFileSync(manifest, JSON.stringify({ ...rootPackage, dependencies: { ...rootPackage.dependencies, missing: "file:./missing" } }));
+    const rejected = await run(validation, validation.args);
+    assert.notEqual(rejected.status, "succeeded");
+    assert.doesNotMatch(rejected.stdout, /script-ran/u);
+    assert.equal(readFileSync(lockfile, "utf8"), before);
+}
+
+test("native pnpm honors the project store and fails closed on stale dependencies", { skip: process.platform !== "darwin", timeout: 120_000 }, (t) =>
+    exercisePnpmStoreMigration(t, false)
+);
+
+test(
+    "[host] pnpm migrates a host-installed dependency tree to the project's store under Seatbelt",
+    { skip: process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec"), timeout: 120_000 },
+    (t) => exercisePnpmStoreMigration(t, true)
+);
 
 test("pnpm dependency installs can be scoped to selected workspaces and their dependencies", () => {
     for (const profile of ["autodev", "pnpm-node"] as const) {

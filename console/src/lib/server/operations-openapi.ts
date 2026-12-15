@@ -15056,6 +15056,9 @@ export interface operations {
             content: {
                 "application/json": {
                     expectedRevision: string | null;
+                    /**
+                    @description JSON document describing the workspace catalog entry.
+                    */
                     entry: {
                         id: string;
                         /**
@@ -15612,6 +15615,9 @@ export interface operations {
                     readonly adapterCommand: string[];
                     readonly allowedScenarios: string[];
                     readonly allowedPolicies: string[];
+                    /**
+                    @description JSON document describing the approved playtest limits.
+                    */
                     limits: {
                         cpuCores: number;
                         memoryBytes: number;
@@ -16058,6 +16064,9 @@ export interface operations {
                     @enum {string}
                     */
                     entryRequirements: "none" | "consent-or-age-screen" | "local-account" | "credentialed";
+                    /**
+                    @description JSON document describing the approved visual playtest limits.
+                    */
                     limits: {
                         episodeCount: number;
                         maxStepsPerEpisode: number;
@@ -16067,6 +16076,9 @@ export interface operations {
                         screenshotCountPerEpisode: number;
                         artifactBytesPerEpisode: number;
                     };
+                    /**
+                    @description JSON document describing the visual playtest progress policy.
+                    */
                     progressPolicy?: {
                         maxUnchangedDecisions: number;
                         maxUnchangedMs: number;
@@ -27343,6 +27355,9 @@ export interface operations {
                         counterexampleId?: string;
                     }[];
                     alternativeExplanations: string[];
+                    /**
+                    @description JSON document describing the review's report completeness.
+                    */
                     reportCompleteness: {
                         crossSessionContext:
                             | {
@@ -29055,6 +29070,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /**
+                    @description JSON document describing the branch launch request.
+                    */
                     launchRequest: {
                         /**
                         @constant
@@ -29183,6 +29201,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /**
+                    @description JSON document describing the human study manifest.
+                    */
                     study: {
                         /**
                         @constant
@@ -29464,6 +29485,9 @@ export interface operations {
                     @enum {string}
                     */
                     format: "csv" | "json";
+                    /**
+                    @description JSON document describing the study export manifest.
+                    */
                     manifest: {
                         studyIdColumn: string;
                         responseIdColumn: string;
@@ -29615,6 +29639,9 @@ export interface operations {
                     @enum {string}
                     */
                     format: "csv" | "json";
+                    /**
+                    @description JSON document describing the preference export manifest.
+                    */
                     manifest: {
                         studyIdColumn: string;
                         responseIdColumn: string;
