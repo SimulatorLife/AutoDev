@@ -54,12 +54,12 @@ Command and argument vector to spawn Supergateway directly without a shell.
 On Windows, pnpm's `.bin/supergateway` is a POSIX shell shim that `spawn` cannot
 execute; run the package's Node entrypoint directly through `process.execPath`.
 */
-export function supergatewaySpawnCommand(executable: string, args: readonly string[]): { readonly command: string; readonly args: string[] } {
+export function supergatewaySpawnCommand(executable: string, arguments_: readonly string[]): { readonly command: string; readonly args: string[] } {
     if (process.platform === "win32") {
         const entrypoint = path.resolve(path.dirname(executable), "..", "supergateway", "dist", "index.js");
         if (existsSync(entrypoint)) {
-            return { command: process.execPath, args: [entrypoint, ...args] };
+            return { command: process.execPath, args: [entrypoint, ...arguments_] };
         }
     }
-    return { command: executable, args: [...args] };
+    return { command: executable, args: [...arguments_] };
 }
