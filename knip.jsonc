@@ -31,12 +31,20 @@
             "ignoreBinaries": ["actionlint", "shellcheck"]
         },
         "console": {
+            // Playwright config reserves temporary local ports during import.
+            // Keep its files as static entries instead of loading its runtime plugin.
+            "playwright": false,
             "entry": [
                 // Imported by next.config.ts, which Knip reads as plugin configuration
                 // and never as a production entry.
                 "src/lib/build-output.ts!",
-                // Alternative Playwright configs passed with `playwright test --config`.
-                "playwright.*.config.ts"
+                // Alternative configs and tests are started by the Playwright CLI.
+                "playwright.*.config.ts",
+                "e2e/**/*.spec.ts",
+                // Web servers started from Playwright config command strings.
+                "e2e/control-api-state-proxy.ts",
+                "e2e/openlit-usage-fixture.ts",
+                "e2e/playtesting-control-api-fixture.ts"
             ],
             "project": ["app/**/*.{ts,tsx,css}!", "src/**/*.{ts,tsx,css}!", "*.ts", "e2e/**/*.ts", "tests/**/*.ts"]
         },

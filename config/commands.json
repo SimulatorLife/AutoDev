@@ -745,26 +745,32 @@
                 }
             },
             "knip": {
-                "description": "Analyze the project for unused files, exports and dependencies with its Knip configuration. `production` analyzes production code only; `workspaces` limits the analysis to the selected packages.",
+                "description": "Analyze the project for unused files, exports and dependencies with its Knip configuration. Uses the `knip` or `knip:production` package script; `workspaces` limits the analysis to selected packages.",
                 "executable": "pnpm",
                 "args": [
                     {
-                        "when": ["workspaces", "production"],
+                        "when": ["workspaces"],
                         "args": [
                             "run",
-                            "check:scoped",
+                            {
+                                "when": ["production"],
+                                "args": ["knip:production"],
+                                "otherwise": ["knip"]
+                            },
                             "--",
-                            "knip",
                             {
                                 "each": "workspaces",
                                 "prefix": "--workspace="
-                            },
-                            {
-                                "when": ["production"],
-                                "args": ["--production"]
                             }
                         ],
-                        "otherwise": ["run", "knip"]
+                        "otherwise": [
+                            "run",
+                            {
+                                "when": ["production"],
+                                "args": ["knip:production"],
+                                "otherwise": ["knip"]
+                            }
+                        ]
                     }
                 ],
                 "timeoutMs": 300000,

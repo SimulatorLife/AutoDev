@@ -258,9 +258,10 @@ launchd services and the live provider surfaces still carry the previous state.
   `git_unstage` and `git_commit` (one canonical command per operation; see
   [§4](#4-declarative-catalogue-and-tool-interface)). The jscpd scans are validation operations using
   fixed project scripts, with no automatic code changes or threshold gate.
-  Both Knip operations use the project's fixed scripts and configuration, report
-  dead-code candidates without auto-deletion, and retain normal exit status
-  (findings can produce a nonzero exit). The validator holds validation and
+  The Commands MCP invokes the same `pnpm run knip` and `pnpm run knip:production`
+  scripts as the workspace, forwarding workspace filters after `--`. Knip
+  reports dead-code candidates without auto-deletion and retains normal exit
+  status (findings can produce a nonzero exit). The validator holds validation and
   Git inspection tools, but no staging, unstaging, commits, dependency
   installation, lint fixes, formatting fixes or build outputs. Formatting
   deliberately invokes the project's write-mode `pnpm run format` script;

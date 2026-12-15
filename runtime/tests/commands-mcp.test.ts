@@ -2752,6 +2752,23 @@ test("typecheck resolves changed paths to their packages plus dependents and the
     }
 });
 
+test("Knip invocations use the matching package script for each analysis mode", () => {
+    const commands = installedCommands();
+    const workspace = selectorWorkspace();
+    try {
+        for (const [input, expected] of [
+            [{}, ["run", "knip"]],
+            [{ production: true }, ["run", "knip:production"]],
+            [{ workspaces: ["lib"] }, ["run", "knip", "--", "--workspace=lib"]],
+            [{ workspaces: ["lib"], production: true }, ["run", "knip:production", "--", "--workspace=lib"]]
+        ] as const) {
+            assert.deepEqual(resolveCommandInvocation(commands.knip!, input, workspace).argv, expected);
+        }
+    } finally {
+        rmSync(workspace, { recursive: true, force: true });
+    }
+});
+
 test("consolidated git commands take literal pathspecs and typed options after the end of options", () => {
     const commands = installedCommands();
     const workspace = selectorWorkspace();
@@ -2813,14 +2830,6 @@ test("consolidated git commands take literal pathspecs and typed options after t
             "--staged",
             "--",
             "."
-        ]);
-        assert.deepEqual(resolveCommandInvocation(commands.knip!, { workspaces: ["lib"], production: true }, workspace).argv, [
-            "run",
-            "check:scoped",
-            "--",
-            "knip",
-            "--workspace=lib",
-            "--production"
         ]);
         assert.deepEqual(resolveCommandInvocation(commands.duplicates!, { similarity: true }, workspace).argv, [
             "run",
