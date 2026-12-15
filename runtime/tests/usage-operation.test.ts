@@ -80,7 +80,10 @@ test("get-usage validates provider identity and tool date bounds", () => {
 });
 
 test("get-usage returns a schema-valid unavailable envelope for an OpenLIT source failure", async () => {
-    const reader = new UsageTelemetryReader(async () => ({ kind: "unreachable" }), () => Date.parse("2026-12-14T12:00:00.000Z"));
+    const reader = new UsageTelemetryReader(
+        async () => ({ kind: "unreachable" }),
+        () => Date.parse("2026-12-14T12:00:00.000Z")
+    );
     const operation = createUsageOperationDefinition({ reader, now: () => Date.parse("2026-12-14T12:00:00.000Z") });
     const options = usageOperationOptionsSchema.parse({ scope: "snapshot" });
 
@@ -99,11 +102,14 @@ test("UsageTelemetryReader deduplicates concurrent reads and caches success for 
     let now = 1_000;
     let loads = 0;
     const gate = deferred<void>();
-    const reader = new UsageTelemetryReader(async () => {
-        loads += 1;
-        if (loads === 1) await gate.promise;
-        return successfulRead;
-    }, () => now);
+    const reader = new UsageTelemetryReader(
+        async () => {
+            loads += 1;
+            if (loads === 1) await gate.promise;
+            return successfulRead;
+        },
+        () => now
+    );
 
     const first = reader.read(selection);
     const second = reader.read(selection);
@@ -128,11 +134,9 @@ test("get-usage propagates Incur request cancellation to the shared telemetry re
         (_selection, signal) =>
             new Promise((_resolve, reject) => {
                 observedSignal = signal;
-                signal.addEventListener(
-                    "abort",
-                    () => reject(signal.reason ?? Object.assign(new Error("Aborted"), { name: "AbortError" })),
-                    { once: true }
-                );
+                signal.addEventListener("abort", () => reject(signal.reason ?? Object.assign(new Error("Aborted"), { name: "AbortError" })), {
+                    once: true
+                });
             })
     );
     const operation = createUsageOperationDefinition({ reader });

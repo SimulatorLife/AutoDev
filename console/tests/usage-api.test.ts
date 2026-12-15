@@ -23,7 +23,10 @@ function incurSuccess(data: unknown): Record<string, unknown> {
     return { ok: true, data };
 }
 
-function captureFetch(body: unknown, status = 200): {
+function captureFetch(
+    body: unknown,
+    status = 200
+): {
     readonly fetchImpl: typeof fetch;
     readonly requests: Request[];
 } {
@@ -37,12 +40,7 @@ function captureFetch(body: unknown, status = 200): {
     };
 }
 
-const CONTROL_ENVIRONMENT_KEYS = [
-    "AUTODEV_CONTROL_API_TOKEN",
-    "AUTODEV_CONTROL_API_BASE_URL",
-    "AUTODEV_OPENLIT_SECRET_FILE",
-    "CODEX_HOME"
-] as const;
+const CONTROL_ENVIRONMENT_KEYS = ["AUTODEV_CONTROL_API_TOKEN", "AUTODEV_CONTROL_API_BASE_URL", "AUTODEV_OPENLIT_SECRET_FILE", "CODEX_HOME"] as const;
 
 function withControlEnvironment(configured: boolean): () => void {
     const previous = new Map(CONTROL_ENVIRONMENT_KEYS.map((key) => [key, process.env[key]]));
@@ -67,11 +65,10 @@ function withControlEnvironment(configured: boolean): () => void {
 test("the generated Usage client invokes the canonical operation with server-owned credentials", async () => {
     const fetch = captureFetch(incurSuccess(workspaceUsageResponse));
     const signal = new AbortController().signal;
-    const result = await fetchUsageOperation(
-        { scope: "workspace-requests", workspace: ["alpha", "beta"] },
-        CONTROL_CONFIG,
-        { fetchImpl: fetch.fetchImpl, signal }
-    );
+    const result = await fetchUsageOperation({ scope: "workspace-requests", workspace: ["alpha", "beta"] }, CONTROL_CONFIG, {
+        fetchImpl: fetch.fetchImpl,
+        signal
+    });
 
     assert.deepEqual(result, { kind: "ok", data: workspaceUsageResponse });
     assert.equal(fetch.requests.length, 1);

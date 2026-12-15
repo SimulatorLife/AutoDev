@@ -730,10 +730,7 @@ async function renderHistoricalUsagePage(
     const snapshotResult =
         config === null
             ? null
-            : await fetchUsageOperation(
-                  { ...usageOperationQueryForSelection(selection, "snapshot"), waitForResult: false },
-                  config
-              );
+            : await fetchUsageOperation({ ...usageOperationQueryForSelection(selection, "snapshot"), waitForResult: false }, config);
     const snapshot =
         snapshotResult?.kind === "ok" && snapshotResult.data.scope === "snapshot" && snapshotResult.data.status === "ok"
             ? { data: snapshotResult.data.data, observedAt: snapshotResult.data.observedAt }

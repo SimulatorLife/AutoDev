@@ -1,11 +1,5 @@
 import { Cli, z } from "incur";
-import {
-    type UsageFilterSelection,
-    type UsageSnapshot,
-    USAGE_API_SCHEMA,
-    compareStrings,
-    usageSnapshotSchema
-} from "@simulatorlife/autodev-core";
+import { type UsageFilterSelection, type UsageSnapshot, USAGE_API_SCHEMA, compareStrings, usageSnapshotSchema } from "@simulatorlife/autodev-core";
 import { OpenLITUsageClient, type OpenLITUsageResult } from "@simulatorlife/autodev-data/usage";
 
 import { readControlApiRuntimeStatus } from "../control-api/runtime-status.ts";
@@ -53,7 +47,11 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
     z
         .strictObject({
             scope: z.enum(USAGE_SCOPES).describe("The Usage view or scoped read to return."),
-            range: z.enum(USAGE_RANGES).catch("24H").default("24H").describe("Historical window for the dashboard snapshot; missing or invalid values default to 24H."),
+            range: z
+                .enum(USAGE_RANGES)
+                .catch("24H")
+                .default("24H")
+                .describe("Historical window for the dashboard snapshot; missing or invalid values default to 24H."),
             workspace: usageFilterValuesSchema.describe("Workspace filter values; repeat the option to select several."),
             provider: usageFilterValuesSchema.describe("Provider filter values; repeat the option to select several."),
             model: usageFilterValuesSchema.describe("Model filter values; repeat the option to select several."),
@@ -61,17 +59,15 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
             skill: usageFilterValuesSchema.describe("Skill filter values; repeat the option to select several."),
             startDate: usageDateInputSchema.describe("Inclusive custom-range start date in YYYY-MM-DD form."),
             endDate: usageDateInputSchema.describe("Inclusive custom-range end date in YYYY-MM-DD form."),
-            waitForResult: z.boolean().default(true).describe("Wait for a cache miss to finish; set false to read the current snapshot without waiting.")
+            waitForResult: z
+                .boolean()
+                .default(true)
+                .describe("Wait for a cache miss to finish; set false to read the current snapshot without waiting.")
         })
         .superRefine((options, context) => {
             if (options.scope === "provider-usage") {
                 const provider = options.provider[0];
-                if (
-                    options.provider.length !== 1 ||
-                    provider === undefined ||
-                    provider.length > 128 ||
-                    !PROVIDER_ID_PATTERN.test(provider)
-                ) {
+                if (options.provider.length !== 1 || provider === undefined || provider.length > 128 || !PROVIDER_ID_PATTERN.test(provider)) {
                     context.addIssue({
                         code: "custom",
                         path: ["provider"],
@@ -80,7 +76,10 @@ export const usageOperationOptionsSchema = registerAutoDevelopmentOperationPolic
                 }
             }
             if (options.scope === "tool-usage") {
-                for (const [name, value] of [["startDate", options.startDate], ["endDate", options.endDate]] as const) {
+                for (const [name, value] of [
+                    ["startDate", options.startDate],
+                    ["endDate", options.endDate]
+                ] as const) {
                     if (value !== undefined && value !== "" && !DATE_ONLY_PATTERN.test(value)) {
                         context.addIssue({
                             code: "custom",
@@ -172,7 +171,9 @@ const toolUsageSourceSchema = z.union([
             )
             .nullable(),
         callsPartial: z.boolean(),
-        errorsByServerAndTool: z.array(z.strictObject({ server: z.string().min(1), tool: z.string().min(1), errors: z.number().int().nonnegative() })).nullable(),
+        errorsByServerAndTool: z
+            .array(z.strictObject({ server: z.string().min(1), tool: z.string().min(1), errors: z.number().int().nonnegative() }))
+            .nullable(),
         errorsPartial: z.boolean()
     })
 ]);
@@ -375,15 +376,14 @@ function selectionForScope(options: UsageOperationOptions, now: Date): UsageFilt
     return { range: options.range, values, customRange };
 }
 
-function usageFailure(
-    result: Exclude<UsageLoadResult, { readonly kind: "ok" }>
-): z.infer<typeof usageFailureResponseSchema> {
+function usageFailure(result: Exclude<UsageLoadResult, { readonly kind: "ok" }>): z.infer<typeof usageFailureResponseSchema> {
     switch (result.kind) {
         case "not-configured":
             return {
                 failureTitle: "Usage telemetry credential is not configured",
                 failureCode: "autodev_usage_credentials_disabled",
-                failureMessage: "Set AUTODEV_OPENLIT_USAGE_TOKEN in the Runtime environment or provide it through the Runtime secret file to read telemetry.",
+                failureMessage:
+                    "Set AUTODEV_OPENLIT_USAGE_TOKEN in the Runtime environment or provide it through the Runtime secret file to read telemetry.",
                 failureHint: "The Usage token stays server-side and is never part of operation inputs, outputs, or logs.",
                 httpStatus: null
             };
@@ -392,7 +392,8 @@ function usageFailure(
                 failureTitle: "Usage telemetry service could not be reached",
                 failureCode: "autodev_openlit_usage_unreachable",
                 failureMessage: "The Runtime could not connect to the configured OpenLIT Usage endpoint.",
-                failureHint: "Check that OpenLIT is running and AUTODEV_OPENLIT_USAGE_URL points to its HTTP service. No sample telemetry is substituted.",
+                failureHint:
+                    "Check that OpenLIT is running and AUTODEV_OPENLIT_USAGE_URL points to its HTTP service. No sample telemetry is substituted.",
                 httpStatus: null
             };
         case "invalid-response":
@@ -400,7 +401,8 @@ function usageFailure(
                 failureTitle: "Usage telemetry response was invalid",
                 failureCode: "autodev_openlit_usage_invalid_response",
                 failureMessage: "OpenLIT returned data that does not match the validated AutoDev Usage response schema.",
-                failureHint: "Confirm OpenLIT serves the required AutoDev Usage v6 contract. After an upgrade, rebuild and restart the managed Runtime; metric panels stay hidden until validation succeeds.",
+                failureHint:
+                    "Confirm OpenLIT serves the required AutoDev Usage v6 contract. After an upgrade, rebuild and restart the managed Runtime; metric panels stay hidden until validation succeeds.",
                 httpStatus: null
             };
         case "unauthorized":
@@ -459,10 +461,7 @@ function usageTelemetryReaderFor(environment: NodeJS.ProcessEnv, now: () => numb
     return reader;
 }
 
-function operationResponse(
-    options: UsageOperationOptions,
-    snapshot: UsageTelemetrySnapshot
-): UsageOperationResponse {
+function operationResponse(options: UsageOperationOptions, snapshot: UsageTelemetrySnapshot): UsageOperationResponse {
     const { result, observedAt } = snapshot;
     if (options.scope === "snapshot") {
         if (result.kind === "ok") return { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "ok", observedAt, data: result.data };
@@ -478,7 +477,10 @@ function operationResponse(
         return {
             schema: USAGE_API_SCHEMA,
             scope: options.scope,
-            source: breakdown === null ? { kind: "not-observed" } : { kind: "observed", breakdown: { rows: [...breakdown.rows], partial: breakdown.partial } }
+            source:
+                breakdown === null
+                    ? { kind: "not-observed" }
+                    : { kind: "observed", breakdown: { rows: [...breakdown.rows], partial: breakdown.partial } }
         };
     }
     if (options.scope === "provider-usage") {
@@ -496,7 +498,8 @@ function operationResponse(
             source: {
                 kind: "available",
                 attemptsByProvider: result.data.metrics.attemptsByProvider === null ? null : [...result.data.metrics.attemptsByProvider],
-                attemptErrorsByProvider: result.data.metrics.attemptErrorsByProvider === null ? null : [...result.data.metrics.attemptErrorsByProvider]
+                attemptErrorsByProvider:
+                    result.data.metrics.attemptErrorsByProvider === null ? null : [...result.data.metrics.attemptErrorsByProvider]
             }
         };
     }
@@ -510,9 +513,11 @@ function operationResponse(
             scope: options.scope,
             source: {
                 kind: "available",
-                callsByServerAndTool: result.data.metrics.mcpToolCallsByServerAndTool === null ? null : [...result.data.metrics.mcpToolCallsByServerAndTool],
+                callsByServerAndTool:
+                    result.data.metrics.mcpToolCallsByServerAndTool === null ? null : [...result.data.metrics.mcpToolCallsByServerAndTool],
                 callsPartial: result.data.metrics.mcpToolCallsByServerAndToolPartial,
-                errorsByServerAndTool: result.data.metrics.mcpToolErrorsByServerAndTool === null ? null : [...result.data.metrics.mcpToolErrorsByServerAndTool],
+                errorsByServerAndTool:
+                    result.data.metrics.mcpToolErrorsByServerAndTool === null ? null : [...result.data.metrics.mcpToolErrorsByServerAndTool],
                 errorsPartial: result.data.metrics.mcpToolErrorsByServerAndToolPartial
             }
         };
@@ -555,11 +560,13 @@ export type UsageOperationDefinition = {
     }) => Promise<UsageOperationResponse>;
 };
 
-export function createUsageOperationDefinition(options: {
-    readonly environment?: NodeJS.ProcessEnv;
-    readonly now?: () => number;
-    readonly reader?: UsageTelemetryReader;
-} = {}): UsageOperationDefinition {
+export function createUsageOperationDefinition(
+    options: {
+        readonly environment?: NodeJS.ProcessEnv;
+        readonly now?: () => number;
+        readonly reader?: UsageTelemetryReader;
+    } = {}
+): UsageOperationDefinition {
     const environment = options.environment ?? process.env;
     const now = options.now ?? Date.now;
     const reader = options.reader ?? usageTelemetryReaderFor(environment, now);
@@ -581,11 +588,7 @@ export function createUsageOperationDefinition(options: {
                     ? { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "pending", observedAt: new Date(now()).toISOString() }
                     : { schema: USAGE_API_SCHEMA, scope: "snapshot", status: "ok", observedAt: cached.observedAt, data: cached.data };
             }
-            const snapshot = await reader.read(
-                selection,
-                input.scope === "dashboard-refresh",
-                request?.signal ?? mcp?.signal
-            );
+            const snapshot = await reader.read(selection, input.scope === "dashboard-refresh", request?.signal ?? mcp?.signal);
             return operationResponse(input, snapshot);
         }
     };

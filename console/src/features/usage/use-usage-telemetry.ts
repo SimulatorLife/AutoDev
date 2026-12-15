@@ -15,9 +15,7 @@ because a telemetry panel that has not been told anything yet is not a
 panel that has been told there was nothing.
 */
 export type UsageTelemetryState =
-    | { readonly status: "pending" }
-    | { readonly status: "ready"; readonly payload: UsageScopedPanelResponse }
-    | { readonly status: "unavailable" };
+    { readonly status: "pending" } | { readonly status: "ready"; readonly payload: UsageScopedPanelResponse } | { readonly status: "unavailable" };
 
 /**
 Read one scoped Usage telemetry answer.

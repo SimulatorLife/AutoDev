@@ -114,10 +114,12 @@ const skillEventCountSchema = z.strictObject({
 
 const usageMetricsDataSchema = z.strictObject({
     logicalRequests: nullableNumberSchema,
-    unobservedSignals: z.array(z.strictObject({
-        signal: z.enum(OBSERVATION_SIGNAL_IDS),
-        reason: z.string()
-    })),
+    unobservedSignals: z.array(
+        z.strictObject({
+            signal: z.enum(OBSERVATION_SIGNAL_IDS),
+            reason: z.string()
+        })
+    ),
     totalInputTokens: nullableNumberSchema,
     totalOutputTokens: nullableNumberSchema,
     cacheReadRate: nullableNumberSchema,

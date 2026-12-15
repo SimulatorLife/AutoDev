@@ -41,9 +41,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (result.kind === "ok") return response(result.data);
     if (result.kind === "http-error" && result.status === 400) return response({ error: result.message }, 400);
 
-    const status =
-        result.kind === "unauthorized" || result.kind === "http-error"
-            ? result.status
-            : 502;
+    const status = result.kind === "unauthorized" || result.kind === "http-error" ? result.status : 502;
     return response({ error: result.message }, status);
 }

@@ -2228,11 +2228,10 @@ export function fetchUsageOperation(
     config: ControlApiConfig,
     options: FetchControlApiOptions = {}
 ): Promise<ControlApiResult<UsageOperationResponse>> {
-    return fetchIncurOperation<UsageOperationResponse>(
-        (client, signal) => client.GET("/get-usage", { params: { query }, signal }),
-        config,
-        { ...options, timeoutMs: options.timeoutMs ?? CONTROL_API_USAGE_TIMEOUT_MS }
-    );
+    return fetchIncurOperation<UsageOperationResponse>((client, signal) => client.GET("/get-usage", { params: { query }, signal }), config, {
+        ...options,
+        timeoutMs: options.timeoutMs ?? CONTROL_API_USAGE_TIMEOUT_MS
+    });
 }
 
 export async function fetchEvaluations(

@@ -236,7 +236,9 @@ function assertOpenApiInputParity(
             assert.equal(operation.summary, entry.description, `host command ${path} supplies the HTTP description`);
 
             const parameters = Array.isArray(operation.parameters)
-                ? operation.parameters.filter((parameter): parameter is Record<string, unknown> => Boolean(parameter) && typeof parameter === "object")
+                ? operation.parameters.filter(
+                      (parameter): parameter is Record<string, unknown> => Boolean(parameter) && typeof parameter === "object"
+                  )
                 : [];
             const pathParameters = parameters.filter((parameter) => parameter.in === "path");
             const queryParameters = parameters.filter((parameter) => parameter.in === "query");
@@ -260,9 +262,7 @@ function assertOpenApiInputParity(
             }
 
             const requestBody =
-                operation.requestBody && typeof operation.requestBody === "object"
-                    ? (operation.requestBody as Record<string, unknown>)
-                    : undefined;
+                operation.requestBody && typeof operation.requestBody === "object" ? (operation.requestBody as Record<string, unknown>) : undefined;
             const bodyContent =
                 requestBody?.content && typeof requestBody.content === "object"
                     ? (requestBody.content as Record<string, unknown>)["application/json"]
@@ -298,11 +298,7 @@ function assertOpenApiInputParity(
                         comparableJsonSchema(optionsSchema),
                         `host command ${path} preserves its complete Zod request body schema and defaults`
                     );
-                    assert.equal(
-                        requestBody?.required,
-                        requiredOptions.size > 0,
-                        `host command ${path} preserves request body requiredness`
-                    );
+                    assert.equal(requestBody?.required, requiredOptions.size > 0, `host command ${path} preserves request body requiredness`);
                 }
             }
         }
@@ -557,7 +553,10 @@ test("host workflows use one Incur contract across CLI, host-admin HTTP and host
                 )?.tools ?? [];
             const mcpToolsByName = new Map(mcpTools.map((tool) => [tool.name, tool]));
             assert.deepEqual(
-                mcpTools.map((tool) => tool.name).filter((name) => name.startsWith("host_")).toSorted(),
+                mcpTools
+                    .map((tool) => tool.name)
+                    .filter((name) => name.startsWith("host_"))
+                    .toSorted(),
                 expectedHostToolNames,
                 "the host-admin MCP transport exposes the complete canonical host operation inventory exactly once"
             );

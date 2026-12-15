@@ -21,14 +21,8 @@ export type UsageOperationQueryFor<Scope extends UsageOperationScope> = Omit<Usa
     readonly scope: Scope;
 };
 export type UsageWorkspaceRequestSource = Extract<UsageOperationResponse, { readonly scope: "workspace-requests" }>["source"];
-export type UsageScopedPanelResponse = Extract<
-    UsageOperationResponse,
-    { readonly scope: "workspace-requests" | "provider-usage" | "tool-usage" }
->;
-export type UsageResponseFor<Query extends UsageOperationQuery> = Extract<
-    UsageOperationResponse,
-    { readonly scope: Query["scope"] }
->;
+export type UsageScopedPanelResponse = Extract<UsageOperationResponse, { readonly scope: "workspace-requests" | "provider-usage" | "tool-usage" }>;
+export type UsageResponseFor<Query extends UsageOperationQuery> = Extract<UsageOperationResponse, { readonly scope: Query["scope"] }>;
 export type UsageRefreshQuery = UsageOperationQueryFor<UsageRefreshScope>;
 
 /**
